@@ -3,7 +3,7 @@
  * Postgres real (PGlite) e parser falso (sem chamar o LLM).
  */
 import type { PGlite } from '@electric-sql/pglite';
-import type { Update, UserFromGetMe } from 'grammy/types';
+import type { BotFullInfo, Update } from 'grammy/types';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createBot } from '@/bot/bot';
 import { ParserUnavailableError, type ParsedEntry } from '@/bot/parser';
@@ -145,7 +145,7 @@ beforeEach(async () => {
       now: () => now,
     },
     {
-      botInfo: { id: 1, is_bot: true, first_name: 'Finah', username: 'finah_bot' } as UserFromGetMe,
+      botInfo: { id: 1, is_bot: true, first_name: 'Finah', username: 'finah_bot' } as unknown as BotFullInfo,
     },
   );
   bot.api.config.use(async (_prev, method, payload) => {

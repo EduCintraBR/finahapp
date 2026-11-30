@@ -3,7 +3,7 @@
  * Modos (BOT_MODE): webhook (VPS, rota /api/webhooks/bot) · polling (worker, NAS) · off (padrão).
  */
 import { Bot, InlineKeyboard } from 'grammy';
-import type { UserFromGetMe } from 'grammy/types';
+import type { BotFullInfo } from 'grammy/types';
 import { type BotDeps, type BotReply, handleCallback, handleText } from './service';
 
 export type BotMode = 'webhook' | 'polling' | 'off';
@@ -29,7 +29,7 @@ const keyboard = (reply: BotReply) => {
   return { reply_markup: kb };
 };
 
-export function createBot(token: string, deps: BotDeps, opts: { botInfo?: UserFromGetMe } = {}) {
+export function createBot(token: string, deps: BotDeps, opts: { botInfo?: BotFullInfo } = {}) {
   const bot = new Bot(token, opts.botInfo ? { botInfo: opts.botInfo } : undefined);
 
   bot.on('message:text', async (ctx) => {
