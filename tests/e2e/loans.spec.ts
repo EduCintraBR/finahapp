@@ -7,6 +7,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { e2eEnv } from './env';
 import { login } from './login';
 import { moreAction } from './forms';
+import { visibleText } from './home';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -43,7 +44,7 @@ const openPay = async () => {
 const homeCard = (label: string) => page.locator('[data-slot=card]').filter({ hasText: label }).first();
 const accountBalance = async () => {
   await page.goto('/');
-  return cents(await homeCard('Saldo atual').innerText());
+  return cents(await visibleText(homeCard('Saldo atual')));
 };
 
 test.beforeAll(async ({ browser }) => {
