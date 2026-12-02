@@ -40,6 +40,8 @@ jobs:
       HEALTH_URL: ${{ vars.DEPLOY_URL || 'https://finahapp.com' }}/api/health
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: SSH
         env:
@@ -112,7 +114,9 @@ jobs:
         if: failure()
         run: |
           echo "::error::Deploy falhou: voltando para a imagem anterior."
-          ssh vps "cd $APP_DIR && docker compose logs --tail=60 app migrate worker || true"
+          # Só estado e código de saída: o log do Actions é público (repo público). Logs: SSH na VPS.
+          ssh vps "cd $APP_DIR && docker compose ps -a --format '{{.Service}} {{.State}} {{.Health}} exit={{.ExitCode}}' || true"
+          echo "Para ver os logs: na VPS, cd $APP_DIR && docker compose logs --tail=100 app migrate worker"
           ssh vps "docker image inspect finah:previous >/dev/null 2>&1 \
             && docker tag finah:previous finah:local \
             && cd $APP_DIR && docker compose up -d --no-build \
