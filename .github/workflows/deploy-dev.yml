@@ -1,13 +1,14 @@
 # CD do ambiente de desenvolvimento: todo push na `dev` (merge de PR ou commit direto) roda o CI completo e, se passar,
-# publica no servidor de dev (VPS própria, separada da produção, acessível só pela tailnet em https://finah-dev.taile04221.ts.net).
+# publica no servidor de dev (VPS própria, separada da produção, acessível só pela tailnet; URL na variável DEV_APP_URL).
 # O job roda num runner da GitHub (`ubuntu-latest`), entra na tailnet como nó efêmero `tag:ci` (a ACL só libera a
 # porta 22 do servidor de dev) e manda por SSH só o SHA do commit. A chave de deploy tem "forced command": no servidor
 # ela só executa /usr/local/bin/finah-dev-deploy (cópia de scripts/deploy-dev-remote.sh), que confere o SHA contra a
-# `origin/dev`, faz o checkout, o build, espera os healthchecks e volta atrás se falhar. Não há runner self-hosted nem
+# `origin/dev` (só o topo), faz o checkout, o build, espera os healthchecks e volta atrás se falhar. Não há runner self-hosted nem
 # comando livre no servidor (repo público). Passo a passo, ACL e segredos: docs/DEPLOY-DEV.md.
 # Gatilhos só de push/dispatch na `dev`: nunca pull_request/pull_request_target (os segredos não chegam a PRs).
 # A produção (VPS) só muda pelo deploy.yml (push na `main`).
 #
+# Variável do ambiente `development` (Environment variables): DEV_APP_URL = URL da dev na tailnet (só para o link do deploy).
 # Segredos do ambiente `development` (Settings → Environments → development, só para a branch `dev`):
 #   TS_OAUTH_CLIENT_ID     cliente OAuth do Tailscale (escopo auth_keys, tag tag:ci)
 #   TS_OAUTH_SECRET        segredo desse cliente
@@ -41,7 +42,7 @@ jobs:
     timeout-minutes: 30
     environment:
       name: development
-      url: https://finah-dev.taile04221.ts.net
+      url: ${{ vars.DEV_APP_URL }}
     steps:
       - name: Entra na tailnet (nó efêmero tag:ci)
         uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
@@ -67,5 +68,5 @@ jobs:
           chmod 600 ~/.ssh/config
 
       - name: Publica o commit (checkout, build, healthchecks e rollback rodam no servidor)
-        # O servidor ignora qualquer outro texto: só aceita um SHA de 40 caracteres que esteja na origin/dev.
+        # O servidor ignora qualquer outro texto: só aceita o SHA de 40 caracteres que é o topo atual da origin/dev.
         run: ssh dev "$GITHUB_SHA"
