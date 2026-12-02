@@ -15,7 +15,8 @@ SEED_USER2_EMAIL="$(envget SEED_USER2_EMAIL)"; SEED_USER2_PASSWORD="$(envget SEE
 
 APP_PORT="$(envget APP_PORT)"
 OPS_HEALTH_TOKEN="$(envget OPS_HEALTH_TOKEN)"
-[ -n "$OPS_HEALTH_TOKEN" ] || { echo "✗ defina OPS_HEALTH_TOKEN no .env de teste (ex.: openssl rand -hex 32)" >&2; exit 1; }
+# O app exige pelo menos 32 caracteres (token curto = 401 para todos).
+[ "${#OPS_HEALTH_TOKEN}" -ge 32 ] || { echo "✗ defina OPS_HEALTH_TOKEN com 32+ caracteres no .env de teste (ex.: openssl rand -hex 32)" >&2; exit 1; }
 BASE="${BASE_URL:-http://127.0.0.1:${APP_PORT:-3000}}"
 JAR="$(mktemp)"
 trap 'rm -f "$JAR"; [ "${KEEP:-0}" = 1 ] || docker compose down -v --remove-orphans >/dev/null 2>&1 || true' EXIT
@@ -80,7 +81,7 @@ for i in $(seq 1 15); do
 done
 echo "✓ worker no ar"
 
-step "Healthchecks (worker com heartbeat em /ops-status)"
+step "Healthchecks (worker com heartbeat em /ops-status/worker)"
 for i in $(seq 1 45); do
   bad="$(docker compose ps --format '{{.Service}} {{.State}} {{.Health}}' | awk '$2 != "running" || $3 == "starting" || $3 == "unhealthy"')"
   [ -z "$bad" ] && break
@@ -119,11 +120,15 @@ docker compose exec -T backup psql -d postgres -qc 'drop database finah_restore_
 echo "✓ backup restaurado com as mesmas contagens"
 
 step "Status do backup para a monitoria (volume ops_status)"
-status="$(docker compose exec -T app cat /ops-status/backup-status.json)" || fail "app não lê /ops-status/backup-status.json"
+status="$(docker compose exec -T app cat /ops-status/backup/backup-status.json)" || fail "app não lê /ops-status/backup/backup-status.json"
 echo "$status" | grep -q '"status":"ok"' || fail "backup-status.json não está ok: $status"
 echo "$status" | grep -q '"offsite":"skipped"' || fail "off-site deveria estar skipped no smoke: $status"
-docker compose exec -T app sh -c 'touch /ops-status/x' 2>/dev/null && fail "o app não deveria gravar em /ops-status (montado só leitura)"
-echo "✓ backup-status.json ok e /ops-status só leitura no app"
+docker compose exec -T app sh -c 'touch /ops-status/worker/x' 2>/dev/null && fail "o app não deveria gravar em /ops-status (montado só leitura)"
+# Separação por dono: o worker (finah) só grava na sua subpasta; a do backup e a raiz são do root.
+docker compose exec -T worker sh -c 'touch /ops-status/backup/x' 2>/dev/null && fail "o worker não deveria gravar em /ops-status/backup"
+docker compose exec -T worker sh -c 'touch /ops-status/x' 2>/dev/null && fail "o worker não deveria gravar na raiz de /ops-status"
+[ "$(docker compose exec -T backup stat -c '%a' /etc/backup.env)" = 600 ] || fail "/etc/backup.env deveria ser 0600"
+echo "✓ backup-status.json ok; app só lê; worker não grava fora de /ops-status/worker; backup.env 0600"
 
 step "GET /api/health/ops depois do backup"
 r="$(ops_health "$OPS_HEALTH_TOKEN")"

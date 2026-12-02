@@ -33,9 +33,11 @@ ENV NODE_ENV=production \
 RUN apk add --no-cache tzdata \
  && addgroup -S -g 1001 finah \
  && adduser -S -u 1001 -G finah finah \
- && mkdir -p /ops-status && chown finah:finah /ops-status
-# /ops-status: volume ops_status do Compose (heartbeat do worker, status do backup). Criado aqui com dono finah para
-# o volume nascer gravável pelo worker; o entrypoint do backup também ajusta o dono se o volume nascer pelo backup.
+ && mkdir -p /ops-status/worker /ops-status/backup \
+ && chown finah:finah /ops-status/worker
+# /ops-status: volume ops_status do Compose. Cada escritor tem a sua subpasta: /ops-status/worker (finah, heartbeat do
+# worker) e /ops-status/backup (root, status do backup); a raiz é de root. Assim o worker não consegue plantar nada
+# onde o backup (root) grava. O entrypoint do backup refaz donos e permissões a cada início.
 WORKDIR /app
 
 COPY --from=build --chown=finah:finah /app/.next/standalone ./

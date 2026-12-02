@@ -6,11 +6,13 @@
 # arquivos .dump.age. A chave privada fica com o dono (fora da VPS). Sem a chave pública, nada é enviado.
 # Rodar na mão: docker compose exec backup backup.sh
 #
-# Status para a monitoria (BACKUP_STATUS_FILE, ex.: /ops-status/backup-status.json, lido pelo GET /api/health/ops):
+# Status para a monitoria (BACKUP_STATUS_FILE, ex.: /ops-status/backup/backup-status.json, lido pelo GET /api/health/ops):
 #   {"status":"ok"|"error","timestamp":<epoch>,"offsite":"ok"|"skipped"|"error","last_ok":<epoch>|null}
-# Gravado de forma atômica (temporário + mv). "ok" só no fim, depois do off-site quando RCLONE_REMOTE está definido;
+# Gravado de forma atômica (mktemp na própria pasta, só do root, + mv). "ok" só no fim, depois do off-site quando RCLONE_REMOTE está definido;
 # qualquer falha (inclusive RCLONE_REMOTE sem BACKUP_AGE_RECIPIENT) grava "error". last_ok guarda o último sucesso.
 set -eu
+# Dumps, cópias cifradas e temporários só para o root (0600); o status é liberado para leitura logo abaixo.
+umask 077
 
 STATUS_FILE="${BACKUP_STATUS_FILE:-}"
 offsite=skipped
@@ -21,8 +23,9 @@ write_status() { # write_status <ok|error>
   now="$(date +%s)"
   last_ok="$(sed -n 's/.*"last_ok":\([0-9][0-9]*\).*/\1/p' "$STATUS_FILE" 2>/dev/null || true)"
   [ "$1" = ok ] && last_ok="$now"
-  mkdir -p "$(dirname "$STATUS_FILE")"
-  tmp="$STATUS_FILE.tmp.$$"
+  status_dir="$(dirname "$STATUS_FILE")"
+  mkdir -p "$status_dir" && chmod 755 "$status_dir" # o app (outro usuário, só leitura) precisa entrar
+  tmp="$(mktemp "$status_dir/.backup-status.XXXXXX")"
   printf '{"status":"%s","timestamp":%s,"offsite":"%s","last_ok":%s}\n' "$1" "$now" "$offsite" "${last_ok:-null}" > "$tmp"
   chmod 644 "$tmp"
   mv -f "$tmp" "$STATUS_FILE"

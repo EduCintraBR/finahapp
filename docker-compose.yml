@@ -21,8 +21,8 @@ x-app: &app
     TZ: America/Sao_Paulo
     # Sinais de vida para a monitoria (volume ops_status): o worker grava o heartbeat, o backup grava o status,
     # e o app só lê (GET /api/health/ops).
-    WORKER_HEARTBEAT_FILE: /ops-status/worker-heartbeat
-    BACKUP_STATUS_FILE: /ops-status/backup-status.json
+    WORKER_HEARTBEAT_FILE: /ops-status/worker/worker-heartbeat
+    BACKUP_STATUS_FILE: /ops-status/backup/backup-status.json
   depends_on:
     migrate:
       condition: service_completed_successfully
@@ -82,7 +82,7 @@ services:
         - CMD
         - node
         - -e
-        - "const f=process.env.WORKER_HEARTBEAT_FILE||'/ops-status/worker-heartbeat';try{process.exit(Date.now()-require('fs').statSync(f).mtimeMs<660000?0:1)}catch{process.exit(1)}"
+        - "const f=process.env.WORKER_HEARTBEAT_FILE||'/ops-status/worker/worker-heartbeat';try{process.exit(Date.now()-require('fs').statSync(f).mtimeMs<660000?0:1)}catch{process.exit(1)}"
       interval: 30s
       timeout: 10s
       start_period: 90s
@@ -105,7 +105,7 @@ services:
       # chave PÚBLICA do age (age1...): a cópia off-site sai cifrada para ela
       BACKUP_AGE_RECIPIENT: ${BACKUP_AGE_RECIPIENT:-}
       # resultado do último backup (ok/error, horário, off-site) para o GET /api/health/ops do app
-      BACKUP_STATUS_FILE: /ops-status/backup-status.json
+      BACKUP_STATUS_FILE: /ops-status/backup/backup-status.json
       TZ: America/Sao_Paulo
     volumes:
       - ops_status:/ops-status
