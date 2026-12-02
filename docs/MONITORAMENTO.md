@@ -74,12 +74,12 @@ com o seu token, gerado com `openssl rand -hex 32` e posto no `.env` daquele amb
 
 O endpoint responde:
 
-| Situação                                       | HTTP | Corpo                              |
-| ---------------------------------------------- | ---- | ---------------------------------- |
-| Tudo em dia                                    | 200  | payload completo com `"ok": true`  |
-| Worker ou backup vencido/com erro              | 503  | payload completo com `"ok": false` |
-| Token errado ou ausente no pedido              | 401  | `{"ok": false}`                    |
-| `OPS_HEALTH_TOKEN` não configurado no servidor | 503  | `{"ok": false}`                    |
+| Situação                                     | HTTP | Corpo                              |
+| -------------------------------------------- | ---- | ---------------------------------- |
+| Tudo em dia                                  | 200  | payload completo com `"ok": true`  |
+| Worker ou backup vencido/com erro            | 503  | payload completo com `"ok": false` |
+| Token errado ou ausente no pedido            | 401  | `{"ok": false}`                    |
+| `OPS_HEALTH_TOKEN` não configurado (ou < 32) | 401  | `{"ok": false}`                    |
 
 Payload: `{ ok, worker: { ok, status, ageSeconds, maxAgeSeconds }, backup: { ok, status, offsite, ageSeconds,
 lastOkAgeSeconds, maxAgeSeconds } }`. `worker.status` é `ok`, `stale` ou `missing`; `backup.status` é `ok`, `stale`,
