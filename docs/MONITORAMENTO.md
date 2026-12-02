@@ -17,7 +17,8 @@ o Kuma pergunta, a produção não precisa enviar nada nem entrar na tailnet.
 `RCLONE_REMOTE` sem `BACKUP_AGE_RECIPIENT`).
 
 O volume `ops_status` é gravável no `worker` e no `backup` e **só leitura** no `app`. `GET /api/health/ops` exige o
-token `OPS_HEALTH_TOKEN` (no `.env`) e devolve só idades e estados, nenhum dado financeiro.
+token `OPS_HEALTH_TOKEN` (no `.env`, `Authorization: Bearer`, comparação em tempo constante) e devolve só idades e
+estados, nenhum dado financeiro.
 
 Limites que valem saber:
 
@@ -52,19 +53,35 @@ Settings → **Notifications** → Setup Notification → **Telegram**: token do
 
 ## 4. Monitores
 
-| Monitor                   | Tipo                         | Alvo                                                        | Intervalo          | Regra                                      |
-| ------------------------- | ---------------------------- | ----------------------------------------------------------- | ------------------ | ------------------------------------------ |
-| Produção: app             | HTTP(s) - Keyword            | `https://finahapp.com/api/health`                           | 60 s, 3 tentativas | palavra `"ok":true`                        |
-| Dev: app                  | HTTP(s) - Keyword            | `http://127.0.0.1:3001/api/health`                          | 120 s              | palavra `"ok":true`                        |
-| Dev: worker e backup      | HTTP(s) - Json Query         | `http://127.0.0.1:3001/api/health/ops` + cabeçalho do token | 300 s              | heartbeat < 15 min e backup ok; ver abaixo |
-| Produção: worker e backup | HTTP(s) - Json Query         | `https://finahapp.com/api/health/ops` + cabeçalho do token  | 300 s              | igual; **só depois do merge na `main`**    |
-| Produção: certificado     | (no monitor "Produção: app") | —                                                           | —                  | ligue "Certificate Expiry Notification"    |
+| Monitor                   | Tipo                         | Alvo                                                        | Intervalo          | Regra                                   |
+| ------------------------- | ---------------------------- | ----------------------------------------------------------- | ------------------ | --------------------------------------- |
+| Produção: app             | HTTP(s) - Keyword            | `https://finahapp.com/api/health`                           | 60 s, 3 tentativas | palavra `"ok":true`                     |
+| Dev: app                  | HTTP(s) - Keyword            | `http://127.0.0.1:3001/api/health`                          | 120 s              | palavra `"ok":true`                     |
+| Dev: worker e backup      | HTTP(s) - Json Query         | `http://127.0.0.1:3001/api/health/ops` + cabeçalho do token | 300 s              | HTTP 200 e `ok = true`; ver abaixo      |
+| Produção: worker e backup | HTTP(s) - Json Query         | `https://finahapp.com/api/health/ops` + cabeçalho do token  | 300 s              | igual; **só depois do merge na `main`** |
+| Produção: certificado     | (no monitor "Produção: app") | —                                                           | —                  | ligue "Certificate Expiry Notification" |
 
-Para os monitores `/api/health/ops`: em **Headers**, o cabeçalho do token no formato definido pelo PR do backend
-(ex.: `{"Authorization": "Bearer <OPS_HEALTH_TOKEN>"}`, cada ambiente com o seu token). A regra fica na **Json Query**
-conforme os campos finais do endpoint. Exemplo, se ele devolver `worker.heartbeatAgeSeconds` e `backup.lastOkAgeSeconds`:
-`worker.heartbeatAgeSeconds < 900 and backup.lastOkAgeSeconds < 93600 and backup.status = "ok"`, com valor esperado
-`true`. 93600 s = 26 h: o backup roda todo dia às 03:00. Na dev o off-site fica `skipped` (sem Drive).
+Para os monitores `/api/health/ops`, em **Headers**: `{"Authorization": "Bearer <OPS_HEALTH_TOKEN>"}` (cada ambiente
+com o seu token, gerado com `openssl rand -hex 32` e posto no `.env` daquele ambiente).
+
+O endpoint responde:
+
+| Situação                                       | HTTP | Corpo                              |
+| ---------------------------------------------- | ---- | ---------------------------------- |
+| Tudo em dia                                    | 200  | payload completo com `"ok": true`  |
+| Worker ou backup vencido/com erro              | 503  | payload completo com `"ok": false` |
+| Token errado ou ausente no pedido              | 401  | `{"ok": false}`                    |
+| `OPS_HEALTH_TOKEN` não configurado no servidor | 503  | `{"ok": false}`                    |
+
+Payload: `{ ok, worker: { ok, status, ageSeconds, maxAgeSeconds }, backup: { ok, status, offsite, ageSeconds,
+lastOkAgeSeconds, maxAgeSeconds } }`. `worker.status` é `ok`, `stale` ou `missing`; `backup.status` é `ok`, `stale`,
+`error`, `offsite_error`, `missing` ou `invalid`. Os limites padrão são 900 s para o worker e 93600 s (26 h; o backup
+roda todo dia às 03:00) para o backup, ajustáveis por `OPS_WORKER_MAX_AGE_SECONDS` e `OPS_BACKUP_MAX_AGE_SECONDS`.
+
+Como o 503 já marca o monitor como fora, a **Json Query** só confirma o corpo: expressão `ok`, valor esperado `true`.
+Para uma regra explícita, use
+`ok = true and worker.ageSeconds <= 900 and backup.ageSeconds <= 93600 and backup.status = "ok"`, com valor esperado
+`true`. Na dev o off-site fica `skipped` (sem Drive), o que conta como ok.
 
 ## 5. Quem vigia o Kuma (dead-man externo)
 

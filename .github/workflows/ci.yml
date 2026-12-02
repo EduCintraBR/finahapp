@@ -80,4 +80,6 @@ jobs:
             -e "s|^SEED_USER2_PASSWORD=.*|SEED_USER2_PASSWORD=senha-ci-esposa|" \
             -e "s|^SEED_OPENING_BALANCE=.*|SEED_OPENING_BALANCE=1.234,56|" \
             .env
+          # GET /api/health/ops (o smoke testa 401, 503 e 200)
+          echo "OPS_HEALTH_TOKEN=ci$(openssl rand -hex 24)" >> .env
       - run: bash scripts/compose-smoke.sh
