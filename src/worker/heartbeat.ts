@@ -10,8 +10,9 @@
  *   causaria loop de reinício). Ao estourar a janela (padrão 15 min), encerra `pg-boss` de forma
  *   limpa com timeout antes de sair com código 1.
  * - Limite conhecido: watchdog e job `heartbeat` rodam no mesmo processo Node; se o event loop
- *   congelar completamente, o timer do watchdog não dispara. O healthcheck do Docker Compose e o
- *   monitor externo (PULL em `GET /api/health/ops`) cobrem esse caso.
+ *   congelar completamente, o timer do watchdog não dispara. O healthcheck do Docker Compose
+ *   (`node -e` com `statSync` sobre o arquivo de heartbeat) e o monitor externo (PULL em
+ *   `GET /api/health/ops`) cobrem esse caso.
  */
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
