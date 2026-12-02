@@ -6,6 +6,12 @@
 	# HSTS em degraus: 300 (5 min) → 604800 (1 semana) → 31536000 (1 ano), um degrau por vez depois de conferir
 	# que o HTTPS segue ok. includeSubDomains e preload só quando todos os subdomínios servirem HTTPS.
 	header Strict-Transport-Security "max-age=300"
+	# sem a versão/identidade do servidor na resposta
+	header -Server
 
-	reverse_proxy app:3000
+	reverse_proxy app:3000 {
+		# O app usa X-Real-IP no limite de tentativas de login (src/server/auth/authenticate.ts). Sem isto, o Caddy
+		# repassaria o X-Real-IP enviado pelo próprio cliente, e um atacante trocaria de "IP" a cada tentativa.
+		header_up X-Real-IP {remote_host}
+	}
 }

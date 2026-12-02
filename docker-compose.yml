@@ -109,6 +109,7 @@ services:
     profiles: [vps]
     restart: unless-stopped
     logging: *logging
+    security_opt: [no-new-privileges:true]
     environment:
       # Obrigatório só no perfil vps; vazio não impede `docker compose up` sem o Caddy.
       DOMAIN: ${DOMAIN:-}
