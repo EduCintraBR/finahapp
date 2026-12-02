@@ -3,26 +3,47 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { isPublicPath } from '@/auth.config';
-import { handleOpsHealthRequest, isAuthorizedBearer } from './ops-health';
+import {
+  DEFAULT_BACKUP_STATUS_FILE,
+  handleOpsHealthRequest,
+  isAuthorizedBearer,
+  MIN_OPS_HEALTH_TOKEN_LENGTH,
+  opsHealthConfig,
+  OpsHealthRateLimiter,
+} from './ops-health';
 
-const VALID_TOKEN = 'ops-health-token-a1b2c3d4e5f6g7h8';
+const VALID_TOKEN = 'a'.repeat(MIN_OPS_HEALTH_TOKEN_LENGTH); // 32 chars exatos
+const SHORT_TOKEN = 'a'.repeat(MIN_OPS_HEALTH_TOKEN_LENGTH - 1); // 31 chars (inválido)
 
-function makeReq(authHeader?: string): Request {
+function makeReq(authHeader?: string, ip = '203.0.113.10'): Request {
   const headers = new Headers();
   if (authHeader !== undefined) headers.set('authorization', authHeader);
+  headers.set('x-real-ip', ip);
   return new Request('http://localhost:3000/api/health/ops', { method: 'GET', headers });
 }
 
-describe('autenticação e visibilidade de /api/health/ops', () => {
+function freshLimiter() {
+  return new OpsHealthRateLimiter({ windowMs: 60_000, maxRequestsPerIp: 30, maxEntries: 100 });
+}
+
+describe('configuração, autenticação e visibilidade de /api/health/ops', () => {
+  it('usa subpastas isoladas /ops-status/worker e /ops-status/backup por padrão', () => {
+    expect(DEFAULT_BACKUP_STATUS_FILE).toBe('/ops-status/backup/backup-status.json');
+    const cfg = opsHealthConfig({}, (p) => p === '/ops-status/worker');
+    expect(cfg.workerHeartbeatFile).toBe('/ops-status/worker/worker-heartbeat');
+    expect(cfg.backupStatusFile).toBe('/ops-status/backup/backup-status.json');
+  });
+
   it('libera /api/health/ops no isPublicPath sem exigir login de sessão', () => {
     expect(isPublicPath('/api/health')).toBe(true);
     expect(isPublicPath('/api/health/ops')).toBe(true);
     expect(isPublicPath('/api/entries')).toBe(false);
   });
 
-  it('compara Bearer token em tempo constante inclusive para tamanhos diferentes', () => {
+  it('compara Bearer token em tempo constante exigindo mínimo de 32 caracteres', () => {
     expect(isAuthorizedBearer(`Bearer ${VALID_TOKEN}`, VALID_TOKEN)).toBe(true);
     expect(isAuthorizedBearer(`bearer ${VALID_TOKEN}`, VALID_TOKEN)).toBe(true);
+    expect(isAuthorizedBearer(`Bearer ${SHORT_TOKEN}`, SHORT_TOKEN)).toBe(false);
     expect(isAuthorizedBearer(`Bearer ${VALID_TOKEN.slice(0, -1)}x`, VALID_TOKEN)).toBe(false);
     expect(isAuthorizedBearer('Bearer curto', VALID_TOKEN)).toBe(false);
     expect(isAuthorizedBearer('Basic abc', VALID_TOKEN)).toBe(false);
@@ -30,22 +51,78 @@ describe('autenticação e visibilidade de /api/health/ops', () => {
     expect(isAuthorizedBearer(null, VALID_TOKEN)).toBe(false);
   });
 
-  it('retorna 503 sem vazar detalhes quando OPS_HEALTH_TOKEN não está configurado', async () => {
-    const res = await handleOpsHealthRequest(makeReq(`Bearer ${VALID_TOKEN}`), { env: {} });
-    expect(res.status).toBe(503);
-    expect(res.headers.get('cache-control')).toBe('no-store');
-    expect(await res.json()).toEqual({ ok: false });
+  it('retorna 401 indistinguível com Cache-Control e Vary quando OPS_HEALTH_TOKEN está ausente ou < 32 chars', async () => {
+    for (const env of [{}, { OPS_HEALTH_TOKEN: '' }, { OPS_HEALTH_TOKEN: SHORT_TOKEN }]) {
+      const res = await handleOpsHealthRequest(makeReq(`Bearer ${SHORT_TOKEN}`), {
+        env,
+        limiter: freshLimiter(),
+      });
+      expect(res.status).toBe(401);
+      expect(res.headers.get('cache-control')).toBe('no-store');
+      expect(res.headers.get('vary')).toBe('Authorization');
+      expect(await res.json()).toEqual({ ok: false });
+    }
   });
 
-  it('retorna 401 sem token ou com token inválido', async () => {
+  it('retorna 401 sem token ou com token inválido (com Vary: Authorization)', async () => {
     const env = { OPS_HEALTH_TOKEN: VALID_TOKEN };
 
     for (const header of [undefined, '', 'Basic 123', 'Bearer errado', `Bearer ${VALID_TOKEN}extra`]) {
-      const res = await handleOpsHealthRequest(makeReq(header), { env });
+      const res = await handleOpsHealthRequest(makeReq(header), { env, limiter: freshLimiter() });
       expect(res.status).toBe(401);
       expect(res.headers.get('cache-control')).toBe('no-store');
+      expect(res.headers.get('vary')).toBe('Authorization');
       expect(await res.json()).toEqual({ ok: false });
     }
+  });
+
+  it('aplica rate limit por IP retornando 429 + Retry-After + Vary + no-store e respeita teto de memória', async () => {
+    const nowMs = Date.parse('2026-12-02T18:00:00.000Z');
+    const limiter = new OpsHealthRateLimiter({ windowMs: 60_000, maxRequestsPerIp: 2, maxEntries: 3 });
+    const env = { OPS_HEALTH_TOKEN: VALID_TOKEN };
+
+    const r1 = await handleOpsHealthRequest(makeReq('Bearer errado', '198.51.100.1'), {
+      env,
+      nowMs,
+      limiter,
+    });
+    const r2 = await handleOpsHealthRequest(makeReq('Bearer errado', '198.51.100.1'), {
+      env,
+      nowMs: nowMs + 1_000,
+      limiter,
+    });
+    const r3 = await handleOpsHealthRequest(makeReq('Bearer errado', '198.51.100.1'), {
+      env,
+      nowMs: nowMs + 2_000,
+      limiter,
+    });
+
+    expect(r1.status).toBe(401);
+    expect(r2.status).toBe(401);
+    expect(r3.status).toBe(429);
+    expect(r3.headers.get('cache-control')).toBe('no-store');
+    expect(r3.headers.get('vary')).toBe('Authorization');
+    expect(Number(r3.headers.get('retry-after'))).toBeGreaterThanOrEqual(58);
+    expect(await r3.json()).toEqual({ ok: false });
+
+    // Outro IP continua independente e teto maxEntries=3 evita vazamento de memória
+    for (const ip of ['198.51.100.2', '198.51.100.3', '198.51.100.4', '198.51.100.5']) {
+      const r = await handleOpsHealthRequest(makeReq('Bearer errado', ip), {
+        env,
+        nowMs: nowMs + 2_000,
+        limiter,
+      });
+      expect(r.status).toBe(401);
+    }
+    expect(limiter.size()).toBeLessThanOrEqual(3);
+
+    // Após a janela expirar, volta a aceitar requisições
+    const afterWindow = await handleOpsHealthRequest(makeReq('Bearer errado', '198.51.100.5'), {
+      env,
+      nowMs: nowMs + 65_000,
+      limiter,
+    });
+    expect(afterWindow.status).toBe(401);
   });
 });
 
@@ -76,7 +153,7 @@ describe('avaliação de arquivos em GET /api/health/ops', () => {
     return file;
   }
 
-  it('retorna 200 quando worker e backup estão saudáveis (offsite ok ou skipped, last_ok opcional) e sem vazar caminhos/dados', async () => {
+  it('retorna 200 com Vary: Authorization quando worker e backup estão saudáveis (offsite ok ou skipped, last_ok opcional)', async () => {
     const workerFile = await writeWorker(120);
     const backupFile = await writeBackup(
       JSON.stringify({
@@ -84,7 +161,6 @@ describe('avaliação de arquivos em GET /api/health/ops', () => {
         timestamp: nowSec - 3600,
         offsite: 'ok',
         last_ok: nowSec - 3600,
-        // campo extra inesperado jamais deve aparecer na resposta
         balanceCents: 999_999,
       }),
     );
@@ -96,10 +172,12 @@ describe('avaliação de arquivos em GET /api/health/ops', () => {
         BACKUP_STATUS_FILE: backupFile,
       },
       nowMs,
+      limiter: freshLimiter(),
     });
 
     expect(res.status).toBe(200);
     expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(res.headers.get('vary')).toBe('Authorization');
     const body = await res.json();
     expect(body).toEqual({
       ok: true,
@@ -118,7 +196,7 @@ describe('avaliação de arquivos em GET /api/health/ops', () => {
     expect(raw).not.toContain(VALID_TOKEN);
     expect(raw).not.toContain('balanceCents');
 
-    // offsite: "skipped" e last_ok ausente continuam saudáveis sem quebrar
+    // offsite: "skipped" e last_ok ausente continuam saudáveis
     await writeBackup(JSON.stringify({ status: 'ok', timestamp: nowSec - 600, offsite: 'skipped' }));
     const resSkipped = await handleOpsHealthRequest(makeReq(`Bearer ${VALID_TOKEN}`), {
       env: {
@@ -127,6 +205,7 @@ describe('avaliação de arquivos em GET /api/health/ops', () => {
         BACKUP_STATUS_FILE: backupFile,
       },
       nowMs,
+      limiter: freshLimiter(),
     });
     expect(resSkipped.status).toBe(200);
     expect((await resSkipped.json()).backup).toMatchObject({
@@ -136,7 +215,7 @@ describe('avaliação de arquivos em GET /api/health/ops', () => {
       lastOkAgeSeconds: null,
     });
 
-    // last_ok: null explícito também é aceito sem quebrar
+    // last_ok: null explícito também é aceito
     await writeBackup(
       JSON.stringify({ status: 'ok', timestamp: nowSec - 600, offsite: 'ok', last_ok: null }),
     );
@@ -147,6 +226,7 @@ describe('avaliação de arquivos em GET /api/health/ops', () => {
         BACKUP_STATUS_FILE: backupFile,
       },
       nowMs,
+      limiter: freshLimiter(),
     });
     expect(resNullLastOk.status).toBe(200);
     expect((await resNullLastOk.json()).backup).toMatchObject({
@@ -156,12 +236,11 @@ describe('avaliação de arquivos em GET /api/health/ops', () => {
     });
   });
 
-  it('retorna 503 quando o heartbeat do worker está expirado ou ausente', async () => {
+  it('retorna 503 com Vary: Authorization quando o heartbeat do worker está expirado ou ausente', async () => {
     const backupFile = await writeBackup(
       JSON.stringify({ status: 'ok', timestamp: nowSec - 600, offsite: 'ok' }),
     );
 
-    // Worker expirado (> 15 min)
     const staleWorker = await writeWorker(901);
     const resStale = await handleOpsHealthRequest(makeReq(`Bearer ${VALID_TOKEN}`), {
       env: {
@@ -170,15 +249,16 @@ describe('avaliação de arquivos em GET /api/health/ops', () => {
         BACKUP_STATUS_FILE: backupFile,
       },
       nowMs,
+      limiter: freshLimiter(),
     });
     expect(resStale.status).toBe(503);
+    expect(resStale.headers.get('vary')).toBe('Authorization');
     expect(await resStale.json()).toMatchObject({
       ok: false,
       worker: { ok: false, status: 'stale', ageSeconds: 901, maxAgeSeconds: 900 },
       backup: { ok: true, status: 'ok' },
     });
 
-    // Worker ausente
     const resMissing = await handleOpsHealthRequest(makeReq(`Bearer ${VALID_TOKEN}`), {
       env: {
         OPS_HEALTH_TOKEN: VALID_TOKEN,
@@ -186,6 +266,7 @@ describe('avaliação de arquivos em GET /api/health/ops', () => {
         BACKUP_STATUS_FILE: backupFile,
       },
       nowMs,
+      limiter: freshLimiter(),
     });
     expect(resMissing.status).toBe(503);
     expect(await resMissing.json()).toMatchObject({
@@ -198,7 +279,6 @@ describe('avaliação de arquivos em GET /api/health/ops', () => {
   it('retorna 503 quando o backup está ausente, corrompido, expirado, com erro ou falha no off-site', async () => {
     const workerFile = await writeWorker(60);
 
-    // Ausente
     const resMissing = await handleOpsHealthRequest(makeReq(`Bearer ${VALID_TOKEN}`), {
       env: {
         OPS_HEALTH_TOKEN: VALID_TOKEN,
@@ -206,11 +286,11 @@ describe('avaliação de arquivos em GET /api/health/ops', () => {
         BACKUP_STATUS_FILE: join(dir, 'missing.json'),
       },
       nowMs,
+      limiter: freshLimiter(),
     });
     expect(resMissing.status).toBe(503);
     expect((await resMissing.json()).backup).toMatchObject({ ok: false, status: 'missing' });
 
-    // Corrompido (JSON inválido, schema inválido e last_ok inválido)
     for (const bad of [
       '{json quebrado',
       JSON.stringify({ status: 'maybe', timestamp: nowSec, offsite: 'ok' }),
@@ -226,6 +306,7 @@ describe('avaliação de arquivos em GET /api/health/ops', () => {
           BACKUP_STATUS_FILE: backupFile,
         },
         nowMs,
+        limiter: freshLimiter(),
       });
       expect(resInvalid.status).toBe(503);
       expect((await resInvalid.json()).backup).toMatchObject({
@@ -235,7 +316,6 @@ describe('avaliação de arquivos em GET /api/health/ops', () => {
       });
     }
 
-    // Status error mantendo lastOkAgeSeconds do último backup bem-sucedido
     const errFile = await writeBackup(
       JSON.stringify({
         status: 'error',
@@ -251,6 +331,7 @@ describe('avaliação de arquivos em GET /api/health/ops', () => {
         BACKUP_STATUS_FILE: errFile,
       },
       nowMs,
+      limiter: freshLimiter(),
     });
     expect(resErr.status).toBe(503);
     expect((await resErr.json()).backup).toMatchObject({
@@ -261,7 +342,6 @@ describe('avaliação de arquivos em GET /api/health/ops', () => {
       lastOkAgeSeconds: 86_400,
     });
 
-    // Offsite error
     const offsiteErrFile = await writeBackup(
       JSON.stringify({ status: 'ok', timestamp: nowSec - 60, offsite: 'error' }),
     );
@@ -272,6 +352,7 @@ describe('avaliação de arquivos em GET /api/health/ops', () => {
         BACKUP_STATUS_FILE: offsiteErrFile,
       },
       nowMs,
+      limiter: freshLimiter(),
     });
     expect(resOffsite.status).toBe(503);
     expect((await resOffsite.json()).backup).toMatchObject({
@@ -280,7 +361,6 @@ describe('avaliação de arquivos em GET /api/health/ops', () => {
       offsite: 'error',
     });
 
-    // Expirado (> 26 h)
     const staleBackup = await writeBackup(
       JSON.stringify({ status: 'ok', timestamp: nowSec - 93_601, offsite: 'ok' }),
     );
@@ -291,6 +371,7 @@ describe('avaliação de arquivos em GET /api/health/ops', () => {
         BACKUP_STATUS_FILE: staleBackup,
       },
       nowMs,
+      limiter: freshLimiter(),
     });
     expect(resStale.status).toBe(503);
     expect((await resStale.json()).backup).toMatchObject({

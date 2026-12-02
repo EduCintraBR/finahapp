@@ -1,21 +1,109 @@
 /**
  * Endpoint operacional `GET /api/health/ops` (PULL para Uptime Kuma / monitoramento externo).
  *
- * Lê apenas metadados operacionais no volume compartilhado `ops_status`:
- * - `WORKER_HEARTBEAT_FILE` (mtime/idade em segundos)
- * - `BACKUP_STATUS_FILE` (`{ status, timestamp, offsite, last_ok? }` + idade em segundos)
+ * Lê apenas metadados operacionais em subpastas isoladas do volume compartilhado `ops_status`:
+ * - `WORKER_HEARTBEAT_FILE` (`/ops-status/worker/worker-heartbeat`, mtime/idade em segundos)
+ * - `BACKUP_STATUS_FILE` (`/ops-status/backup/backup-status.json`, `{ status, timestamp, offsite, last_ok? }`)
  *
- * Protegido por `Authorization: Bearer <OPS_HEALTH_TOKEN>` com comparação em tempo constante
- * (`crypto.timingSafeEqual`). Não consulta o banco e nunca retorna dados financeiros, segredos
- * ou caminhos de arquivo.
+ * Hardening:
+ * - Rate limit em memória por IP (janela deslizante com teto de entradas e limpeza automática).
+ * - Exige `OPS_HEALTH_TOKEN` com pelo menos 32 caracteres via `Authorization: Bearer <token>`,
+ *   comparado em tempo constante (`crypto.timingSafeEqual` sobre SHA-256).
+ * - Responde sempre `401` `{ ok: false }` tanto se o token estiver ausente/curto quanto se a
+ *   credencial falhar (não revela se a rota está configurada); `503` só para requisições
+ *   autenticadas com worker ou backup degradado.
+ * - Cabeçalhos `Cache-Control: no-store` e `Vary: Authorization` em todas as respostas.
+ * - Não consulta o banco e nunca retorna dados financeiros, segredos ou caminhos de arquivo.
  */
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
+import { clientIp } from '@/server/auth/authenticate';
 import { resolveWorkerHeartbeatFile } from '@/worker/heartbeat';
 
-export const DEFAULT_BACKUP_STATUS_FILE = '/ops-status/backup-status.json';
+export const DEFAULT_BACKUP_STATUS_FILE = '/ops-status/backup/backup-status.json';
 export const DEFAULT_WORKER_MAX_AGE_SECONDS = 15 * 60; // 15 min
 export const DEFAULT_BACKUP_MAX_AGE_SECONDS = 26 * 60 * 60; // 26 h (janela diária + folga)
+export const MIN_OPS_HEALTH_TOKEN_LENGTH = 32;
+
+export type OpsHealthRateLimitOptions = {
+  windowMs: number;
+  maxRequestsPerIp: number;
+  maxEntries: number;
+  now?: () => number;
+};
+
+export const DEFAULT_OPS_RATE_LIMIT: OpsHealthRateLimitOptions = {
+  windowMs: 60 * 1000, // 1 minuto
+  maxRequestsPerIp: 30,
+  maxEntries: 1_000,
+};
+
+export type OpsRateLimitResult = { allowed: true } | { allowed: false; retryAfterSeconds: number };
+
+/**
+ * Rate limit em memória por IP (janela deslizante) com limite de cardinalidade para evitar
+ * crescimento ilimitado de memória sob rajadas de IPs distintos.
+ */
+export class OpsHealthRateLimiter {
+  private readonly hits = new Map<string, number[]>();
+  private readonly now: () => number;
+
+  constructor(private readonly opts: OpsHealthRateLimitOptions = DEFAULT_OPS_RATE_LIMIT) {
+    this.now = opts.now ?? Date.now;
+  }
+
+  consume(ip: string, nowMs: number = this.now()): OpsRateLimitResult {
+    const key = ip || 'unknown';
+    const current = this.pruneKey(key, nowMs);
+
+    if (current.length >= this.opts.maxRequestsPerIp) {
+      const oldestCounting = current[current.length - this.opts.maxRequestsPerIp]!;
+      const retryMs = Math.max(1, oldestCounting + this.opts.windowMs - nowMs);
+      return { allowed: false, retryAfterSeconds: Math.max(1, Math.ceil(retryMs / 1000)) };
+    }
+
+    if (!this.hits.has(key) && this.hits.size >= this.opts.maxEntries) {
+      this.evict(nowMs);
+    }
+
+    current.push(nowMs);
+    // Reinsere para manter ordem LRU no Map
+    this.hits.delete(key);
+    this.hits.set(key, current);
+    return { allowed: true };
+  }
+
+  size(): number {
+    return this.hits.size;
+  }
+
+  private pruneKey(key: string, nowMs: number): number[] {
+    const list = (this.hits.get(key) ?? []).filter((ts) => nowMs - ts < this.opts.windowMs);
+    if (list.length === 0) this.hits.delete(key);
+    else this.hits.set(key, list);
+    return list;
+  }
+
+  private evict(nowMs: number): void {
+    for (const [k, list] of this.hits) {
+      const active = list.filter((ts) => nowMs - ts < this.opts.windowMs);
+      if (active.length === 0) this.hits.delete(k);
+      else this.hits.set(k, active);
+    }
+    while (this.hits.size >= this.opts.maxEntries) {
+      const oldest = this.hits.keys().next().value;
+      if (oldest === undefined) break;
+      this.hits.delete(oldest);
+    }
+  }
+}
+
+const globalForOpsLimiter = globalThis as unknown as { __finahOpsHealthLimiter?: OpsHealthRateLimiter };
+
+export function opsHealthLimiter(): OpsHealthRateLimiter {
+  globalForOpsLimiter.__finahOpsHealthLimiter ??= new OpsHealthRateLimiter();
+  return globalForOpsLimiter.__finahOpsHealthLimiter;
+}
 
 export type OpsHealthConfig = {
   token: string | null;
@@ -61,8 +149,10 @@ export function opsHealthConfig(
   env: Record<string, string | undefined> = process.env,
   dirExists?: (path: string) => boolean,
 ): OpsHealthConfig {
+  const rawToken = env.OPS_HEALTH_TOKEN?.trim() || null;
+  const token = rawToken && rawToken.length >= MIN_OPS_HEALTH_TOKEN_LENGTH ? rawToken : null;
   return {
-    token: env.OPS_HEALTH_TOKEN?.trim() || null,
+    token,
     workerHeartbeatFile: resolveWorkerHeartbeatFile(env, dirExists),
     backupStatusFile: env.BACKUP_STATUS_FILE?.trim() || DEFAULT_BACKUP_STATUS_FILE,
     workerMaxAgeSeconds: parsePositiveSeconds(env.OPS_WORKER_MAX_AGE_SECONDS, DEFAULT_WORKER_MAX_AGE_SECONDS),
@@ -75,7 +165,7 @@ export function opsHealthConfig(
  * O SHA-256 normaliza os dois buffers para 32 bytes, evitando vazamento de tamanho do segredo.
  */
 export function isAuthorizedBearer(authHeader: string | null, expectedToken: string): boolean {
-  if (!authHeader || !expectedToken) return false;
+  if (!authHeader || !expectedToken || expectedToken.length < MIN_OPS_HEALTH_TOKEN_LENGTH) return false;
   const match = /^Bearer\s+(\S+)$/i.exec(authHeader.trim());
   if (!match) return false;
   const provided = match[1]!;
@@ -213,7 +303,10 @@ export async function evaluateOpsHealth(
   return { ok: worker.ok && backup.ok, worker, backup };
 }
 
-const NO_STORE_HEADERS = { 'Cache-Control': 'no-store' };
+const OPS_RESPONSE_HEADERS = {
+  'Cache-Control': 'no-store',
+  Vary: 'Authorization',
+};
 
 export async function handleOpsHealthRequest(
   req: Request,
@@ -221,16 +314,27 @@ export async function handleOpsHealthRequest(
     env?: Record<string, string | undefined>;
     nowMs?: number;
     dirExists?: (path: string) => boolean;
+    limiter?: OpsHealthRateLimiter;
   } = {},
 ): Promise<Response> {
-  const cfg = opsHealthConfig(opts.env ?? process.env, opts.dirExists);
-  if (!cfg.token) {
-    return Response.json({ ok: false }, { status: 503, headers: NO_STORE_HEADERS });
-  }
-  if (!isAuthorizedBearer(req.headers.get('authorization'), cfg.token)) {
-    return Response.json({ ok: false }, { status: 401, headers: NO_STORE_HEADERS });
+  const nowMs = opts.nowMs ?? Date.now();
+  const limiter = opts.limiter ?? opsHealthLimiter();
+  const gate = limiter.consume(clientIp(req.headers), nowMs);
+  if (!gate.allowed) {
+    return Response.json(
+      { ok: false },
+      {
+        status: 429,
+        headers: { ...OPS_RESPONSE_HEADERS, 'Retry-After': String(gate.retryAfterSeconds) },
+      },
+    );
   }
 
-  const payload = await evaluateOpsHealth(cfg, opts.nowMs ?? Date.now());
-  return Response.json(payload, { status: payload.ok ? 200 : 503, headers: NO_STORE_HEADERS });
+  const cfg = opsHealthConfig(opts.env ?? process.env, opts.dirExists);
+  if (!cfg.token || !isAuthorizedBearer(req.headers.get('authorization'), cfg.token)) {
+    return Response.json({ ok: false }, { status: 401, headers: OPS_RESPONSE_HEADERS });
+  }
+
+  const payload = await evaluateOpsHealth(cfg, nowMs);
+  return Response.json(payload, { status: payload.ok ? 200 : 503, headers: OPS_RESPONSE_HEADERS });
 }

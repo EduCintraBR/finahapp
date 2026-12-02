@@ -6,6 +6,7 @@ import {
   createHeartbeatMonitor,
   DEFAULT_BOSS_STOP_TIMEOUT_MS,
   DEFAULT_OPS_HEARTBEAT_FILE,
+  DEFAULT_OPS_WORKER_DIR,
   DEFAULT_WATCHDOG_MS,
   FALLBACK_HEARTBEAT_FILE,
   gracefulWatchdogExit,
@@ -16,8 +17,12 @@ import {
 } from './heartbeat';
 
 describe('heartbeatConfig e resolução do arquivo de vida', () => {
-  it('usa /ops-status/worker-heartbeat quando /ops-status existe e faz fallback para /tmp caso contrário', () => {
-    expect(resolveWorkerHeartbeatFile({}, () => true)).toBe(DEFAULT_OPS_HEARTBEAT_FILE);
+  it('usa /ops-status/worker/worker-heartbeat quando /ops-status/worker existe e faz fallback para /tmp caso contrário', () => {
+    expect(DEFAULT_OPS_WORKER_DIR).toBe('/ops-status/worker');
+    expect(DEFAULT_OPS_HEARTBEAT_FILE).toBe('/ops-status/worker/worker-heartbeat');
+    expect(resolveWorkerHeartbeatFile({}, (p) => p === '/ops-status/worker')).toBe(
+      DEFAULT_OPS_HEARTBEAT_FILE,
+    );
     expect(resolveWorkerHeartbeatFile({}, () => false)).toBe(FALLBACK_HEARTBEAT_FILE);
     expect(resolveWorkerHeartbeatFile({ WORKER_HEARTBEAT_FILE: '  /custom/hb  ' }, () => true)).toBe(
       '/custom/hb',

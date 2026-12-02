@@ -1,10 +1,11 @@
 /**
  * Prova de vida (liveness) e watchdog em memória do container `worker`.
  *
- * - Arquivo de vida: default `/ops-status/worker-heartbeat` quando `/ops-status` existir
- *   (volume compartilhado no Compose), com fallback `/tmp/finah-worker-heartbeat` em ambiente
- *   local/testes (ou caminho explícito em `WORKER_HEARTBEAT_FILE`). Gravado atomicamente no
- *   boot (após `boss.start()`) e a cada execução bem-sucedida do job `heartbeat` (a cada 5 min).
+ * - Arquivo de vida: default `/ops-status/worker/worker-heartbeat` quando `/ops-status/worker`
+ *   existir (subpasta isolada no volume compartilhado `ops_status`), com fallback
+ *   `/tmp/finah-worker-heartbeat` em ambiente local/testes (ou caminho explícito em
+ *   `WORKER_HEARTBEAT_FILE`). Gravado atomicamente no boot (após `boss.start()`) e a cada execução
+ *   bem-sucedida do job `heartbeat` (a cada 5 min).
  * - Watchdog em memória: conta o tempo desde o último `heartbeat` usando apenas `lastHeartbeatAt`
  *   em memória — NUNCA pelo `mtime` do arquivo (o volume sobrevive ao restart e um arquivo velho
  *   causaria loop de reinício). Ao estourar a janela (padrão 15 min), encerra `pg-boss` de forma
@@ -20,8 +21,8 @@ import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
 export const HEARTBEAT_CRON = '*/5 * * * *';
-export const DEFAULT_OPS_STATUS_DIR = '/ops-status';
-export const DEFAULT_OPS_HEARTBEAT_FILE = '/ops-status/worker-heartbeat';
+export const DEFAULT_OPS_WORKER_DIR = '/ops-status/worker';
+export const DEFAULT_OPS_HEARTBEAT_FILE = '/ops-status/worker/worker-heartbeat';
 export const FALLBACK_HEARTBEAT_FILE = '/tmp/finah-worker-heartbeat';
 export const DEFAULT_WATCHDOG_MS = 15 * 60 * 1000;
 export const DEFAULT_WATCHDOG_CHECK_INTERVAL_MS = 60 * 1000;
@@ -35,7 +36,7 @@ export type HeartbeatConfig = {
 /**
  * Resolve o caminho do arquivo de heartbeat:
  * 1. `WORKER_HEARTBEAT_FILE` explícito, se definido;
- * 2. `/ops-status/worker-heartbeat`, se o diretório `/ops-status` existir;
+ * 2. `/ops-status/worker/worker-heartbeat`, se o diretório `/ops-status/worker` existir;
  * 3. `/tmp/finah-worker-heartbeat` como fallback em ambiente local/testes.
  */
 export function resolveWorkerHeartbeatFile(
@@ -44,7 +45,7 @@ export function resolveWorkerHeartbeatFile(
 ): string {
   const configured = env.WORKER_HEARTBEAT_FILE?.trim();
   if (configured) return configured;
-  return dirExists(DEFAULT_OPS_STATUS_DIR) ? DEFAULT_OPS_HEARTBEAT_FILE : FALLBACK_HEARTBEAT_FILE;
+  return dirExists(DEFAULT_OPS_WORKER_DIR) ? DEFAULT_OPS_HEARTBEAT_FILE : FALLBACK_HEARTBEAT_FILE;
 }
 
 function parseWatchdogMs(raw: string | undefined, warn: (msg: string) => void): number {
