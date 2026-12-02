@@ -15,6 +15,7 @@ import {
 import { e2eEnv } from './env';
 import { login } from './login';
 import { moreAction, pickCategory } from './forms';
+import { visibleText } from './home';
 
 test.beforeEach(async ({ page }) => {
   await login(page, e2eEnv.users.eduardo);
@@ -151,7 +152,7 @@ test('receita com data futura fica agendada: não entra no saldo atual, mostra o
   const balanceOf = async () => {
     await page.goto('/');
     // só o saldo: A receber e a previsão do mesmo card mudam com a receita agendada, se ela cair neste mês
-    return page.getByTestId('balance-main').innerText();
+    return visibleText(page.getByTestId('balance-main'));
   };
   const before = await balanceOf();
 

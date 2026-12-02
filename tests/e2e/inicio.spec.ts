@@ -6,6 +6,7 @@
 import { expect, test } from '@playwright/test';
 import { e2eEnv } from './env';
 import { login } from './login';
+import { visibleText } from './home';
 
 test.beforeEach(async ({ page }) => {
   await login(page, e2eEnv.users.eduardo);
@@ -52,7 +53,7 @@ test('pendentes: até 3 na tela; "Ver todos" abre o resto no lugar', async ({ pa
 
   const more = region.getByRole('button', { name: /^Ver todos os \d+ pendentes/ });
   if (await more.isVisible()) {
-    const total = Number((await more.innerText()).match(/\d+/)![0]);
+    const total = Number((await visibleText(more)).match(/\d+/)![0]);
     await expect(async () => {
       if ((await more.getAttribute('aria-expanded')) !== 'true') await more.click();
       await expect(items).toHaveCount(total, { timeout: 1_000 });

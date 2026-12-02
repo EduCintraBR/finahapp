@@ -6,7 +6,8 @@ export function isPublicPath(pathname: string): boolean {
     pathname === '/login' ||
     pathname.startsWith('/api/webhooks/') ||
     pathname.startsWith('/api/auth/') ||
-    pathname === '/api/health'
+    pathname === '/api/health' ||
+    pathname.startsWith('/api/health/')
   );
 }
 
