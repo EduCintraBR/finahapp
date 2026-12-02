@@ -5,7 +5,38 @@
 # A cópia off-site é SEMPRE cifrada com age para a chave pública BACKUP_AGE_RECIPIENT: o Drive/B2 só vê
 # arquivos .dump.age. A chave privada fica com o dono (fora da VPS). Sem a chave pública, nada é enviado.
 # Rodar na mão: docker compose exec backup backup.sh
+#
+# Status para a monitoria (BACKUP_STATUS_FILE, ex.: /ops-status/backup-status.json, lido pelo GET /api/health/ops):
+#   {"status":"ok"|"error","timestamp":<epoch>,"offsite":"ok"|"skipped"|"error","last_ok":<epoch>|null}
+# Gravado de forma atômica (temporário + mv). "ok" só no fim, depois do off-site quando RCLONE_REMOTE está definido;
+# qualquer falha (inclusive RCLONE_REMOTE sem BACKUP_AGE_RECIPIENT) grava "error". last_ok guarda o último sucesso.
 set -eu
+
+STATUS_FILE="${BACKUP_STATUS_FILE:-}"
+offsite=skipped
+[ -n "${RCLONE_REMOTE:-}" ] && offsite=error # só vira "ok" depois do rclone
+
+write_status() { # write_status <ok|error>
+  [ -n "$STATUS_FILE" ] || return 0
+  now="$(date +%s)"
+  last_ok="$(sed -n 's/.*"last_ok":\([0-9][0-9]*\).*/\1/p' "$STATUS_FILE" 2>/dev/null || true)"
+  [ "$1" = ok ] && last_ok="$now"
+  mkdir -p "$(dirname "$STATUS_FILE")"
+  tmp="$STATUS_FILE.tmp.$$"
+  printf '{"status":"%s","timestamp":%s,"offsite":"%s","last_ok":%s}\n' "$1" "$now" "$offsite" "${last_ok:-null}" > "$tmp"
+  chmod 644 "$tmp"
+  mv -f "$tmp" "$STATUS_FILE"
+}
+
+on_exit() {
+  code=$?
+  if [ "$code" -ne 0 ]; then
+    echo "[backup] $(date -Iseconds) FALHOU (código $code)"
+    write_status error || echo "[backup] não consegui gravar $STATUS_FILE"
+  fi
+}
+trap on_exit EXIT
+trap 'exit 130' INT TERM
 
 KEEP_DAILY="${BACKUP_KEEP_DAILY:-14}"
 KEEP_WEEKLY="${BACKUP_KEEP_WEEKLY:-8}"
@@ -50,6 +81,9 @@ if [ -n "${RCLONE_REMOTE:-}" ]; then
   # copy (não sync): um disco local vazio nunca apaga os backups remotos. Só a pasta cifrada sai.
   rclone copy "$DIR/offsite" "$RCLONE_REMOTE" --config /config/rclone/rclone.conf
   echo "[backup] cópia cifrada enviada para $RCLONE_REMOTE ($(basename "$enc"))"
+  offsite=ok
 fi
+
+write_status ok
 
 echo "[backup] ok ($(du -h "$file" | cut -f1))"

@@ -57,7 +57,8 @@ jobs:
           chmod 600 ~/.ssh/config
 
       - name: Backup do banco antes de mexer
-        run: ssh vps "cd $APP_DIR && docker compose exec -T backup backup.sh | tail -2"
+        # pipefail: sem ele o "| tail" escondia a falha do backup.sh e o deploy seguia sem backup.
+        run: ssh vps "cd $APP_DIR && bash -o pipefail -c 'docker compose exec -T backup backup.sh | tail -2'"
 
       - name: Guarda a imagem atual (para voltar atrás)
         run: ssh vps "docker image inspect finah:local >/dev/null 2>&1 && docker tag finah:local finah:previous || echo 'sem imagem anterior'"
@@ -85,6 +86,23 @@ jobs:
           echo "O app não ficou saudável a tempo."
           exit 1
 
+      - name: Espera os containers ficarem saudáveis
+        # Todo container com healthcheck (app, db e worker) precisa sair de "starting" para "healthy";
+        # "unhealthy" ou parado falha e dispara a volta para a imagem anterior.
+        run: |
+          ssh vps "bash -s -- '$APP_DIR'" <<'EOF'
+          set -u
+          cd "$1"
+          for i in $(seq 1 36); do
+            bad=$(docker compose ps --format '{{.Service}} {{.State}} {{.Health}}' | awk '$2 != "running" || $3 == "starting" || $3 == "unhealthy"')
+            [ -z "$bad" ] && { echo "containers saudáveis"; exit 0; }
+            echo "tentativa $i: aguardando: $bad"
+            sleep 5
+          done
+          echo "Containers não ficaram saudáveis a tempo: $bad"
+          exit 1
+          EOF
+
       - name: Conferência final (login no ar, containers saudáveis)
         run: |
           curl -fsS --max-time 15 "${HEALTH_URL%/api/health}/login" | grep -q "Finah"
@@ -94,7 +112,7 @@ jobs:
         if: failure()
         run: |
           echo "::error::Deploy falhou: voltando para a imagem anterior."
-          ssh vps "cd $APP_DIR && docker compose logs --tail=60 app migrate || true"
+          ssh vps "cd $APP_DIR && docker compose logs --tail=60 app migrate worker || true"
           ssh vps "docker image inspect finah:previous >/dev/null 2>&1 \
             && docker tag finah:previous finah:local \
             && cd $APP_DIR && docker compose up -d --no-build \

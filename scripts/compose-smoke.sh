@@ -78,10 +78,27 @@ for i in $(seq 1 15); do
 done
 echo "✓ worker no ar"
 
+step "Healthchecks (worker com heartbeat em /ops-status)"
+for i in $(seq 1 45); do
+  bad="$(docker compose ps --format '{{.Service}} {{.State}} {{.Health}}' | awk '$2 != "running" || $3 == "starting" || $3 == "unhealthy"')"
+  [ -z "$bad" ] && break
+  [ "$i" = 45 ] && fail "containers não ficaram saudáveis: $bad"
+  sleep 4
+done
+[ "$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose ps -q worker)")" = healthy ] || fail "worker sem healthcheck saudável"
+echo "✓ worker healthy"
+
 step "Backup e restore num banco limpo"
 docker compose exec -T backup backup.sh
 docker compose exec -T backup restore.sh latest finah_restore_check
 docker compose exec -T backup psql -d postgres -qc 'drop database finah_restore_check'
 echo "✓ backup restaurado com as mesmas contagens"
+
+step "Status do backup para a monitoria (volume ops_status)"
+status="$(docker compose exec -T app cat /ops-status/backup-status.json)" || fail "app não lê /ops-status/backup-status.json"
+echo "$status" | grep -q '"status":"ok"' || fail "backup-status.json não está ok: $status"
+echo "$status" | grep -q '"offsite":"skipped"' || fail "off-site deveria estar skipped no smoke: $status"
+docker compose exec -T app sh -c 'touch /ops-status/x' 2>/dev/null && fail "o app não deveria gravar em /ops-status (montado só leitura)"
+echo "✓ backup-status.json ok e /ops-status só leitura no app"
 
 printf '\n✓ Smoke test completo\n'

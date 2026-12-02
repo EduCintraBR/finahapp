@@ -32,7 +32,10 @@ ENV NODE_ENV=production \
     TZ=America/Sao_Paulo
 RUN apk add --no-cache tzdata \
  && addgroup -S -g 1001 finah \
- && adduser -S -u 1001 -G finah finah
+ && adduser -S -u 1001 -G finah finah \
+ && mkdir -p /ops-status && chown finah:finah /ops-status
+# /ops-status: volume ops_status do Compose (heartbeat do worker, status do backup). Criado aqui com dono finah para
+# o volume nascer gravável pelo worker; o entrypoint do backup também ajusta o dono se o volume nascer pelo backup.
 WORKDIR /app
 
 COPY --from=build --chown=finah:finah /app/.next/standalone ./
