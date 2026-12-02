@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# Deploy da dev do lado do servidor. NÃO é chamado pelo repositório: uma cópia fica instalada fora dele
+# (/usr/local/bin/finah-dev-deploy) e é o "forced command" da chave SSH do deploy (authorized_keys com
+# restrict,command="/usr/local/bin/finah-dev-deploy"). Quem tem a chave só consegue pedir "publique o commit X".
+# Passo a passo em docs/DEPLOY-DEV.md. Mudou este arquivo? Reinstale a cópia no servidor (o merge não atualiza).
+#
+# Entrada: SSH_ORIGINAL_COMMAND = SHA completo (40 hex) de um commit que já está na `origin/dev`.
+# Faz: trava (um deploy por vez) → fetch do repositório público → confere o SHA → guarda imagem e commit atuais →
+# checkout → build + up (migrações antes do app) → espera /api/health e os healthchecks → volta atrás se falhar.
+set -euo pipefail
+
+REPO_URL=https://github.com/EduCintraBR/finahapp.git
+APP_DIR=/opt/finah-dev
+BRANCH=dev
+PROJECT=finah-dev
+IMAGE=finah-dev:local
+HEALTH_URL=http://127.0.0.1:3001/api/health
+LOGIN_URL=http://127.0.0.1:3001/login
+compose() { docker compose -p "$PROJECT" "$@"; }
+log() { printf '[deploy-dev] %s\n' "$*"; }
+die() { printf '[deploy-dev] ERRO: %s\n' "$*" >&2; exit 2; }
+
+sha="${SSH_ORIGINAL_COMMAND:-${1:-}}"
+[[ "$sha" =~ ^[0-9a-f]{40}$ ]] || die "uso: informe só o SHA completo (40 caracteres hex) de um commit da $BRANCH"
+
+cd "$APP_DIR" || die "$APP_DIR não existe"
+
+# Um deploy por vez (o workflow também tem concurrency; isto cobre execuções manuais).
+exec 9> "$APP_DIR/.deploy.lock"
+flock -w 900 9 || die "outro deploy está rodando há mais de 15 min"
+
+# 1ª execução: transforma a pasta (antes copiada por rsync) num checkout git. .env, backups e rclone.conf
+# são ignorados pelo git e ficam onde estão.
+if [ ! -d .git ]; then
+  log "iniciando o checkout git em $APP_DIR"
+  git init -q
+  git remote add origin "$REPO_URL"
+fi
+git remote set-url origin "$REPO_URL"
+
+log "buscando a $BRANCH"
+git fetch -q --depth=200 origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
+git cat-file -e "$sha^{commit}" 2>/dev/null || die "o commit $sha não está entre os últimos 200 da $BRANCH"
+git merge-base --is-ancestor "$sha" "origin/$BRANCH" || die "o commit $sha não pertence à $BRANCH"
+
+prev_sha="$(git rev-parse -q --verify HEAD 2>/dev/null || true)"
+if docker image inspect "$IMAGE" >/dev/null 2>&1; then
+  docker tag "$IMAGE" finah-dev:previous
+else
+  log "sem imagem anterior"
+fi
+
+rollback() {
+  log "falhou: voltando para a versão anterior"
+  compose logs --tail=60 app migrate worker || true
+  if [ -n "$prev_sha" ]; then git checkout -q --force --detach "$prev_sha" || true; fi
+  if docker image inspect finah-dev:previous >/dev/null 2>&1; then
+    docker tag finah-dev:previous "$IMAGE"
+    compose up -d --no-build || true
+  else
+    log "sem imagem anterior para restaurar"
+  fi
+  log "as migrações do banco só andam para frente: se a nova versão tinha uma, o banco já está nela"
+}
+
+deploy() {
+  log "publicando $sha (antes: ${prev_sha:-nenhum})"
+  # Dentro de `if deploy`, o set -e não vale: cada passo crítico devolve erro explicitamente.
+  git -c advice.detachedHead=false checkout -q --force --detach "$sha" || return 1
+
+  compose up -d --build --remove-orphans || return 1
+
+  local code i bad=''
+  for i in $(seq 1 40); do
+    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$HEALTH_URL" || true)"
+    log "app: tentativa $i: HTTP $code"
+    [ "$code" = 200 ] && break
+    [ "$i" = 40 ] && { log "o app não ficou saudável a tempo"; return 1; }
+    sleep 5
+  done
+
+  # Todo container com healthcheck precisa sair de "starting" para "healthy"; "unhealthy" ou parado falha.
+  for i in $(seq 1 36); do
+    bad="$(compose ps --format '{{.Service}} {{.State}} {{.Health}}' | awk '$2 != "running" || $3 == "starting" || $3 == "unhealthy"')"
+    [ -z "$bad" ] && break
+    [ "$i" = 36 ] && { log "containers não ficaram saudáveis a tempo: $bad"; return 1; }
+    log "containers: tentativa $i: aguardando: $bad"
+    sleep 5
+  done
+
+  curl -fsS --max-time 15 "$LOGIN_URL" | grep -q Finah || { log "a tela de login não respondeu"; return 1; }
+  compose ps --format '{{.Name}} {{.Status}}' || return 1
+}
+
+if deploy; then
+  log "ok: $sha no ar"
+else
+  rollback
+  exit 1
+fi
