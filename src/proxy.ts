@@ -40,6 +40,6 @@ export default auth(async (req) => {
 
 export const config = {
   matcher: [
-    '/((?!api/auth|api/webhooks|api/health|_next/static|_next/image|icons/|favicon.ico|icon.svg|manifest.webmanifest|sw.js).*)',
+    '/((?!api/auth|api/health|_next/static|_next/image|icons/|favicon.ico|icon.svg|manifest.webmanifest|sw.js).*)',
   ],
 };

@@ -31,8 +31,8 @@ describe('apelidos do bot', () => {
 
   it('acha apelidos que já pertencem a outra categoria', () => {
     const others = [
-      { id: '1', name: 'Mercado', botAliases: ['mercado', 'super'] },
-      { id: '2', name: 'Contas da casa', botAliases: ['luz', 'agua'] },
+      { id: '1', name: 'Mercado', aliases: ['mercado', 'super'] },
+      { id: '2', name: 'Contas da casa', aliases: ['luz', 'agua'] },
     ];
     expect(findAliasConflicts(['Super', 'padaria', 'água'], others)).toEqual([
       { alias: 'super', categoryName: 'Mercado' },

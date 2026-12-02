@@ -17,7 +17,6 @@ const env = {
   SEED_USER1_NAME: 'Eduardo',
   SEED_USER1_EMAIL: 'Eduardo@Example.com',
   SEED_USER1_PASSWORD: 'senha-do-eduardo',
-  SEED_USER1_TELEGRAM_ID: '123456',
   SEED_USER2_NAME: 'Esposa',
   SEED_USER2_EMAIL: 'esposa@example.com',
   SEED_USER2_PASSWORD: 'senha-da-esposa',
@@ -59,15 +58,8 @@ describe('seed', () => {
         is_primary: true,
       },
     ]);
-    const u = (
-      await pg.query<{ email: string; telegram_user_id: string | null }>(
-        `select email, telegram_user_id::text from users order by email`,
-      )
-    ).rows;
-    expect(u).toEqual([
-      { email: 'eduardo@example.com', telegram_user_id: '123456' },
-      { email: 'esposa@example.com', telegram_user_id: null },
-    ]);
+    const u = (await pg.query<{ email: string }>(`select email from users order by email`)).rows;
+    expect(u).toEqual([{ email: 'eduardo@example.com' }, { email: 'esposa@example.com' }]);
     expect(await count(`audit_log where entity = 'bank_accounts'`)).toBe(1);
     // senha nunca vai para o audit_log
     const audit = (await pg.query<{ after: unknown }>(`select after from audit_log`)).rows;

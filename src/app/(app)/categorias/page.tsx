@@ -31,7 +31,7 @@ export default async function CategoriesPage() {
         details={[
           n > 0 && `${n} ${n === 1 ? 'subcategoria' : 'subcategorias'}`,
           usageLabel(c.usageCount),
-          aliasesLabel(c.botAliases),
+          aliasesLabel(c.aliases),
         ]}
       />
     );

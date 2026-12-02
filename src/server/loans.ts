@@ -24,7 +24,7 @@ async function loanCategoryId(tx: Tx, kind: 'INCOME' | 'EXPENSE'): Promise<strin
   if (found) return found.id;
   const [row] = await tx
     .insert(categories)
-    .values({ name: LOAN_CATEGORY_NAME, kind, botAliases: kind === 'EXPENSE' ? ['emprestimo'] : [] })
+    .values({ name: LOAN_CATEGORY_NAME, kind, aliases: kind === 'EXPENSE' ? ['emprestimo'] : [] })
     .returning({ id: categories.id });
   return row!.id;
 }

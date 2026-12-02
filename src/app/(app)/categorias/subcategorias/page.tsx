@@ -33,7 +33,7 @@ export default async function SubcategoriesPage() {
       c={c}
       href={`/categorias/${c.id}?voltar=lista`}
       icon={c.icon ?? parent.icon}
-      details={[parent.name, usageLabel(c.usageCount), aliasesLabel(c.botAliases)]}
+      details={[parent.name, usageLabel(c.usageCount), aliasesLabel(c.aliases)]}
     />
   );
   const active = subs.filter((s) => !s.c.archived);

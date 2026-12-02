@@ -2,12 +2,7 @@ import type { NextAuthConfig } from 'next-auth';
 
 /** Rotas acessíveis sem sessão. Todo o resto exige login. */
 export function isPublicPath(pathname: string): boolean {
-  return (
-    pathname === '/login' ||
-    pathname.startsWith('/api/webhooks/') ||
-    pathname.startsWith('/api/auth/') ||
-    pathname === '/api/health'
-  );
+  return pathname === '/login' || pathname.startsWith('/api/auth/') || pathname === '/api/health';
 }
 
 export const SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60;

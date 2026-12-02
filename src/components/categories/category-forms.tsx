@@ -147,7 +147,7 @@ type Editable = {
   kind: Kind;
   parentId: string | null;
   icon: string | null;
-  botAliases: string[];
+  aliases: string[];
 };
 
 /**
@@ -211,7 +211,7 @@ export function EditCategoryForm({
         />
       </Field>
       <Field label="Apelidos" htmlFor="edit-aliases" hint={ALIAS_HINT}>
-        <Textarea id="edit-aliases" name="aliases" rows={2} defaultValue={c.botAliases.join(', ')} />
+        <Textarea id="edit-aliases" name="aliases" rows={2} defaultValue={c.aliases.join(', ')} />
       </Field>
       <FormError message={state && !state.ok ? state.error : null} />
       {state?.ok && <p className="text-sm text-income">Salvo.</p>}

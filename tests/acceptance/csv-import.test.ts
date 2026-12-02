@@ -58,7 +58,6 @@ beforeEach(async () => {
       limitTotal: 430_000,
       closingDay: 9,
       dueDay: 16,
-      botAliases: [],
     })
   ).id;
 });

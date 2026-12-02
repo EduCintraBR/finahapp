@@ -24,7 +24,7 @@ const snapshot = (c: CategoryRow) => ({
   kind: c.kind,
   parentId: c.parentId,
   icon: c.icon,
-  botAliases: c.botAliases,
+  aliases: c.aliases,
   archived: c.archivedAt !== null,
 });
 
@@ -125,7 +125,7 @@ export async function createCategory(
     const icon = checkIcon(input.icon ?? null);
     const [row] = await tx
       .insert(categories)
-      .values({ name, kind, parentId, icon, botAliases: input.aliases })
+      .values({ name, kind, parentId, icon, aliases: input.aliases })
       .returning();
     await audit(tx, {
       userId: ctx.userId,
@@ -179,12 +179,12 @@ export async function updateCategory(
       checkName(row.name, await siblingsOf(tx, row.kind, parentId), id);
     }
     // só confere os apelidos que mudaram (não bloqueia por conflito antigo)
-    const added = input.aliases.filter((a) => !row.botAliases.includes(a));
+    const added = input.aliases.filter((a) => !row.aliases.includes(a));
     if (!row.archivedAt) checkAliases(added, others);
     const icon = input.icon === undefined || input.icon === row.icon ? row.icon : checkIcon(input.icon);
     const [updated] = await tx
       .update(categories)
-      .set({ name, icon, botAliases: input.aliases, parentId })
+      .set({ name, icon, aliases: input.aliases, parentId })
       .where(eq(categories.id, id))
       .returning();
     await audit(tx, {
@@ -245,7 +245,7 @@ export async function setCategoryArchived(ctx: ServiceCtx, id: string, archived:
     if (!archived) {
       // ao restaurar, os apelidos voltam a valer: não podem colidir com os de outra categoria ativa
       const others = (await sameKind(tx, row.kind)).filter((o) => o.id !== id);
-      checkAliases(row.botAliases, others);
+      checkAliases(row.aliases, others);
     }
     const [updated] = await tx
       .update(categories)

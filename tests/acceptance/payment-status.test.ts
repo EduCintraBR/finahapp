@@ -115,8 +115,8 @@ describe('lançar despesa: a pagar ou já paga', () => {
     expect(await balance()).toBe(30_000);
   });
 
-  it('sem informar a chave (bot, importação): continua já pago, sem exigir aporte', async () => {
-    const { id } = await createEntry(ctx, expense({ amount: 90_000 }), 'BOT'); // maior que o saldo
+  it('sem informar a chave (chamada direta / importação): continua já pago, sem exigir aporte', async () => {
+    const { id } = await createEntry(ctx, expense({ amount: 90_000 })); // maior que o saldo
     expect((await row(id)).status).toBe('POSTED');
     expect(await balance()).toBe(50_000 - 90_000);
   });
@@ -223,6 +223,47 @@ describe('lançar despesa: a pagar ou já paga', () => {
     expect(await row(id)).toMatchObject({ status: 'POSTED', amount: '28000' });
     await updateEntry(ctx, id, (await row(id)).version, { ...expense({ amount: 28_000 }), paid: false });
     expect(await row(id)).toMatchObject({ status: 'PENDING', amount: '30000', due: '2026-10-17' });
+  });
+
+  it('lançamento histórico com source = BOT continua editável e pode voltar a "a pagar" (D69)', async () => {
+    const [inserted] = await q<{ id: string }>(
+      `insert into transactions (
+        kind, status, description, amount_cents, payment_method, bank_account_id,
+        category_id, transaction_date, posted_date, created_by_user_id, source
+      ) values (
+        'EXPENSE', 'POSTED', 'Mercado antigo', 15000, 'PIX', $1, $2, '2026-10-17', '2026-10-17', $3, 'BOT'
+      ) returning id`,
+      [accountId, contas, ctx.userId],
+    );
+    const id = inserted!.id;
+    expect(await balance()).toBe(35_000);
+
+    // Editar mantém source = 'BOT' e atualiza descrição e valor
+    await updateEntry(
+      ctx,
+      id,
+      (await row(id)).version,
+      expense({ description: 'Mercado corrigido', amount: 18_000, paymentMethod: 'PIX', paid: true }),
+    );
+    expect(await row(id)).toMatchObject({ status: 'POSTED', amount: '18000', posted: '2026-10-17' });
+    expect(await balance()).toBe(32_000);
+
+    // Marcar como "a pagar" via edição (paid: false, D69)
+    await updateEntry(
+      ctx,
+      id,
+      (await row(id)).version,
+      expense({ description: 'Mercado corrigido', amount: 18_000, paymentMethod: 'PIX', paid: false }),
+    );
+    expect(await row(id)).toMatchObject({ status: 'PENDING', due: '2026-10-17', posted: null });
+    expect(await balance()).toBe(50_000);
+
+    // Confirmar pagamento e voltar a "a pagar" pelo menu (revertPayment)
+    await confirmPayment(ctx, id, (await row(id)).version, { amount: 18_000, date: TODAY });
+    expect(await balance()).toBe(32_000);
+    await revertPayment(ctx, id, (await row(id)).version);
+    expect(await row(id)).toMatchObject({ status: 'PENDING', due: '2026-10-17', posted: null });
+    expect(await balance()).toBe(50_000);
   });
 
   it('não desmarca o que não pode voltar a "a pagar": conta importada e paga com o cartão de benefícios', async () => {
@@ -395,7 +436,6 @@ describe('aporte quando a conta não tem saldo (D69)', () => {
       limitTotal: 500_000,
       closingDay: 9,
       dueDay: 16,
-      botAliases: [],
     });
     const { invoiceId } = await createCardPurchase(ctx, {
       cardId: card.id,

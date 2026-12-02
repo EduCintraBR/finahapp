@@ -152,15 +152,6 @@ const dayCount = (label: string) =>
 
 const checkbox = z.preprocess((v) => v === 'on' || v === 'true' || v === true, z.boolean());
 
-/** "Roxinho, nubank" → ['roxinho', 'nubank'] (minúsculas, sem acento), como os aliases das categorias. */
-const aliases = z
-  .preprocess((v) => (typeof v === 'string' ? v : ''), z.string().max(400))
-  .transform((v) =>
-    [...new Set(v.split(',').map((a) => a.normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toLowerCase()))].filter(
-      Boolean,
-    ),
-  );
-
 export const cardInput = z
   .object({
     name: z
@@ -195,7 +186,6 @@ export const cardInput = z
       blankToUndefined,
       dayCount('em quantos dias antes a fatura fecha').optional(),
     ),
-    botAliases: aliases,
   })
   .superRefine((c, ctx) => {
     const issue = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message });

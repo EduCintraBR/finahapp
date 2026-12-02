@@ -84,7 +84,7 @@ const snapshot = (r: Partial<TxRow>) => {
 export async function createEntry(
   ctx: ServiceCtx,
   input: EntryInput,
-  source: 'MANUAL' | 'BOT' = 'MANUAL',
+  source: 'MANUAL' = 'MANUAL',
 ): Promise<{ id: string }> {
   return ctx.db.transaction(async (tx) => {
     const account = await getPrimaryAccount(tx);

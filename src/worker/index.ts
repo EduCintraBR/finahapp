@@ -2,15 +2,8 @@
  * Container `worker`: jobs em pg-boss (mesma imagem do app, outro entrypoint).
  * - heartbeat (30 min): prova de vida.
  * - recurring-generate (todo dia 00:05 e ao subir): materializa as ocorrências de fixos (Fase 2).
- * - bot do Telegram em polling, se BOT_MODE=polling (na VPS o padrão é webhook, no app).
- * - bot-reminders (todo dia 9h): contas que vencem hoje e faturas que vencem em 2 dias (D43),
- *   para os usuários com Telegram. Só com o bot ligado (BOT_MODE ≠ off) e token definido.
  */
-import { Api } from 'grammy';
 import { PgBoss } from 'pg-boss';
-import { botConfig } from '@/bot/bot';
-import { sendReminders } from '@/bot/reports';
-import { createRealBot } from '@/bot/runtime';
 import { createDb } from '@/db/client';
 import { DEFAULT_TZ, today } from '@/domain/dates';
 import { generateBenefitCredits } from '@/server/benefits';
@@ -26,6 +19,11 @@ const boss = new PgBoss({ connectionString: url, schema: 'pgboss' });
 boss.on('error', (err) => console.error('[worker] erro no pg-boss:', err));
 
 await boss.start();
+
+// Limpeza idempotente de agendamento/fila legados do bot removido (T1).
+const LEGACY_BOT_REMINDERS = 'bot-reminders';
+await boss.unschedule(LEGACY_BOT_REMINDERS).catch(() => {});
+await boss.deleteQueue(LEGACY_BOT_REMINDERS).catch(() => {});
 
 const HEARTBEAT = 'heartbeat';
 await boss.createQueue(HEARTBEAT);
@@ -49,33 +47,11 @@ await boss.send(GENERATE, null);
 
 console.log('[worker] pg-boss iniciado.');
 
-const botCfg = botConfig();
-const REMINDERS = 'bot-reminders';
-if (botCfg.mode !== 'off' && botCfg.token) {
-  const api = new Api(botCfg.token);
-  await boss.createQueue(REMINDERS);
-  await boss.schedule(REMINDERS, '0 9 * * *', null, { tz: DEFAULT_TZ });
-  await boss.work(REMINDERS, async () => {
-    const sent = await sendReminders(db, today(), (chatId, text) => api.sendMessage(chatId, text));
-    console.log(`[worker] lembretes enviados: ${sent}`);
-  });
-} else {
-  await boss.unschedule(REMINDERS).catch(() => {});
-}
-
-// Bot em long polling (NAS, ou testes locais): só com BOT_MODE=polling e token definido.
-const bot = botCfg.mode === 'polling' && botCfg.token ? createRealBot(botCfg.token, db) : null;
-if (bot) {
-  await bot.api.deleteWebhook(); // polling e webhook não convivem
-  void bot.start({ onStart: (me) => console.log(`[worker] bot @${me.username} em polling.`) });
-}
-
 let stopping = false;
 async function shutdown(signal: string) {
   if (stopping) return;
   stopping = true;
   console.log(`[worker] ${signal} recebido, encerrando…`);
-  await bot?.stop();
   await boss.stop({ graceful: true, timeout: 10_000 });
   process.exit(0);
 }

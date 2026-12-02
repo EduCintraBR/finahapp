@@ -45,12 +45,12 @@ export function parseAliases(input: string): string[] {
 /** Apelidos que já pertencem a outra categoria (o reconhecimento ficaria ambíguo). */
 export function findAliasConflicts(
   aliases: readonly string[],
-  others: readonly { name: string; botAliases: readonly string[] }[],
+  others: readonly { name: string; aliases: readonly string[] }[],
 ): { alias: string; categoryName: string }[] {
   const conflicts: { alias: string; categoryName: string }[] = [];
   for (const raw of aliases) {
     const alias = normalizeAlias(raw);
-    const owner = others.find((o) => o.botAliases.some((a) => normalizeAlias(a) === alias));
+    const owner = others.find((o) => o.aliases.some((a) => normalizeAlias(a) === alias));
     if (owner) conflicts.push({ alias, categoryName: owner.name });
   }
   return conflicts;
