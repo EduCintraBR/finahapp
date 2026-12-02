@@ -4,9 +4,12 @@
 # restrict,command="/usr/local/bin/finah-dev-deploy"). Quem tem a chave só consegue pedir "publique o commit X".
 # Passo a passo em docs/DEPLOY-DEV.md. Mudou este arquivo? Reinstale a cópia no servidor (o merge não atualiza).
 #
-# Entrada: SSH_ORIGINAL_COMMAND = SHA completo (40 hex) de um commit que já está na `origin/dev`.
-# Faz: trava (um deploy por vez) → fetch do repositório público → confere o SHA → guarda imagem e commit atuais →
-# checkout → build + up (migrações antes do app) → espera /api/health e os healthchecks → volta atrás se falhar.
+# Entrada: SSH_ORIGINAL_COMMAND = SHA completo (40 hex) do commit que é o TOPO atual da `origin/dev`.
+# Faz: trava (um deploy por vez) → fetch do repositório público → confere que o SHA é o topo (sem replay/downgrade) →
+# guarda imagem e commit atuais → checkout → build + up (migrações antes do app) → espera /api/health e os
+# healthchecks → volta atrás se falhar.
+# O stdout vai para o log do GitHub Actions, que é PÚBLICO (repo público): nunca imprimir logs dos containers aqui;
+# só estado e código de saída. Para investigar: SSH no servidor e `docker compose -p finah-dev logs`.
 set -euo pipefail
 
 REPO_URL=https://github.com/EduCintraBR/finahapp.git
@@ -17,6 +20,8 @@ IMAGE=finah-dev:local
 HEALTH_URL=http://127.0.0.1:3001/api/health
 LOGIN_URL=http://127.0.0.1:3001/login
 compose() { docker compose -p "$PROJECT" "$@"; }
+# git sem hooks nem fsmonitor: nada do repositório ou do .git local roda código durante o deploy.
+g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
 log() { printf '[deploy-dev] %s\n' "$*"; }
 die() { printf '[deploy-dev] ERRO: %s\n' "$*" >&2; exit 2; }
 
@@ -33,17 +38,22 @@ flock -w 900 9 || die "outro deploy está rodando há mais de 15 min"
 # são ignorados pelo git e ficam onde estão.
 if [ ! -d .git ]; then
   log "iniciando o checkout git em $APP_DIR"
-  git init -q
-  git remote add origin "$REPO_URL"
+  g init -q
+  g remote add origin "$REPO_URL"
 fi
-git remote set-url origin "$REPO_URL"
+g remote set-url origin "$REPO_URL"
 
 log "buscando a $BRANCH"
-git fetch -q --depth=200 origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
-git cat-file -e "$sha^{commit}" 2>/dev/null || die "o commit $sha não está entre os últimos 200 da $BRANCH"
-git merge-base --is-ancestor "$sha" "origin/$BRANCH" || die "o commit $sha não pertence à $BRANCH"
+g fetch -q --depth=1 origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
+tip="$(g rev-parse "origin/$BRANCH")"
+if [ "$sha" != "$tip" ]; then
+  # Só o topo é publicado: um commit antigo (replay/downgrade) é recusado. Num push rápido em sequência, o
+  # deploy do commit mais novo publica o topo; este termina sem mexer em nada.
+  log "ignorado: $sha não é o topo atual da $BRANCH ($tip); nada foi alterado"
+  exit 0
+fi
 
-prev_sha="$(git rev-parse -q --verify HEAD 2>/dev/null || true)"
+prev_sha="$(g rev-parse -q --verify HEAD 2>/dev/null || true)"
 if docker image inspect "$IMAGE" >/dev/null 2>&1; then
   docker tag "$IMAGE" finah-dev:previous
 else
@@ -52,8 +62,10 @@ fi
 
 rollback() {
   log "falhou: voltando para a versão anterior"
-  compose logs --tail=60 app migrate worker || true
-  if [ -n "$prev_sha" ]; then git checkout -q --force --detach "$prev_sha" || true; fi
+  # Só estado e código de saída (o log do Actions é público). Logs: SSH no servidor.
+  compose ps -a --format '{{.Service}} {{.State}} {{.Health}} exit={{.ExitCode}}' || true
+  log "para ver os logs: no servidor, docker compose -p $PROJECT logs --tail=100 app migrate worker"
+  if [ -n "$prev_sha" ]; then g checkout -q --force --detach "$prev_sha" || true; fi
   if docker image inspect finah-dev:previous >/dev/null 2>&1; then
     docker tag finah-dev:previous "$IMAGE"
     compose up -d --no-build || true
@@ -66,7 +78,7 @@ rollback() {
 deploy() {
   log "publicando $sha (antes: ${prev_sha:-nenhum})"
   # Dentro de `if deploy`, o set -e não vale: cada passo crítico devolve erro explicitamente.
-  git -c advice.detachedHead=false checkout -q --force --detach "$sha" || return 1
+  g -c advice.detachedHead=false checkout -q --force --detach "$sha" || return 1
 
   compose up -d --build --remove-orphans || return 1
 
