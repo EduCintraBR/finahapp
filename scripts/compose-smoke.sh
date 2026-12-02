@@ -14,6 +14,9 @@ SEED_USER1_PASSWORD="$(envget SEED_USER1_PASSWORD)"; SEED_USER2_NAME="$(envget S
 SEED_USER2_EMAIL="$(envget SEED_USER2_EMAIL)"; SEED_USER2_PASSWORD="$(envget SEED_USER2_PASSWORD)"
 
 APP_PORT="$(envget APP_PORT)"
+OPS_HEALTH_TOKEN="$(envget OPS_HEALTH_TOKEN)"
+# O app exige pelo menos 32 caracteres (token curto = 401 para todos).
+[ "${#OPS_HEALTH_TOKEN}" -ge 32 ] || { echo "✗ defina OPS_HEALTH_TOKEN com 32+ caracteres no .env de teste (ex.: openssl rand -hex 32)" >&2; exit 1; }
 BASE="${BASE_URL:-http://127.0.0.1:${APP_PORT:-3000}}"
 JAR="$(mktemp)"
 trap 'rm -f "$JAR"; [ "${KEEP:-0}" = 1 ] || docker compose down -v --remove-orphans >/dev/null 2>&1 || true' EXIT
@@ -78,10 +81,60 @@ for i in $(seq 1 15); do
 done
 echo "✓ worker no ar"
 
+step "Healthchecks (worker com heartbeat em /ops-status/worker)"
+for i in $(seq 1 45); do
+  bad="$(docker compose ps --format '{{.Service}} {{.State}} {{.Health}}' | awk '$2 != "running" || $3 == "starting" || $3 == "unhealthy"')"
+  [ -z "$bad" ] && break
+  [ "$i" = 45 ] && fail "containers não ficaram saudáveis: $bad"
+  sleep 4
+done
+[ "$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose ps -q worker)")" = healthy ] || fail "worker sem healthcheck saudável"
+echo "✓ worker healthy"
+
+# ops_health <token|-> → imprime "<código HTTP> <corpo>"; "-" = sem cabeçalho Authorization
+ops_health() {
+  local out
+  out="$(mktemp)"
+  if [ "$1" = - ]; then
+    code="$(curl -s -o "$out" -w '%{http_code}' "$BASE/api/health/ops")"
+  else
+    code="$(curl -s -o "$out" -w '%{http_code}' -H "Authorization: Bearer $1" "$BASE/api/health/ops")"
+  fi
+  printf '%s %s' "$code" "$(cat "$out")"
+  rm -f "$out"
+}
+
+step "GET /api/health/ops antes do backup (token e worker → volume → app)"
+r="$(ops_health -)"; [ "${r%% *}" = 401 ] || fail "sem token deveria dar 401: $r"
+r="$(ops_health errado)"; [ "${r%% *}" = 401 ] || fail "token errado deveria dar 401: $r"
+r="$(ops_health "$OPS_HEALTH_TOKEN")"
+[ "${r%% *}" = 503 ] || fail "sem backup ainda deveria dar 503: $r"
+echo "$r" | grep -q '"worker":{"ok":true' || fail "o app não viu o heartbeat do worker em /ops-status: $r"
+echo "$r" | grep -q '"status":"missing"' || fail "o backup deveria aparecer como missing antes do 1º backup: $r"
+echo "✓ 401 sem token/token errado; 503 com worker ok e backup ausente"
+
 step "Backup e restore num banco limpo"
 docker compose exec -T backup backup.sh
 docker compose exec -T backup restore.sh latest finah_restore_check
 docker compose exec -T backup psql -d postgres -qc 'drop database finah_restore_check'
 echo "✓ backup restaurado com as mesmas contagens"
+
+step "Status do backup para a monitoria (volume ops_status)"
+status="$(docker compose exec -T app cat /ops-status/backup/backup-status.json)" || fail "app não lê /ops-status/backup/backup-status.json"
+echo "$status" | grep -q '"status":"ok"' || fail "backup-status.json não está ok: $status"
+echo "$status" | grep -q '"offsite":"skipped"' || fail "off-site deveria estar skipped no smoke: $status"
+docker compose exec -T app sh -c 'touch /ops-status/worker/x' 2>/dev/null && fail "o app não deveria gravar em /ops-status (montado só leitura)"
+# Separação por dono: o worker (finah) só grava na sua subpasta; a do backup e a raiz são do root.
+docker compose exec -T worker sh -c 'touch /ops-status/backup/x' 2>/dev/null && fail "o worker não deveria gravar em /ops-status/backup"
+docker compose exec -T worker sh -c 'touch /ops-status/x' 2>/dev/null && fail "o worker não deveria gravar na raiz de /ops-status"
+[ "$(docker compose exec -T backup stat -c '%a' /etc/backup.env)" = 600 ] || fail "/etc/backup.env deveria ser 0600"
+echo "✓ backup-status.json ok; app só lê; worker não grava fora de /ops-status/worker; backup.env 0600"
+
+step "GET /api/health/ops depois do backup"
+r="$(ops_health "$OPS_HEALTH_TOKEN")"
+[ "${r%% *}" = 200 ] || fail "depois do backup deveria dar 200: $r"
+echo "$r" | grep -q '^200 {"ok":true' || fail "payload deveria ter ok:true: $r"
+r="$(ops_health -)"; [ "${r%% *}" = 401 ] || fail "sem token deveria seguir 401: $r"
+echo "✓ 200 com ok:true (worker + backup → volume ops_status → app)"
 
 printf '\n✓ Smoke test completo\n'

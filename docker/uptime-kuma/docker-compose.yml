@@ -1,0 +1,39 @@
+# Uptime Kuma: monitoria do Finah. Sobe SÓ no servidor de dev (fora da VPS de produção, para avisar quando ela cair).
+# Pré-requisito: a stack da dev no ar (cria a rede finah-dev_monitor, compartilhada só com o app).
+# Uso, no servidor de dev:  docker compose -f docker/uptime-kuma/docker-compose.yml up -d
+# Painel só pela tailnet:   tailscale serve --bg --https=8443 http://127.0.0.1:3002
+# Alertas por e-mail transacional só de envio (SMTP do Resend ou Brevo, configurado na UI do Kuma) + dead-man no
+# Healthchecks.io. Passo a passo dos monitores e dos alertas: docs/MONITORAMENTO.md
+name: finah-monitor
+
+services:
+  uptime-kuma:
+    # versão fixa (tag + digest); imagem rootless (não roda como root) e slim (SQLite, sem MariaDB/Chromium embutidos)
+    image: louislam/uptime-kuma:2.5.13-slim-rootless@sha256:fcd08ebd043fbd3ab05a5d58d908d64fe72d05afab67aa0616aa7e623c4bd227
+    restart: unless-stopped
+    # Rede Docker própria (sem network_mode: host): o Kuma não alcança o 127.0.0.1 do host (OpenBot, Postgres da dev
+    # etc.). Na rede `finah_app` ele só vê o app da dev (http://app:3000); a produção vai pela internet (HTTPS).
+    networks: [default, finah_app]
+    # painel só em 127.0.0.1 do host (a tailnet chega via tailscale serve)
+    ports:
+      - 127.0.0.1:3002:3001
+    environment:
+      TZ: America/Sao_Paulo
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    volumes:
+      - kuma_data:/app/data
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '5'
+
+networks:
+  finah_app:
+    external: true
+    # rede `monitor` do projeto Compose da dev (docker compose -p finah-dev)
+    name: ${FINAH_MONITOR_NETWORK:-finah-dev_monitor}
+
+volumes:
+  kuma_data:
