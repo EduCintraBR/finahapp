@@ -1,4 +1,11 @@
+# Perfil `vps` do Compose (Caddy com HTTPS automático). A produção atual (finahapp.com) usa nginx no host
+# (docs/GUIA.md), que já manda HSTS; este arquivo vale para quem subir o Finah com o Caddy.
 {$DOMAIN} {
 	encode zstd gzip
+
+	# HSTS em degraus: 300 (5 min) → 604800 (1 semana) → 31536000 (1 ano), um degrau por vez depois de conferir
+	# que o HTTPS segue ok. includeSubDomains e preload só quando todos os subdomínios servirem HTTPS.
+	header Strict-Transport-Security "max-age=300"
+
 	reverse_proxy app:3000
 }

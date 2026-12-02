@@ -98,6 +98,7 @@ Consultas, com as suas palavras ou por comando (o bot só lê, nunca lança por 
 4. Acesse `https://<DOMAIN>` e entre com cada um dos dois usuários.
 
 O serviço `migrate` aplica as migrações a cada `up`, antes de `app` e `worker` subirem.
+Os logs de todos os containers têm rotação (`x-logging` no Compose: até 5 arquivos de 10 MB por container); vale a partir do próximo `up`, que recria os containers.
 Para conferir tudo de uma vez numa máquina com Docker: `bash scripts/compose-smoke.sh` (sobe do zero, faz seed, testa os dois logins, o PWA, o worker e um backup/restore, e derruba tudo no final; **use um `.env` de teste**, porque o script apaga os volumes).
 
 ### Produção atual: finahapp.com (Ubuntu 24.04 + nginx)
