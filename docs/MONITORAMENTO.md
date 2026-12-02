@@ -1,8 +1,9 @@
-# Monitoria e alertas (Uptime Kuma + Telegram)
+# Monitoria e alertas (Uptime Kuma + e-mail)
 
 Quem avisa quando algo quebra: um **Uptime Kuma no servidor de dev** (fora da VPS de produção) consulta o app e
-manda alerta num **chat de operação no Telegram**, com um **bot separado** do bot do app. A monitoria é por _pull_:
-o Kuma pergunta, a produção não precisa enviar nada nem entrar na tailnet.
+manda alerta por **e-mail transacional só de envio** (Resend ou Brevo). Um **dead-man no Healthchecks.io** avisa,
+também por e-mail, se o próprio Kuma ou o servidor de dev pararem. A monitoria é por _pull_: o Kuma pergunta, a
+produção não precisa enviar nada nem entrar na tailnet. O app e o worker não mandam e-mail nem guardam chave de envio.
 
 ## O que gera os sinais
 
@@ -29,13 +30,24 @@ Limites que valem saber:
   erro e o `restart: unless-stopped` sobe de novo). O healthcheck serve ao deploy e ao smoke.
 - Se o event loop do worker travar, nem o watchdog roda: o heartbeat envelhece e o Kuma avisa pelo `/api/health/ops`.
 
-## 1. Bot e chat de operação no Telegram
+## 1. E-mail transacional só de envio (Resend ou Brevo)
 
-1. No Telegram, fale com o **@BotFather** → `/newbot` → um nome como "Finah Ops". Guarde o token (só no Kuma, nunca
-   no repositório nem no `.env` do app). **Não use o bot do app.**
-2. Crie um grupo "Finah Ops", adicione o bot novo e mande uma mensagem qualquer no grupo.
-3. O Kuma descobre o chat id sozinho no passo 3 (botão "Auto Get"), ou abra
-   `https://api.telegram.org/bot<token>/getUpdates` e copie o `chat.id` (negativo, para grupos).
+Escolha **um** dos dois. Use uma **chave que só envia e-mail**, nunca a senha de uma caixa de e-mail pessoal (uma
+senha de app daria leitura da caixa a quem comprometesse o Kuma).
+
+1. Crie a conta no provedor e cadastre um **domínio de envio**, de preferência um subdomínio só para isso (ex.:
+   `alertas.finahapp.com`), para não misturar com outros e-mails do domínio.
+2. No DNS do `finahapp.com`, crie os registros que o provedor mostrar e espere ele marcar o domínio como verificado:
+   - **SPF** (TXT, e no Resend também um MX do subdomínio de retorno);
+   - **DKIM** (TXT ou CNAME);
+   - **DMARC**, se ainda não existir: `_dmarc.finahapp.com` TXT `v=DMARC1; p=none; rua=mailto:<seu-e-mail>`.
+     Depois de algumas semanas sem falhas nos relatórios, suba para `p=quarantine`.
+3. Gere a credencial só de envio:
+   - **Resend:** API key com permissão **Sending access**, restrita ao domínio de envio. No SMTP: servidor
+     `smtp.resend.com`, porta `465` (SSL), usuário `resend`, senha = a API key.
+   - **Brevo:** **SMTP key** (Settings → SMTP & API → SMTP). No SMTP: servidor `smtp-relay.brevo.com`, porta `587`
+     (STARTTLS), usuário = o login SMTP que a tela mostra, senha = a SMTP key.
+4. A credencial fica **só no Kuma** (passo 3). Não vai para o repositório nem para o `.env` do app.
 
 ## 2. Subir o Kuma no servidor de dev
 
@@ -56,8 +68,15 @@ em Settings → Security.
 
 ## 3. Notificação
 
-Settings → **Notifications** → Setup Notification → **Telegram**: token do bot de operação, chat id do grupo, marque
-**Default enabled** e **Apply on all existing monitors**. Teste com "Test".
+Settings → **Notifications** → Setup Notification → **Email (SMTP)**:
+
+- servidor, porta, segurança, usuário e senha do passo 1;
+- **From**: um endereço do domínio verificado (ex.: `Finah Monitor <monitor@alertas.finahapp.com>`);
+- **To**: os e-mails de quem recebe os alertas;
+- marque **Default enabled** e **Apply on all existing monitors**.
+
+Teste com **Test**: o e-mail deve chegar à caixa de entrada (não ao spam). Se cair no spam, confira SPF, DKIM e DMARC.
+Os alertas só dizem qual monitor caiu ou voltou e o status HTTP, sem dados financeiros.
 
 ## 4. Monitores
 
@@ -96,7 +115,9 @@ Para uma regra explícita, use
 Se o servidor de dev cair, o Kuma cai junto e ninguém avisa. Duas saídas:
 
 - **Recomendado (grátis):** um check no [Healthchecks.io](https://healthchecks.io) (período 5 min, tolerância 10 min)
-  com alerta por e-mail ou Telegram, e no servidor de dev um cron que só pinga se o Kuma responder. O endereço do
+  com alerta por **e-mail** (a integração de e-mail do próprio Healthchecks.io, independente do Resend/Brevo, que
+  segue avisando mesmo se o provedor de envio falhar), e no servidor de dev um cron que só pinga se o Kuma
+  responder. Crie a conta, um check "Finah Kuma" com esses tempos e confirme o e-mail de alerta. O endereço do
   check (com o UUID) fica num arquivo do `curl` com permissão 600, nunca na linha de comando (lá ele apareceria no
   `ps` de qualquer usuário do servidor):
 
@@ -116,6 +137,6 @@ Se o servidor de dev cair, o Kuma cai junto e ninguém avisa. Duas saídas:
 
 | Item                                 | Onde fica                                               | Nunca em                   |
 | ------------------------------------ | ------------------------------------------------------- | -------------------------- |
-| Token do bot de operação             | Kuma (Settings → Notifications)                         | repositório, `.env` do app |
+| Chave só de envio (Resend ou Brevo)  | Kuma (Settings → Notifications → Email/SMTP)            | repositório, `.env` do app |
 | `OPS_HEALTH_TOKEN` (um por ambiente) | `.env` da VPS e do servidor de dev + cabeçalho no Kuma  | repositório                |
 | UUID do Healthchecks.io              | `~deploy/.config/hc-curl.conf` (600) no servidor de dev | repositório                |

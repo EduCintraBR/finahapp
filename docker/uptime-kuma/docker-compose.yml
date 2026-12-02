@@ -2,7 +2,8 @@
 # Pré-requisito: a stack da dev no ar (cria a rede finah-dev_monitor, compartilhada só com o app).
 # Uso, no servidor de dev:  docker compose -f docker/uptime-kuma/docker-compose.yml up -d
 # Painel só pela tailnet:   tailscale serve --bg --https=8443 http://127.0.0.1:3002
-# Passo a passo dos monitores e dos alertas: docs/MONITORAMENTO.md
+# Alertas por e-mail transacional só de envio (SMTP do Resend ou Brevo, configurado na UI do Kuma) + dead-man no
+# Healthchecks.io. Passo a passo dos monitores e dos alertas: docs/MONITORAMENTO.md
 name: finah-monitor
 
 services:
