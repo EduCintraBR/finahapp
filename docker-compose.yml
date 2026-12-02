@@ -63,6 +63,9 @@ services:
     <<: *app
     volumes:
       - ops_status:/ops-status:ro
+    # `monitor`: rede só do app com o Uptime Kuma da dev (docker/uptime-kuma). O Kuma não enxerga db, worker nem
+    # backup. Na produção a rede existe e fica sem uso.
+    networks: [default, monitor]
     ports:
       # Na VPS o Caddy publica 80/443; a porta 3000 fica só em localhost.
       # Em rede local / Tailscale (NAS), use APP_BIND=0.0.0.0.
@@ -133,6 +136,9 @@ services:
       - caddy_config:/config
     depends_on:
       - app
+
+networks:
+  monitor:
 
 volumes:
   pgdata:
