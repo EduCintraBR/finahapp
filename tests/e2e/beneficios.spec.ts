@@ -10,6 +10,7 @@ import { addMonths, compareDates, monthStart, toMonthParam, today } from '../../
 import { e2eEnv } from './env';
 import { login } from './login';
 import { pickCategory } from './forms';
+import { visibleText } from './home';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -23,7 +24,7 @@ const brl = (v: string) => new RegExp(`R\\$\\s${v.replace(/\./g, '\\.')}`);
 /** O saldo da conta na Home, para provar que o cartão de benefícios não mexe nele. */
 const accountBalance = async () => {
   await page.goto('/');
-  return page.locator('[data-slot=card]').filter({ hasText: 'Saldo atual' }).first().innerText();
+  return visibleText(page.locator('[data-slot=card]').filter({ hasText: 'Saldo atual' }).first());
 };
 
 test.beforeAll(async ({ browser }) => {

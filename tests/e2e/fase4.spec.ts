@@ -5,6 +5,7 @@
 import { expect, test } from '@playwright/test';
 import { e2eEnv } from './env';
 import { login } from './login';
+import { visibleText } from './home';
 
 test.beforeEach(async ({ page }) => {
   await login(page, e2eEnv.users.eduardo);
@@ -19,8 +20,8 @@ test('Home: caixa do mês, gasto Mensal × Bruto e últimos lançamentos; bate c
   await expect(page.getByRole('img', { name: /Saídas por mês/ })).toBeVisible();
   await expect(page.getByText('Gastos do mês')).toBeVisible();
   await expect(page.getByText('Últimos lançamentos')).toBeVisible();
-  const mensal = await page.getByTestId('spend-monthly').innerText();
-  const bruto = await page.getByTestId('spend-gross').innerText();
+  const mensal = await visibleText(page.getByTestId('spend-monthly'));
+  const bruto = await visibleText(page.getByTestId('spend-gross'));
   expect(mensal).toMatch(/R\$/);
   await page.screenshot({ path: 'test-results/fase4-home.png', fullPage: true });
   // sem rolagem horizontal em 375px

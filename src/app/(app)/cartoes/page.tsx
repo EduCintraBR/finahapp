@@ -8,6 +8,7 @@ import { getDb } from '@/db/client';
 import { listBenefitCards } from '@/db/queries/benefits';
 import { listCardMonthViews } from '@/db/queries/cards';
 import { monthSuffix } from '@/components/layout/month-link';
+import { ScrollToHash } from '@/components/layout/scroll-to-hash';
 import { monthStart, today } from '@/domain/dates';
 import { resolveMonth } from '@/lib/month';
 import { ensureOccurrences } from '@/server/ensure-occurrences';
@@ -27,6 +28,8 @@ export default async function CardsPage({ searchParams }: PageProps<'/cartoes'>)
   const stores = summaries.filter((s) => s.card.kind === 'STORE_CREDIT');
   return (
     <div className="space-y-4">
+      {/* o Mais leva a /cartoes#beneficios: rola até lá depois do esqueleto do loading.tsx */}
+      <ScrollToHash />
       <div className="flex items-center justify-between gap-2">
         <h1 className="text-2xl font-semibold tracking-tight">Cartões</h1>
         <div className="flex gap-1">

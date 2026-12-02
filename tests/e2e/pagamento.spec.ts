@@ -7,7 +7,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { monthStart, today } from '../../src/domain/dates';
 import { e2eEnv } from './env';
-import { homePending, openPayment } from './home';
+import { homePending, openPayment, visibleText } from './home';
 import { login } from './login';
 import { moreAction, pickCategory } from './forms';
 
@@ -28,9 +28,9 @@ const homeCard = (label: string) => page.locator('[data-slot=card]').filter({ ha
 const balance = async () => {
   await page.goto('/');
   // o card traz "Saldo atual · Conta principal R$ x": o primeiro valor é o saldo
-  return cents(await homeCard('Saldo atual').innerText());
+  return cents(await visibleText(homeCard('Saldo atual')));
 };
-const kpiAmount = async (slug: string) => cents(await page.getByTestId(`kpi-${slug}`).innerText());
+const kpiAmount = async (slug: string) => cents(await visibleText(page.getByTestId(`kpi-${slug}`)));
 
 async function newExpense(description: string, amountCents: number, opts: { paid: boolean; date?: string }) {
   await page.goto('/lancamentos/novo');
