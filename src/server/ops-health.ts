@@ -3,7 +3,7 @@
  *
  * Lê apenas metadados operacionais no volume compartilhado `ops_status`:
  * - `WORKER_HEARTBEAT_FILE` (mtime/idade em segundos)
- * - `BACKUP_STATUS_FILE` (`{ status, timestamp, offsite }` + idade em segundos)
+ * - `BACKUP_STATUS_FILE` (`{ status, timestamp, offsite, last_ok? }` + idade em segundos)
  *
  * Protegido por `Authorization: Bearer <OPS_HEALTH_TOKEN>` com comparação em tempo constante
  * (`crypto.timingSafeEqual`). Não consulta o banco e nunca retorna dados financeiros, segredos
@@ -39,6 +39,7 @@ export type BackupHealth = {
   status: 'ok' | 'stale' | 'error' | 'offsite_error' | 'missing' | 'invalid';
   offsite: BackupOffsiteStatus | null;
   ageSeconds: number | null;
+  lastOkAgeSeconds: number | null;
   maxAgeSeconds: number;
 };
 
@@ -105,6 +106,7 @@ type RawBackupStatus = {
   status: 'ok' | 'error';
   timestamp: number;
   offsite: BackupOffsiteStatus;
+  lastOk: number | null;
 };
 
 function parseBackupStatusJson(raw: string): RawBackupStatus | null {
@@ -117,7 +119,14 @@ function parseBackupStatusJson(raw: string): RawBackupStatus | null {
       return null;
     }
     if (rec.offsite !== 'ok' && rec.offsite !== 'skipped' && rec.offsite !== 'error') return null;
-    return { status: rec.status, timestamp: rec.timestamp, offsite: rec.offsite };
+    let lastOk: number | null = null;
+    if (rec.last_ok !== undefined && rec.last_ok !== null) {
+      if (typeof rec.last_ok !== 'number' || !Number.isFinite(rec.last_ok) || rec.last_ok <= 0) {
+        return null;
+      }
+      lastOk = rec.last_ok;
+    }
+    return { status: rec.status, timestamp: rec.timestamp, offsite: rec.offsite, lastOk };
   } catch {
     return null;
   }
@@ -132,25 +141,62 @@ export async function checkBackupStatus(
   try {
     content = await readFile(filePath, 'utf8');
   } catch {
-    return { ok: false, status: 'missing', offsite: null, ageSeconds: null, maxAgeSeconds };
+    return {
+      ok: false,
+      status: 'missing',
+      offsite: null,
+      ageSeconds: null,
+      lastOkAgeSeconds: null,
+      maxAgeSeconds,
+    };
   }
 
   const parsed = parseBackupStatusJson(content);
   if (!parsed) {
-    return { ok: false, status: 'invalid', offsite: null, ageSeconds: null, maxAgeSeconds };
+    return {
+      ok: false,
+      status: 'invalid',
+      offsite: null,
+      ageSeconds: null,
+      lastOkAgeSeconds: null,
+      maxAgeSeconds,
+    };
   }
 
   const ageSeconds = Math.max(0, Math.floor(nowMs / 1000 - parsed.timestamp));
+  const lastOkAgeSeconds =
+    parsed.lastOk === null ? null : Math.max(0, Math.floor(nowMs / 1000 - parsed.lastOk));
   if (parsed.status === 'error') {
-    return { ok: false, status: 'error', offsite: parsed.offsite, ageSeconds, maxAgeSeconds };
+    return {
+      ok: false,
+      status: 'error',
+      offsite: parsed.offsite,
+      ageSeconds,
+      lastOkAgeSeconds,
+      maxAgeSeconds,
+    };
   }
   if (parsed.offsite === 'error') {
-    return { ok: false, status: 'offsite_error', offsite: parsed.offsite, ageSeconds, maxAgeSeconds };
+    return {
+      ok: false,
+      status: 'offsite_error',
+      offsite: parsed.offsite,
+      ageSeconds,
+      lastOkAgeSeconds,
+      maxAgeSeconds,
+    };
   }
   if (ageSeconds > maxAgeSeconds) {
-    return { ok: false, status: 'stale', offsite: parsed.offsite, ageSeconds, maxAgeSeconds };
+    return {
+      ok: false,
+      status: 'stale',
+      offsite: parsed.offsite,
+      ageSeconds,
+      lastOkAgeSeconds,
+      maxAgeSeconds,
+    };
   }
-  return { ok: true, status: 'ok', offsite: parsed.offsite, ageSeconds, maxAgeSeconds };
+  return { ok: true, status: 'ok', offsite: parsed.offsite, ageSeconds, lastOkAgeSeconds, maxAgeSeconds };
 }
 
 export async function evaluateOpsHealth(

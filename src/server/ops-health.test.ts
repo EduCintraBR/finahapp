@@ -76,13 +76,14 @@ describe('avaliação de arquivos em GET /api/health/ops', () => {
     return file;
   }
 
-  it('retorna 200 quando worker e backup estão saudáveis (offsite ok ou skipped) e sem vazar caminhos/dados', async () => {
+  it('retorna 200 quando worker e backup estão saudáveis (offsite ok ou skipped, last_ok opcional) e sem vazar caminhos/dados', async () => {
     const workerFile = await writeWorker(120);
     const backupFile = await writeBackup(
       JSON.stringify({
         status: 'ok',
         timestamp: nowSec - 3600,
         offsite: 'ok',
+        last_ok: nowSec - 3600,
         // campo extra inesperado jamais deve aparecer na resposta
         balanceCents: 999_999,
       }),
@@ -103,14 +104,21 @@ describe('avaliação de arquivos em GET /api/health/ops', () => {
     expect(body).toEqual({
       ok: true,
       worker: { ok: true, status: 'ok', ageSeconds: 120, maxAgeSeconds: 900 },
-      backup: { ok: true, status: 'ok', offsite: 'ok', ageSeconds: 3600, maxAgeSeconds: 93600 },
+      backup: {
+        ok: true,
+        status: 'ok',
+        offsite: 'ok',
+        ageSeconds: 3600,
+        lastOkAgeSeconds: 3600,
+        maxAgeSeconds: 93600,
+      },
     });
     const raw = JSON.stringify(body);
     expect(raw).not.toContain(dir);
     expect(raw).not.toContain(VALID_TOKEN);
     expect(raw).not.toContain('balanceCents');
 
-    // offsite: "skipped" também é saudável quando off-site não está ativado
+    // offsite: "skipped" e last_ok ausente continuam saudáveis sem quebrar
     await writeBackup(JSON.stringify({ status: 'ok', timestamp: nowSec - 600, offsite: 'skipped' }));
     const resSkipped = await handleOpsHealthRequest(makeReq(`Bearer ${VALID_TOKEN}`), {
       env: {
@@ -121,7 +129,31 @@ describe('avaliação de arquivos em GET /api/health/ops', () => {
       nowMs,
     });
     expect(resSkipped.status).toBe(200);
-    expect((await resSkipped.json()).backup).toMatchObject({ ok: true, status: 'ok', offsite: 'skipped' });
+    expect((await resSkipped.json()).backup).toMatchObject({
+      ok: true,
+      status: 'ok',
+      offsite: 'skipped',
+      lastOkAgeSeconds: null,
+    });
+
+    // last_ok: null explícito também é aceito sem quebrar
+    await writeBackup(
+      JSON.stringify({ status: 'ok', timestamp: nowSec - 600, offsite: 'ok', last_ok: null }),
+    );
+    const resNullLastOk = await handleOpsHealthRequest(makeReq(`Bearer ${VALID_TOKEN}`), {
+      env: {
+        OPS_HEALTH_TOKEN: VALID_TOKEN,
+        WORKER_HEARTBEAT_FILE: workerFile,
+        BACKUP_STATUS_FILE: backupFile,
+      },
+      nowMs,
+    });
+    expect(resNullLastOk.status).toBe(200);
+    expect((await resNullLastOk.json()).backup).toMatchObject({
+      ok: true,
+      status: 'ok',
+      lastOkAgeSeconds: null,
+    });
   });
 
   it('retorna 503 quando o heartbeat do worker está expirado ou ausente', async () => {
@@ -178,10 +210,13 @@ describe('avaliação de arquivos em GET /api/health/ops', () => {
     expect(resMissing.status).toBe(503);
     expect((await resMissing.json()).backup).toMatchObject({ ok: false, status: 'missing' });
 
-    // Corrompido (JSON inválido e schema inválido)
+    // Corrompido (JSON inválido, schema inválido e last_ok inválido)
     for (const bad of [
       '{json quebrado',
       JSON.stringify({ status: 'maybe', timestamp: nowSec, offsite: 'ok' }),
+      JSON.stringify({ status: 'ok', timestamp: nowSec, offsite: 'ok', last_ok: 'invalido' }),
+      JSON.stringify({ status: 'ok', timestamp: nowSec, offsite: 'ok', last_ok: 0 }),
+      JSON.stringify({ status: 'ok', timestamp: nowSec, offsite: 'ok', last_ok: -10 }),
     ]) {
       const backupFile = await writeBackup(bad);
       const resInvalid = await handleOpsHealthRequest(makeReq(`Bearer ${VALID_TOKEN}`), {
@@ -193,12 +228,21 @@ describe('avaliação de arquivos em GET /api/health/ops', () => {
         nowMs,
       });
       expect(resInvalid.status).toBe(503);
-      expect((await resInvalid.json()).backup).toMatchObject({ ok: false, status: 'invalid' });
+      expect((await resInvalid.json()).backup).toMatchObject({
+        ok: false,
+        status: 'invalid',
+        lastOkAgeSeconds: null,
+      });
     }
 
-    // Status error
+    // Status error mantendo lastOkAgeSeconds do último backup bem-sucedido
     const errFile = await writeBackup(
-      JSON.stringify({ status: 'error', timestamp: nowSec - 60, offsite: 'skipped' }),
+      JSON.stringify({
+        status: 'error',
+        timestamp: nowSec - 60,
+        offsite: 'skipped',
+        last_ok: nowSec - 86_400,
+      }),
     );
     const resErr = await handleOpsHealthRequest(makeReq(`Bearer ${VALID_TOKEN}`), {
       env: {
@@ -209,7 +253,13 @@ describe('avaliação de arquivos em GET /api/health/ops', () => {
       nowMs,
     });
     expect(resErr.status).toBe(503);
-    expect((await resErr.json()).backup).toMatchObject({ ok: false, status: 'error', offsite: 'skipped' });
+    expect((await resErr.json()).backup).toMatchObject({
+      ok: false,
+      status: 'error',
+      offsite: 'skipped',
+      ageSeconds: 60,
+      lastOkAgeSeconds: 86_400,
+    });
 
     // Offsite error
     const offsiteErrFile = await writeBackup(
