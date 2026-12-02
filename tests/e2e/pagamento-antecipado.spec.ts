@@ -9,6 +9,7 @@ import { addMonths, monthStart, toMonthParam, today } from '../../src/domain/dat
 import { e2eEnv } from './env';
 import { login } from './login';
 import { pickCategory } from './forms';
+import { visibleText } from './home';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -25,11 +26,13 @@ const cents = (text: string) => {
 };
 const balance = async () => {
   await page.goto('/');
-  return cents(await page.locator('[data-slot=card]').filter({ hasText: 'Saldo atual' }).first().innerText());
+  return cents(
+    await visibleText(page.locator('[data-slot=card]').filter({ hasText: 'Saldo atual' }).first()),
+  );
 };
 const nextMonthPayable = async () => {
   await page.goto(`/?mes=${nextParam}`);
-  return cents(await page.getByTestId('kpi-a-pagar').innerText());
+  return cents(await visibleText(page.getByTestId('kpi-a-pagar')));
 };
 
 test.beforeAll(async ({ browser }) => {
