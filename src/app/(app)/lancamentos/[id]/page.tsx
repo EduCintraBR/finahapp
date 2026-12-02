@@ -29,7 +29,7 @@ export const metadata: Metadata = { title: 'Lançamento' };
 
 const SOURCE_LABEL: Record<string, string> = {
   MANUAL: 'pelo app',
-  BOT: 'pelo bot',
+  BOT: 'pelo bot (antigo)', // o bot do Telegram foi removido; os lançamentos antigos continuam válidos
   RECURRING: 'automaticamente (fixo)',
   SYSTEM: 'pelo sistema',
   IMPORT: 'por importação',

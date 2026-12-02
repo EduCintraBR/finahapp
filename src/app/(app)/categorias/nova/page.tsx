@@ -13,8 +13,8 @@ export default function NewCategoryPage() {
       <FormCard>
         <CardHeader>
           <CardDescription>
-            Aparece na hora nos lançamentos, nos fixos, na importação e no bot (pelos apelidos). As
-            subcategorias são opcionais e se criam depois, na edição da categoria.
+            Aparece na hora nos lançamentos, nos fixos e na importação (pelos apelidos). As subcategorias são
+            opcionais e se criam depois, na edição da categoria.
           </CardDescription>
         </CardHeader>
         <CardContent>

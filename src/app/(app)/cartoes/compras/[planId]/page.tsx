@@ -98,7 +98,7 @@ export default async function PlanPage({ params }: PageProps<'/cartoes/compras/[
                     <Badge variant="outline">em andamento (cadastro inicial)</Badge>
                   )}
                   {purchase.source === 'RECURRING' && <Badge variant="outline">assinatura</Badge>}
-                  {purchase.source === 'BOT' && <Badge variant="outline">pelo bot</Badge>}
+                  {purchase.source === 'BOT' && <Badge variant="outline">pelo bot (antigo)</Badge>}
                 </div>
                 <Amount
                   cents={plan.totalAmountCents}
