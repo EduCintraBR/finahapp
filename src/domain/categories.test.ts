@@ -11,7 +11,7 @@ import {
   validateParent,
 } from './categories';
 
-describe('apelidos do bot', () => {
+describe('apelidos das categorias', () => {
   it('normaliza: minúsculas, sem acento, símbolos viram espaço', () => {
     expect(normalizeAlias('  Padaria  ')).toBe('padaria');
     expect(normalizeAlias('Açaí & Cia.')).toBe('acai cia');
@@ -52,7 +52,7 @@ describe('nome da categoria', () => {
 });
 
 describe('categorias protegidas', () => {
-  it('"A classificar" (despesa) e "Outras receitas" (receita) são fallback do bot e das importações', () => {
+  it('"A classificar" (despesa) e "Outras receitas" (receita) são fallback das importações', () => {
     expect(isProtectedCategory('EXPENSE', 'A classificar')).toBe(true);
     expect(isProtectedCategory('INCOME', 'Outras receitas')).toBe(true);
     expect(isProtectedCategory('INCOME', 'A classificar')).toBe(false);

@@ -94,7 +94,7 @@ export async function createEntry(
     await checkUser(tx, input.beneficiaryUserId);
 
     // D69/D93: lançamento do app pode ficar "a pagar"/"a receber" (vence na data informada, atrasado se já passou) até a
-    // baixa ("Já paguei"/"Recebi"). Bot e importação não informam a chave e seguem já pagos.
+    // baixa ("Já paguei"/"Recebi"). Importação e chamadas diretas não informam a chave e seguem já pagos.
     const paid = input.paid ?? true;
     // quem marca "já paguei" no formulário está tirando dinheiro da conta agora: sem saldo, explica o aporte
     const funding =

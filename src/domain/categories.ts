@@ -1,11 +1,11 @@
 /**
- * Regras puras das categorias (D49): nome, apelidos do bot e categorias protegidas.
+ * Regras puras das categorias (D49): nome, apelidos e categorias protegidas.
  * Sem banco e sem Next: o serviço em src/server/categories.ts só orquestra.
  */
 
 export type CategoryKind = 'EXPENSE' | 'INCOME';
 
-/** O bot e as importações caem nestas quando não reconhecem a categoria: não podem sumir nem mudar de nome. */
+/** As importações caem nestas quando não reconhecem a categoria: não podem sumir nem mudar de nome. */
 const PROTECTED: readonly { kind: CategoryKind; name: string }[] = [
   { kind: 'EXPENSE', name: 'A classificar' },
   { kind: 'INCOME', name: 'Outras receitas' },
@@ -14,7 +14,7 @@ const PROTECTED: readonly { kind: CategoryKind; name: string }[] = [
 export const isProtectedCategory = (kind: CategoryKind, name: string): boolean =>
   PROTECTED.some((p) => p.kind === kind && p.name === name);
 
-/** Mesma normalização do reconhecimento por apelido (importação e bot): sem acento, minúsculas, símbolos viram espaço. */
+/** Mesma normalização do reconhecimento por apelido (importação): sem acento, minúsculas, símbolos viram espaço. */
 export function normalizeAlias(s: string): string {
   return s
     .normalize('NFD')
@@ -91,7 +91,7 @@ export function validateParent(
   if (isProtectedCategory(child.kind, child.name))
     return {
       ok: false,
-      error: `"${child.name}" é usada pelo bot e pelas importações e não pode virar subcategoria.`,
+      error: `"${child.name}" é usada pelas importações e não pode virar subcategoria.`,
     };
   if (parent.parentId !== null)
     return { ok: false, error: 'Só há 2 níveis: categoria e subcategoria. Escolha uma categoria de topo.' };

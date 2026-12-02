@@ -1,8 +1,8 @@
 /**
  * Previsto dia a dia (D94): os movimentos que mexem no saldo da conta principal, de `from` a `to`, para
  * domain/reports/cash-forecast montar os dias. As regras de cada parte são as MESMAS do resumo de caixa
- * (reports.ts: projectedEndOfCurrentMonth e projection), então o fim de cada mês bate com o card da Início, com a
- * Projeção e com o bot (teste de aceitação tests/acceptance/cash-forecast.test.ts).
+ * (reports.ts: projectedEndOfCurrentMonth e projection), então o fim de cada mês bate com o card da Início e com a
+ * Projeção (teste de aceitação tests/acceptance/cash-forecast.test.ts).
  *
  * - Até hoje: lançamentos pagos da conta principal (todos os tipos, como getAccountBalance).
  * - De hoje em diante: pendentes (atrasados caem hoje), agendados, o que falta pagar das faturas e, nos meses

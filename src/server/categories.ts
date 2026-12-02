@@ -1,6 +1,6 @@
 /**
  * Gestão de categorias (D49). Nunca apaga: arquiva. Toda escrita em db.transaction() com audit_log.
- * Nome único entre irmãs (mesmo tipo e mesma mãe, sem diferenciar maiúsculas/acentos); apelidos do bot únicos entre as
+ * Nome único entre irmãs (mesmo tipo e mesma mãe, sem diferenciar maiúsculas/acentos); apelidos únicos entre as
  * ativas do mesmo tipo, mães e subcategorias juntas. Subcategorias (D74): 2 níveis, ver validateParent.
  */
 import { and, eq, isNull } from 'drizzle-orm';
@@ -172,7 +172,7 @@ export async function updateCategory(
     let name = row.name;
     if (input.name.replace(/\s+/g, ' ').trim() !== row.name) {
       if (isProtectedCategory(row.kind, row.name)) {
-        throw new UserError(`"${row.name}" é usada pelo bot e pelas importações e não pode ser renomeada.`);
+        throw new UserError(`"${row.name}" é usada pelas importações e não pode ser renomeada.`);
       }
       name = checkName(input.name, await siblingsOf(tx, row.kind, parentId), id);
     } else if (moves) {
@@ -227,7 +227,7 @@ export async function setCategoryArchived(ctx: ServiceCtx, id: string, archived:
     const row = await loadForUpdate(tx, id);
     if (archived === (row.archivedAt !== null)) return;
     if (archived && isProtectedCategory(row.kind, row.name)) {
-      throw new UserError(`"${row.name}" é usada pelo bot e pelas importações e não pode ser arquivada.`);
+      throw new UserError(`"${row.name}" é usada pelas importações e não pode ser arquivada.`);
     }
     if (archived) {
       const active = (await childrenOf(tx, id)).filter((c) => !c.archivedAt);

@@ -1,5 +1,5 @@
 /**
- * Validação de entrada (forms, Server Actions, bot) com mensagens em pt-BR.
+ * Validação de entrada (forms e Server Actions) com mensagens em pt-BR.
  * Valores monetários chegam como texto ("1.234,56") e saem em centavos.
  */
 import { z } from 'zod';
@@ -65,7 +65,7 @@ const paidFlag = z.preprocess(
 );
 
 export const entryInput = z.object({
-  /** já foi paga/recebida? (padrão do serviço: sim; o formulário envia a chave; sem ela, bot e importação seguem pagos) */
+  /** já foi paga/recebida? (padrão do serviço: sim; o formulário envia a chave; sem ela, importação e chamadas diretas seguem pagos) */
   paid: paidFlag,
   ...fundingFields,
   kind: z.enum(['INCOME', 'EXPENSE'], { error: 'Escolha receita ou despesa.' }),

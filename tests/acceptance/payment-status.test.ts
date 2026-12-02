@@ -58,10 +58,12 @@ const row = async (id: string) =>
       wallet: string | null;
       bank: string | null;
       method: string;
+      source: string;
       version: number;
     }>(
       `select status, due_date::text as due, posted_date::text as posted, amount_cents::text as amount,
-              benefit_wallet_id as wallet, bank_account_id as bank, payment_method::text as method, version
+              benefit_wallet_id as wallet, bank_account_id as bank, payment_method::text as method,
+              source::text as source, version
        from transactions where id = $1`,
       [id],
     )
@@ -245,7 +247,12 @@ describe('lançar despesa: a pagar ou já paga', () => {
       (await row(id)).version,
       expense({ description: 'Mercado corrigido', amount: 18_000, paymentMethod: 'PIX', paid: true }),
     );
-    expect(await row(id)).toMatchObject({ status: 'POSTED', amount: '18000', posted: '2026-10-17' });
+    expect(await row(id)).toMatchObject({
+      status: 'POSTED',
+      amount: '18000',
+      posted: '2026-10-17',
+      source: 'BOT',
+    });
     expect(await balance()).toBe(32_000);
 
     // Marcar como "a pagar" via edição (paid: false, D69)
@@ -255,14 +262,24 @@ describe('lançar despesa: a pagar ou já paga', () => {
       (await row(id)).version,
       expense({ description: 'Mercado corrigido', amount: 18_000, paymentMethod: 'PIX', paid: false }),
     );
-    expect(await row(id)).toMatchObject({ status: 'PENDING', due: '2026-10-17', posted: null });
+    expect(await row(id)).toMatchObject({
+      status: 'PENDING',
+      due: '2026-10-17',
+      posted: null,
+      source: 'BOT',
+    });
     expect(await balance()).toBe(50_000);
 
     // Confirmar pagamento e voltar a "a pagar" pelo menu (revertPayment)
     await confirmPayment(ctx, id, (await row(id)).version, { amount: 18_000, date: TODAY });
     expect(await balance()).toBe(32_000);
     await revertPayment(ctx, id, (await row(id)).version);
-    expect(await row(id)).toMatchObject({ status: 'PENDING', due: '2026-10-17', posted: null });
+    expect(await row(id)).toMatchObject({
+      status: 'PENDING',
+      due: '2026-10-17',
+      posted: null,
+      source: 'BOT',
+    });
     expect(await balance()).toBe(50_000);
   });
 
