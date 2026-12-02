@@ -8,6 +8,7 @@ import { addMonths, monthStart, toMonthParam, today } from '../../src/domain/dat
 import { e2eEnv } from './env';
 import { pickCategory } from './forms';
 import { login } from './login';
+import { visibleText } from './home';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -36,7 +37,7 @@ test('o previsto da Início abre o detalhe com o mesmo número e a conta de hoje
 
   await page.goto('/');
   const line = page.getByTestId('end-of-month');
-  const homeValue = money(await line.innerText());
+  const homeValue = money(await visibleText(line));
   await line.click();
   await expect(page).toHaveURL(/\/resumo\/previsto$/);
   await expect(page.getByRole('heading', { level: 1 })).toContainText('Previsto no fim do mês');
@@ -58,7 +59,7 @@ test('o previsto da Início abre o detalhe com o mesmo número e a conta de hoje
 
 test('o mês seguinte começa no previsto deste e bate com a Início daquele mês', async () => {
   await page.goto(`/?mes=${next}`);
-  const homeValue = money(await page.getByTestId('balance-main').innerText());
+  const homeValue = money(await visibleText(page.getByTestId('balance-main')));
   await page.getByTestId('end-of-month').click();
   await expect(page).toHaveURL(new RegExp(`/resumo/previsto\\?mes=${next}$`));
   await expect(page.getByRole('heading', { level: 1 })).toContainText('Estimado no fim do mês');
@@ -66,7 +67,7 @@ test('o mês seguinte começa no previsto deste e bate com a Início daquele mê
 
   // a composição parte do estimado do fim do mês atual, que é o total da tela do mês atual
   await page.goto('/resumo/previsto');
-  const currentEnd = money(await page.getByTestId('forecast-total').innerText());
+  const currentEnd = money(await visibleText(page.getByTestId('forecast-total')));
   await page.goto(`/resumo/previsto?mes=${next}`);
   await expect(page.getByTestId('forecast-equation')).toContainText(currentEnd);
   await noHorizontalScroll();

@@ -29,3 +29,13 @@ export async function openPayment(page: Page, item: Locator, name = 'Paguei') {
   }).toPass();
   return dialog;
 }
+
+/**
+ * Texto de um elemento, só depois de ele estar visível. Com os `loading.tsx`, a tela chega em streaming: o conteúdo
+ * fica num `<div hidden>` até trocar de lugar com o esqueleto, e o `innerText` de um elemento escondido vem sem as
+ * quebras de linha e com o que só aparece em telas maiores (`hidden sm:inline`). Use no lugar de `.innerText()`.
+ */
+export async function visibleText(locator: Locator) {
+  await expect(locator).toBeVisible();
+  return locator.innerText();
+}

@@ -5,10 +5,19 @@
 #   docker compose run --rm app node dist/seed.mjs
 name: finah
 
+# Rotação dos logs de TODOS os serviços (db, migrate, app, worker, backup, caddy): sem isso o json-file do Docker
+# cresce sem limite e pode encher o disco. Até 5 arquivos de 10 MB por container (~50 MB).
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: '10m'
+    max-file: '5'
+
 x-app: &app
   image: ${FINAH_IMAGE:-finah:local}
   build: .
   restart: unless-stopped
+  logging: *logging
   # o app roda como usuário sem privilégio (Dockerfile) e não precisa de nenhuma capability do Linux
   security_opt: [no-new-privileges:true]
   cap_drop: [ALL]
@@ -27,6 +36,7 @@ services:
   db:
     image: postgres:16-alpine
     restart: unless-stopped
+    logging: *logging
     security_opt: [no-new-privileges:true]
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-finah}
@@ -72,6 +82,7 @@ services:
     build: docker/backup
     image: finah-backup:local
     restart: unless-stopped
+    logging: *logging
     security_opt: [no-new-privileges:true]
     environment:
       PGHOST: db
@@ -97,6 +108,8 @@ services:
     image: caddy:2-alpine
     profiles: [vps]
     restart: unless-stopped
+    logging: *logging
+    security_opt: [no-new-privileges:true]
     environment:
       # Obrigatório só no perfil vps; vazio não impede `docker compose up` sem o Caddy.
       DOMAIN: ${DOMAIN:-}

@@ -1,6 +1,6 @@
 /**
  * Container `worker`: jobs em pg-boss (mesma imagem do app, outro entrypoint).
- * - heartbeat (30 min): prova de vida.
+ * - heartbeat (5 min): prova de vida (arquivo no volume `ops_status` + watchdog em memória).
  * - recurring-generate (todo dia 00:05 e ao subir): materializa as ocorrências de fixos (Fase 2).
  */
 import { PgBoss } from 'pg-boss';
@@ -8,6 +8,7 @@ import { createDb } from '@/db/client';
 import { DEFAULT_TZ, today } from '@/domain/dates';
 import { generateBenefitCredits } from '@/server/benefits';
 import { generateOccurrences } from '@/server/recurring';
+import { createHeartbeatMonitor, gracefulWatchdogExit, HEARTBEAT_CRON, heartbeatConfig } from './heartbeat';
 
 const url = process.env.DATABASE_URL;
 if (!url) {
@@ -18,7 +19,24 @@ if (!url) {
 const boss = new PgBoss({ connectionString: url, schema: 'pgboss' });
 boss.on('error', (err) => console.error('[worker] erro no pg-boss:', err));
 
+let stopping = false;
+
+// Watchdog em memória: não captura congelamento total do event loop (coberto pelo healthcheck e `/api/health/ops`).
+const heartbeat = createHeartbeatMonitor({
+  ...heartbeatConfig(),
+  onWatchdogTimeout: async () => {
+    if (stopping) return;
+    stopping = true;
+    await gracefulWatchdogExit({
+      stopBoss: (opts) => boss.stop(opts),
+      exit: (code) => process.exit(code),
+    });
+  },
+});
+
 await boss.start();
+await heartbeat.recordBoot();
+heartbeat.startWatchdog();
 
 // Limpeza idempotente de agendamento/fila legados do bot removido (T1).
 const LEGACY_BOT_REMINDERS = 'bot-reminders';
@@ -27,9 +45,9 @@ await boss.deleteQueue(LEGACY_BOT_REMINDERS).catch(() => {});
 
 const HEARTBEAT = 'heartbeat';
 await boss.createQueue(HEARTBEAT);
-await boss.schedule(HEARTBEAT, '*/30 * * * *', null, { tz: DEFAULT_TZ });
+await boss.schedule(HEARTBEAT, HEARTBEAT_CRON, null, { tz: DEFAULT_TZ });
 await boss.work(HEARTBEAT, async () => {
-  console.log(`[worker] heartbeat ${new Date().toISOString()}`);
+  await heartbeat.recordHeartbeat();
 });
 
 const { db } = createDb(url, { max: 2 });
@@ -47,11 +65,11 @@ await boss.send(GENERATE, null);
 
 console.log('[worker] pg-boss iniciado.');
 
-let stopping = false;
 async function shutdown(signal: string) {
   if (stopping) return;
   stopping = true;
   console.log(`[worker] ${signal} recebido, encerrando…`);
+  heartbeat.stopWatchdog();
   await boss.stop({ graceful: true, timeout: 10_000 });
   process.exit(0);
 }
