@@ -6,6 +6,10 @@ on:
   # Reaproveitado pelo deploy: nada vai para produção sem passar por aqui.
   workflow_call:
 
+# Mínimo: o CI só lê o código (roda em PR de repo público e também via workflow_call nos deploys).
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -16,6 +20,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v4 (versão do pnpm vem de package.json#packageManager)
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -47,6 +53,8 @@ jobs:
       DATABASE_URL: postgres://finah:finah@localhost:5432/finah
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -67,6 +75,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: .env de teste
         run: |
           cp .env.example .env
@@ -80,4 +90,9 @@ jobs:
             -e "s|^SEED_USER2_PASSWORD=.*|SEED_USER2_PASSWORD=senha-ci-esposa|" \
             -e "s|^SEED_OPENING_BALANCE=.*|SEED_OPENING_BALANCE=1.234,56|" \
             .env
+      - name: Caddyfile válido (perfil vps)
+        run: |
+          docker run --rm -e DOMAIN=finah.example.com \
+            -v "$PWD/docker/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
       - run: bash scripts/compose-smoke.sh
