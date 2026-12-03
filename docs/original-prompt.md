@@ -1,3 +1,5 @@
+> **Nota (02/12/2026):** Documento histórico do prompt inicial. Por decisão do usuário, o bot do Telegram (e qualquer integração com Telegram/LLM) foi **removido** do sistema.
+
 # Role & Contexto
 
 Atue como um Staff Software Engineer e Arquiteto de Sistemas especialista em aplicações financeiras (Fintech/Personal Finance).

@@ -74,7 +74,7 @@ Cada fase termina com o app utilizável. Marque os itens à medida que forem con
 - [x] Na rolagem: Gastos do mês, Cartões (faixa horizontal no celular, um cartão por vez com o próximo aparecendo na borda; lista na coluna do desktop), Benefícios, Empréstimos, Últimos lançamentos. Nomes de cartão, benefício e empréstimo quebram a linha em vez de serem cortados
 - [x] Desktop: 2 colunas com a lateral de largura fixa (22rem; 24rem a partir de 1280px), sem nomes cortados
 - [x] E2E `inicio.spec.ts`: saldo, previsão, Entrou, Saiu, A receber e A pagar visíveis sem rolar e acima da barra; pendentes com até 3 e "Ver todos". Helper `homePending` para os testes que dão baixa pela Início
-- [x] Regra U4a (SPEC D72): atrasados acompanham os meses seguintes no A pagar / A receber, no detalhe `/resumo`, na lista de pendentes e no bot, com teste de domínio e de aceitação
+- [x] Regra U4a (SPEC D72): atrasados acompanham os meses seguintes no A pagar / A receber, no detalhe `/resumo` e na lista de pendentes, com teste de domínio e de aceitação
 - [ ] `ListRow` nos "Últimos lançamentos" (bolinha "E" e selo "Pago" ainda aparecem) → **Fase E**, junto com a lista de Lançamentos, que usa o mesmo componente
 
 **Pronto quando:** os números de U3 aparecem sem rolar no celular e continuam batendo com o Resumo e os Relatórios (`fase4.spec.ts`). ✅ 31/10/2026

@@ -1,6 +1,6 @@
 # Finah — Controle Financeiro do Casal
 
-App web self-hosted para 2 usuários (Eduardo e esposa) controlarem uma conta principal compartilhada e cartões de crédito. Prioridade absoluta: **precisão contábil — nenhum centavo errado**. Segunda prioridade: uso rápido no celular (PWA + bot do Telegram).
+App web self-hosted para 2 usuários (Eduardo e esposa) controlarem uma conta principal compartilhada e cartões de crédito. Prioridade absoluta: **precisão contábil — nenhum centavo errado**. Segunda prioridade: uso rápido no celular (PWA).
 
 Leia antes de qualquer tarefa de domínio: `docs/SPEC.md` (regras e decisões) e `docs/ROADMAP.md` (fase atual e critérios de pronto).
 
@@ -10,10 +10,9 @@ Leia antes de qualquer tarefa de domínio: `docs/SPEC.md` (regras e decisões) e
 - Tailwind CSS + shadcn/ui + Lucide + Recharts
 - PostgreSQL 16+ via Drizzle ORM (`src/db/schema.ts`), migrações com drizzle-kit em `drizzle/`
 - Auth.js — provider de credenciais (email + senha argon2id), sessão JWT de 30 dias, sem tabelas de sessão
-- Zod para toda entrada (forms, Server Actions, payloads do bot, linhas de import)
+- Zod para toda entrada (forms, Server Actions, linhas de import)
 - Vitest + fast-check; testes de banco com PGlite (`@electric-sql/pglite`)
 - Jobs: pg-boss em container `worker` separado
-- Bot: grammY (Telegram); parsing via Anthropic SDK com saída estruturada
 - PWA instalável (manifest + service worker; não precisa funcionar offline)
 - pnpm. Ao instalar dependências, use as versões estáveis atuais e fixe-as no package.json.
 
@@ -32,7 +31,6 @@ Leia antes de qualquer tarefa de domínio: `docs/SPEC.md` (regras e decisões) e
 - `bash scripts/compose-smoke.sh` (stack do zero → seed → 2 logins → PWA → worker → backup/restore; roda no CI)
 - `pnpm tsx scripts/generate-icons.tsx` (regera os PNGs do PWA em `public/icons/`)
 - `VPS=root@<ip> bash scripts/sync-db-to-vps.sh` (copia o banco local para a VPS; ver docs/GUIA.md, só para a carga inicial)
-- `pnpm bot:webhook` / `pnpm bot:webhook --remove` (registra/remove o webhook do Telegram; só na VPS)
 
 Notas do Next 16: middleware agora é `src/proxy.ts`; `next lint` não existe (use `pnpm lint`); docs da versão instalada em `node_modules/next/dist/docs/`.
 
@@ -51,9 +49,8 @@ src/
     stock/             Casa (D81+): medida em inteiros (g/ml/un), quantidade por movimentos, FEFO, código do lote, reposição, remédios e embalagem aberta
   server/              serviços que unem domain + db, sempre em db.transaction()
   db/                  schema.ts, client.ts, seed.ts, seed-data.ts, queries/ (fórmulas canônicas em SQL)
-  bot/                 handlers grammY, parser (LLM), formatação de respostas
   importers/           ofx.ts, csv/nubank-card.ts, csv/nubank-account.ts, ...
-  worker/              entrypoint do container worker (pg-boss + polling do bot)
+  worker/              entrypoint do container worker (pg-boss: heartbeat, geração de fixos e benefícios)
 tests/acceptance/      cenários de ponta a ponta contra Postgres real (PGlite)
 ```
 
@@ -88,11 +85,11 @@ Implementações de referência em SQL em `tests/acceptance/card-ledger.test.ts`
 
 ## Convenções
 
-- Código e identificadores em inglês; **toda UI, mensagens de erro e respostas do bot em pt-BR**.
-- Formatação BRL com `Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' })`; o campo de valor (`MoneyInput`) tem máscara de centavos primeiro (digitar 1234 mostra "12,34"; `maskMoneyInput` em `domain/money.ts`), e o servidor segue aceitando "1.234,56", "1234,56" e "1234.56" (bot, importação).
+- Código e identificadores em inglês; **toda UI e mensagens de erro em pt-BR**.
+- Formatação BRL com `Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' })`; o campo de valor (`MoneyInput`) tem máscara de centavos primeiro (digitar 1234 mostra "12,34"; `maskMoneyInput` em `domain/money.ts`), e o servidor segue aceitando "1.234,56", "1234,56" e "1234.56" (importação).
 - Mobile-first: toda tela deve funcionar em 375px de largura. Ações frequentes (lançar, dar baixa) a no máximo 2 toques da home.
 - Server Actions retornam `{ ok: true, data } | { ok: false, error }` — nunca lançam para o cliente.
-- Identidade: `createdByUserId` = quem lançou (sessão ou remetente do bot). `beneficiaryUserId` = de quem é o gasto (null = casal).
+- Identidade: `createdByUserId` = quem lançou (sessão). `beneficiaryUserId` = de quem é o gasto (null = casal).
 
 ## Fluxo de trabalho
 
@@ -105,4 +102,4 @@ Implementações de referência em SQL em `tests/acceptance/card-ledger.test.ts`
 
 ## Fora do escopo (v1)
 
-Divisão de gastos entre o casal, conta PJ, investimentos/poupança (metas de economia), áudio no bot, multi-tenant, WhatsApp. (Orçamento por categoria e teto do mês entraram depois, na D79.)
+Divisão de gastos entre o casal, conta PJ, investimentos/poupança (metas de economia), bots/mensageria (Telegram, WhatsApp), multi-tenant. (Orçamento por categoria e teto do mês entraram depois, na D79.)
