@@ -3,7 +3,7 @@
  * leva à fatura; e um fixo mensal aparece como despesa prevista no mês seguinte (antes não aparecia).
  */
 import { expect, test, type Page } from '@playwright/test';
-import { addMonths, monthStart, toMonthParam, today } from '../../src/domain/dates';
+import { addDays, addMonths, monthStart, toMonthParam, today } from '../../src/domain/dates';
 import { e2eEnv } from './env';
 import { login } from './login';
 import { pickCategory } from './forms';
@@ -26,7 +26,8 @@ test.afterAll(async () => page.close());
 
 test('cada card da Home abre o detalhe do mês com o mesmo total', async () => {
   // dados dos quatro tipos: receita e despesa pagas, receita e despesa agendadas
-  const future = toIso(addDays10());
+  // "hoje" no fuso do casal, como o app (o relógio do CI está em UTC: depois das 21h já seria amanhã)
+  const future = addDays(today(), 10);
   for (const [desc, kind, amount, date] of [
     ['Receita paga resumo', 'Receita', '300,00', today()],
     ['Despesa paga resumo', 'Despesa', '45,00', today()],
@@ -131,12 +132,3 @@ test('mês passado: sem previsão; o detalhe abre vazio sem quebrar', async () =
   await expect(page.getByTestId('projected-line')).toHaveCount(0);
   await noHorizontalScroll();
 });
-
-function addDays10(): Date {
-  const d = new Date();
-  d.setDate(d.getDate() + 10);
-  return d;
-}
-function toIso(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
