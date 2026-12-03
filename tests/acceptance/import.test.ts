@@ -81,7 +81,6 @@ beforeEach(async () => {
       limitTotal: 430_000,
       closingDay: 9,
       dueDay: 16,
-      botAliases: ['nubank'],
     })
   ).id;
   // o que o usuário já tinha lançado à mão (como no caso real)
@@ -206,7 +205,6 @@ describe('importação da fatura (OFX Nubank)', () => {
         limitTotal: 100_000,
         closingDay: 3,
         dueDay: 10,
-        botAliases: [],
       })
     ).id;
     await expect(

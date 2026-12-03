@@ -6,6 +6,7 @@ import { expect, test } from '@playwright/test';
 import { e2eEnv } from './env';
 import { login } from './login';
 import { moreAction, pickCategory } from './forms';
+import { visibleText } from './home';
 
 test.beforeEach(async ({ page }) => {
   await login(page, e2eEnv.users.eduardo);
@@ -39,7 +40,7 @@ test('abrir a categoria pela pizza e por Relatórios, e trocar a categoria de um
     .getByRole('list', { name: 'Gasto por categoria' })
     .getByRole('listitem')
     .filter({ has: page.getByRole('link', { name: 'Mercado', exact: true }) });
-  const expected = (await sliceTotal.locator('.tabular-nums').first().innerText()).trim();
+  const expected = (await visibleText(sliceTotal.locator('.tabular-nums').first())).trim();
   await page
     .getByRole('list', { name: 'Gasto por categoria' })
     .getByRole('link', { name: 'Mercado', exact: true })

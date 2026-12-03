@@ -91,7 +91,7 @@ export async function importCardStatement(
     const lines = statement.transactions.map(classifyCardLine);
     const ofThis = paymentsOfThisInvoice(lines, statement.ledgerBalanceCents);
     const cats = await tx
-      .select({ id: categories.id, kind: categories.kind, botAliases: categories.botAliases })
+      .select({ id: categories.id, kind: categories.kind, aliases: categories.aliases })
       .from(categories)
       .where(isNull(categories.archivedAt));
 

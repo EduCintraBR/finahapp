@@ -5,6 +5,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { e2eEnv } from './env';
 import { login } from './login';
+import { visibleText } from './home';
 
 const cents = (text: string) => {
   const m = text.match(/(−|-)?\s*R\$\s*([\d.]+,\d{2})/);
@@ -12,7 +13,7 @@ const cents = (text: string) => {
   const v = Number(m[2]!.replace(/\./g, '').replace(',', ''));
   return m[1] ? -v : v;
 };
-const kpi = async (page: Page, slug: string) => cents(await page.getByTestId(`kpi-${slug}`).innerText());
+const kpi = async (page: Page, slug: string) => cents(await visibleText(page.getByTestId(`kpi-${slug}`)));
 
 test.beforeEach(async ({ page }) => {
   await login(page, e2eEnv.users.eduardo);

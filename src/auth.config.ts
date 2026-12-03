@@ -4,9 +4,9 @@ import type { NextAuthConfig } from 'next-auth';
 export function isPublicPath(pathname: string): boolean {
   return (
     pathname === '/login' ||
-    pathname.startsWith('/api/webhooks/') ||
     pathname.startsWith('/api/auth/') ||
-    pathname === '/api/health'
+    pathname === '/api/health' ||
+    pathname.startsWith('/api/health/')
   );
 }
 

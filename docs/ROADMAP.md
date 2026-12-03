@@ -9,7 +9,7 @@ Cada fase termina com o app **rodando e utilizável**. Marque os itens à medida
 - [x] Scaffold do Next.js (App Router, TS strict, Tailwind, shadcn/ui, ESLint, Prettier), pnpm, `output: 'standalone'`
 - [x] `src/db/schema.ts` + `drizzle/` já existentes; `drizzle.config.ts`; `src/db/client.ts`; scripts `db:*`
 - [x] Seed: 2 usuários (de `.env`), categorias (`seed-data.ts`), conta principal com saldo inicial
-- [x] Auth.js com credenciais (argon2id), sessão JWT de 30 dias, middleware protegendo tudo exceto `/login` e `/api/webhooks/*`, rate limit no login
+- [x] Auth.js com credenciais (argon2id), sessão JWT de 30 dias, middleware protegendo tudo exceto `/login` e `/api/health*`, rate limit no login
 - [x] `src/domain/money.ts` e `dates.ts` com testes, incluindo property tests (fast-check) do split de parcelas
 - [x] Vitest configurado; `tests/acceptance/card-ledger.test.ts` rodando via `pnpm test:acceptance`
 - [x] Dockerfile multi-stage multi-arch; `docker-compose.yml` com app, db, worker (stub), backup e caddy (perfil `vps`)
@@ -44,7 +44,7 @@ Cada fase termina com o app **rodando e utilizável**. Marque os itens à medida
 
 **Pronto quando:** depois de um mês real, o saldo do app bate com o extrato do banco. ✅ 01/11/2026: conferido pelo Eduardo, os saldos batem.
 
-> Status (17/10/2026): todos os itens implementados e testados — 160 testes de unidade, 47 de aceitação (PGlite) e 9 E2E no navegador (Chromium, tela de 375px) cobrindo lançar, fixo, baixa em 2 toques, estorno, conferência e filtros; stack Docker local atualizada e conferida. O bot está pronto e testado com Telegram e LLM simulados, mas **desligado** (`BOT_MODE=off`, decisão D19): ligar na VPS com token do @BotFather, `ANTHROPIC_API_KEY` e os IDs numéricos do Telegram no seed (ver docs/GUIA.md). O critério "um mês real batendo com o banco" só se cumpre com o uso.
+> Status (17/10/2026): todos os itens implementados e testados — 160 testes de unidade, 47 de aceitação (PGlite) e 9 E2E no navegador (Chromium, tela de 375px) cobrindo lançar, fixo, baixa em 2 toques, estorno, conferência e filtros; stack Docker local atualizada e conferida. _(Nota 02/12/2026: o bot do Telegram implementado nesta fase foi removido por decisão do usuário.)_
 
 ---
 
@@ -121,7 +121,7 @@ Pedido do usuário (02/11/2026): reclassificar cada gasto na categoria e subcate
 - [x] Regras puras (`validateParent`, `findNameClash`, `categoryLabel`) com testes em `src/domain/categories.test.ts`
 - [x] Serviço: criar subcategoria, `moveCategory` ("Mover para dentro de…"), arquivar/restaurar com a mãe, tudo com `audit_log`
 - [x] Relatórios (Bruto, Mensal, filtros) e Lançamentos somam/filtram pela mãe; teste de aceitação: a soma por categoria-mãe é idêntica à de antes de mover
-- [x] Ajustes → Categorias com subcategorias (criar "Dentro de", mover, arquivar); seletor de 2 níveis nos formulários; rótulo "Mãe › Filha" nas listas e no bot
+- [x] Ajustes → Categorias com subcategorias (criar "Dentro de", mover, arquivar); seletor de 2 níveis nos formulários; rótulo "Mãe › Filha" nas listas
 
 **Etapa 2 — Detalhe da categoria** (D75)
 
@@ -129,10 +129,10 @@ Pedido do usuário (02/11/2026): reclassificar cada gasto na categoria e subcate
 - [x] Troca rápida de categoria (`setTransactionCategory`) com `audit_log`, fixos ("só este"/"este e os próximos"), empréstimo bloqueado, pagamento antecipado trocando os dois
 - [x] Fatia "Outras" com a lista das categorias restantes
 
-**Etapa 3 — Filtros e bot** (D76)
+**Etapa 3 — Filtros** (D76)
 
 - [x] Filtro por subcategoria em Lançamentos e Relatórios
-- [x] Apelidos próprios de subcategoria no bot
+- [x] Apelidos próprios de subcategoria (usados na importação; parte do bot removida em 02/12/2026)
 
 **Ajuste depois do teste em dev** (D77, 02/11/2026)
 
@@ -190,10 +190,7 @@ Pedido do usuário (05/11/2026): guardar no app também as informações da casa
 - [x] "Abri" no lote e no produto (atômico, desfaz inteiro); lote aberto em unidades soltas para comprimido e cápsula
 - [x] Testes de aceitação (total conservado, nunca negativo, nada toca as Finanças) e e2e
 
-**Etapa 5 — Bot** (adiada por decisão do usuário em 06/11/2026; a Fase 8 vai a produção sem ela)
-
-- [ ] "tenho dipirona?", "comprei 6 galões de água de 5 L", "usei 2 leites", "o que vence esse mês?"
-- Decisões a registrar antes de retomar: (1) o bot muda o estoque direto ou pede confirmação, como nas Finanças; (2) nome ambíguo ("leite" com 3 produtos): pergunta qual ou usa o de validade mais próxima; (3) compra de produto que não existe: cria o produto ou só avisa
+**Etapa 5 — Bot** _(removida em 02/12/2026 por decisão do usuário: o Finah não terá bot nem integração com Telegram)_
 
 **Pronto quando:** a quantidade mostrada de qualquer produto é exatamente Σ dos movimentos não cancelados dos seus lotes, nenhum lote fica negativo, o envase tira das origens e cria o lote novo de uma vez (ou nada), e nada na Casa muda nenhum número das Finanças.
 
@@ -210,16 +207,13 @@ Pedido do usuário (25/11/2026): ao tocar no "Previsto no fim do mês", ver o c�
 - [x] Teste de aceitação: o fim de cada mês = Início = Projeção; dias passados = saldo real; nada gravado
 - [x] e2e em 375px
 
-**Pronto quando:** o fim de cada mês do dia a dia é exatamente o número da Início, da Projeção e do bot, os dias que já passaram mostram o saldo real, e a simulação não grava nada.
+**Pronto quando:** o fim de cada mês do dia a dia é exatamente o número da Início e da Projeção, os dias que já passaram mostram o saldo real, e a simulação não grava nada.
 
 ---
 
 ## Depois da v1 (backlog)
 
-- Migração para o NAS (Tailscale, bot em polling)
-- Áudio no bot (transcrição)
-- Alertas de orçamento pelo Telegram
+- Migração para o NAS (Tailscale)
 - Exportação CSV dos relatórios
 - Casa: leitura de código de barras pela câmera (cadastro e baixa)
-- Casa: bot do Telegram para o estoque (Fase 8, Etapa 5)
 - Casa: autonomia do estoque (ex.: quantos dias a água dura para 2 pessoas)

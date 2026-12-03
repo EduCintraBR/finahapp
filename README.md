@@ -6,8 +6,8 @@
 
 **Controle financeiro do casal, sem errar um centavo.**
 
-Uma conta principal compartilhada, cartões de crédito com fatura de verdade, importação do extrato do banco,
-relatórios que fecham e um bot no Telegram para lançar um gasto em uma linha.
+Uma conta principal compartilhada, cartões de crédito com fatura de verdade, importação do extrato do banco e
+relatórios que fecham.
 Self-hosted, feito para duas pessoas, pensado para o celular.
 
 [![CI/CD](https://github.com/EduCintraBR/finahapp/actions/workflows/deploy.yml/badge.svg?branch=main)](https://github.com/EduCintraBR/finahapp/actions/workflows/deploy.yml)
@@ -80,15 +80,7 @@ de **precisão contábil**: o que o app mostra bate com o extrato do banco, cent
 
 ### Categorias
 
-- Crie, renomeie e arquive categorias; ajuste os **apelidos** que o bot e a importação usam para reconhecê-las.
-
-### Bot do Telegram
-
-- Mande `mercado 180 no pix`, `tênis 600 no nubank em 3x` ou `recebi 5000 de salário`: o bot entende (via Claude Haiku, leve e barato), lança e mostra o saldo.
-- Quando não tem certeza, mostra o que entendeu e pede confirmação. `/desfazer` volta atrás, e **✏️ Corrigir** troca a categoria ou de quem é o gasto, antes ou depois de lançar.
-- **Pergunte** com as suas palavras: limite dos cartões, contas pendentes do mês, resumo de fatura, gastos por categoria, resumo do mês, últimos lançamentos. Sem mês dito vale o mês atual; aceita "novembro", "mês que vem", "mês passado". Também por comando (`/limite`, `/pendentes novembro`, `/fatura nubank`, `/gastos`, `/resumo`, `/ultimos`).
-- Lança **receitas** e despesas ("recebi 5000 de salário"). Todo dia às 9h chega o lembrete do que vence.
-- Só responde aos dois usuários cadastrados; o contexto enviado ao modelo nunca inclui saldos.
+- Crie, renomeie e arquive categorias; ajuste os **apelidos** que a importação usa para reconhecê-las.
 
 ## Princípios (as regras que não se quebram)
 
@@ -119,9 +111,8 @@ Dados financeiros de duas pessoas, na internet: o Finah é fechado por padrão.
 | App       | Next.js 16 (App Router) + TypeScript `strict`, Tailwind CSS, shadcn/ui, Recharts               |
 | Dados     | PostgreSQL 16 com Drizzle ORM e migrações versionadas                                          |
 | Auth      | Auth.js (e-mail e senha com argon2id, sessão JWT)                                              |
-| Validação | Zod em tudo que entra (formulários, ações, bot, linhas importadas)                             |
-| Jobs      | pg-boss num container `worker` (ocorrências de fixos, lembretes, bot em polling)               |
-| Bot       | grammY + Claude (Anthropic SDK com saída estruturada)                                          |
+| Validação | Zod em tudo que entra (formulários, ações, linhas importadas)                                  |
+| Jobs      | pg-boss num container `worker` (ocorrências de fixos, créditos de benefícios e heartbeat)      |
 | Testes    | Vitest, fast-check (property tests do dinheiro), PGlite (Postgres real nos testes), Playwright |
 | Infra     | Docker Compose, nginx + Let's Encrypt, backup diário com cópia no Google Drive (rclone)        |
 
@@ -138,7 +129,7 @@ pnpm dev                    # http://localhost:3000
 ```
 
 Ou a stack completa (app, worker, banco e backup): `docker compose up -d --build`.
-O guia completo, com bot, produção e backup, está em [docs/GUIA.md](docs/GUIA.md).
+O guia completo, com produção e backup, está em [docs/GUIA.md](docs/GUIA.md).
 
 ## Qualidade
 
@@ -158,11 +149,11 @@ pnpm typecheck && pnpm lint && pnpm test && pnpm test:acceptance && pnpm test:e2
 feature ──► dev ──► Pull Request ──► main ──► produção (finahapp.com)
              │                           │
              └─ CI ─► deploy dev         └─ CI completo ─► deploy automático
-                (servidor local, Tailscale)
+                (VPS de dev, Tailscale)
 ```
 
 - **`main` é produção.** Todo push na `main` (normalmente o merge de um Pull Request da `dev`) roda o CI completo e, **só se tudo passar**, o GitHub Actions publica na VPS.
-- **`dev` é onde o trabalho acontece e tem o seu ambiente**: todo push na `dev` (merge de PR ou commit direto) roda o CI e, se passar, publica no **servidor local**, acessado pelo Tailscale em **https://cintraserver.taile04221.ts.net** (runner self-hosted, stack e banco próprios e o bot desligado; a VPS só roda a produção). Pull Requests rodam o CI, sem publicar.
+- **`dev` é onde o trabalho acontece e tem o seu ambiente**: todo push na `dev` (merge de PR ou commit direto) roda o CI e, se passar, publica na **VPS de dev** (separada da de produção), acessada pelo Tailscale em **https://finah-dev.taile04221.ts.net** (stack e banco próprios; a VPS de produção só roda a produção). Pull Requests rodam o CI, sem publicar.
 - **A `main` é protegida**: só entra por Pull Request, com o CI verde (typecheck/lint/testes, E2E e compose do zero); não aceita push direto nem force push.
 - O deploy faz **backup do banco**, envia o código, sobe a nova versão (as migrações rodam antes do app), confere se o app respondeu e **volta para a versão anterior** se algo falhar.
 - Detalhes em [`deploy.yml`](.github/workflows/deploy.yml) (produção), [`deploy-dev.yml`](.github/workflows/deploy-dev.yml) (dev) e [`ci.yml`](.github/workflows/ci.yml).
@@ -171,12 +162,12 @@ feature ──► dev ──► Pull Request ──► main ──► produção
 
 - [docs/SPEC.md](docs/SPEC.md): regras de negócio e o registro de decisões
 - [docs/ROADMAP.md](docs/ROADMAP.md): fases, o que está pronto e os critérios
-- [docs/GUIA.md](docs/GUIA.md): guia de uso, bot, produção e backup
+- [docs/GUIA.md](docs/GUIA.md): guia de uso, produção e backup
 - [CLAUDE.md](CLAUDE.md): convenções de código e invariantes do projeto
 
 ## Status
 
-Em produção desde outubro de 2026. Fases 1 a 4 concluídas (fundação, conta, cartões, relatórios), mais a importação
-de extrato e fatura do Nubank e o bot do Telegram. Próximos passos no [roadmap](docs/ROADMAP.md).
+Em produção desde outubro de 2026. Fases 1 a 8 e Previsto dia a dia concluídas (fundação, conta, cartões, relatórios,
+importação de extrato e fatura do Nubank, subcategorias, orçamentos e estoque da Casa). Próximos passos no [roadmap](docs/ROADMAP.md).
 
 Projeto pessoal, ainda sem licença definida.

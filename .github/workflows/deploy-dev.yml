@@ -1,7 +1,21 @@
 # CD do ambiente de desenvolvimento: todo push na `dev` (merge de PR ou commit direto) roda o CI completo e, se passar,
-# publica no servidor local (cintraserver, acessível pela tailnet em https://cintraserver.taile04221.ts.net).
-# O deploy roda num runner self-hosted (label `finah-dev`) instalado no próprio servidor: stack, banco e .env em /opt/finah-dev.
+# publica no servidor de dev (VPS própria, separada da produção, acessível só pela tailnet; URL na variável DEV_APP_URL).
+# O job roda num runner da GitHub (`ubuntu-latest`), entra na tailnet como nó efêmero `tag:ci` (a ACL só libera a
+# porta 22 do servidor de dev) e manda por SSH só o SHA do commit. A chave de deploy tem "forced command": no servidor
+# ela só executa /usr/local/bin/finah-dev-deploy (cópia de scripts/deploy-dev-remote.sh), que confere o SHA contra a
+# `origin/dev` (só o topo), faz o checkout, o build, espera os healthchecks e volta atrás se falhar. Não há runner self-hosted nem
+# comando livre no servidor (repo público). Passo a passo, ACL e segredos: docs/DEPLOY-DEV.md.
+# Gatilhos só de push/dispatch na `dev`: nunca pull_request/pull_request_target (os segredos não chegam a PRs).
 # A produção (VPS) só muda pelo deploy.yml (push na `main`).
+#
+# Variável do ambiente `development` (Environment variables): DEV_APP_URL = URL da dev na tailnet (só para o link do deploy).
+# Segredos do ambiente `development` (Settings → Environments → development, só para a branch `dev`):
+#   TS_OAUTH_CLIENT_ID     cliente OAuth do Tailscale (escopo auth_keys, tag tag:ci)
+#   TS_OAUTH_SECRET        segredo desse cliente
+#   DEV_DEPLOY_HOST        IP ou nome do servidor de dev na tailnet
+#   DEV_DEPLOY_USER        usuário de deploy no servidor de dev (não é o root)
+#   DEV_DEPLOY_SSH_KEY     chave privada SSH dedicada ao deploy da dev (forced command no servidor)
+#   DEV_DEPLOY_KNOWN_HOSTS linha(s) do known_hosts do servidor de dev (ssh-keyscan -t ed25519 <ip-tailnet>)
 name: Deploy dev
 
 on:
@@ -24,56 +38,35 @@ jobs:
   deploy:
     name: Publicar em dev
     needs: ci
-    runs-on: [self-hosted, finah-dev]
-    timeout-minutes: 25
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     environment:
       name: development
-      url: https://cintraserver.taile04221.ts.net
-    env:
-      APP_DIR: /opt/finah-dev
-      COMPOSE: docker compose -p finah-dev
+      url: ${{ vars.DEV_APP_URL }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Entra na tailnet (nó efêmero tag:ci)
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+          ping: ${{ secrets.DEV_DEPLOY_HOST }}
 
-      - name: Guarda a imagem atual (para voltar atrás)
-        run: docker image inspect finah-dev:local >/dev/null 2>&1 && docker tag finah-dev:local finah-dev:previous || echo 'sem imagem anterior'
-
-      - name: Copia o código
-        # O .env e os backups são só do servidor.
+      - name: SSH
+        env:
+          DEV_DEPLOY_HOST: ${{ secrets.DEV_DEPLOY_HOST }}
+          DEV_DEPLOY_USER: ${{ secrets.DEV_DEPLOY_USER }}
+          DEV_DEPLOY_SSH_KEY: ${{ secrets.DEV_DEPLOY_SSH_KEY }}
+          DEV_DEPLOY_KNOWN_HOSTS: ${{ secrets.DEV_DEPLOY_KNOWN_HOSTS }}
         run: |
-          rsync -a --delete \
-            --include '.env.example' --exclude '.git/' --exclude '.github/' --exclude 'node_modules/' \
-            --exclude '.next/' --exclude '.env' --exclude '.env.*' \
-            --exclude '/backups/' --exclude '/docker/backup/rclone/' \
-            ./ "$APP_DIR/"
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEV_DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEV_DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          printf 'Host dev\n  HostName %s\n  User %s\n  IdentityFile ~/.ssh/deploy_key\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n  ServerAliveInterval 30\n' \
+            "$DEV_DEPLOY_HOST" "$DEV_DEPLOY_USER" > ~/.ssh/config
+          chmod 600 ~/.ssh/config
 
-      - name: Build e restart (as migrações rodam antes do app)
-        run: cd "$APP_DIR" && $COMPOSE up -d --build --remove-orphans
-
-      - name: Espera o app responder
-        run: |
-          for i in $(seq 1 40); do
-            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 http://127.0.0.1:3001/api/health || true)
-            echo "tentativa $i: HTTP $code"
-            [ "$code" = "200" ] && exit 0
-            sleep 5
-          done
-          echo "O app não ficou saudável a tempo."
-          exit 1
-
-      - name: Conferência final (login no ar, containers saudáveis)
-        run: |
-          curl -fsS --max-time 15 http://127.0.0.1:3001/login | grep -q Finah
-          cd "$APP_DIR" && $COMPOSE ps --format '{{.Name}} {{.Status}}'
-
-      - name: Volta para a versão anterior se algo falhou
-        if: failure()
-        run: |
-          echo "::error::Deploy em dev falhou: voltando para a imagem anterior."
-          cd "$APP_DIR" && $COMPOSE logs --tail=60 app migrate || true
-          if docker image inspect finah-dev:previous >/dev/null 2>&1; then
-            docker tag finah-dev:previous finah-dev:local
-            cd "$APP_DIR" && $COMPOSE up -d --no-build
-          else
-            echo 'sem imagem anterior para restaurar'
-          fi
+      - name: Publica o commit (checkout, build, healthchecks e rollback rodam no servidor)
+        # O servidor ignora qualquer outro texto: só aceita o SHA de 40 caracteres que é o topo atual da origin/dev.
+        run: ssh dev "$GITHUB_SHA"

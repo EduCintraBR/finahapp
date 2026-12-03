@@ -135,7 +135,6 @@ async function populate() {
     limitTotal: 500_000,
     closingDay: 9,
     dueDay: 16,
-    botAliases: [],
   });
   await createCardPurchase(ctx, {
     cardId: card.id,
@@ -304,7 +303,6 @@ describe('atrasados acompanham os meses seguintes até a baixa (D72)', () => {
       limitTotal: 500_000,
       closingDay: 9,
       dueDay: 16,
-      botAliases: [],
     });
     await createCardPurchase(ctx, {
       cardId: card.id,

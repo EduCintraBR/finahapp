@@ -64,7 +64,6 @@ beforeEach(async () => {
       limitTotal: 500_000,
       closingDay,
       dueDay,
-      botAliases: [],
     });
   a = (await card('Cartão A', 9, 16)).id;
   b = (await card('Cartão B', 3, 10)).id;

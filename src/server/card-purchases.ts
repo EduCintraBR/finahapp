@@ -143,7 +143,7 @@ async function insertPlan(
 export async function createCardPurchase(
   ctx: ServiceCtx,
   input: CardPurchaseInput,
-  source: 'MANUAL' | 'BOT' = 'MANUAL',
+  source: 'MANUAL' = 'MANUAL',
 ): Promise<{ transactionId: string; planId: string; invoiceId: string }> {
   return ctx.db.transaction(async (tx) => {
     const account = await getPrimaryAccount(tx);

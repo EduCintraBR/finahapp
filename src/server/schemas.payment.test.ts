@@ -12,7 +12,7 @@ const base = {
 };
 
 describe('entryInput: chave "Já paguei" e aporte (D69)', () => {
-  it('"true"/"false" do formulário; ausente fica indefinido (bot e importação seguem pagos)', () => {
+  it('"true"/"false" do formulário; ausente fica indefinido (importação e chamadas diretas seguem pagos)', () => {
     expect(entryInput.parse({ ...base, paid: 'true' }).paid).toBe(true);
     expect(entryInput.parse({ ...base, paid: 'false' }).paid).toBe(false);
     expect(entryInput.parse(base).paid).toBeUndefined();

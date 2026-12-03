@@ -90,16 +90,16 @@ const normalize = (s: string) =>
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
 
-/** Sugere categoria pelos apelidos (bot_aliases) contidos na descrição. null = "A classificar". */
+/** Sugere categoria pelos apelidos contidos na descrição. null = "A classificar". */
 export function suggestCategory(
   description: string,
-  categories: readonly { id: string; kind: string; botAliases: readonly string[] }[],
+  categories: readonly { id: string; kind: string; aliases: readonly string[] }[],
 ): string | null {
   const text = ` ${normalize(description)} `;
   let best: { id: string; len: number } | null = null;
   for (const c of categories) {
     if (c.kind !== 'EXPENSE') continue;
-    for (const alias of c.botAliases) {
+    for (const alias of c.aliases) {
       const a = normalize(alias);
       if (a.length >= 3 && text.includes(` ${a} `) && (!best || a.length > best.len))
         best = { id: c.id, len: a.length };

@@ -7,6 +7,7 @@ import { addMonths, monthStart, toMonthParam, today } from '../../src/domain/dat
 import { e2eEnv } from './env';
 import { login } from './login';
 import { pickCategory } from './forms';
+import { visibleText } from './home';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -54,7 +55,7 @@ test('cada card da Home abre o detalhe do mês com o mesmo total', async () => {
     ['a-pagar', 'A pagar', 'Despesa agendada resumo', futureQs],
   ] as const) {
     await page.goto(`/${qs}`);
-    const cardText = (await kpi(slug).innerText()).replace(/\s+/g, ' ');
+    const cardText = (await visibleText(kpi(slug))).replace(/\s+/g, ' ');
     const cardAmount = /R\$\s[\d.]+,\d{2}/.exec(cardText)![0];
     await kpi(slug).click();
     await expect(page).toHaveURL(new RegExp(`/resumo/${slug}`));
@@ -76,7 +77,7 @@ test('o detalhe do mês seguinte mostra o fixo mensal como despesa prevista, que
 
   // mês seguinte na Home: o fixo conta em "A pagar" (antes ficava de fora)
   await page.goto(`/?mes=${next}`);
-  const cardText = (await kpi('a-pagar').innerText()).replace(/\s+/g, ' ');
+  const cardText = (await visibleText(kpi('a-pagar'))).replace(/\s+/g, ' ');
   expect(cardText).not.toContain('R$ 0,00');
   await kpi('a-pagar').click();
   await expect(page).toHaveURL(new RegExp(`/resumo/a-pagar\\?mes=${next}$`));

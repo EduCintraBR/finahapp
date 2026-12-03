@@ -139,7 +139,6 @@ beforeEach(async () => {
       limitTotal: 500_000,
       closingDay: 3,
       dueDay: 10,
-      botAliases: ['nubank', 'roxinho'],
     })
   ).id;
 });
@@ -359,7 +358,6 @@ describe('cartão adicional e exclusão (D28, D31)', () => {
         limitTotal: null,
         closingDay: 3,
         dueDay: 10,
-        botAliases: [],
       })
     ).id;
     await createCardPurchase(ctx, purchase({ cardId: add, installments: 1, amount: 5000 }));

@@ -1,7 +1,7 @@
 /**
  * Seed idempotente: 2 usuários (do .env), categorias (seed-data.ts) e a conta principal.
  * Pode rodar quantas vezes quiser:
- *  - usuários: upsert por email (nome, cor, Telegram e senha voltam a ser os do .env);
+ *  - usuários: upsert por email (nome, cor e senha voltam a ser os do .env);
  *  - categorias: só insere as que faltam (edições feitas no app são preservadas);
  *  - conta principal: criada uma única vez. O saldo inicial NUNCA é alterado por um novo seed,
  *    porque mudaria o saldo derivado de todo o histórico.
@@ -36,9 +36,6 @@ const userSchema = (n: 1 | 2) =>
     password: z
       .string({ error: `SEED_USER${n}_PASSWORD é obrigatório.` })
       .min(10, { error: `SEED_USER${n}_PASSWORD precisa ter pelo menos 10 caracteres.` }),
-    telegramUserId: optional(
-      z.string().regex(/^\d+$/, { error: `SEED_USER${n}_TELEGRAM_ID precisa ser numérico.` }),
-    ).transform((v) => (v === undefined ? null : Number(v))),
     color: optional(z.string().max(16)).transform((v) => v ?? null),
   });
 
@@ -71,7 +68,6 @@ export function seedConfigFromEnv(env: Record<string, string | undefined>): Seed
     name: env[`SEED_USER${n}_NAME`],
     email: env[`SEED_USER${n}_EMAIL`],
     password: env[`SEED_USER${n}_PASSWORD`],
-    telegramUserId: env[`SEED_USER${n}_TELEGRAM_ID`],
     color: env[`SEED_USER${n}_COLOR`],
   });
   const parsed = seedConfigSchema.safeParse({
@@ -113,7 +109,6 @@ export async function seed(db: AnyDB, config: SeedConfig): Promise<SeedReport> {
         name: u.name,
         email: u.email,
         passwordHash: hashes[i]!,
-        telegramUserId: u.telegramUserId,
         color: u.color,
       };
       const [existing] = await tx.select({ id: users.id }).from(users).where(eq(users.email, u.email));
@@ -137,7 +132,7 @@ export async function seed(db: AnyDB, config: SeedConfig): Promise<SeedReport> {
         name: c.name,
         kind,
         icon: c.icon,
-        botAliases: [...c.botAliases],
+        aliases: [...c.aliases],
       }));
       const inserted = await tx
         .insert(categories)

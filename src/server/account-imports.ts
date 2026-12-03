@@ -163,7 +163,7 @@ export async function importAccountStatement(
         .where(and(eq(creditCards.isAdditional, true), isNull(creditCards.archivedAt)))
     ).flatMap((c) => (c.holderName ? [c.holderName] : []));
     const cats = await tx
-      .select({ id: categories.id, kind: categories.kind, botAliases: categories.botAliases })
+      .select({ id: categories.id, kind: categories.kind, aliases: categories.aliases })
       .from(categories)
       .where(isNull(categories.archivedAt));
 

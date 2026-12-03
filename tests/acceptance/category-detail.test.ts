@@ -76,7 +76,6 @@ beforeEach(async () => {
       limitTotal: 1_000_000,
       closingDay: 3,
       dueDay: 10,
-      botAliases: [],
     })
   ).id;
   horti = (

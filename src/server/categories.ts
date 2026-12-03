@@ -1,6 +1,6 @@
 /**
  * Gestão de categorias (D49). Nunca apaga: arquiva. Toda escrita em db.transaction() com audit_log.
- * Nome único entre irmãs (mesmo tipo e mesma mãe, sem diferenciar maiúsculas/acentos); apelidos do bot únicos entre as
+ * Nome único entre irmãs (mesmo tipo e mesma mãe, sem diferenciar maiúsculas/acentos); apelidos únicos entre as
  * ativas do mesmo tipo, mães e subcategorias juntas. Subcategorias (D74): 2 níveis, ver validateParent.
  */
 import { and, eq, isNull } from 'drizzle-orm';
@@ -24,7 +24,7 @@ const snapshot = (c: CategoryRow) => ({
   kind: c.kind,
   parentId: c.parentId,
   icon: c.icon,
-  botAliases: c.botAliases,
+  aliases: c.aliases,
   archived: c.archivedAt !== null,
 });
 
@@ -125,7 +125,7 @@ export async function createCategory(
     const icon = checkIcon(input.icon ?? null);
     const [row] = await tx
       .insert(categories)
-      .values({ name, kind, parentId, icon, botAliases: input.aliases })
+      .values({ name, kind, parentId, icon, aliases: input.aliases })
       .returning();
     await audit(tx, {
       userId: ctx.userId,
@@ -172,19 +172,19 @@ export async function updateCategory(
     let name = row.name;
     if (input.name.replace(/\s+/g, ' ').trim() !== row.name) {
       if (isProtectedCategory(row.kind, row.name)) {
-        throw new UserError(`"${row.name}" é usada pelo bot e pelas importações e não pode ser renomeada.`);
+        throw new UserError(`"${row.name}" é usada pelas importações e não pode ser renomeada.`);
       }
       name = checkName(input.name, await siblingsOf(tx, row.kind, parentId), id);
     } else if (moves) {
       checkName(row.name, await siblingsOf(tx, row.kind, parentId), id);
     }
     // só confere os apelidos que mudaram (não bloqueia por conflito antigo)
-    const added = input.aliases.filter((a) => !row.botAliases.includes(a));
+    const added = input.aliases.filter((a) => !row.aliases.includes(a));
     if (!row.archivedAt) checkAliases(added, others);
     const icon = input.icon === undefined || input.icon === row.icon ? row.icon : checkIcon(input.icon);
     const [updated] = await tx
       .update(categories)
-      .set({ name, icon, botAliases: input.aliases, parentId })
+      .set({ name, icon, aliases: input.aliases, parentId })
       .where(eq(categories.id, id))
       .returning();
     await audit(tx, {
@@ -227,7 +227,7 @@ export async function setCategoryArchived(ctx: ServiceCtx, id: string, archived:
     const row = await loadForUpdate(tx, id);
     if (archived === (row.archivedAt !== null)) return;
     if (archived && isProtectedCategory(row.kind, row.name)) {
-      throw new UserError(`"${row.name}" é usada pelo bot e pelas importações e não pode ser arquivada.`);
+      throw new UserError(`"${row.name}" é usada pelas importações e não pode ser arquivada.`);
     }
     if (archived) {
       const active = (await childrenOf(tx, id)).filter((c) => !c.archivedAt);
@@ -245,7 +245,7 @@ export async function setCategoryArchived(ctx: ServiceCtx, id: string, archived:
     if (!archived) {
       // ao restaurar, os apelidos voltam a valer: não podem colidir com os de outra categoria ativa
       const others = (await sameKind(tx, row.kind)).filter((o) => o.id !== id);
-      checkAliases(row.botAliases, others);
+      checkAliases(row.aliases, others);
     }
     const [updated] = await tx
       .update(categories)

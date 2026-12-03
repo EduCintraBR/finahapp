@@ -5,12 +5,50 @@
 # A cópia off-site é SEMPRE cifrada com age para a chave pública BACKUP_AGE_RECIPIENT: o Drive/B2 só vê
 # arquivos .dump.age. A chave privada fica com o dono (fora da VPS). Sem a chave pública, nada é enviado.
 # Rodar na mão: docker compose exec backup backup.sh
+#
+# Status para a monitoria (BACKUP_STATUS_FILE, ex.: /ops-status/backup/backup-status.json, lido pelo GET /api/health/ops):
+#   {"status":"ok"|"error","timestamp":<epoch>,"offsite":"ok"|"skipped"|"error","last_ok":<epoch>|null}
+# Gravado de forma atômica (mktemp na própria pasta, só do root, + mv). "ok" só no fim, depois do off-site quando RCLONE_REMOTE está definido;
+# qualquer falha (inclusive RCLONE_REMOTE sem BACKUP_AGE_RECIPIENT) grava "error". last_ok guarda o último sucesso.
 set -eu
+# Dumps, cópias cifradas e temporários só para o root (0600); o status é liberado para leitura logo abaixo.
+umask 077
+
+STATUS_FILE="${BACKUP_STATUS_FILE:-}"
+offsite=skipped
+[ -n "${RCLONE_REMOTE:-}" ] && offsite=error # só vira "ok" depois do rclone
+
+write_status() { # write_status <ok|error>
+  [ -n "$STATUS_FILE" ] || return 0
+  now="$(date +%s)"
+  last_ok="$(sed -n 's/.*"last_ok":\([0-9][0-9]*\).*/\1/p' "$STATUS_FILE" 2>/dev/null || true)"
+  [ "$1" = ok ] && last_ok="$now"
+  status_dir="$(dirname "$STATUS_FILE")"
+  mkdir -p "$status_dir" && chmod 755 "$status_dir" # o app (outro usuário, só leitura) precisa entrar
+  tmp="$(mktemp "$status_dir/.backup-status.XXXXXX")"
+  printf '{"status":"%s","timestamp":%s,"offsite":"%s","last_ok":%s}\n' "$1" "$now" "$offsite" "${last_ok:-null}" > "$tmp"
+  chmod 644 "$tmp"
+  mv -f "$tmp" "$STATUS_FILE"
+}
+
+on_exit() {
+  code=$?
+  if [ "$code" -ne 0 ]; then
+    echo "[backup] $(date -Iseconds) FALHOU (código $code)"
+    write_status error || echo "[backup] não consegui gravar $STATUS_FILE"
+  fi
+}
+trap on_exit EXIT
+trap 'exit 130' INT TERM
 
 KEEP_DAILY="${BACKUP_KEEP_DAILY:-14}"
 KEEP_WEEKLY="${BACKUP_KEEP_WEEKLY:-8}"
 DIR=/backups
 mkdir -p "$DIR/daily" "$DIR/weekly" "$DIR/offsite/daily" "$DIR/offsite/weekly"
+# Permissões explícitas a cada execução (além do umask 077): pastas 0700 e dumps/cópias 0600, só o root lê.
+# Também corrige dumps antigos que nasceram 0644. Só muda permissão: nada é apagado aqui.
+chmod 700 "$DIR" "$DIR/daily" "$DIR/weekly" "$DIR/offsite" "$DIR/offsite/daily" "$DIR/offsite/weekly"
+find "$DIR" -type f \( -name 'finah-*.dump' -o -name 'finah-*.dump.age' \) ! -perm 600 -exec chmod 600 {} +
 
 stamp="$(date +%Y%m%d-%H%M%S)"
 file="$DIR/daily/finah-$stamp.dump"
@@ -20,9 +58,11 @@ pg_dump --format=custom --no-owner --no-privileges --file="$file.partial"
 # Garante que o arquivo é legível pelo pg_restore antes de considerá-lo válido.
 pg_restore --list "$file.partial" > /dev/null
 mv "$file.partial" "$file"
+chmod 600 "$file"
 
 if [ "$(date +%u)" = "7" ]; then
   cp "$file" "$DIR/weekly/"
+  chmod 600 "$DIR/weekly/$(basename "$file")"
   echo "[backup] cópia semanal criada"
 fi
 
@@ -43,13 +83,17 @@ if [ -n "${RCLONE_REMOTE:-}" ]; then
   enc="$DIR/offsite/daily/$(basename "$file").age"
   age --encrypt --recipient "$BACKUP_AGE_RECIPIENT" --output "$enc.partial" "$file"
   mv "$enc.partial" "$enc"
-  if [ "$(date +%u)" = "7" ]; then cp "$enc" "$DIR/offsite/weekly/"; fi
+  chmod 600 "$enc"
+  if [ "$(date +%u)" = "7" ]; then cp "$enc" "$DIR/offsite/weekly/" && chmod 600 "$DIR/offsite/weekly/$(basename "$enc")"; fi
   pruneage() { ls -1t "$1"/finah-*.dump.age 2>/dev/null | tail -n "+$(($2 + 1))" | while read -r old; do rm -f "$old"; done; }
   pruneage "$DIR/offsite/daily" "$KEEP_DAILY"
   pruneage "$DIR/offsite/weekly" "$KEEP_WEEKLY"
   # copy (não sync): um disco local vazio nunca apaga os backups remotos. Só a pasta cifrada sai.
   rclone copy "$DIR/offsite" "$RCLONE_REMOTE" --config /config/rclone/rclone.conf
   echo "[backup] cópia cifrada enviada para $RCLONE_REMOTE ($(basename "$enc"))"
+  offsite=ok
 fi
+
+write_status ok
 
 echo "[backup] ok ($(du -h "$file" | cut -f1))"

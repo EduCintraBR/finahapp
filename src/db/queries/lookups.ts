@@ -1,5 +1,4 @@
 import { asc, count, eq, inArray, isNull, or, type SQL } from 'drizzle-orm';
-import { categoryLabel } from '@/domain/categories';
 import type { AnyDB } from '../client';
 import { categories, recurringTemplates, transactions, users } from '../schema';
 
@@ -40,17 +39,6 @@ export async function listCategories(
     .orderBy(asc(categories.name));
 }
 
-/** id → "Mercado › Hortifruti" (subcategoria) ou "Mercado" (D74), para textos do bot. */
-export async function categoryLabels(db: AnyDB): Promise<Map<string, string>> {
-  const rows = await db
-    .select({ id: categories.id, name: categories.name, parentId: categories.parentId })
-    .from(categories);
-  const names = new Map(rows.map((r) => [r.id, r.name]));
-  return new Map(
-    rows.map((r) => [r.id, categoryLabel(r.name, r.parentId ? (names.get(r.parentId) ?? null) : null)]),
-  );
-}
-
 export type ManagedCategory = {
   id: string;
   name: string;
@@ -58,7 +46,7 @@ export type ManagedCategory = {
   parentId: string | null;
   /** nome do ícone Lucide (categories.icon) */
   icon: string | null;
-  botAliases: string[];
+  aliases: string[];
   archived: boolean;
   /** lançamentos (não apagados) + fixos ativos que usam a categoria */
   usageCount: number;
@@ -87,7 +75,7 @@ export async function listManagedCategories(db: AnyDB): Promise<ManagedCategory[
     kind: c.kind,
     parentId: c.parentId,
     icon: c.icon,
-    botAliases: c.botAliases,
+    aliases: c.aliases,
     archived: c.archivedAt !== null,
     usageCount: used(c.id),
   }));

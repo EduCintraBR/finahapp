@@ -28,7 +28,7 @@ async function fundingCategoryId(tx: Tx): Promise<string> {
   if (found) return found.id;
   const [row] = await tx
     .insert(categories)
-    .values({ name: FUNDING_CATEGORY_NAME, kind: 'INCOME', botAliases: [] })
+    .values({ name: FUNDING_CATEGORY_NAME, kind: 'INCOME', aliases: [] })
     .returning({ id: categories.id });
   return row!.id;
 }

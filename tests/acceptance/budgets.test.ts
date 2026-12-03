@@ -76,7 +76,6 @@ beforeEach(async () => {
       limitTotal: 1_000_000,
       closingDay: 3,
       dueDay: 10,
-      botAliases: [],
     })
   ).id;
   // 12x de R$ 100,00: fatura que fecha em 03/11 e vence em 10/11 → no Gasto Mensal a partir de novembro
