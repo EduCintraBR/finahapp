@@ -4,7 +4,8 @@
  * conferido a cada passo (fórmula canônica). Datas relativas a "hoje" (fechamento dia 3).
  */
 import { expect, test, type Page } from '@playwright/test';
-import { today } from '../../src/domain/dates';
+import { resolveInvoice } from '../../src/domain/card/invoices';
+import { addMonths, formatMonthLabel, today } from '../../src/domain/dates';
 import { e2eEnv } from './env';
 import { login } from './login';
 import { pickCategory } from './forms';
@@ -121,10 +122,16 @@ test('cancelar a compra toda (Modo B): o que já foi pago volta como crédito', 
   await page.getByRole('radio', { name: /Cancelar a compra toda/ }).click();
   await page.getByRole('button', { name: 'Cancelar compra' }).click();
   await expect(page.getByText('Cancelada').first()).toBeVisible();
-  // o crédito cai na fatura aberta atual (a mesma da 1ª parcela), não numa fatura distante
+  // o crédito cai na fatura aberta atual (a mesma da 1ª parcela), não numa fatura distante.
+  // O mês sai da regra do cartão (fechamento dia 3, invariante 5) e da própria linha da 1ª parcela,
+  // nunca de um mês fixo: no dia do fechamento a fatura atual já é a do mês seguinte (e vira o ano).
+  const firstInvoice = formatMonthLabel(
+    resolveInvoice(today(), [], { closingDay: 3, dueDay: 10 }).referenceMonth,
+  );
+  await expect(page.getByRole('link', { name: /^1\/3/ })).toContainText(`fatura de ${firstInvoice}`);
   const credit = page.getByRole('link', { name: /Estorno Tênis/ });
   await expect(credit).toContainText(brl('30,00'));
-  await expect(credit).toContainText(/fatura de novembro|fatura de dezembro/);
+  await expect(credit).toContainText(`fatura de ${firstInvoice}`);
   await page.goto(cardUrl);
   // parcelas não cobradas canceladas; crédito = antecipação paga (30,00); pagamento de 33,34 continua valendo
   await expect(available(page)).toContainText(brl('5.063,34'));
@@ -150,7 +157,8 @@ test('parcelamento em andamento: só as parcelas restantes', async () => {
   await page.goto(`${cardUrl}/em-andamento`);
   await page.getByLabel('Descrição').fill('Geladeira');
   await page.getByLabel('Valor total da compra').fill('1.000,00');
-  await page.getByLabel('Data da compra').fill('2026-03-05');
+  // compra de 8 meses atrás: a 9ª de 10 parcelas é a deste mês (sem data fixa que envelhece)
+  await page.getByLabel('Data da compra').fill(addMonths(today(), -8));
   await page.getByLabel('Parcela atual', { exact: true }).fill('9');
   await page.getByLabel('Total de parcelas').fill('10');
   await pickCategory(page, 'Casa e manutenção');
