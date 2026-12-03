@@ -26,6 +26,13 @@ npm-debug.log*
 # backups locais
 /backups/
 
+# config do rclone (tem o token do Google Drive); só o .gitkeep é versionado
+/docker/backup/rclone/*
+!/docker/backup/rclone/.gitkeep
+
+# trava do deploy da dev (scripts/deploy-dev-remote.sh)
+/.deploy.lock
+
 # playwright
 /test-results/
 /playwright-report/
