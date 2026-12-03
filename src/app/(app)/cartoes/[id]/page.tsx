@@ -228,7 +228,6 @@ export default async function CardPage({ params, searchParams }: PageProps<'/car
               dueDay: c.dueDay,
               firstDueDays: c.firstDueDays,
               closeBeforeDays: c.closeBeforeDays,
-              botAliases: c.botAliases,
             }}
           />
           <ActionButton
@@ -238,8 +237,7 @@ export default async function CardPage({ params, searchParams }: PageProps<'/car
             label={store ? 'Arquivar crediário' : 'Arquivar cartão'}
             confirm={{
               title: store ? 'Arquivar este crediário?' : 'Arquivar este cartão?',
-              description:
-                'Ele some das listas e do bot. Só é possível sem parcelas em faturas abertas ou futuras.',
+              description: 'Ele some das listas. Só é possível sem parcelas em faturas abertas ou futuras.',
               confirmLabel: 'Arquivar',
             }}
           />

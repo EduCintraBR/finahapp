@@ -20,7 +20,7 @@ type Kind = 'EXPENSE' | 'INCOME';
 export type ParentOption = { id: string; name: string; kind: Kind; icon: string | null };
 
 const ALIAS_HINT =
-  'Palavras que o bot e a importação usam para reconhecer. Separe por vírgula. Ex.: luz, energia, água';
+  'Palavras que a importação usa para reconhecer. Separe por vírgula. Ex.: luz, energia, água';
 
 const ICON_HINT = 'Aparece nas listas, nos lançamentos e na escolha da categoria.';
 const SUB_ICON_HINT = 'Sem ícone próprio, a subcategoria usa o da categoria.';
@@ -147,7 +147,7 @@ type Editable = {
   kind: Kind;
   parentId: string | null;
   icon: string | null;
-  botAliases: string[];
+  aliases: string[];
 };
 
 /**
@@ -191,7 +191,7 @@ export function EditCategoryForm({
       <Field
         label="Nome"
         htmlFor="edit-name"
-        hint={isProtected ? 'Usada pelo bot e pelas importações: o nome não muda.' : undefined}
+        hint={isProtected ? 'Usada pelas importações: o nome não muda.' : undefined}
       >
         <Input
           id="edit-name"
@@ -211,7 +211,7 @@ export function EditCategoryForm({
         />
       </Field>
       <Field label="Apelidos" htmlFor="edit-aliases" hint={ALIAS_HINT}>
-        <Textarea id="edit-aliases" name="aliases" rows={2} defaultValue={c.botAliases.join(', ')} />
+        <Textarea id="edit-aliases" name="aliases" rows={2} defaultValue={c.aliases.join(', ')} />
       </Field>
       <FormError message={state && !state.ok ? state.error : null} />
       {state?.ok && <p className="text-sm text-income">Salvo.</p>}

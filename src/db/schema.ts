@@ -84,7 +84,9 @@ export const importLineStatus = pgEnum('import_line_status', [
   'PENDING_REVIEW', 'MATCHED', 'CREATED', 'IGNORED',
 ]);
 
+/** @deprecated: sai no T3 */
 export const botMessageType = pgEnum('bot_message_type', ['TEXT', 'VOICE', 'COMMAND']);
+/** @deprecated: sai no T3 */
 export const botMessageStatus = pgEnum('bot_message_status', [
   'RECEIVED', 'PARSED', 'AWAITING_CONFIRMATION', 'CREATED', 'REJECTED', 'UNDONE', 'FAILED',
 ]);
@@ -95,7 +97,8 @@ export const users = pgTable('users', {
   name: varchar('name', { length: 80 }).notNull(),
   email: varchar('email', { length: 160 }).notNull().unique(),
   passwordHash: text('password_hash').notNull(),           // argon2id
-  telegramUserId: bigint('telegram_user_id', { mode: 'number' }).unique(), // whitelist do bot
+  /** @deprecated: sai no T3 */
+  telegramUserId: bigint('telegram_user_id', { mode: 'number' }).unique(),
   color: varchar('color', { length: 16 }),                 // badge "Ele/Ela" na UI
   // 2FA (TOTP, D64): segredos cifrados com AES-256-GCM (chave derivada do AUTH_SECRET); nunca em texto puro
   totpSecret: text('totp_secret'),                          // autenticador ativo
@@ -146,7 +149,7 @@ export const categories = pgTable('categories', {
   parentId: uuid('parent_id').references((): AnyPgColumn => categories.id),
   icon: varchar('icon', { length: 40 }),   // nome do ícone Lucide
   color: varchar('color', { length: 16 }),
-  botAliases: text('bot_aliases').array().notNull().default(sql`'{}'::text[]`), // "mercado","super"
+  aliases: text('bot_aliases').array().notNull().default(sql`'{}'::text[]`), // "mercado","super" (coluna mantida até eventual migração)
   archivedAt: timestamp('archived_at', { withTimezone: true }),
   createdAt: createdAt(),
 }, (t) => [
@@ -179,7 +182,8 @@ export const creditCards = pgTable('credit_cards', {
   firstDueDays: smallint('first_due_days'),          // crediário: prazo da 1ª fatura (ex.: 40 dias)
   closeBeforeDays: smallint('close_before_days'),    // crediário: fecha N dias antes do vencimento
   paymentAccountId: uuid('payment_account_id').notNull().references(() => bankAccounts.id),
-  botAliases: text('bot_aliases').array().notNull().default(sql`'{}'::text[]`), // "itaú","roxinho"
+  /** @deprecated: sai no T3 */
+  botAliases: text('bot_aliases').array().notNull().default(sql`'{}'::text[]`),
   archivedAt: timestamp('archived_at', { withTimezone: true }),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
@@ -794,7 +798,8 @@ export const stockChecks = pgTable('stock_checks', {
   createdAt: createdAt(),
 }, (t) => [index('stock_checks_lot').on(t.lotId)]);
 
-// ─────────────────────────── bot ───────────────────────────
+// ─────────────────────────── bot (@deprecated: sai no T3) ───────────────────────────
+/** @deprecated: sai no T3 */
 export const botMessages = pgTable('bot_messages', {
   id: pk(),
   telegramUpdateId: bigint('telegram_update_id', { mode: 'number' }).notNull().unique(), // idempotência (Telegram reenvia)

@@ -1,11 +1,11 @@
 /**
- * Regras puras das categorias (D49): nome, apelidos do bot e categorias protegidas.
+ * Regras puras das categorias (D49): nome, apelidos e categorias protegidas.
  * Sem banco e sem Next: o serviço em src/server/categories.ts só orquestra.
  */
 
 export type CategoryKind = 'EXPENSE' | 'INCOME';
 
-/** O bot e as importações caem nestas quando não reconhecem a categoria: não podem sumir nem mudar de nome. */
+/** As importações caem nestas quando não reconhecem a categoria: não podem sumir nem mudar de nome. */
 const PROTECTED: readonly { kind: CategoryKind; name: string }[] = [
   { kind: 'EXPENSE', name: 'A classificar' },
   { kind: 'INCOME', name: 'Outras receitas' },
@@ -14,7 +14,7 @@ const PROTECTED: readonly { kind: CategoryKind; name: string }[] = [
 export const isProtectedCategory = (kind: CategoryKind, name: string): boolean =>
   PROTECTED.some((p) => p.kind === kind && p.name === name);
 
-/** Mesma normalização do reconhecimento por apelido (importação e bot): sem acento, minúsculas, símbolos viram espaço. */
+/** Mesma normalização do reconhecimento por apelido (importação): sem acento, minúsculas, símbolos viram espaço. */
 export function normalizeAlias(s: string): string {
   return s
     .normalize('NFD')
@@ -45,12 +45,12 @@ export function parseAliases(input: string): string[] {
 /** Apelidos que já pertencem a outra categoria (o reconhecimento ficaria ambíguo). */
 export function findAliasConflicts(
   aliases: readonly string[],
-  others: readonly { name: string; botAliases: readonly string[] }[],
+  others: readonly { name: string; aliases: readonly string[] }[],
 ): { alias: string; categoryName: string }[] {
   const conflicts: { alias: string; categoryName: string }[] = [];
   for (const raw of aliases) {
     const alias = normalizeAlias(raw);
-    const owner = others.find((o) => o.botAliases.some((a) => normalizeAlias(a) === alias));
+    const owner = others.find((o) => o.aliases.some((a) => normalizeAlias(a) === alias));
     if (owner) conflicts.push({ alias, categoryName: owner.name });
   }
   return conflicts;
@@ -91,7 +91,7 @@ export function validateParent(
   if (isProtectedCategory(child.kind, child.name))
     return {
       ok: false,
-      error: `"${child.name}" é usada pelo bot e pelas importações e não pode virar subcategoria.`,
+      error: `"${child.name}" é usada pelas importações e não pode virar subcategoria.`,
     };
   if (parent.parentId !== null)
     return { ok: false, error: 'Só há 2 níveis: categoria e subcategoria. Escolha uma categoria de topo.' };

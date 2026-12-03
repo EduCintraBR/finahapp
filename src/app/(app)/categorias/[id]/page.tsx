@@ -66,7 +66,7 @@ export default async function EditCategoryPage({ params, searchParams }: PagePro
       c={s}
       href={`/categorias/${s.id}`}
       icon={s.icon ?? c.icon}
-      details={[usageLabel(s.usageCount), aliasesLabel(s.botAliases)]}
+      details={[usageLabel(s.usageCount), aliasesLabel(s.aliases)]}
       trailing={
         s.archived ? undefined : (
           <ActionButton

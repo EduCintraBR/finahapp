@@ -232,11 +232,8 @@ describe('gracefulWatchdogExit', () => {
     vi.useRealTimers();
   });
 
-  it('aguarda bot.stop e boss.stop({ graceful: true, timeout }) antes de chamar exit(1)', async () => {
+  it('aguarda boss.stop({ graceful: true, timeout }) antes de chamar exit(1)', async () => {
     const order: string[] = [];
-    const stopBot = vi.fn(async () => {
-      order.push('bot.stop');
-    });
     const stopBoss = vi.fn(async (opts: { graceful: true; timeout: number }) => {
       expect(opts).toEqual({ graceful: true, timeout: DEFAULT_BOSS_STOP_TIMEOUT_MS });
       order.push('boss.stop');
@@ -245,9 +242,9 @@ describe('gracefulWatchdogExit', () => {
       order.push(`exit:${code}`);
     });
 
-    await gracefulWatchdogExit({ stopBot, stopBoss, exit, error: vi.fn() });
+    await gracefulWatchdogExit({ stopBoss, exit, error: vi.fn() });
 
-    expect(order).toEqual(['bot.stop', 'boss.stop', 'exit:1']);
+    expect(order).toEqual(['boss.stop', 'exit:1']);
     expect(exit).toHaveBeenCalledWith(1);
   });
 

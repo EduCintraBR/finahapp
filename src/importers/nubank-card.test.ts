@@ -61,9 +61,9 @@ describe('paymentsOfThisInvoice (D34)', () => {
 
 describe('suggestCategory', () => {
   const cats = [
-    { id: 'mercado', kind: 'EXPENSE', botAliases: ['mercado', 'supermercado'] },
-    { id: 'transporte', kind: 'EXPENSE', botAliases: ['uber', '99'] },
-    { id: 'salario', kind: 'INCOME', botAliases: ['mercado'] },
+    { id: 'mercado', kind: 'EXPENSE', aliases: ['mercado', 'supermercado'] },
+    { id: 'transporte', kind: 'EXPENSE', aliases: ['uber', '99'] },
+    { id: 'salario', kind: 'INCOME', aliases: ['mercado'] },
   ];
   it('pelo apelido contido na descrição (palavra inteira, o mais específico)', () => {
     expect(suggestCategory('Gp Supermercado', cats)).toBe('mercado');

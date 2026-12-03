@@ -130,7 +130,7 @@ export async function currentOpenInvoice(tx: Tx, card: CardRow, today: ISODate) 
  * de vencimento fixos: o dia do vencimento do ciclo (`dueDay`) é definido pela compra que abre o ciclo.
  */
 const cardValues = (input: CardInput, kind: CardRow['kind']) => {
-  const common = { name: input.name, limitTotalCents: input.limitTotal, botAliases: input.botAliases };
+  const common = { name: input.name, limitTotalCents: input.limitTotal };
   if (kind === 'STORE_CREDIT') {
     return {
       ...common,

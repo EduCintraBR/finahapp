@@ -384,7 +384,6 @@ export async function listActiveCards(db: AnyDB) {
       name: creditCards.name,
       isAdditional: creditCards.isAdditional,
       holderName: creditCards.holderName,
-      botAliases: creditCards.botAliases,
       closingDay: creditCards.closingDay,
       dueDay: creditCards.dueDay,
     })

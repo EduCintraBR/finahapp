@@ -1,4 +1,4 @@
-/** Rótulos pt-BR dos enums (compartilhados por servidor, cliente e bot). */
+/** Rótulos pt-BR dos enums (compartilhados por servidor e cliente). */
 
 export const ACCOUNT_PAYMENT_METHODS = [
   'PIX',

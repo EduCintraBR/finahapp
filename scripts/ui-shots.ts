@@ -177,7 +177,7 @@ async function populate(db: AnyDB, hoje: ISODate) {
   await bill('FIXED', 'Academia', 'Cuidados pessoais', '119,90', '12', 'DEBIT', 'v');
 
   const card = async (o: Record<string, string>) =>
-    (await createCard(ctx(start), S.cardInput.parse({ botAliases: '', ...o }))).id;
+    (await createCard(ctx(start), S.cardInput.parse({ ...o }))).id;
   const nubank = await card({
     name: 'Nubank Ultravioleta',
     issuer: 'Nubank',
@@ -742,7 +742,6 @@ function startServer() {
       DATABASE_URL: dbUrl(DB_NAME),
       AUTH_SECRET,
       AUTH_URL: BASE,
-      BOT_MODE: 'off',
       NEXT_DIST_DIR: '.next-shots',
       NEXT_TELEMETRY_DISABLED: '1',
     },

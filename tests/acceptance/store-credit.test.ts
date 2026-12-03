@@ -73,7 +73,6 @@ const storeCredit = (over: Partial<CardInput> = {}): CardInput => ({
   limitTotal: 65_000,
   firstDueDays: 40,
   closeBeforeDays: 7,
-  botAliases: ['shopee'],
   ...over,
 });
 const purchase = (over: Partial<CardPurchaseInput> = {}): CardPurchaseInput => ({
@@ -512,7 +511,6 @@ describe('mudar o dia do vencimento das faturas (D73)', () => {
         limitTotal: 100_000,
         closingDay: 3,
         dueDay: 10,
-        botAliases: [],
       })
     ).id;
     await createCardPurchase(ctx, purchase({ cardId: nubank, originalAmount: undefined, installments: 1 }));

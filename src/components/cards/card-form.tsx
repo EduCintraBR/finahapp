@@ -23,7 +23,6 @@ export type CardDefaults = {
   dueDay: number;
   firstDueDays: number | null;
   closeBeforeDays: number | null;
-  botAliases: string[];
 };
 
 /** Cadastro de cartão ou de crediário (D73: crédito de loja, com prazo da 1ª fatura em vez de dias fixos). */
@@ -100,19 +99,6 @@ export function CardForm({
           name="limitTotal"
           required={store || !additional}
           defaultValue={defaults?.limitText}
-        />
-      </Field>
-
-      <Field
-        label="Apelidos para o bot"
-        htmlFor="c-aliases"
-        hint={store ? 'Separados por vírgula. Ex.: shopee' : 'Separados por vírgula. Ex.: nubank, roxinho'}
-      >
-        <Input
-          id="c-aliases"
-          name="botAliases"
-          maxLength={400}
-          defaultValue={defaults?.botAliases.join(', ')}
         />
       </Field>
 

@@ -1,5 +1,5 @@
 /**
- * Validação de entrada (forms, Server Actions, bot) com mensagens em pt-BR.
+ * Validação de entrada (forms e Server Actions) com mensagens em pt-BR.
  * Valores monetários chegam como texto ("1.234,56") e saem em centavos.
  */
 import { z } from 'zod';
@@ -65,7 +65,7 @@ const paidFlag = z.preprocess(
 );
 
 export const entryInput = z.object({
-  /** já foi paga/recebida? (padrão do serviço: sim; o formulário envia a chave; sem ela, bot e importação seguem pagos) */
+  /** já foi paga/recebida? (padrão do serviço: sim; o formulário envia a chave; sem ela, importação e chamadas diretas seguem pagos) */
   paid: paidFlag,
   ...fundingFields,
   kind: z.enum(['INCOME', 'EXPENSE'], { error: 'Escolha receita ou despesa.' }),
@@ -152,15 +152,6 @@ const dayCount = (label: string) =>
 
 const checkbox = z.preprocess((v) => v === 'on' || v === 'true' || v === true, z.boolean());
 
-/** "Roxinho, nubank" → ['roxinho', 'nubank'] (minúsculas, sem acento), como os aliases das categorias. */
-const aliases = z
-  .preprocess((v) => (typeof v === 'string' ? v : ''), z.string().max(400))
-  .transform((v) =>
-    [...new Set(v.split(',').map((a) => a.normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toLowerCase()))].filter(
-      Boolean,
-    ),
-  );
-
 export const cardInput = z
   .object({
     name: z
@@ -195,7 +186,6 @@ export const cardInput = z
       blankToUndefined,
       dayCount('em quantos dias antes a fatura fecha').optional(),
     ),
-    botAliases: aliases,
   })
   .superRefine((c, ctx) => {
     const issue = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message });

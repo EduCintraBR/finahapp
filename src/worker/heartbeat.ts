@@ -84,7 +84,6 @@ export async function writeHeartbeatFile(filePath: string, nowMs: number): Promi
 }
 
 export type WatchdogExitOptions = {
-  stopBot?: () => Promise<unknown>;
   stopBoss: (opts: { graceful: true; timeout: number }) => Promise<unknown>;
   exit: (code: number) => void;
   stopTimeoutMs?: number;
@@ -92,7 +91,7 @@ export type WatchdogExitOptions = {
 };
 
 /**
- * Encerra recursos do worker (bot + pg-boss com timeout) antes de sair com código 1 no watchdog.
+ * Encerra o pg-boss com timeout antes de sair com código 1 no watchdog.
  * Garante que o processo sempre sai mesmo se `boss.stop` lançar erro ou travar além do limite.
  */
 export async function gracefulWatchdogExit(opts: WatchdogExitOptions): Promise<void> {
@@ -100,13 +99,6 @@ export async function gracefulWatchdogExit(opts: WatchdogExitOptions): Promise<v
   const error = opts.error ?? console.error;
 
   const stopAll = async () => {
-    if (opts.stopBot) {
-      try {
-        await opts.stopBot();
-      } catch (err) {
-        error('[worker] erro ao parar bot durante encerramento do watchdog:', err);
-      }
-    }
     try {
       await opts.stopBoss({ graceful: true, timeout: stopTimeoutMs });
     } catch (err) {
