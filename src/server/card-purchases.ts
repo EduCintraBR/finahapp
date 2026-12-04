@@ -13,7 +13,13 @@ import {
   transactions,
   users,
 } from '@/db/schema';
+import { invoiceRows } from '@/db/queries/cards';
 import { checkNotBeforeOpening } from '@/domain/account/rules';
+import {
+  checkInvoicePurchaseDate,
+  isCurrentOpenInvoice,
+  purchaseWindow,
+} from '@/domain/card/current-invoice';
 import { buildInstallments } from '@/domain/card/purchases';
 import { compareDates, monthStart, type ISODate } from '@/domain/dates';
 import { audit } from './audit';
@@ -158,6 +164,16 @@ export async function createCardPurchase(
     const card = await loadCard(tx, input.cardId);
     await checkExpenseCategory(tx, input.categoryId);
     await checkUser(tx, input.beneficiaryUserId);
+    if (input.expectedInvoiceId) {
+      await checkExpectedInvoice(
+        tx,
+        card,
+        input.expectedInvoiceId,
+        input.date,
+        ctx.today,
+        account.openingBalanceDate,
+      );
+    }
     return insertPlan(tx, ctx, {
       card,
       description: input.description,
@@ -173,6 +189,31 @@ export async function createCardPurchase(
       source,
     });
   });
+}
+
+/**
+ * D99: compra lançada de dentro da fatura. A fatura precisa ser deste cartão e a atual em aberto, e a data precisa
+ * cair nela pela alocação de sempre (invariante 5 / ciclo do crediário): nunca cai em silêncio em outra fatura.
+ */
+async function checkExpectedInvoice(
+  tx: Tx,
+  card: CardRow,
+  invoiceId: string,
+  date: ISODate,
+  today: ISODate,
+  floor: ISODate,
+) {
+  const rows = await invoiceRows(tx, [card.id]);
+  const target = rows.find((r) => r.id === invoiceId);
+  if (!target) throw new UserError('Fatura não encontrada neste cartão.');
+  if (!isCurrentOpenInvoice(card, target, rows, today)) {
+    throw new UserError(
+      'Esta fatura não é mais a atual em aberto. Volte ao cartão e lance a compra de novo.',
+    );
+  }
+  const window = purchaseWindow(card, target, rows, floor);
+  const err = window ? checkInvoicePurchaseDate(date, window) : 'Esta data não cai nesta fatura.';
+  if (err) throw new UserError(err);
 }
 
 /** Assinatura no cartão (D33): compra à vista ligada ao template e ao mês. */

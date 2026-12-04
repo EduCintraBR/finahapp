@@ -4,8 +4,9 @@
  */
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { centsFromDb } from '@/server/context';
-import { isAdvancePayment, isCurrentOpenInvoice } from '@/domain/card/advance';
+import { isAdvancePayment } from '@/domain/card/advance';
 import { availableLimit, invoiceState, remainingToPay, type InvoiceState } from '@/domain/card/invoices';
+import { isCurrentOpenInvoice, purchaseWindow } from '@/domain/card/current-invoice';
 import { placePurchase, purchaseInterest } from '@/domain/card/store-credit';
 import { compareDates, monthStart, type ISODate } from '@/domain/dates';
 import type { AnyDB } from '../client';
@@ -285,6 +286,7 @@ export async function getInvoiceDetail(db: AnyDB, invoiceId: string, today: ISOD
       { ...inv.invoice, totalCents: row?.totalCents ?? 0, paidCents: row?.paidCents ?? 0 },
       today,
     ),
+    // D98/D99: a fatura atual em aberto (adiantar e lançar compra)
     isCurrentOpenInvoice: currentOpen,
     items,
     payments: payments.map((p) => ({
@@ -293,6 +295,39 @@ export async function getInvoiceDetail(db: AnyDB, invoiceId: string, today: ISOD
     })),
   };
 }
+
+/**
+ * D99: destino de uma compra lançada de dentro da fatura (`/lancamentos/novo?fatura=`). null se a fatura não existe,
+ * é de outro cartão, de cartão arquivado ou não é a atual em aberto: aí o formulário segue o fluxo normal.
+ * A janela de datas não passa do início do controle da conta (`floor`).
+ */
+export async function getPurchaseTarget(
+  db: AnyDB,
+  cardId: string,
+  invoiceId: string,
+  today: ISODate,
+  floor: ISODate,
+) {
+  const [inv] = await db
+    .select({ invoice: invoices, card: creditCards })
+    .from(invoices)
+    .innerJoin(creditCards, eq(creditCards.id, invoices.creditCardId))
+    .where(and(eq(invoices.id, invoiceId), eq(invoices.creditCardId, cardId)));
+  if (!inv || inv.card.archivedAt) return null;
+  const rows = await invoiceRows(db, [cardId]);
+  if (!isCurrentOpenInvoice(inv.card, inv.invoice, rows, today)) return null;
+  const window = purchaseWindow(inv.card, inv.invoice, rows, floor);
+  if (!window) return null;
+  return {
+    invoiceId: inv.invoice.id,
+    cardId: inv.card.id,
+    cardName: inv.card.name,
+    referenceMonth: inv.invoice.referenceMonth,
+    closingDate: inv.invoice.closingDate,
+    window,
+  };
+}
+export type PurchaseTarget = NonNullable<Awaited<ReturnType<typeof getPurchaseTarget>>>;
 
 export async function listCardPlans(db: AnyDB, cardId: string, today: ISODate) {
   const rows = await db
