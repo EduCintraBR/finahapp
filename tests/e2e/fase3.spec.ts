@@ -61,22 +61,22 @@ test('compra parcelada em 3x pelo botão +, resto do arredondamento na 1ª', asy
   await expect(available(page)).toContainText(brl('4.900,00'));
 });
 
-test('fatura da 1ª parcela: pagar libera o limite', async () => {
+test('fatura da 1ª parcela, ainda aberta: adiantar (D98) libera o limite', async () => {
   await page.goto(planUrl);
   await page.getByRole('link', { name: /^1\/3/ }).click();
   await expect(page).toHaveURL(/\/cartoes\/faturas\//);
   await expect(page.getByText('Aberta').first()).toBeVisible();
-  await page.getByRole('button', { name: 'Pagar fatura' }).click();
+  await page.getByRole('button', { name: 'Adiantar fatura' }).click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog.getByLabel('Valor pago')).toHaveValue('33,34');
-  await dialog.getByRole('button', { name: 'Confirmar pagamento' }).click();
+  await expect(dialog.getByLabel('Valor a adiantar')).toHaveValue('33,34');
+  await dialog.getByRole('button', { name: 'Confirmar adiantamento' }).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByTestId('invoice-paid')).toContainText(brl('33,34'));
   await page.goto(cardUrl);
   await expect(available(page)).toContainText(brl('4.933,34'));
 });
 
-test('fatura paga: a linha do pagamento cabe na tela e o Desfazer devolve a fatura para em aberto', async () => {
+test('fatura adiantada: a linha do adiantamento cabe na tela e o Desfazer devolve o que falta pagar', async () => {
   // esta página (browser.newPage) não herda o celular da configuração: fixa os 375px aqui
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto(planUrl);
@@ -90,14 +90,14 @@ test('fatura paga: a linha do pagamento cabe na tela e o Desfazer devolve a fatu
   await expect(page.getByText(/por Eduardo/)).toBeVisible();
 
   await desfazer.click();
-  await page.getByRole('alertdialog').getByRole('button', { name: 'Desfazer pagamento' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Desfazer adiantamento' }).click();
   await expect(page.getByRole('button', { name: 'Desfazer', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Pagar fatura' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Adiantar fatura' })).toBeVisible();
 
-  // refaz o pagamento: os próximos testes seguem com a fatura paga
-  await page.getByRole('button', { name: 'Pagar fatura' }).click();
+  // refaz o adiantamento: os próximos testes seguem com a fatura quitada até agora
+  await page.getByRole('button', { name: 'Adiantar fatura' }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('button', { name: 'Confirmar pagamento' }).click();
+  await dialog.getByRole('button', { name: 'Confirmar adiantamento' }).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByTestId('invoice-paid')).toContainText(brl('33,34'));
 });

@@ -111,7 +111,12 @@ beforeEach(async () => {
       [nubank],
     )
   )[0]!.id;
-  await payInvoice(ctx, nov, { amount: 11_359, date: '2026-10-15', paymentMethod: 'OTHER' });
+  await payInvoice(
+    ctx,
+    nov,
+    { amount: 11_359, date: '2026-10-15', paymentMethod: 'OTHER' },
+    { fromImport: true },
+  );
   await createCardPurchase(ctx, {
     cardId: adicional,
     amount: 47_000,
