@@ -479,13 +479,29 @@ describe('crediário (STORE_CREDIT) e conciliação OFX com adiantamento', () =>
     const currentDue = invs[0]!.due;
     const dueDay = Number(currentDue.slice(8));
     const shiftedDue = dueDay >= 20 ? addDays(currentDue, -1) : addDays(currentDue, 1);
+    const shiftedClosing = addDays(shiftedDue, -7);
     await expect(
       updateInvoiceDates(ctx, firstId, {
-        closingDate: addDays(shiftedDue, -7),
+        closingDate: shiftedClosing,
         dueDate: shiftedDue,
         applyToNext: true,
       }),
     ).resolves.toMatchObject({ moved: expect.any(Array) });
+
+    // Após virar a data de fechamento (mesmo sem nada ter gravado status='PAID' no banco),
+    // a fatura 100% adiantada é derivada como PAID e não pode mais ter o vencimento alterado.
+    const afterClosing = addDays(shiftedClosing, 1);
+    const [stillOpenInDb] = await q<{ status: string }>(`select status::text from invoices where id = $1`, [
+      firstId,
+    ]);
+    expect(stillOpenInDb!.status).toBe('OPEN');
+    await expect(
+      updateInvoiceDates(at(afterClosing), firstId, {
+        closingDate: shiftedClosing,
+        dueDate: currentDue,
+        applyToNext: true,
+      }),
+    ).rejects.toThrow('Esta fatura já foi paga');
   });
 
   it('importação OFX bancária reconhece o adiantamento já lançado sem duplicar saída', async () => {

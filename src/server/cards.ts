@@ -7,6 +7,7 @@ import { creditCards, installmentPlans, invoiceItems, invoices, transactions } f
 import { invoiceRows } from '@/db/queries/cards';
 import {
   cardRule,
+  invoiceState,
   ruleInvoice,
   windowFor,
   type InvoiceRule,
@@ -316,14 +317,25 @@ async function changeStoreCreditDueDay(
     .where(eq(invoices.creditCardId, card.id))
     .orderBy(asc(invoices.referenceMonth))
     .for('update');
+  const totalsById = new Map((await invoiceRows(tx, [card.id])).map((r) => [r.id, r]));
   const plan = planDueDayChange({
-    invoices: rows.map((r) => ({
-      id: r.id,
-      referenceMonth: r.referenceMonth,
-      closingDate: r.closingDate,
-      dueDate: r.dueDate,
-      paid: compareDates(ctx.today, r.closingDate) >= 0 && r.status === 'PAID',
-    })),
+    invoices: rows.map((r) => {
+      const t = totalsById.get(r.id);
+      return {
+        id: r.id,
+        referenceMonth: r.referenceMonth,
+        closingDate: r.closingDate,
+        dueDate: r.dueDate,
+        paid:
+          invoiceState({
+            closingDate: r.closingDate,
+            dueDate: r.dueDate,
+            totalCents: t?.totalCents ?? 0,
+            paidCents: t?.paidCents ?? 0,
+            today: ctx.today,
+          }) === 'PAID',
+      };
+    }),
     fromMonth: inv.referenceMonth,
     newDay,
     closeBeforeDays: card.closeBeforeDays,
