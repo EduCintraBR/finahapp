@@ -321,16 +321,18 @@ async function changeStoreCreditDueDay(
   const plan = planDueDayChange({
     invoices: rows.map((r) => {
       const t = totalsById.get(r.id);
+      const totalCents = t?.totalCents ?? 0;
       return {
         id: r.id,
         referenceMonth: r.referenceMonth,
         closingDate: r.closingDate,
         dueDate: r.dueDate,
         paid:
+          totalCents > 0 &&
           invoiceState({
             closingDate: r.closingDate,
             dueDate: r.dueDate,
-            totalCents: t?.totalCents ?? 0,
+            totalCents,
             paidCents: t?.paidCents ?? 0,
             today: ctx.today,
           }) === 'PAID',
