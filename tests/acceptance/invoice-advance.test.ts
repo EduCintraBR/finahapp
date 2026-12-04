@@ -14,12 +14,20 @@ import { getInvoiceDetail, listCardSummaries } from '@/db/queries/cards';
 import { cashForecast } from '@/db/queries/cash-forecast';
 import { cashSummary, grossSpend, monthlySpend, projection, total } from '@/db/queries/reports';
 import { seed, seedConfigFromEnv } from '@/db/seed';
-import { addDays, addMonths, monthEnd, monthStart, today as getToday, type ISODate } from '@/domain/dates';
+import {
+  addDays,
+  addMonths,
+  dateInMonth,
+  monthEnd,
+  monthStart,
+  today as getToday,
+  type ISODate,
+} from '@/domain/dates';
 import { acceptAllAccountSuggestions, importAccountStatement } from '@/server/account-imports';
 import { createCardPurchase, deleteCardPurchase, updateCardPurchase } from '@/server/card-purchases';
 import { createCard, updateInvoiceDates } from '@/server/cards';
 import type { ServiceCtx } from '@/server/context';
-import { payInvoice, removeInvoicePayment } from '@/server/invoice-ops';
+import { payInvoice, refundPurchase, removeInvoicePayment } from '@/server/invoice-ops';
 import { freshDb } from './helpers';
 
 const TODAY = getToday();
@@ -479,13 +487,88 @@ describe('crediário (STORE_CREDIT) e conciliação OFX com adiantamento', () =>
     const currentDue = invs[0]!.due;
     const dueDay = Number(currentDue.slice(8));
     const shiftedDue = dueDay >= 20 ? addDays(currentDue, -1) : addDays(currentDue, 1);
+    const shiftedClosing = addDays(shiftedDue, -7);
     await expect(
       updateInvoiceDates(ctx, firstId, {
-        closingDate: addDays(shiftedDue, -7),
+        closingDate: shiftedClosing,
         dueDate: shiftedDue,
         applyToNext: true,
       }),
     ).resolves.toMatchObject({ moved: expect.any(Array) });
+
+    // Após virar a data de fechamento (mesmo sem nada ter gravado status='PAID' no banco),
+    // a fatura 100% adiantada é derivada como PAID e não pode mais ter o vencimento alterado.
+    const afterClosing = addDays(shiftedClosing, 1);
+    const [stillOpenInDb] = await q<{ status: string }>(`select status::text from invoices where id = $1`, [
+      firstId,
+    ]);
+    expect(stillOpenInDb!.status).toBe('OPEN');
+    await expect(
+      updateInvoiceDates(at(afterClosing), firstId, {
+        closingDate: shiftedClosing,
+        dueDate: currentDue,
+        applyToNext: true,
+      }),
+    ).rejects.toThrow('Esta fatura já foi paga');
+  });
+
+  it('crediário: fatura fechada zerada/credora (totalCents <= 0 por estorno) continua permitindo alterar o vencimento', async () => {
+    const { id: scId } = await createCard(ctx, {
+      name: 'Shopee Estorno',
+      kind: 'STORE_CREDIT',
+      issuer: null,
+      last4: null,
+      isAdditional: false,
+      holderName: null,
+      limitTotal: 100_000,
+      firstDueDays: 35,
+      closeBeforeDays: 7,
+    });
+    const { planId, invoiceId: firstId } = await createCardPurchase(ctx, {
+      cardId: scId,
+      amount: 12_000,
+      installments: 2,
+      description: 'Pedido estornado 2x',
+      categoryId: mercado,
+      date: TODAY,
+      beneficiaryUserId: null,
+      notes: null,
+    });
+    // Estorno na 1ª fatura maior que a parcela (deixa totalCents < 0, fatura credora)
+    await refundPurchase(ctx, planId, {
+      mode: 'CREDIT_KEEP_INSTALLMENTS',
+      amount: 7_000,
+      refundDate: TODAY,
+      targetInvoiceId: firstId,
+      reason: 'Estorno parcial',
+    });
+
+    const invs = await q<{ id: string; ref: string; due: string; closing: string }>(
+      `select id, reference_month::text as ref, due_date::text as due, closing_date::text as closing
+       from invoices where credit_card_id = $1 order by reference_month`,
+      [scId],
+    );
+    const afterClosing = addDays(invs[0]!.closing, 1);
+    const currentDue = invs[0]!.due;
+    const dueDay = Number(currentDue.slice(8));
+    const shiftedDue = dueDay >= 20 ? addDays(currentDue, -1) : addDays(currentDue, 1);
+    const newDueDay = Number(shiftedDue.slice(8));
+
+    // Após fechar, a fatura credora (totalCents = -1000 <= 0) continua aceitando mudar o vencimento dela e das próximas
+    await expect(
+      updateInvoiceDates(at(afterClosing), firstId, {
+        closingDate: invs[0]!.closing,
+        dueDate: shiftedDue,
+        applyToNext: true,
+      }),
+    ).resolves.toMatchObject({ moved: expect.any(Array) });
+
+    const updated = await q<{ id: string; due: string }>(
+      `select id, due_date::text as due from invoices where credit_card_id = $1 order by reference_month`,
+      [scId],
+    );
+    expect(updated[0]!.due).toBe(shiftedDue);
+    expect(updated[1]!.due).toBe(dateInMonth(invs[1]!.ref, newDueDay));
   });
 
   it('importação OFX bancária reconhece o adiantamento já lançado sem duplicar saída', async () => {
