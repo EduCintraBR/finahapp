@@ -17,23 +17,31 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { addDays, formatDateBR, isISODate } from '@/domain/dates';
+import { formatBRL, tryParseBRL } from '@/domain/money';
 import type { ActionResult } from '@/lib/action-result';
 
-/** "Pagar fatura": sugere o que falta pagar (total por padrão); parcial é permitido (D25). */
+/**
+ * "Pagar fatura" (fatura fechada): sugere o que falta pagar; parcial é permitido (D25).
+ * "Adiantar fatura" (D98, fatura atual em aberto): o mesmo pagamento, com teto no que falta pagar agora e data
+ * entre o início do controle e hoje (antes do fechamento). O servidor confere tudo de novo.
+ */
 export function PayInvoiceDialog({
   invoiceId,
   label,
   amountText,
   today,
   additionalHolder,
+  advance,
 }: {
   invoiceId: string;
   label: string;
   amountText: string;
   today: string;
   additionalHolder: string | null;
+  advance?: { remainingCents: number; closingDate: string; openingBalanceDate: string };
 }) {
   const [open, setOpen] = useState(false);
+  const [clientError, setClientError] = useState<string | null>(null);
   const [state, action, pending] = useActionState(async (prev: ActionResult<null> | null, fd: FormData) => {
     const r = await payInvoiceAction(prev, fd);
     if (r.ok) setOpen(false);
@@ -43,17 +51,28 @@ export function PayInvoiceDialog({
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
+    if (advance) {
+      const parsed = tryParseBRL(String(fd.get('amount') ?? ''));
+      if (parsed.ok && parsed.value > advance.remainingCents) {
+        setClientError(
+          `O adiantamento não pode passar do que falta pagar agora (${formatBRL(advance.remainingCents)}).`,
+        );
+        return;
+      }
+    }
+    setClientError(null);
     startTransition(() => action(fd));
   };
+  const title = advance ? 'Adiantar fatura' : 'Pagar fatura';
   const fundingShort = state && !state.ok ? state.details?.fundingShortCents : undefined;
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button className="w-full sm:w-auto">Pagar fatura</Button>
+        <Button className="w-full sm:w-auto">{title}</Button>
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Pagar fatura</DialogTitle>
+          <DialogTitle>{title}</DialogTitle>
           <DialogDescription>
             {label}
             {additionalHolder && ` · Pix para ${additionalHolder}`} · sai da conta principal
@@ -61,16 +80,38 @@ export function PayInvoiceDialog({
         </DialogHeader>
         <form onSubmit={submit} className="space-y-4">
           <input type="hidden" name="id" value={invoiceId} />
+          {advance && (
+            <p
+              data-testid="advance-notice"
+              className="rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-sm text-primary"
+            >
+              Ainda entram compras até {formatDateBR(addDays(advance.closingDate, -1)).slice(0, 5)}. O que
+              você adiantar sai da conta hoje e abate do total.
+            </p>
+          )}
           <Field
-            label="Valor pago"
+            label={advance ? 'Valor a adiantar' : 'Valor pago'}
             htmlFor={`pay-${invoiceId}`}
-            hint="Sugestão: o que falta pagar. Pode pagar só uma parte."
+            hint={
+              advance
+                ? `Até ${formatBRL(advance.remainingCents)}, o que falta pagar agora. Pode adiantar só uma parte.`
+                : 'Sugestão: o que falta pagar. Pode pagar só uma parte.'
+            }
           >
             <MoneyInput id={`pay-${invoiceId}`} name="amount" required defaultValue={amountText} />
           </Field>
           <div className="grid grid-cols-2 gap-3">
             <Field label="Data" htmlFor={`paydate-${invoiceId}`}>
-              <Input id={`paydate-${invoiceId}`} name="date" type="date" required defaultValue={today} />
+              <Input
+                id={`paydate-${invoiceId}`}
+                name="date"
+                type="date"
+                required
+                defaultValue={today}
+                // adiantamento: do início do controle até hoje (hoje é sempre antes do fechamento)
+                min={advance?.openingBalanceDate}
+                max={advance ? today : undefined}
+              />
             </Field>
             <Field label="Como" htmlFor={`paymethod-${invoiceId}`}>
               <NativeSelect id={`paymethod-${invoiceId}`} name="paymentMethod" defaultValue="PIX">
@@ -85,10 +126,16 @@ export function PayInvoiceDialog({
           {fundingShort !== undefined && (
             <FundingFields shortCents={fundingShort} idPrefix={`inv-${invoiceId}`} />
           )}
-          <FormError message={state && !state.ok ? state.error : null} />
+          <FormError message={clientError ?? (state && !state.ok ? state.error : null)} />
           <DialogFooter>
             <Button type="submit" className="h-11 w-full sm:w-auto" disabled={pending}>
-              {pending ? 'Pagando…' : 'Confirmar pagamento'}
+              {advance
+                ? pending
+                  ? 'Adiantando…'
+                  : 'Confirmar adiantamento'
+                : pending
+                  ? 'Pagando…'
+                  : 'Confirmar pagamento'}
             </Button>
           </DialogFooter>
         </form>
