@@ -409,11 +409,16 @@ export async function createFromAccountLine(ctx: ServiceCtx, lineId: string, inp
       if (!out) throw new UserError('Pagamento de fatura é sempre uma saída.');
       if (!input.invoiceId) throw new UserError('Escolha a fatura paga.');
       transactionId = (
-        await payInvoice(sub, input.invoiceId, {
-          amount: payload.amountCents,
-          date: payload.date,
-          paymentMethod: payload.paymentMethod === 'CASH' ? 'OTHER' : payload.paymentMethod,
-        })
+        await payInvoice(
+          sub,
+          input.invoiceId,
+          {
+            amount: payload.amountCents,
+            date: payload.date,
+            paymentMethod: payload.paymentMethod === 'CASH' ? 'OTHER' : payload.paymentMethod,
+          },
+          { fromImport: true },
+        )
       ).transactionId;
     }
 

@@ -23,6 +23,7 @@ import {
   invoicesFrom,
   loadCard,
   startCycle,
+  syncInvoiceStatus,
   type CardRow,
   type InvoiceRow,
 } from './cards';
@@ -136,6 +137,7 @@ async function insertPlan(
     action: 'CREATE',
     after: { transaction: t, plan, itemIds: items.map((i) => i.id) },
   });
+  for (const inv of s.invoices) await syncInvoiceStatus(tx, inv.id, ctx.today);
   // invoiceId = a fatura onde a compra (a 1ª parcela) caiu: é para onde a tela volta depois de lançar
   return { transactionId: t!.id, planId: plan!.id, invoiceId: s.invoices[0]!.id };
 }
@@ -346,6 +348,9 @@ export async function updateCardPurchase(ctx: ServiceCtx, planId: string, input:
             and(eq(invoiceItems.installmentPlanId, planId), eq(invoiceItems.installmentNumber, line.number)),
           );
       }
+      for (const id of new Set(items.map((i) => i.invoiceId))) {
+        await syncInvoiceStatus(tx, id, ctx.today);
+      }
     }
     const installments = await tx
       .select({ id: invoiceItems.id, number: invoiceItems.installmentNumber })
@@ -415,5 +420,8 @@ export async function deleteCardPurchase(ctx: ServiceCtx, planId: string) {
       action: 'DELETE',
       before: { plan, transaction: t, items },
     });
+    for (const id of new Set(items.map((i) => i.invoiceId))) {
+      await syncInvoiceStatus(tx, id, ctx.today);
+    }
   });
 }

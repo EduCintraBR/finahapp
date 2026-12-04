@@ -3,6 +3,7 @@
  * (§3.6, D26). Tudo em db.transaction() com audit_log.
  */
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { invoiceRows } from '@/db/queries/cards';
 import {
   anticipationRecords,
   installmentPlans,
@@ -12,7 +13,8 @@ import {
   transactions,
 } from '@/db/schema';
 import { checkNotBeforeOpening } from '@/domain/account/rules';
-import { invoiceState } from '@/domain/card/invoices';
+import { isAdvancePayment, isCurrentOpenInvoice, validateAdvancePayment } from '@/domain/card/advance';
+import { invoiceState, remainingToPay } from '@/domain/card/invoices';
 import {
   checkPartialRefund,
   planAnticipation,
@@ -22,7 +24,7 @@ import {
 import { compareDates, formatMonthLabel, type ISODate } from '@/domain/dates';
 import { centsFromDb, type ServiceCtx, type Tx, UserError } from './context';
 import { audit } from './audit';
-import { loadCard } from './cards';
+import { invoiceTotals, loadCard, syncInvoiceStatus } from './cards';
 import { loadPlan, planItems } from './card-purchases';
 import { getPrimaryAccount } from './entries';
 import { recordFunding, requireFunding } from './funding';
@@ -30,43 +32,16 @@ import type { AnticipationInput, InvoicePaymentInput, RefundInput } from './sche
 
 // ─────────── totais e situação ───────────
 
-export async function invoiceTotals(tx: Tx, invoiceId: string) {
-  const [row] = await tx
-    .select({
-      total: sql<string>`coalesce((select sum(${invoiceItems.amountCents}) from ${invoiceItems}
-        where ${invoiceItems.invoiceId} = ${invoiceId} and ${invoiceItems.status} = 'ACTIVE'), 0)`,
-      paid: sql<string>`coalesce((select sum(${transactions.amountCents}) from ${transactions}
-        where ${transactions.paidInvoiceId} = ${invoiceId} and ${transactions.kind} = 'INVOICE_PAYMENT'
-          and ${transactions.status} = 'POSTED' and ${transactions.deletedAt} is null), 0)`,
-      lastPaid: sql<string | null>`(select max(${transactions.postedDate})::text from ${transactions}
-        where ${transactions.paidInvoiceId} = ${invoiceId} and ${transactions.kind} = 'INVOICE_PAYMENT'
-          and ${transactions.status} = 'POSTED' and ${transactions.deletedAt} is null)`,
-    })
-    .from(invoices)
-    .where(eq(invoices.id, invoiceId));
-  return {
-    totalCents: centsFromDb(row?.total),
-    paidCents: centsFromDb(row?.paid),
-    lastPaid: row?.lastPaid ?? null,
-  };
-}
+export { invoiceTotals, syncInvoiceStatus };
 
-/** D30: a coluna status só guarda o marcador PAID (com paid_at); o resto é derivado. */
-export async function syncInvoiceStatus(tx: Tx, invoiceId: string, today: ISODate) {
-  const [inv] = await tx.select().from(invoices).where(eq(invoices.id, invoiceId));
-  if (!inv) return;
-  const t = await invoiceTotals(tx, invoiceId);
-  const paid = t.totalCents > 0 && t.paidCents >= t.totalCents;
-  const stored = paid ? 'PAID' : compareDates(today, inv.closingDate) < 0 ? 'OPEN' : 'CLOSED';
-  await tx
-    .update(invoices)
-    .set({ status: stored, paidAt: paid ? (t.lastPaid ?? today) : null })
-    .where(eq(invoices.id, invoiceId));
-}
+// ─────────── pagamento e adiantamento de fatura (D25, D30, D98) ───────────
 
-// ─────────── pagamento de fatura ───────────
-
-export async function payInvoice(ctx: ServiceCtx, invoiceId: string, input: InvoicePaymentInput) {
+export async function payInvoice(
+  ctx: ServiceCtx,
+  invoiceId: string,
+  input: InvoicePaymentInput,
+  opts: { fromImport?: boolean } = {},
+) {
   return ctx.db.transaction(async (tx) => {
     const [inv] = await tx.select().from(invoices).where(eq(invoices.id, invoiceId)).for('update');
     if (!inv) throw new UserError('Fatura não encontrada.');
@@ -74,15 +49,39 @@ export async function payInvoice(ctx: ServiceCtx, invoiceId: string, input: Invo
     const account = await getPrimaryAccount(tx);
     const dateError = checkNotBeforeOpening(input.date, account.openingBalanceDate);
     if (dateError) throw new UserError(dateError);
+
+    // D98: pagamento de fatura ainda aberta é adiantamento — só vale para a fatura atual em aberto,
+    // limitado ao que falta pagar agora e com data <= hoje e < fechamento (importações OFX passam fromImport).
+    if (compareDates(ctx.today, inv.closingDate) < 0 && !opts.fromImport) {
+      const [allRows, totals] = await Promise.all([invoiceRows(tx, [card.id]), invoiceTotals(tx, inv.id)]);
+      const currentOpen = isCurrentOpenInvoice(card, inv, allRows, ctx.today);
+      const remainingCents = remainingToPay(totals.totalCents, totals.paidCents);
+      const advanceErr = validateAdvancePayment({
+        isCurrentOpen: currentOpen,
+        archived: card.archivedAt !== null,
+        amountCents: input.amount,
+        remainingCents,
+        date: input.date,
+        today: ctx.today,
+        closingDate: inv.closingDate,
+        openingBalanceDate: account.openingBalanceDate,
+      });
+      if (advanceErr) throw new UserError(advanceErr);
+    }
+
     // sem saldo na conta de pagamento: o que faltou precisa de explicação (aporte, D69)
     const funding = await requireFunding(tx, card.paymentAccountId, input.amount, input.date, input);
+    const advance = isAdvancePayment(input.date, inv.closingDate);
+    const description = advance
+      ? `Adiantamento fatura ${card.name} · ${formatMonthLabel(inv.referenceMonth)}`
+      : `Fatura ${card.name} · ${formatMonthLabel(inv.referenceMonth)}`;
 
     const [t] = await tx
       .insert(transactions)
       .values({
         kind: 'INVOICE_PAYMENT',
         status: 'POSTED',
-        description: `Fatura ${card.name} · ${formatMonthLabel(inv.referenceMonth)}`,
+        description,
         amountCents: input.amount,
         paymentMethod: input.paymentMethod,
         bankAccountId: card.paymentAccountId,
@@ -100,7 +99,8 @@ export async function payInvoice(ctx: ServiceCtx, invoiceId: string, input: Invo
       after: t,
     });
     if (funding) {
-      await recordFunding(tx, ctx, card.paymentAccountId, funding, input.date, t!.id, `Fatura ${card.name}`);
+      const fundingLabel = advance ? `Adiantamento fatura ${card.name}` : `Fatura ${card.name}`;
+      await recordFunding(tx, ctx, card.paymentAccountId, funding, input.date, t!.id, fundingLabel);
     }
     await syncInvoiceStatus(tx, inv.id, ctx.today);
     return { transactionId: t!.id };
@@ -116,9 +116,10 @@ export async function removeInvoicePayment(ctx: ServiceCtx, transactionId: strin
       .for('update');
     if (!t || t.kind !== 'INVOICE_PAYMENT' || !t.paidInvoiceId)
       throw new UserError('Pagamento não encontrado.');
+    const now = new Date();
     const [after] = await tx
       .update(transactions)
-      .set({ deletedAt: new Date(), version: sql`${transactions.version} + 1` })
+      .set({ deletedAt: now, version: sql`${transactions.version} + 1` })
       .where(eq(transactions.id, transactionId))
       .returning();
     await audit(tx, {
@@ -129,6 +130,27 @@ export async function removeInvoicePayment(ctx: ServiceCtx, transactionId: strin
       before: t,
       after,
     });
+    // D98: desfaz junto eventual aporte automático criado para cobrir este pagamento, sem inflar o saldo.
+    const linkedFundings = await tx
+      .select()
+      .from(transactions)
+      .where(and(eq(transactions.fundingForTransactionId, transactionId), isNull(transactions.deletedAt)))
+      .for('update');
+    for (const f of linkedFundings) {
+      const [fAfter] = await tx
+        .update(transactions)
+        .set({ deletedAt: now, version: sql`${transactions.version} + 1` })
+        .where(eq(transactions.id, f.id))
+        .returning();
+      await audit(tx, {
+        userId: ctx.userId,
+        entity: 'transactions',
+        entityId: f.id,
+        action: 'DELETE',
+        before: f,
+        after: fAfter,
+      });
+    }
     await syncInvoiceStatus(tx, t.paidInvoiceId, ctx.today);
   });
 }

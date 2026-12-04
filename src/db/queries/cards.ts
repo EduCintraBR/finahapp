@@ -4,6 +4,7 @@
  */
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { centsFromDb } from '@/server/context';
+import { isAdvancePayment, isCurrentOpenInvoice } from '@/domain/card/advance';
 import { availableLimit, invoiceState, remainingToPay, type InvoiceState } from '@/domain/card/invoices';
 import { placePurchase, purchaseInterest } from '@/domain/card/store-credit';
 import { compareDates, monthStart, type ISODate } from '@/domain/dates';
@@ -231,7 +232,9 @@ export async function getInvoiceDetail(db: AnyDB, invoiceId: string, today: ISOD
     .innerJoin(creditCards, eq(creditCards.id, invoices.creditCardId))
     .where(eq(invoices.id, invoiceId));
   if (!inv) return null;
-  const [row] = await invoiceRows(db, [inv.card.id]).then((rs) => rs.filter((r) => r.id === invoiceId));
+  const allRows = await invoiceRows(db, [inv.card.id]);
+  const row = allRows.find((r) => r.id === invoiceId);
+  const currentOpen = isCurrentOpenInvoice(inv.card, inv.invoice, allRows, today);
   const items = await db
     .select({
       id: invoiceItems.id,
@@ -282,8 +285,12 @@ export async function getInvoiceDetail(db: AnyDB, invoiceId: string, today: ISOD
       { ...inv.invoice, totalCents: row?.totalCents ?? 0, paidCents: row?.paidCents ?? 0 },
       today,
     ),
+    isCurrentOpenInvoice: currentOpen,
     items,
-    payments,
+    payments: payments.map((p) => ({
+      ...p,
+      isAdvance: p.date !== null && isAdvancePayment(p.date, inv.invoice.closingDate),
+    })),
   };
 }
 
