@@ -8,7 +8,7 @@ import { today } from '../../src/domain/dates';
 import { e2eEnv } from './env';
 import { homePending, openPayment } from './home';
 import { login as loginWith2fa } from './login';
-import { pickCategory } from './forms';
+import { pickCategory, waitHydrated } from './forms';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -47,13 +47,14 @@ test('lançar uma despesa pelo botão + e ver no extrato e no saldo', async () =
     .click();
   await expect(page).toHaveURL(/\/lancamentos\/novo$/);
   await expect(page.getByRole('heading', { name: 'Novo lançamento', level: 1 })).toBeVisible();
+  await waitHydrated(page.getByLabel('Valor'));
   await page.getByLabel('Valor').fill('123,45');
   await page.getByLabel('Descrição').fill('Padaria');
   await pickCategory(page, 'Mercado');
   await page.getByLabel('Já paguei').check(); // sem a chave a despesa fica a pagar (D69)
   await page.getByRole('button', { name: 'Lançar' }).click();
 
-  await expect(page).toHaveURL(/\/lancamentos/);
+  await expect(page).toHaveURL(/\/lancamentos(\?|$)/);
   const row = page.getByRole('link', { name: /Padaria/ });
   await expect(row).toContainText(brl('123,45'));
   await expect(row).toContainText('Mercado');

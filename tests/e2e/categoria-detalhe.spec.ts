@@ -5,7 +5,7 @@
 import { expect, test } from '@playwright/test';
 import { e2eEnv } from './env';
 import { login } from './login';
-import { moreAction, pickCategory } from './forms';
+import { moreAction, pickCategory, waitHydrated } from './forms';
 import { visibleText } from './home';
 
 test.beforeEach(async ({ page }) => {
@@ -17,6 +17,7 @@ test('abrir a categoria pela pizza e por Relatórios, e trocar a categoria de um
 }) => {
   // um gasto novo em Mercado, no mês atual
   await page.goto('/lancamentos/novo');
+  await waitHydrated(page.getByLabel('Valor'));
   await page.getByLabel('Valor').fill('12,34');
   await page.getByLabel('Descrição').fill('Detalhe da categoria');
   await pickCategory(page, 'Mercado');

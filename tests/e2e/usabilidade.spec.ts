@@ -14,7 +14,7 @@ import {
 } from '../../src/domain/dates';
 import { e2eEnv } from './env';
 import { login } from './login';
-import { moreAction, pickCategory } from './forms';
+import { moreAction, pickCategory, waitHydrated } from './forms';
 import { visibleText } from './home';
 
 test.beforeEach(async ({ page }) => {
@@ -78,6 +78,7 @@ test('depois de lançar na conta, volta para a lista do mês da data (não para 
 }) => {
   const lastDayOfLastMonth = addDays(monthStart(today()), -1);
   await page.goto('/lancamentos/novo');
+  await waitHydrated(page.getByLabel('Valor'));
   await page.getByLabel('Valor').fill('15,00');
   await page.getByLabel('Descrição').fill('Lançado no mês passado');
   await pickCategory(page, 'Mercado');
@@ -158,6 +159,7 @@ test('receita com data futura fica agendada: não entra no saldo atual, mostra o
 
   const future = addDays(today(), 10);
   await page.goto('/lancamentos/novo');
+  await waitHydrated(page.getByLabel('Valor'));
   await page.getByRole('radio', { name: 'Receita' }).click();
   await page.getByLabel('Valor').fill('50000');
   await page.getByLabel('Descrição').fill('Freela agendado');
@@ -167,7 +169,7 @@ test('receita com data futura fica agendada: não entra no saldo atual, mostra o
   await expect(page.getByText(/Data futura: fica agendado e só entra no saldo em/)).toBeVisible();
   await page.getByRole('button', { name: 'Lançar' }).click();
 
-  await expect(page).toHaveURL(/\/lancamentos/);
+  await expect(page).toHaveURL(/\/lancamentos(\?|$)/);
   const row = page.getByRole('link', { name: /Freela agendado/ });
   await expect(row).toContainText('Agendado');
   expect(await balanceOf()).toBe(before); // o saldo de hoje não mudou
