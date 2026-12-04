@@ -6,7 +6,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { addMonths, monthStart, toMonthParam, today } from '../../src/domain/dates';
 import { e2eEnv } from './env';
-import { pickCategory } from './forms';
+import { pickCategory, waitHydrated } from './forms';
 import { login } from './login';
 import { visibleText } from './home';
 
@@ -27,13 +27,14 @@ test.afterAll(async () => page.close());
 
 test('o previsto da Início abre o detalhe com o mesmo número e a conta de hoje no dia de hoje', async () => {
   await page.goto('/lancamentos/novo');
+  await waitHydrated(page.getByLabel('Valor'));
   await page.getByRole('radio', { name: 'Despesa' }).click();
   await page.getByLabel('Valor').fill('4321');
   await page.getByLabel('Descrição').fill('Conta do previsto');
   await pickCategory(page, 'Mercado');
   await page.locator('#date').fill(today()); // sem "Já paguei": fica a pagar, vencendo hoje
   await page.getByRole('button', { name: 'Lançar' }).click();
-  await expect(page).toHaveURL(/\/lancamentos/);
+  await expect(page).toHaveURL(/\/lancamentos(\?|$)/);
 
   await page.goto('/');
   const line = page.getByTestId('end-of-month');

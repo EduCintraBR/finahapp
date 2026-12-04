@@ -1,14 +1,23 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 
 const field = (page: Page) => page.getByLabel('Categoria', { exact: true });
 export const picker = (page: Page) => page.getByRole('dialog', { name: 'Categoria' });
+
+/**
+ * Espera o formulário hidratar antes de digitar. O E2E roda contra `next dev`: o HTML chega antes do React, e o que
+ * é digitado nesse intervalo pode se perder ou ficar sem a máscara de centavos ("9990" em vez de "99,90"). O campo
+ * de valor (`MoneyInput`) só ganha `data-hydrated="true"` depois que o React o assume.
+ */
+export async function waitHydrated(moneyField: Locator) {
+  await expect(moneyField).toHaveAttribute('data-hydrated', 'true');
+}
 
 const isSelect = async (page: Page) => (await field(page).evaluate((el) => el.tagName)) === 'SELECT';
 
 /** Abre a grade de categorias do lançamento; repete o toque até a página hidratar. */
 export async function openPicker(page: Page) {
   await expect(async () => {
-    if (!(await picker(page).isVisible())) await field(page).click();
+    if (!(await picker(page).isVisible())) await field(page).click({ timeout: 2_000 });
     await expect(picker(page)).toBeVisible({ timeout: 1_000 });
   }).toPass();
 }
@@ -38,7 +47,8 @@ export async function categoryOffered(page: Page, name: string): Promise<boolean
 export async function moreAction(page: Page, name: string) {
   const menu = page.getByRole('dialog', { name: 'Mais ações' });
   await expect(async () => {
-    if (!(await menu.isVisible())) await page.getByRole('button', { name: 'Mais ações' }).click();
+    if (!(await menu.isVisible()))
+      await page.getByRole('button', { name: 'Mais ações' }).click({ timeout: 2_000 });
     await expect(menu).toBeVisible({ timeout: 1_000 });
   }).toPass();
   await menu.getByRole('button', { name, exact: true }).click();

@@ -6,7 +6,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { e2eEnv } from './env';
 import { login } from './login';
-import { pickCategory } from './forms';
+import { pickCategory, waitHydrated } from './forms';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -29,6 +29,7 @@ async function openSheet(button: string, dialog: string) {
 
 async function expense(amount: string, description: string) {
   await page.goto('/lancamentos/novo');
+  await waitHydrated(page.getByLabel('Valor'));
   await page.getByLabel('Valor').fill(amount);
   await page.getByLabel('Descrição').fill(description);
   await pickCategory(page, CATEGORY);

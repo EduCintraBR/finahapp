@@ -6,8 +6,8 @@ import { expect, test, type Page } from '@playwright/test';
 import { addDays, addMonths, monthStart, toMonthParam, today } from '../../src/domain/dates';
 import { e2eEnv } from './env';
 import { login } from './login';
-import { pickCategory } from './forms';
-import { visibleText } from './home';
+import { pickCategory, waitHydrated } from './forms';
+import { followLink, visibleText } from './home';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -35,6 +35,7 @@ test('cada card da Home abre o detalhe do mês com o mesmo total', async () => {
     ['Despesa agendada resumo', 'Despesa', '80,00', future],
   ] as const) {
     await page.goto('/lancamentos/novo');
+    await waitHydrated(page.getByLabel('Valor'));
     await page.getByRole('radio', { name: kind }).click();
     await page.getByLabel('Valor').fill(amount.replace(',', ''));
     await page.getByLabel('Descrição').fill(desc);
@@ -43,7 +44,7 @@ test('cada card da Home abre o detalhe do mês com o mesmo total', async () => {
     if (desc === 'Despesa paga resumo') await page.getByLabel('Já paguei').check();
     if (desc === 'Receita paga resumo') await page.getByLabel('Recebi').check();
     await page.getByRole('button', { name: 'Lançar' }).click();
-    await expect(page).toHaveURL(/\/lancamentos/);
+    await expect(page).toHaveURL(/\/lancamentos(\?|$)/);
   }
 
   // o agendado cai em outro mês quando faltam menos de 10 dias para o fim do mês: abre o mês certo
@@ -58,8 +59,7 @@ test('cada card da Home abre o detalhe do mês com o mesmo total', async () => {
     await page.goto(`/${qs}`);
     const cardText = (await visibleText(kpi(slug))).replace(/\s+/g, ' ');
     const cardAmount = /R\$\s[\d.]+,\d{2}/.exec(cardText)![0];
-    await kpi(slug).click();
-    await expect(page).toHaveURL(new RegExp(`/resumo/${slug}`));
+    await followLink(page, kpi(slug), new RegExp(`/resumo/${slug}`));
     await expect(page.getByRole('heading', { level: 1 })).toContainText(title);
     await expect(page.getByTestId('detail-total')).toContainText(cardAmount); // o mesmo valor do card
     await expect(page.getByText(expected).first()).toBeVisible();
@@ -69,6 +69,7 @@ test('cada card da Home abre o detalhe do mês com o mesmo total', async () => {
 
 test('o detalhe do mês seguinte mostra o fixo mensal como despesa prevista, que leva ao fixo', async () => {
   await page.goto('/fixos/novo');
+  await waitHydrated(page.getByLabel('Valor'));
   await page.getByLabel('Descrição').fill('Internet resumo');
   await page.getByLabel('Valor').fill('9990');
   await page.getByLabel('Dia do vencimento').fill('15');
@@ -80,8 +81,7 @@ test('o detalhe do mês seguinte mostra o fixo mensal como despesa prevista, que
   await page.goto(`/?mes=${next}`);
   const cardText = (await visibleText(kpi('a-pagar'))).replace(/\s+/g, ' ');
   expect(cardText).not.toContain('R$ 0,00');
-  await kpi('a-pagar').click();
-  await expect(page).toHaveURL(new RegExp(`/resumo/a-pagar\\?mes=${next}$`));
+  await followLink(page, kpi('a-pagar'), new RegExp(`/resumo/a-pagar\\?mes=${next}$`));
   const line = page.getByTestId('projected-line').filter({ hasText: 'Internet resumo' });
   await expect(line).toContainText('Previsto');
   await expect(line).toContainText('99,90');
@@ -94,6 +94,7 @@ test('o detalhe do mês seguinte mostra o fixo mensal como despesa prevista, que
 
 test('a fatura que ainda falta pagar é uma linha só e leva para a fatura detalhada', async () => {
   await page.goto('/cartoes/novo');
+  await waitHydrated(page.getByLabel('Limite'));
   await page.getByLabel('Nome').fill('Cartão Resumo');
   await page.getByLabel('Dia do vencimento').fill('20');
   await page.getByLabel('Limite').fill('300000');
@@ -101,6 +102,7 @@ test('a fatura que ainda falta pagar é uma linha só e leva para a fatura detal
   await expect(page).toHaveURL(/\/cartoes\/[0-9a-f-]{36}$/);
 
   await page.goto('/lancamentos/novo?tipo=cartao');
+  await waitHydrated(page.getByLabel('Valor total da compra'));
   await page.getByLabel('Cartão', { exact: true }).selectOption({ label: 'Cartão Resumo' });
   await page.getByLabel('Valor total da compra').fill('12000');
   await page.getByLabel('Descrição').fill('Compra do resumo');
