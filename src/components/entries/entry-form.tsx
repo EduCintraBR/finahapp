@@ -12,8 +12,9 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import type { CategoryOption, UserOption } from '@/db/queries/lookups';
+import { checkInvoicePurchaseDate } from '@/domain/card/current-invoice';
 import { purchaseInterest, formatPercent } from '@/domain/card/store-credit';
-import { addMonths, formatDateBR } from '@/domain/dates';
+import { addMonths, formatDateBR, formatMonthLabel } from '@/domain/dates';
 import { formatBRL, splitInstallments, tryParseBRL } from '@/domain/money';
 import { ACCOUNT_PAYMENT_METHODS, PAYMENT_METHOD_LABEL } from '@/lib/labels';
 import { cn } from '@/lib/utils';
@@ -39,6 +40,15 @@ export type EntryFormDefaults = {
 type Mode = 'EXPENSE' | 'INCOME' | 'CARD' | 'BENEFIT';
 /** `nextDueDate`: no crediário (D73), quando vence a fatura de uma compra feita hoje (para a taxa de juros) */
 export type CardOption = { id: string; name: string; kind: 'CARD' | 'STORE_CREDIT'; nextDueDate?: string };
+/** D99: compra lançada de dentro da fatura atual: cartão travado e data só dentro da janela da fatura */
+export type InvoiceTarget = {
+  invoiceId: string;
+  cardId: string;
+  cardName: string;
+  referenceMonth: string;
+  closingDate: string;
+  window: { from: string; to: string };
+};
 /** carteira de um cartão de benefícios; `label` já traz o saldo ("Multibenefícios · saldo R$ 800,00") */
 export type WalletOption = { id: string; label: string };
 
@@ -87,6 +97,7 @@ export function EntryForm({
   initialMode,
   initialCardId,
   initialWalletId,
+  invoiceTarget,
 }: {
   categories: CategoryOption[];
   users: UserOption[];
@@ -100,6 +111,8 @@ export function EntryForm({
   initialCardId?: string;
   /** carteira já escolhida (vindo da tela do cartão de benefícios) */
   initialWalletId?: string;
+  /** D99: vindo de "Lançar compra" na fatura atual em aberto */
+  invoiceTarget?: InvoiceTarget;
 }) {
   const [entryState, entryAction, entryPending] = useActionState(saveEntryAction, null);
   const [cardState, cardAction, cardPending] = useActionState(cardPurchaseAction, null);
@@ -107,7 +120,7 @@ export function EntryForm({
   const editMode: Mode | undefined = defaults ? (defaults.walletId ? 'BENEFIT' : defaults.kind) : undefined;
   const [mode, setMode] = useState<Mode>(
     editMode ??
-      (initialMode === 'CARD' && cards.length
+      ((initialMode === 'CARD' || invoiceTarget) && cards.length
         ? 'CARD'
         : initialMode === 'BENEFIT' && wallets.length
           ? 'BENEFIT'
@@ -118,10 +131,11 @@ export function EntryForm({
   const [categoryId, setCategoryId] = useState(defaults?.categoryId ?? '');
   const [amountText, setAmountText] = useState(defaults?.amountText ?? '');
   const [installments, setInstallments] = useState('1');
-  const [cardId, setCardId] = useState(initialCardId ?? cards[0]?.id ?? '');
+  const [cardId, setCardId] = useState(invoiceTarget?.cardId ?? initialCardId ?? cards[0]?.id ?? '');
   // crediário: o campo grande é o valor da compra; o total com juros vem à parte (vazio = sem juros)
   const [totalText, setTotalText] = useState('');
   const [date, setDate] = useState(defaults?.date ?? today);
+  const [dateError, setDateError] = useState<string | null>(null);
   // despesa/receita nova nasce "a pagar"/"a receber" (D69, D93); com a chave ligada, já mexeu na conta
   const [paid, setPaid] = useState(false);
   // edição de um lançamento pago: desmarcar "Já paguei"/"Recebi" e salvar o devolve para "a pagar"/"a receber"
@@ -132,6 +146,8 @@ export function EntryForm({
   const categoryKind = mode === 'INCOME' ? 'INCOME' : 'EXPENSE';
   const options = categories.filter((c) => c.kind === categoryKind);
   const isCard = mode === 'CARD';
+  // D99: a fatura só trava a compra no cartão (o formulário de cartão é o único que aparece)
+  const target = isCard ? invoiceTarget : undefined;
   const isBenefit = mode === 'BENEFIT';
   const card = cards.find((c) => c.id === cardId);
   const store = isCard && card?.kind === 'STORE_CREDIT';
@@ -140,12 +156,14 @@ export function EntryForm({
   const pending = isCard ? cardPending : isBenefit ? benefitPending : entryPending;
   const modes: Mode[] = editMode
     ? [editMode]
-    : [
-        'EXPENSE',
-        'INCOME',
-        ...(cards.length ? (['CARD'] as const) : []),
-        ...(wallets.length ? (['BENEFIT'] as const) : []),
-      ];
+    : invoiceTarget
+      ? ['CARD']
+      : [
+          'EXPENSE',
+          'INCOME',
+          ...(cards.length ? (['CARD'] as const) : []),
+          ...(wallets.length ? (['BENEFIT'] as const) : []),
+        ];
 
   const pick = (m: Mode) => {
     setMode(m);
@@ -172,6 +190,12 @@ export function EntryForm({
       setCategoryMissing(true);
       return;
     }
+    // D99: data fora da janela da fatura (o min/max do campo não segura tudo, ex.: digitação em alguns navegadores)
+    const outside = target ? checkInvoicePurchaseDate(date, target.window) : null;
+    if (outside) {
+      setDateError(outside);
+      return;
+    }
     const fd = new FormData(e.currentTarget);
     // crediário sem total informado: sem juros, o total é o próprio valor da compra
     if (store && !String(fd.get('amount') ?? '').trim()) fd.set('amount', amountText);
@@ -191,6 +215,7 @@ export function EntryForm({
         </>
       )}
       <input type="hidden" name="returnTo" value={returnTo} />
+      {target && <input type="hidden" name="expectedInvoiceId" value={target.invoiceId} />}
       {!isCard && !isBenefit && <input type="hidden" name="kind" value={mode} />}
 
       {modes.length > 1 && (
@@ -228,6 +253,18 @@ export function EntryForm({
         </div>
       )}
 
+      {target && (
+        <p
+          data-testid="invoice-target"
+          className="rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-sm font-medium text-primary"
+        >
+          <span className="first-letter:uppercase">
+            Cai na fatura de {formatMonthLabel(target.referenceMonth)} · fecha{' '}
+            {formatDateBR(target.closingDate).slice(0, 5)}
+          </span>
+        </p>
+      )}
+
       <Field
         label={store ? 'Valor da compra' : isCard ? 'Valor total da compra' : 'Valor'}
         htmlFor="amount"
@@ -250,33 +287,41 @@ export function EntryForm({
 
       {isCard && (
         <div className="grid grid-cols-2 gap-3">
-          <Field label={kinds.has('CARD') ? 'Cartão' : 'Crediário'} htmlFor="cardId">
-            <NativeSelect
-              id="cardId"
-              name="cardId"
-              required
-              value={cardId}
-              onChange={(e) => setCardId(e.target.value)}
-            >
-              {kinds.size > 1
-                ? (['CARD', 'STORE_CREDIT'] as const).map((k) => (
-                    <optgroup key={k} label={k === 'CARD' ? 'Cartões' : 'Crediários'}>
-                      {cards
-                        .filter((c) => c.kind === k)
-                        .map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.name}
-                          </option>
-                        ))}
-                    </optgroup>
-                  ))
-                : cards.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-            </NativeSelect>
-          </Field>
+          {target ? (
+            // cartão travado: a compra é desta fatura (para trocar de cartão, volte e abra a fatura dele)
+            <Field label={store ? 'Crediário' : 'Cartão'} htmlFor="cardName">
+              <input type="hidden" name="cardId" value={target.cardId} />
+              <Input id="cardName" value={target.cardName} readOnly aria-readonly className="bg-muted" />
+            </Field>
+          ) : (
+            <Field label={kinds.has('CARD') ? 'Cartão' : 'Crediário'} htmlFor="cardId">
+              <NativeSelect
+                id="cardId"
+                name="cardId"
+                required
+                value={cardId}
+                onChange={(e) => setCardId(e.target.value)}
+              >
+                {kinds.size > 1
+                  ? (['CARD', 'STORE_CREDIT'] as const).map((k) => (
+                      <optgroup key={k} label={k === 'CARD' ? 'Cartões' : 'Crediários'}>
+                        {cards
+                          .filter((c) => c.kind === k)
+                          .map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name}
+                            </option>
+                          ))}
+                      </optgroup>
+                    ))
+                  : cards.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+              </NativeSelect>
+            </Field>
+          )}
           <Field label="Parcelas" htmlFor="installments" hint={preview ?? 'À vista = 1'}>
             <Input
               id="installments"
@@ -388,10 +433,13 @@ export function EntryForm({
                   : 'Data'
           }
           htmlFor="date"
+          error={dateError}
           hint={
-            !isCard && !defaults?.pending && paid && date > today
-              ? `Data futura: fica agendado e só entra no saldo em ${formatDateBR(date)}.`
-              : undefined
+            target
+              ? `De ${formatDateBR(target.window.from)} a ${formatDateBR(target.window.to)}.`
+              : !isCard && !defaults?.pending && paid && date > today
+                ? `Data futura: fica agendado e só entra no saldo em ${formatDateBR(date)}.`
+                : undefined
           }
         >
           <Input
@@ -399,8 +447,13 @@ export function EntryForm({
             name="date"
             type="date"
             required
+            min={target?.window.from}
+            max={target?.window.to}
             value={date}
-            onChange={(e) => setDate(e.target.value)}
+            onChange={(e) => {
+              setDate(e.target.value);
+              setDateError(null);
+            }}
           />
         </Field>
         {!isCard && !isBenefit && (

@@ -6,7 +6,7 @@
 #
 # Entrada: SSH_ORIGINAL_COMMAND = SHA completo (40 hex) do commit que é o TOPO atual da `origin/dev`.
 # Faz: trava (um deploy por vez) → fetch do repositório público → confere que o SHA é o topo (sem replay/downgrade) →
-# guarda imagem e commit atuais → checkout → build + up (migrações antes do app) → espera /api/health e os
+# guarda imagem e commit atuais → checkout → limpa arquivos não rastreados → build + up (migrações antes do app) → espera /api/health e os
 # healthchecks → volta atrás se falhar.
 # O stdout vai para o log do GitHub Actions, que é PÚBLICO (repo público): nunca imprimir logs dos containers aqui;
 # só estado e código de saída. Para investigar: SSH no servidor e `docker compose -p finah-dev logs`.
@@ -22,6 +22,18 @@ LOGIN_URL=http://127.0.0.1:3001/login
 compose() { docker compose -p "$PROJECT" "$@"; }
 # git sem hooks nem fsmonitor: nada do repositório ou do .git local roda código durante o deploy.
 g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
+# Arquivos só do servidor que o `git clean` nunca apaga, mesmo que o .gitignore mude um dia: segredos, backups,
+# config do rclone (token do Drive) e a trava deste script. Sem -x, o que o .gitignore ignora também fica
+# (node_modules, .next).
+KEEP=(-e .env -e '.env.*' -e /backups/ -e /docker/backup/rclone/ -e rclone.conf -e /.deploy.lock)
+# Remove o que não é do commit atual (ex.: sobras da época do rsync, como arquivos que o git já apagou e que o
+# build ainda compilaria). Mostra só a contagem: os nomes ficariam no log público do Actions.
+clean_untracked() {
+  local n
+  n="$(g clean -nd "${KEEP[@]}" | wc -l)" || return 1
+  [ "$n" -gt 0 ] && log "removendo $n arquivo(s)/pasta(s) não rastreado(s)"
+  g clean -fdq "${KEEP[@]}"
+}
 log() { printf '[deploy-dev] %s\n' "$*"; }
 die() { printf '[deploy-dev] ERRO: %s\n' "$*" >&2; exit 2; }
 
@@ -35,7 +47,7 @@ exec 9> "$APP_DIR/.deploy.lock"
 flock -w 900 9 || die "outro deploy está rodando há mais de 15 min"
 
 # 1ª execução: transforma a pasta (antes copiada por rsync) num checkout git. .env, backups e rclone.conf
-# são ignorados pelo git e ficam onde estão.
+# ficam onde estão (.gitignore + KEEP); o que sobrou do rsync e não está no commit sai no clean_untracked.
 if [ ! -d .git ]; then
   log "iniciando o checkout git em $APP_DIR"
   g init -q
@@ -65,7 +77,7 @@ rollback() {
   # Só estado e código de saída (o log do Actions é público). Logs: SSH no servidor.
   compose ps -a --format '{{.Service}} {{.State}} {{.Health}} exit={{.ExitCode}}' || true
   log "para ver os logs: no servidor, docker compose -p $PROJECT logs --tail=100 app migrate worker"
-  if [ -n "$prev_sha" ]; then g checkout -q --force --detach "$prev_sha" || true; fi
+  if [ -n "$prev_sha" ]; then g checkout -q --force --detach "$prev_sha" && clean_untracked || true; fi
   if docker image inspect finah-dev:previous >/dev/null 2>&1; then
     docker tag finah-dev:previous "$IMAGE"
     compose up -d --no-build || true
@@ -79,6 +91,7 @@ deploy() {
   log "publicando $sha (antes: ${prev_sha:-nenhum})"
   # Dentro de `if deploy`, o set -e não vale: cada passo crítico devolve erro explicitamente.
   g -c advice.detachedHead=false checkout -q --force --detach "$sha" || return 1
+  clean_untracked || return 1
 
   compose up -d --build --remove-orphans || return 1
 

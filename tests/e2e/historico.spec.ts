@@ -35,15 +35,6 @@ test('importar o mês anterior ao início: mostra o recuo, confirma, ignora em l
   const opening = monthStart(today());
   const newStart = addMonths(opening, -1);
 
-  // um lançamento já feito no app, de mesmo valor que a linha de 28/mês passado (R$ 2.000,00), para "trocar match"
-  await page.goto('/lancamentos/novo');
-  await page.getByLabel('Valor').fill('2.000,00');
-  await page.getByLabel('Descrição').fill('Aluguel já lançado');
-  await pickCategory(page, 'Moradia');
-  await page.locator('#date').fill(addDays(opening, 1));
-  await page.getByRole('button', { name: 'Lançar' }).click();
-  await expect(page).toHaveURL(/\/lancamentos/);
-
   // upload: em vez de recusar, mostra o plano e pede confirmação
   await page.goto('/lancamentos/importar');
   await page.getByLabel('Arquivo do extrato (OFX ou CSV)').setInputFiles({
@@ -65,6 +56,19 @@ test('importar o mês anterior ao início: mostra o recuo, confirma, ignora em l
   await expect(page).toHaveURL(/\/importacoes\//);
   await expect(page.getByText('Extrato da conta', { exact: true })).toBeVisible();
   await expect(page.getByText('4 linhas · 4 a revisar')).toBeVisible();
+  const reviewUrl = page.url();
+
+  // um lançamento no app de mesmo valor que a linha de 28/mês passado (R$ 2.000,00), para "trocar match".
+  // Dia 21 do mês passado (já dentro do controle recuado): 7 dias da linha, fora da sugestão automática (até 3 dias)
+  // e dentro da lista de candidatos (até 15 dias), em qualquer mês, inclusive depois de fevereiro e no dia 1º.
+  await page.goto('/lancamentos/novo');
+  await page.getByLabel('Valor').fill('2.000,00');
+  await page.getByLabel('Descrição').fill('Aluguel já lançado');
+  await pickCategory(page, 'Moradia');
+  await page.locator('#date').fill(addDays(newStart, 20));
+  await page.getByRole('button', { name: 'Lançar' }).click();
+  await expect(page).toHaveURL(/\/lancamentos(?!\/novo)/); // salvou e saiu do formulário
+  await page.goto(reviewUrl);
 
   // trocar match: a linha de R$ 2.000,00 oferece o lançamento que já existe
   const pix = page.locator('[data-testid=account-line]').filter({ hasText: 'JOAO PROPRIETARIO' });

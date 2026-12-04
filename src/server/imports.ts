@@ -507,11 +507,16 @@ async function createFromLineTx(ctx: ServiceCtx, lineId: string, input: CreateFr
           });
         }
       }
-      const { transactionId } = await payInvoice(sub, targetInvoice.id, {
-        amount: payload.amountCents,
-        date: payload.date,
-        paymentMethod: 'OTHER',
-      });
+      const { transactionId } = await payInvoice(
+        sub,
+        targetInvoice.id,
+        {
+          amount: payload.amountCents,
+          date: payload.date,
+          paymentMethod: 'OTHER',
+        },
+        { fromImport: true },
+      );
       matched = { matchedTransactionId: transactionId };
     } else if (
       payload.kind === 'PURCHASE' ||

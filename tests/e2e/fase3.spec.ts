@@ -4,7 +4,8 @@
  * conferido a cada passo (fórmula canônica). Datas relativas a "hoje" (fechamento dia 3).
  */
 import { expect, test, type Page } from '@playwright/test';
-import { today } from '../../src/domain/dates';
+import { resolveInvoice } from '../../src/domain/card/invoices';
+import { addMonths, formatMonthLabel, today } from '../../src/domain/dates';
 import { e2eEnv } from './env';
 import { login } from './login';
 import { pickCategory } from './forms';
@@ -60,22 +61,22 @@ test('compra parcelada em 3x pelo botão +, resto do arredondamento na 1ª', asy
   await expect(available(page)).toContainText(brl('4.900,00'));
 });
 
-test('fatura da 1ª parcela: pagar libera o limite', async () => {
+test('fatura da 1ª parcela, ainda aberta: adiantar (D98) libera o limite', async () => {
   await page.goto(planUrl);
   await page.getByRole('link', { name: /^1\/3/ }).click();
   await expect(page).toHaveURL(/\/cartoes\/faturas\//);
   await expect(page.getByText('Aberta').first()).toBeVisible();
-  await page.getByRole('button', { name: 'Pagar fatura' }).click();
+  await page.getByRole('button', { name: 'Adiantar fatura' }).click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog.getByLabel('Valor pago')).toHaveValue('33,34');
-  await dialog.getByRole('button', { name: 'Confirmar pagamento' }).click();
+  await expect(dialog.getByLabel('Valor a adiantar')).toHaveValue('33,34');
+  await dialog.getByRole('button', { name: 'Confirmar adiantamento' }).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByTestId('invoice-paid')).toContainText(brl('33,34'));
   await page.goto(cardUrl);
   await expect(available(page)).toContainText(brl('4.933,34'));
 });
 
-test('fatura paga: a linha do pagamento cabe na tela e o Desfazer devolve a fatura para em aberto', async () => {
+test('fatura adiantada: a linha do adiantamento cabe na tela e o Desfazer devolve o que falta pagar', async () => {
   // esta página (browser.newPage) não herda o celular da configuração: fixa os 375px aqui
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto(planUrl);
@@ -89,14 +90,14 @@ test('fatura paga: a linha do pagamento cabe na tela e o Desfazer devolve a fatu
   await expect(page.getByText(/por Eduardo/)).toBeVisible();
 
   await desfazer.click();
-  await page.getByRole('alertdialog').getByRole('button', { name: 'Desfazer pagamento' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Desfazer adiantamento' }).click();
   await expect(page.getByRole('button', { name: 'Desfazer', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Pagar fatura' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Adiantar fatura' })).toBeVisible();
 
-  // refaz o pagamento: os próximos testes seguem com a fatura paga
-  await page.getByRole('button', { name: 'Pagar fatura' }).click();
+  // refaz o adiantamento: os próximos testes seguem com a fatura quitada até agora
+  await page.getByRole('button', { name: 'Adiantar fatura' }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('button', { name: 'Confirmar pagamento' }).click();
+  await dialog.getByRole('button', { name: 'Confirmar adiantamento' }).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByTestId('invoice-paid')).toContainText(brl('33,34'));
 });
@@ -121,10 +122,16 @@ test('cancelar a compra toda (Modo B): o que já foi pago volta como crédito', 
   await page.getByRole('radio', { name: /Cancelar a compra toda/ }).click();
   await page.getByRole('button', { name: 'Cancelar compra' }).click();
   await expect(page.getByText('Cancelada').first()).toBeVisible();
-  // o crédito cai na fatura aberta atual (a mesma da 1ª parcela), não numa fatura distante
+  // o crédito cai na fatura aberta atual (a mesma da 1ª parcela), não numa fatura distante.
+  // O mês sai da regra do cartão (fechamento dia 3, invariante 5) e da própria linha da 1ª parcela,
+  // nunca de um mês fixo: no dia do fechamento a fatura atual já é a do mês seguinte (e vira o ano).
+  const firstInvoice = formatMonthLabel(
+    resolveInvoice(today(), [], { closingDay: 3, dueDay: 10 }).referenceMonth,
+  );
+  await expect(page.getByRole('link', { name: /^1\/3/ })).toContainText(`fatura de ${firstInvoice}`);
   const credit = page.getByRole('link', { name: /Estorno Tênis/ });
   await expect(credit).toContainText(brl('30,00'));
-  await expect(credit).toContainText(/fatura de novembro|fatura de dezembro/);
+  await expect(credit).toContainText(`fatura de ${firstInvoice}`);
   await page.goto(cardUrl);
   // parcelas não cobradas canceladas; crédito = antecipação paga (30,00); pagamento de 33,34 continua valendo
   await expect(available(page)).toContainText(brl('5.063,34'));
@@ -150,7 +157,8 @@ test('parcelamento em andamento: só as parcelas restantes', async () => {
   await page.goto(`${cardUrl}/em-andamento`);
   await page.getByLabel('Descrição').fill('Geladeira');
   await page.getByLabel('Valor total da compra').fill('1.000,00');
-  await page.getByLabel('Data da compra').fill('2026-03-05');
+  // compra de 8 meses atrás: a 9ª de 10 parcelas é a deste mês (sem data fixa que envelhece)
+  await page.getByLabel('Data da compra').fill(addMonths(today(), -8));
   await page.getByLabel('Parcela atual', { exact: true }).fill('9');
   await page.getByLabel('Total de parcelas').fill('10');
   await pickCategory(page, 'Casa e manutenção');

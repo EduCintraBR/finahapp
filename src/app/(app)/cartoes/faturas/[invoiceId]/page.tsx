@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { Undo2 } from 'lucide-react';
+import { Plus, Undo2 } from 'lucide-react';
 import { auth } from '@/auth';
 import { DetailColumns } from '@/components/layout/detail-columns';
 import { InvoiceStateBadge } from '@/components/cards/card-summary';
@@ -11,9 +11,11 @@ import { ActionButton } from '@/components/forms/action-button';
 import { PageHeader } from '@/components/layout/page-header';
 import { Amount } from '@/components/money/amount';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { SheetAction } from '@/components/ui/sheet-action';
 import { getDb } from '@/db/client';
+import { getPrimaryAccount } from '@/db/queries/accounts';
 import { getInvoiceDetail } from '@/db/queries/cards';
 import { compareDates, formatDateBR, formatDayLabel, formatMonthLabel, today } from '@/domain/dates';
 import { formatBRL, formatDecimalBR } from '@/domain/money';
@@ -34,9 +36,18 @@ export default async function InvoicePage({ params }: PageProps<'/cartoes/fatura
   const { invoiceId } = await params;
   if (!/^[0-9a-f-]{36}$/i.test(invoiceId)) notFound();
   const hoje = today();
-  const [d, session] = await Promise.all([getInvoiceDetail(getDb(), invoiceId, hoje), auth()]);
+  const [d, session, account] = await Promise.all([
+    getInvoiceDetail(getDb(), invoiceId, hoje),
+    auth(),
+    getPrimaryAccount(getDb()),
+  ]);
   if (!d) notFound();
   const { card, summary: inv, items, payments } = d;
+  // D98: na fatura atual em aberto o pagamento é um adiantamento; na fechada, "Pagar fatura"; nas futuras, nada
+  const current = d.isCurrentOpenInvoice;
+  const canAdvance = current && inv.remainingCents > 0;
+  const canPay = inv.state !== 'OPEN' && inv.remainingCents > 0;
+  const anyAdvance = payments.some((p) => p.isAdvance);
   const viewerId = session?.user?.id;
   const label = `${card.name} · ${formatMonthLabel(inv.referenceMonth)}`;
   // do dia mais novo para o mais antigo, como a tela de lançamentos
@@ -78,12 +89,16 @@ export default async function InvoicePage({ params }: PageProps<'/cartoes/fatura
               {/* total, pago e quanto falta lado a lado */}
               <div className="grid grid-cols-2 gap-4 border-t px-4 py-3 text-sm sm:px-6">
                 <div>
-                  <div className="text-xs text-muted-foreground">Pago</div>
+                  <div className="text-xs text-muted-foreground">{current ? 'Adiantado' : 'Pago'}</div>
                   <Amount cents={inv.paidCents} className="font-semibold" data-testid="invoice-paid" />
                 </div>
                 <div>
                   <div className="text-xs text-muted-foreground">
-                    {inv.paidCents > inv.totalCents && inv.totalCents >= 0 ? 'Pago a mais' : 'Falta pagar'}
+                    {inv.paidCents > inv.totalCents && inv.totalCents >= 0
+                      ? 'Pago a mais'
+                      : current
+                        ? 'Falta pagar (até agora)'
+                        : 'Falta pagar'}
                   </div>
                   <Amount
                     cents={
@@ -99,15 +114,35 @@ export default async function InvoicePage({ params }: PageProps<'/cartoes/fatura
                   />
                 </div>
               </div>
-              {inv.remainingCents > 0 && (
-                <div className="border-t px-4 py-3 sm:px-6">
-                  <PayInvoiceDialog
-                    invoiceId={invoiceId}
-                    label={label}
-                    amountText={formatDecimalBR(inv.remainingCents)}
-                    today={hoje}
-                    additionalHolder={card.isAdditional ? card.holderName : null}
-                  />
+              {(canAdvance || canPay || current) && (
+                // 375px: um botão por linha (adiantar/pagar em cima, lançar compra embaixo); do sm para cima, lado a lado
+                <div className="flex flex-col gap-2 border-t px-4 py-3 sm:flex-row sm:px-6">
+                  {(canAdvance || canPay) && (
+                    <PayInvoiceDialog
+                      invoiceId={invoiceId}
+                      label={label}
+                      amountText={formatDecimalBR(inv.remainingCents)}
+                      today={hoje}
+                      additionalHolder={card.isAdditional ? card.holderName : null}
+                      advance={
+                        canAdvance && account
+                          ? {
+                              remainingCents: inv.remainingCents,
+                              closingDate: inv.closingDate,
+                              openingBalanceDate: account.openingBalanceDate,
+                            }
+                          : undefined
+                      }
+                    />
+                  )}
+                  {/* D99: só na fatura atual em aberto (nunca em fechada, atrasada, paga ou futura) */}
+                  {current && (
+                    <Button asChild variant="outline" className="w-full sm:w-auto">
+                      <Link href={`/lancamentos/novo?tipo=cartao&cartao=${card.id}&fatura=${invoiceId}`}>
+                        <Plus aria-hidden /> Lançar compra
+                      </Link>
+                    </Button>
+                  )}
                 </div>
               )}
             </Card>
@@ -115,13 +150,16 @@ export default async function InvoicePage({ params }: PageProps<'/cartoes/fatura
             {payments.length > 0 && (
               <Card className="gap-0 pb-0">
                 <CardHeader className="pb-3">
-                  <CardTitle>Pagamentos</CardTitle>
+                  <CardTitle>{anyAdvance ? 'Pagamentos e adiantamentos' : 'Pagamentos'}</CardTitle>
                 </CardHeader>
                 <CardContent className="divide-y border-t px-0">
                   {payments.map((p) => (
                     <div key={p.id} className="flex items-center gap-3 px-4 py-3 text-sm">
                       <div className="min-w-0 flex-1">
-                        <div className="font-medium">{formatDateBR(p.date!)}</div>
+                        <div className="flex items-center gap-2 font-medium">
+                          {formatDateBR(p.date!)}
+                          {p.isAdvance && <Badge variant="outline">Adiantado</Badge>}
+                        </div>
                         <div className="text-xs text-muted-foreground">
                           {PAYMENT_METHOD_LABEL[p.paymentMethod]} · por {p.createdByName}
                         </div>
@@ -133,12 +171,21 @@ export default async function InvoicePage({ params }: PageProps<'/cartoes/fatura
                         fields={{ id: p.id }}
                         label="Desfazer"
                         icon={<Undo2 aria-hidden />}
-                        confirm={{
-                          title: 'Desfazer este pagamento?',
-                          description:
-                            'O valor volta para o saldo da conta e a fatura volta a ficar em aberto.',
-                          confirmLabel: 'Desfazer pagamento',
-                        }}
+                        confirm={
+                          p.isAdvance
+                            ? {
+                                title: 'Desfazer este adiantamento?',
+                                description:
+                                  'O valor volta para o saldo da conta e para o que falta pagar desta fatura. Se houve aporte para cobri-lo, ele é desfeito junto.',
+                                confirmLabel: 'Desfazer adiantamento',
+                              }
+                            : {
+                                title: 'Desfazer este pagamento?',
+                                description:
+                                  'O valor volta para o saldo da conta e para o que falta pagar desta fatura. Se houve aporte para cobri-lo, ele é desfeito junto.',
+                                confirmLabel: 'Desfazer pagamento',
+                              }
+                        }
                       />
                     </div>
                   ))}

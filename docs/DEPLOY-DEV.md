@@ -7,7 +7,9 @@ O `deploy-dev.yml` roda num runner da GitHub (`ubuntu-latest`), entra na tailnet
 1. aceita só um SHA de 40 caracteres hex que seja o **topo atual** da `origin/dev` (busca do repositório público;
    um commit antigo é ignorado, sem replay nem downgrade), com `git` sem hooks nem fsmonitor;
 2. trava (um deploy por vez), guarda a imagem e o commit atuais;
-3. faz o checkout, `docker compose -p finah-dev up -d --build`, espera `127.0.0.1:3001/api/health` e todos os
+3. faz o checkout, apaga os arquivos não rastreados (`git clean -fd`, sem `-x`: o que o `.gitignore` ignora fica; e
+   `.env*`, `backups/`, `docker/backup/rclone/` e a trava `.deploy.lock` têm exclusão explícita, mesmo que o
+   `.gitignore` mude), `docker compose -p finah-dev up -d --build`, espera `127.0.0.1:3001/api/health` e todos os
    healthchecks dos containers;
 4. se algo falhar, volta o commit e a imagem anteriores (o banco não volta: migrações só andam para frente).
 
@@ -139,7 +141,8 @@ nenhuma variável do cliente chega ao script.
 
 Se o `scripts/deploy-dev-remote.sh` mudar num PR futuro, reinstale a cópia com o mesmo `install` (o merge não a
 atualiza sozinho). No 1º deploy, o script transforma `/opt/finah-dev` num checkout git; `.env`, `backups/` e o
-`rclone.conf` são ignorados pelo git e ficam onde estão.
+`rclone.conf` ficam onde estão, e o que sobrou do `rsync` e não está no commit (ex.: arquivos que um PR apagou do
+git) é removido antes do build. O log do Actions mostra só quantos arquivos saíram, não os nomes.
 
 Teste da sua máquina, pela tailnet: `ssh -i finah-dev-deploy deploy@<ip-tailnet-do-servidor-de-dev> teste` deve
 responder `ERRO: uso: informe só o SHA completo...` (prova que a chave só roda o script). Para publicar à mão o topo

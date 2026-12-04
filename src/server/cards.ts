@@ -2,11 +2,12 @@
  * Cartões e faturas (Fase 3). Faturas são materializadas sob demanda a partir da regra do
  * cartão (D29) e ficam com datas reais editáveis (D27). Limite e total nunca são armazenados.
  */
-import { and, asc, eq, gt, inArray, isNull, ne } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { creditCards, installmentPlans, invoiceItems, invoices, transactions } from '@/db/schema';
 import { invoiceRows } from '@/db/queries/cards';
 import {
   cardRule,
+  invoiceState,
   ruleInvoice,
   windowFor,
   type InvoiceRule,
@@ -16,7 +17,7 @@ import { placePurchase, planDueDayChange } from '@/domain/card/store-credit';
 import { planClosingChange, type PlanPlacement } from '@/domain/card/reallocation';
 import { addDays, addMonths, compareDates, monthStart, type ISODate } from '@/domain/dates';
 import { audit } from './audit';
-import { type ServiceCtx, type Tx, UserError } from './context';
+import { centsFromDb, type ServiceCtx, type Tx, UserError } from './context';
 import { getPrimaryAccount } from './entries';
 import type { CardInput, InvoiceDatesInput } from './schemas';
 
@@ -121,6 +122,45 @@ export async function invoicesFrom(tx: Tx, card: CardRow, firstRef: ISODate, cou
 export async function currentOpenInvoice(tx: Tx, card: CardRow, today: ISODate) {
   const [inv] = await invoicesForPurchase(tx, card, today, 1);
   return inv!;
+}
+
+/** Total de itens ACTIVE e pagamentos POSTED de uma fatura. */
+export async function invoiceTotals(tx: Tx, invoiceId: string) {
+  const [row] = await tx
+    .select({
+      total: sql<string>`coalesce((select sum(${invoiceItems.amountCents}) from ${invoiceItems}
+        where ${invoiceItems.invoiceId} = ${invoiceId} and ${invoiceItems.status} = 'ACTIVE'), 0)`,
+      paid: sql<string>`coalesce((select sum(${transactions.amountCents}) from ${transactions}
+        where ${transactions.paidInvoiceId} = ${invoiceId} and ${transactions.kind} = 'INVOICE_PAYMENT'
+          and ${transactions.status} = 'POSTED' and ${transactions.deletedAt} is null), 0)`,
+      lastPaid: sql<string | null>`(select max(${transactions.postedDate})::text from ${transactions}
+        where ${transactions.paidInvoiceId} = ${invoiceId} and ${transactions.kind} = 'INVOICE_PAYMENT'
+          and ${transactions.status} = 'POSTED' and ${transactions.deletedAt} is null)`,
+    })
+    .from(invoices)
+    .where(eq(invoices.id, invoiceId));
+  return {
+    totalCents: centsFromDb(row?.total),
+    paidCents: centsFromDb(row?.paid),
+    lastPaid: row?.lastPaid ?? null,
+  };
+}
+
+/**
+ * D30/D98: a coluna status só guarda PAID/paid_at depois do fechamento; enquanto a fatura está aberta
+ * (`today < closingDate`) permanece `OPEN` com `paid_at = null`, mesmo se 100% adiantada.
+ */
+export async function syncInvoiceStatus(tx: Tx, invoiceId: string, today: ISODate) {
+  const [inv] = await tx.select().from(invoices).where(eq(invoices.id, invoiceId));
+  if (!inv) return;
+  const closed = compareDates(today, inv.closingDate) >= 0;
+  const t = await invoiceTotals(tx, invoiceId);
+  const paid = closed && t.totalCents > 0 && t.paidCents >= t.totalCents;
+  const stored = paid ? 'PAID' : closed ? 'CLOSED' : 'OPEN';
+  await tx
+    .update(invoices)
+    .set({ status: stored, paidAt: paid ? (t.lastPaid ?? today) : null })
+    .where(eq(invoices.id, invoiceId));
 }
 
 // ─────────── CRUD de cartões ───────────
@@ -277,14 +317,27 @@ async function changeStoreCreditDueDay(
     .where(eq(invoices.creditCardId, card.id))
     .orderBy(asc(invoices.referenceMonth))
     .for('update');
+  const totalsById = new Map((await invoiceRows(tx, [card.id])).map((r) => [r.id, r]));
   const plan = planDueDayChange({
-    invoices: rows.map((r) => ({
-      id: r.id,
-      referenceMonth: r.referenceMonth,
-      closingDate: r.closingDate,
-      dueDate: r.dueDate,
-      paid: r.status === 'PAID',
-    })),
+    invoices: rows.map((r) => {
+      const t = totalsById.get(r.id);
+      const totalCents = t?.totalCents ?? 0;
+      return {
+        id: r.id,
+        referenceMonth: r.referenceMonth,
+        closingDate: r.closingDate,
+        dueDate: r.dueDate,
+        paid:
+          totalCents > 0 &&
+          invoiceState({
+            closingDate: r.closingDate,
+            dueDate: r.dueDate,
+            totalCents,
+            paidCents: t?.paidCents ?? 0,
+            today: ctx.today,
+          }) === 'PAID',
+      };
+    }),
     fromMonth: inv.referenceMonth,
     newDay,
     closeBeforeDays: card.closeBeforeDays,
