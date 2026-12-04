@@ -40,7 +40,7 @@ test.beforeAll(async ({ browser }) => {
 });
 test.afterAll(async () => page.close());
 
-test('fatura atual em aberto: mostra "Lançar compra" abaixo do pagamento', async () => {
+test('fatura atual em aberto: mostra "Lançar compra" abaixo de "Adiantar fatura"', async () => {
   await page.goto('/cartoes/novo');
   await page.getByLabel('Nome').fill(CARD);
   await page.getByLabel('Dia do vencimento').fill(String(rule.dueDay));
@@ -63,10 +63,10 @@ test('fatura atual em aberto: mostra "Lançar compra" abaixo do pagamento', asyn
     `Fatura de ${formatMonthLabel(current.referenceMonth)}`,
   );
 
-  await expect(page.getByRole('button', { name: 'Pagar fatura' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Adiantar fatura' })).toBeVisible(); // D98, na fatura atual
   await expect(launch()).toBeVisible();
   // 375px: um embaixo do outro, os dois na largura toda
-  const pay = (await page.getByRole('button', { name: 'Pagar fatura' }).boundingBox())!;
+  const pay = (await page.getByRole('button', { name: 'Adiantar fatura' }).boundingBox())!;
   const add = (await launch().boundingBox())!;
   expect(add.y).toBeGreaterThan(pay.y);
   await noHorizontalScroll();
@@ -140,13 +140,26 @@ test('compra parcelada lançada da fatura: a 1ª parcela cai nela, as outras nas
   await expect(page.getByRole('link', { name: /^2\/2/ })).toContainText(next);
 });
 
+test('fatura atual 100% adiantada (D98): "Adiantar fatura" some, "Lançar compra" continua', async () => {
+  await page.goto(invoiceUrl);
+  await page.getByRole('button', { name: 'Adiantar fatura' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Confirmar adiantamento' }).click(); // sugestão = o que falta
+  await expect(dialog).toBeHidden();
+  await expect(page.getByTestId('invoice-remaining')).toContainText(brl('0,00'));
+  await expect(page.getByRole('button', { name: 'Adiantar fatura' })).toHaveCount(0);
+  await expect(launch()).toBeVisible();
+  await noHorizontalScroll();
+});
+
 test('fatura futura (2ª parcela), mesmo "Aberta", não oferece "Lançar compra"', async () => {
   await page.goto(planUrl);
   await page.getByRole('link', { name: /^2\/2/ }).click();
   await expect(page).toHaveURL(/\/cartoes\/faturas\/[0-9a-f-]{36}$/);
   expect(page.url()).not.toBe(invoiceUrl);
   await expect(page.getByText('Aberta', { exact: true }).first()).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Pagar fatura' })).toBeVisible();
+  // futura: nem adiantar (D98) nem pagar, e nem lançar compra
+  await expect(page.getByRole('button', { name: /^(Adiantar|Pagar) fatura$/ })).toHaveCount(0);
   await expect(launch()).toHaveCount(0);
 });
 

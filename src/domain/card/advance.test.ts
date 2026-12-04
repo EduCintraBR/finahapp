@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { addDays, addMonths, monthStart, today as getToday } from '../dates';
-import { availableLimit, remainingToPay, ruleInvoice, type CardTerms } from './invoices';
-import {
-  isAdvancePayment,
-  isCurrentOpenInvoice,
-  validateAdvancePayment,
-  type MaterializedInvoiceTotals,
-} from './advance';
+import { availableLimit, remainingToPay, ruleInvoice, type CardTerms, type InvoiceWindow } from './invoices';
+import { isAdvancePayment, validateAdvancePayment } from './advance';
+import { isCurrentOpenInvoice } from './current-invoice';
+
+/** Fatura materializada com o total e o que já foi pago. */
+type MaterializedInvoiceTotals = InvoiceWindow & { totalCents: number; paidCents: number };
 
 /** Cria um cartão cuja fatura atual fecha em `today + daysUntilClosing` (sem datas fixas). */
 function cardClosingIn(refToday: string, daysUntilClosing: number): CardTerms {
@@ -31,7 +30,7 @@ function storeCreditTerms(anchorDay: number, closeBeforeDays = 7, firstDueDays =
   };
 }
 
-describe('isCurrentOpenInvoice (D98)', () => {
+describe('isCurrentOpenInvoice na fatura do adiantamento (D98, regra única em current-invoice)', () => {
   const refToday = getToday();
   const card = cardClosingIn(refToday, 5);
   const closingDate = addDays(refToday, 5);

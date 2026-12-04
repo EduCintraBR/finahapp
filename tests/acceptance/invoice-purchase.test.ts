@@ -138,7 +138,7 @@ describe('D99: compra à vista e parcelada com expectedInvoiceId', () => {
 
     // Detalhe da fatura, limite disponível, projeção e Previsto atualizados exatamente
     const detail = (await getInvoiceDetail(db, currentInvId, TODAY))!;
-    expect(detail.isCurrentOpen).toBe(true);
+    expect(detail.isCurrentOpenInvoice).toBe(true);
     expect(detail.summary.totalCents).toBe(5_000 + 12_000 + 3_334);
 
     const [summary] = await listCardSummaries(db, TODAY, { cardId });
@@ -397,7 +397,7 @@ describe('D99: guardas de estado, propriedade e corrida de fechamento', () => {
       notes: null,
     });
     const before = (await getInvoiceDetail(db, invoiceId, TODAY))!;
-    expect(before.isCurrentOpen).toBe(true);
+    expect(before.isCurrentOpenInvoice).toBe(true);
 
     // Outro usuário antecipa o fechamento para hoje (a compra de ontem fica nela, mas a fatura passa a fechada hoje)
     await updateInvoiceDates(ctx, invoiceId, {
