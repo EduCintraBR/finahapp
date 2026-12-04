@@ -10,9 +10,10 @@ import { placePurchase } from './store-credit';
 
 type Materialized = readonly (InvoiceWindow & { totalCents: Cents; paidCents: Cents })[];
 type Target = { referenceMonth: ISODate; closingDate: ISODate };
+type CardWithArchive = CardTerms & { archivedAt?: Date | string | null };
 
-/** Quantos dias para trás a janela é procurada (um mês de cartão tem no máximo 31; o crediário pode ir além). */
-export const MAX_WINDOW_DAYS = 62;
+/** Quantos dias para trás a janela é procurada (cartão ≤ 31; crediário pode ter 1ª fatura em até 120 dias, D73). */
+export const MAX_WINDOW_DAYS = 125;
 
 /** Uma compra feita em `date` cai em `target`? (sem abrir ciclo novo de crediário) */
 export function fallsInInvoice(
@@ -30,11 +31,12 @@ export function fallsInInvoice(
  * uma compra feita hoje. Faturas futuras (de parcelas) também estão "Abertas", mas não são a atual.
  */
 export function isCurrentOpenInvoice(
-  card: CardTerms,
+  card: CardWithArchive,
   target: Target,
   invoices: Materialized,
   today: ISODate,
 ): boolean {
+  if (card.archivedAt != null) return false;
   return compareDates(today, target.closingDate) < 0 && fallsInInvoice(card, today, target, invoices);
 }
 

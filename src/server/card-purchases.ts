@@ -161,7 +161,7 @@ export async function createCardPurchase(
     if (input.amount < input.installments)
       throw new UserError('Cada parcela precisa ter pelo menos R$ 0,01.');
     checkOriginal(input.originalAmount, input.amount);
-    const card = await loadCard(tx, input.cardId);
+    const card = await loadCard(tx, input.cardId, { forUpdate: Boolean(input.expectedInvoiceId) });
     await checkExpenseCategory(tx, input.categoryId);
     await checkUser(tx, input.beneficiaryUserId);
     if (input.expectedInvoiceId) {
@@ -172,6 +172,12 @@ export async function createCardPurchase(
         input.date,
         ctx.today,
         account.openingBalanceDate,
+      );
+    }
+    const resolved = await invoicesForPurchase(tx, card, input.date, input.installments);
+    if (input.expectedInvoiceId && resolved[0]!.id !== input.expectedInvoiceId) {
+      throw new UserError(
+        'Esta compra não cairia na fatura escolhida. Volte ao cartão e lance a compra de novo.',
       );
     }
     return insertPlan(tx, ctx, {
@@ -185,7 +191,7 @@ export async function createCardPurchase(
       purchaseDate: input.date,
       categoryId: input.categoryId,
       beneficiaryUserId: input.beneficiaryUserId,
-      invoices: await invoicesForPurchase(tx, card, input.date, input.installments),
+      invoices: resolved,
       source,
     });
   });

@@ -78,6 +78,12 @@ describe('isCurrentOpenInvoice (D99)', () => {
     expect(isCurrentOpenInvoice(store, jan, [jan], '2026-12-20')).toBe(true);
     expect(isCurrentOpenInvoice(store, jan, [jan], '2027-01-04')).toBe(false);
   });
+
+  it('rejeita cartão arquivado mesmo quando a fatura ainda está aberta', () => {
+    expect(
+      isCurrentOpenInvoice({ ...nubank, archivedAt: new Date() }, win('2027-01-01'), [], '2026-12-04'),
+    ).toBe(false);
+  });
 });
 
 describe('purchaseWindow (D99)', () => {
@@ -120,6 +126,28 @@ describe('purchaseWindow (D99)', () => {
     const w = purchaseWindow(store, jan, [jan], FAR)!;
     expect(w.to).toBe('2027-01-03');
     expect(w.from).toBe(addDays('2027-01-03', -MAX_WINDOW_DAYS));
+  });
+
+  it('crediário com prazo longo (90 dias): hoje continua dentro da janela da 1ª fatura', () => {
+    const longStore: CardTerms = {
+      kind: 'STORE_CREDIT',
+      closingDay: null,
+      dueDay: 4,
+      closeBeforeDays: 7,
+      firstDueDays: 90,
+    };
+    const buyDay = '2026-12-04';
+    const dueDate = addDays(buyDay, 90);
+    const closingDate = addDays(dueDate, -7);
+    const inv = {
+      referenceMonth: `${dueDate.slice(0, 7)}-01`,
+      closingDate,
+      dueDate,
+      totalCents: 10_000,
+      paidCents: 0,
+    };
+    const w = purchaseWindow(longStore, inv, [inv], FAR)!;
+    expect(checkInvoicePurchaseDate(buyDay, w)).toBeNull();
   });
 
   it('propriedade: toda data da janela cai na fatura; a véspera do início e o fechamento não', () => {
