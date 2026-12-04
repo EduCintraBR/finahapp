@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { Undo2 } from 'lucide-react';
+import { Plus, Undo2 } from 'lucide-react';
 import { auth } from '@/auth';
 import { DetailColumns } from '@/components/layout/detail-columns';
 import { InvoiceStateBadge } from '@/components/cards/card-summary';
@@ -11,6 +11,7 @@ import { ActionButton } from '@/components/forms/action-button';
 import { PageHeader } from '@/components/layout/page-header';
 import { Amount } from '@/components/money/amount';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { SheetAction } from '@/components/ui/sheet-action';
 import { getDb } from '@/db/client';
@@ -113,24 +114,35 @@ export default async function InvoicePage({ params }: PageProps<'/cartoes/fatura
                   />
                 </div>
               </div>
-              {(canAdvance || canPay) && (
-                <div className="border-t px-4 py-3 sm:px-6">
-                  <PayInvoiceDialog
-                    invoiceId={invoiceId}
-                    label={label}
-                    amountText={formatDecimalBR(inv.remainingCents)}
-                    today={hoje}
-                    additionalHolder={card.isAdditional ? card.holderName : null}
-                    advance={
-                      canAdvance && account
-                        ? {
-                            remainingCents: inv.remainingCents,
-                            closingDate: inv.closingDate,
-                            openingBalanceDate: account.openingBalanceDate,
-                          }
-                        : undefined
-                    }
-                  />
+              {(canAdvance || canPay || current) && (
+                // 375px: um botão por linha (adiantar/pagar em cima, lançar compra embaixo); do sm para cima, lado a lado
+                <div className="flex flex-col gap-2 border-t px-4 py-3 sm:flex-row sm:px-6">
+                  {(canAdvance || canPay) && (
+                    <PayInvoiceDialog
+                      invoiceId={invoiceId}
+                      label={label}
+                      amountText={formatDecimalBR(inv.remainingCents)}
+                      today={hoje}
+                      additionalHolder={card.isAdditional ? card.holderName : null}
+                      advance={
+                        canAdvance && account
+                          ? {
+                              remainingCents: inv.remainingCents,
+                              closingDate: inv.closingDate,
+                              openingBalanceDate: account.openingBalanceDate,
+                            }
+                          : undefined
+                      }
+                    />
+                  )}
+                  {/* D99: só na fatura atual em aberto (nunca em fechada, atrasada, paga ou futura) */}
+                  {current && (
+                    <Button asChild variant="outline" className="w-full sm:w-auto">
+                      <Link href={`/lancamentos/novo?tipo=cartao&cartao=${card.id}&fatura=${invoiceId}`}>
+                        <Plus aria-hidden /> Lançar compra
+                      </Link>
+                    </Button>
+                  )}
                 </div>
               )}
             </Card>

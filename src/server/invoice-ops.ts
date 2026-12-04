@@ -13,7 +13,8 @@ import {
   transactions,
 } from '@/db/schema';
 import { checkNotBeforeOpening } from '@/domain/account/rules';
-import { isAdvancePayment, isCurrentOpenInvoice, validateAdvancePayment } from '@/domain/card/advance';
+import { isAdvancePayment, validateAdvancePayment } from '@/domain/card/advance';
+import { isCurrentOpenInvoice } from '@/domain/card/current-invoice';
 import { invoiceState, remainingToPay } from '@/domain/card/invoices';
 import {
   checkPartialRefund,

@@ -234,6 +234,8 @@ export const cardPurchaseInput = z.object({
   date: isoDate,
   beneficiaryUserId: optionalUuid,
   notes: optionalText(2000),
+  /** D99: lançada de dentro da fatura: a compra tem de cair nela (a atual em aberto), senão é recusada */
+  expectedInvoiceId: z.preprocess(blankToUndefined, z.uuid().optional()),
 });
 export type CardPurchaseInput = z.output<typeof cardPurchaseInput>;
 

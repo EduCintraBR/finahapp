@@ -5,23 +5,31 @@ import { FormCard } from '@/components/forms/form-card';
 import { CardContent } from '@/components/ui/card';
 import { getDb } from '@/db/client';
 import { listBenefitCards } from '@/db/queries/benefits';
-import { listActiveCards, listCardSummaries } from '@/db/queries/cards';
+import { getPrimaryAccount } from '@/db/queries/accounts';
+import { getPurchaseTarget, listActiveCards, listCardSummaries } from '@/db/queries/cards';
 import { listCategories, listUsers } from '@/db/queries/lookups';
-import { monthStart, today } from '@/domain/dates';
+import { formatMonthLabel, monthStart, today } from '@/domain/dates';
 import { formatBRL } from '@/domain/money';
 
 export const metadata: Metadata = { title: 'Novo lançamento' };
 
 export default async function NewEntryPage({ searchParams }: PageProps<'/lancamentos/novo'>) {
-  const { tipo, cartao, carteira } = await searchParams;
+  const { tipo, cartao, carteira, fatura } = await searchParams;
   const db = getDb();
   const hoje = today();
-  const [categories, users, cards, benefitCards] = await Promise.all([
+  const [categories, users, cards, benefitCards, account] = await Promise.all([
     listCategories(db),
     listUsers(db),
     listActiveCards(db),
     listBenefitCards(db, hoje, monthStart(hoje)),
+    getPrimaryAccount(db),
   ]);
+  // D99: "Lançar compra" na fatura atual em aberto. Fatura que não é mais a atual (ou de outro cartão) é
+  // ignorada e o formulário segue o fluxo normal; o servidor confere de novo ao gravar.
+  const target =
+    typeof fatura === 'string' && typeof cartao === 'string' && account && isUuid(fatura) && isUuid(cartao)
+      ? await getPurchaseTarget(db, cartao, fatura, hoje, account.openingBalanceDate)
+      : null;
   // crediário (D73): quando vence a fatura de uma compra feita hoje, para a prévia dos juros
   const nextDue = cards.some((c) => c.kind === 'STORE_CREDIT')
     ? new Map((await listCardSummaries(db, hoje)).map((s) => [s.card.id, s.currentInvoice.dueDate]))
@@ -32,12 +40,22 @@ export default async function NewEntryPage({ searchParams }: PageProps<'/lancame
   );
   return (
     <div className="mx-auto max-w-lg space-y-4">
-      <PageHeader title="Novo lançamento" />
+      <PageHeader
+        title={target ? 'Lançar compra' : 'Novo lançamento'}
+        back={
+          target
+            ? {
+                href: `/cartoes/faturas/${target.invoiceId}`,
+                label: `Fatura de ${formatMonthLabel(target.referenceMonth)}`,
+              }
+            : undefined
+        }
+      />
       <FormCard>
         <CardContent>
           <EntryForm
             // escolher outro tipo no (+) já estando aqui muda só a URL: a key recria o formulário no tipo novo
-            key={`${tipo ?? ''}:${cartao ?? ''}:${carteira ?? ''}`}
+            key={`${tipo ?? ''}:${cartao ?? ''}:${carteira ?? ''}:${target?.invoiceId ?? ''}`}
             categories={categories}
             users={users}
             today={hoje}
@@ -61,6 +79,7 @@ export default async function NewEntryPage({ searchParams }: PageProps<'/lancame
             initialWalletId={wallets.find((w) => w.id === carteira)?.id}
             // vindo da tela de um cartão, a compra já vem nesse cartão (e não no primeiro da lista)
             initialCardId={cards.find((c) => c.id === cartao)?.id}
+            invoiceTarget={target ?? undefined}
           />
         </CardContent>
       </FormCard>
@@ -70,3 +89,5 @@ export default async function NewEntryPage({ searchParams }: PageProps<'/lancame
     </div>
   );
 }
+
+const isUuid = (v: string) => /^[0-9a-f-]{36}$/i.test(v);

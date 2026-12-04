@@ -1,49 +1,10 @@
 /**
- * Adiantamento de fatura em aberto (D98): regras puras de elegibilidade, validação e identificação.
+ * Adiantamento de fatura em aberto (D98): regras puras de validação e identificação. Qual é a fatura atual em
+ * aberto vem de `isCurrentOpenInvoice` (`./current-invoice`, a mesma regra do "Lançar compra", D99).
  * Sem banco e sem Next: os serviços (src/server/invoice-ops.ts) e queries (src/db/queries/cards.ts) consomem daqui.
  */
 import { compareDates, formatDateBR, type ISODate } from '../dates';
 import { assertCents, formatBRL, type Cents } from '../money';
-import type { CardTerms, InvoiceWindow } from './invoices';
-import { placePurchase } from './store-credit';
-
-export type OpenInvoiceCandidate = {
-  referenceMonth: ISODate;
-  closingDate: ISODate;
-};
-
-export type CardForOpenCheck = CardTerms & {
-  archivedAt?: Date | string | null;
-};
-
-export type MaterializedInvoiceTotals = InvoiceWindow & {
-  totalCents: Cents;
-  paidCents: Cents;
-};
-
-/**
- * Predicado canônico de "fatura atual em aberto" (D98), válido para cartão de crédito (`CARD`) e
- * crediário (`STORE_CREDIT`).
- *
- * Uma fatura só é a atual em aberto quando:
- * - o cartão/crediário não está arquivado;
- * - a data de fechamento ainda não chegou (`today < closingDate`);
- * - ela coincide com a fatura em que cairia uma compra feita hoje (`placePurchase(card, today, allInvoices)`).
- *
- * Rejeita faturas fechadas, atrasadas, pagas, a virada exata do fechamento (`today === closingDate`) e
- * faturas futuras já materializadas (ex.: parcelas futuras, que também têm `today < closingDate`).
- */
-export function isCurrentOpenInvoice(
-  card: CardForOpenCheck,
-  invoice: OpenInvoiceCandidate,
-  allCardInvoices: readonly MaterializedInvoiceTotals[],
-  today: ISODate,
-): boolean {
-  if (card.archivedAt != null) return false;
-  if (compareDates(today, invoice.closingDate) >= 0) return false;
-  const current = placePurchase(card, today, allCardInvoices).window;
-  return invoice.referenceMonth === current.referenceMonth;
-}
 
 /** D98: pagamento feito antes da data de fechamento da fatura é um adiantamento. */
 export function isAdvancePayment(paymentDate: ISODate, closingDate: ISODate): boolean {
