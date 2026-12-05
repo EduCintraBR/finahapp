@@ -1,6 +1,8 @@
 /**
- * Capturas de tela de todas as rotas, no celular (375×812) e no desktop (1280×800), para comparar antes e depois
- * de mudanças de UI. Uso: `pnpm ui:shots [nome] [filtro]` → tmp/ui-shots/<nome>/{m,d,i}/*.png
+ * Capturas de tela de todas as rotas no celular, no iPad e no desktop, para comparar antes e depois de mudanças de
+ * UI. Uso: `pnpm ui:shots [nome] [filtro]` → tmp/ui-shots/<nome>/<tamanho>/*.png e i/*.png (painéis, em 375px).
+ * Tamanhos em SIZES (m = 375×812 e d = 1280×800 mantêm as pastas de antes); `UI_SHOTS_SIZES=375,820,1180,1440`
+ * captura só esses (o mínimo de cada PR de tela do redesign).
  *
  * Cria do zero o banco SEPARADO `finah_shots` (no Postgres do .env) com dados fictícios de ~3 meses, relativos a hoje,
  * sobe `next dev` na porta 3200 (NEXT_DIST_DIR=.next-shots, ao lado do `pnpm dev`) e derruba no fim.
@@ -778,45 +780,68 @@ async function login(page: Page) {
 }
 
 const MOBILE = { ...devices['iPhone 13'], viewport: { width: 375, height: 812 }, deviceScaleFactor: 1.6 };
-const DESKTOP = { viewport: { width: 1280, height: 800 } };
+
+/** celular (375, 390, 430), iPad retrato e paisagem (820×1180, 1180×820) e desktop (1280, 1440) */
+const SIZES = [
+  { tag: 'm', width: 375, height: 812, kind: 'phone' },
+  { tag: 'm390', width: 390, height: 844, kind: 'phone' },
+  { tag: 'm430', width: 430, height: 932, kind: 'phone' },
+  { tag: 't820', width: 820, height: 1180, kind: 'tablet' },
+  { tag: 't1180', width: 1180, height: 820, kind: 'tablet' },
+  { tag: 'd', width: 1280, height: 800, kind: 'desktop' },
+  { tag: 'd1440', width: 1440, height: 900, kind: 'desktop' },
+] as const;
+const ONLY = process.env.UI_SHOTS_SIZES?.split(',').map((w) => Number(w.trim()));
+if (ONLY?.some((w) => !SIZES.some((s) => s.width === w)))
+  throw new Error(`ui:shots: UI_SHOTS_SIZES aceita ${SIZES.map((s) => s.width).join(', ')}.`);
+
+function contextOptions(size: (typeof SIZES)[number]) {
+  const viewport = { width: size.width, height: size.height };
+  if (size.kind === 'phone') return { ...devices['iPhone 13'], viewport, deviceScaleFactor: 1.6 };
+  if (size.kind === 'tablet') return { ...devices['iPad Pro 11'], viewport, deviceScaleFactor: 1.25 };
+  return { viewport };
+}
 /** altura de cada fatia das capturas longas do celular (cabe legível numa imagem) */
 const SLICE = 1150;
 
 async function capture(browser: Browser, routes: [string, string][]) {
-  for (const [tag, options] of [
-    ['m', MOBILE],
-    ['d', DESKTOP],
-  ] as const) {
+  for (const size of SIZES) {
+    if (ONLY && !ONLY.includes(size.width)) continue;
+    const { tag } = size;
     mkdirSync(`${OUT}/${tag}`, { recursive: true });
     const context = await browser.newContext({
-      ...options,
+      ...contextOptions(size),
       locale: 'pt-BR',
       timezoneId: 'America/Sao_Paulo',
     });
     if (THEME) await context.addInitScript((t) => localStorage.setItem('finah-theme', t), THEME);
     const page = await context.newPage();
+    if (!filter || 'login'.includes(filter)) {
+      await page.goto(`${BASE}/login`);
+      await page.screenshot({ path: `${OUT}/${tag}/login.png` });
+    }
     await login(page);
     for (const [name, path] of routes) {
       if (filter && !name.includes(filter)) continue;
       const res = await page.goto(BASE + path, { waitUntil: 'networkidle', timeout: 120_000 });
       await page.waitForTimeout(300);
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-      if (tag === 'd') {
-        await page.screenshot({ path: `${OUT}/d/${name}.png`, fullPage: true });
+      if (size.kind !== 'phone') {
+        await page.screenshot({ path: `${OUT}/${tag}/${name}.png`, fullPage: true });
       } else {
         // a 1ª tela como o usuário vê (com a barra inferior); depois a página inteira em fatias, sem os fixos
-        await page.screenshot({ path: `${OUT}/m/${name}-0.png` });
+        await page.screenshot({ path: `${OUT}/${tag}/${name}-0.png` });
         await page.addStyleTag({ content: '.fixed{display:none!important}' });
         const height = await page.evaluate(() => document.documentElement.scrollHeight);
         for (let y = 0, k = 1; y < height; y += SLICE, k++)
           await page.screenshot({
-            path: `${OUT}/m/${name}-${k}.png`,
+            path: `${OUT}/${tag}/${name}-${k}.png`,
             fullPage: true,
-            clip: { x: 0, y, width: 375, height: Math.min(SLICE, height - y) },
+            clip: { x: 0, y, width: size.width, height: Math.min(SLICE, height - y) },
           });
       }
       console.log(
-        `${tag} ${name.padEnd(22)} ${res?.status()}${overflow > 0 ? `  ROLAGEM LATERAL ${overflow}px` : ''}`,
+        `${tag.padEnd(5)} ${name.padEnd(22)} ${res?.status()}${overflow > 0 ? `  ROLAGEM LATERAL ${overflow}px` : ''}`,
       );
     }
     await context.close();
@@ -950,10 +975,6 @@ async function main() {
   const browser = await chromium.launch();
   try {
     await waitForServer();
-    const page = await browser.newPage();
-    await page.goto(`${BASE}/login`);
-    await page.screenshot({ path: (mkdirSync(`${OUT}/m`, { recursive: true }), `${OUT}/m/login.png`) });
-    await page.close();
     await capture(browser, routes);
     await captureInteractions(browser, ids);
   } finally {
