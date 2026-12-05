@@ -10,8 +10,8 @@
  */
 import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
-import { chromium, devices, type Browser, type Page } from '@playwright/test';
-import { eq } from 'drizzle-orm';
+import { chromium, devices, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { and, asc, eq, gt } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
 import { createDb, type AnyDB } from '../src/db/client';
@@ -389,6 +389,37 @@ async function populate(db: AnyDB, hoje: ISODate) {
       );
   }
 
+  // fatura atual em aberto do Nubank (D98/D99): uma compra de hoje (cai nela em qualquer dia do mês) e um adiantamento
+  // parcial, para a tela mostrar "Adiantado", "Falta pagar (até agora)", "Adiantar fatura" e "+ Lançar compra"
+  await createCardPurchase(
+    ctx(hoje, edu),
+    S.cardPurchaseInput.parse({
+      cardId: nubank,
+      amount: '84,90',
+      installments: '1',
+      description: 'Padaria Real',
+      categoryId: cat('Alimentação fora'),
+      date: hoje,
+      beneficiaryUserId: who(undefined),
+    }),
+  );
+  const [open] = await db
+    .select()
+    .from(invoices)
+    .where(and(eq(invoices.creditCardId, nubank), gt(invoices.closingDate, hoje)))
+    .orderBy(asc(invoices.closingDate))
+    .limit(1);
+  const openTotals = await db.transaction((tx) => invoiceTotals(tx, open!.id));
+  await payInvoice(
+    ctx(hoje),
+    open!.id,
+    S.invoicePaymentInput.parse({
+      amount: brl(Math.floor((openTotals.totalCents - openTotals.paidCents) * 0.4)),
+      date: hoje,
+      paymentMethod: 'PIX',
+    }),
+  );
+
   // um lote de importação da fatura do Nubank (a fixture do E2E, trazida para perto de hoje), para a tela de revisão;
   // 6 dias antes: o arquivo fecha no dia 9 e o Nubank daqui fecha no dia 3
   const shift = diffMonths(monthStart(addDays(hoje, -20)), '2026-10-01');
@@ -710,6 +741,9 @@ async function detailIds() {
       card: await one(`select id from credit_cards where name like 'Nubank%'`),
       invoice: await one(`select i.id from invoices i join credit_cards c on c.id = i.credit_card_id
         where c.name like 'Nubank%' and i.due_date >= current_date order by i.due_date limit 1`),
+      // a fatura atual em aberto (D98/D99), com o adiantamento parcial do seed
+      openInvoice: await one(`select i.id from invoices i join credit_cards c on c.id = i.credit_card_id
+        where c.name like 'Nubank%' and i.closing_date > '${today()}' order by i.closing_date limit 1`),
       plan: await one(`select p.id from installment_plans p join transactions t on t.id = p.transaction_id
         where t.description like 'Notebook%'`),
       // do mês passado: existe em qualquer dia do mês (os do mês atual dependem de o dia já ter passado)
@@ -804,6 +838,33 @@ function contextOptions(size: (typeof SIZES)[number]) {
 /** altura de cada fatia das capturas longas do celular (cabe legível numa imagem) */
 const SLICE = 1150;
 
+/**
+ * As capturas usam caret: 'initial': o padrão do Playwright põe caret-color nos campos e, se a foto sai antes da
+ * hidratação, o React acusa um "hydration mismatch" que não existe no app.
+ *
+ * O selo do modo dev do Next ("N Issues") não é da tela: some das capturas. Os avisos que ele contaria (erros do
+ * console e da página) vão para o log, ao lado da rota, para ninguém perdê-los.
+ */
+async function prepare(context: BrowserContext) {
+  await context.addInitScript(() => {
+    document.addEventListener('DOMContentLoaded', () => {
+      const style = document.createElement('style');
+      style.textContent = 'nextjs-portal{display:none!important}';
+      document.head.append(style);
+    });
+  });
+  if (THEME) await context.addInitScript((t) => localStorage.setItem('finah-theme', t), THEME);
+  const page = await context.newPage();
+  const issues: string[] = [];
+  page.on('console', (m) => {
+    if (m.type() === 'error') issues.push(m.text().split('\n')[0]!.slice(0, 200));
+  });
+  page.on('pageerror', (e) => issues.push(e.message.split('\n')[0]!.slice(0, 200)));
+  /** os avisos desde a última chamada, numa linha por aviso */
+  const flush = () => issues.splice(0).map((i) => `      aviso: ${i}`);
+  return { page, flush };
+}
+
 async function capture(browser: Browser, routes: [string, string][]) {
   for (const size of SIZES) {
     if (ONLY && !ONLY.includes(size.width)) continue;
@@ -814,23 +875,24 @@ async function capture(browser: Browser, routes: [string, string][]) {
       locale: 'pt-BR',
       timezoneId: 'America/Sao_Paulo',
     });
-    if (THEME) await context.addInitScript((t) => localStorage.setItem('finah-theme', t), THEME);
-    const page = await context.newPage();
+    const { page, flush } = await prepare(context);
     if (!filter || 'login'.includes(filter)) {
-      await page.goto(`${BASE}/login`);
-      await page.screenshot({ path: `${OUT}/${tag}/login.png` });
+      // espera a página hidratar antes da captura
+      await page.goto(`${BASE}/login`, { waitUntil: 'networkidle' });
+      await page.screenshot({ path: `${OUT}/${tag}/login.png`, caret: 'initial' });
     }
     await login(page);
+    for (const line of flush()) console.log(`${tag.padEnd(5)} login${line}`);
     for (const [name, path] of routes) {
       if (filter && !name.includes(filter)) continue;
       const res = await page.goto(BASE + path, { waitUntil: 'networkidle', timeout: 120_000 });
       await page.waitForTimeout(300);
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       if (size.kind !== 'phone') {
-        await page.screenshot({ path: `${OUT}/${tag}/${name}.png`, fullPage: true });
+        await page.screenshot({ path: `${OUT}/${tag}/${name}.png`, fullPage: true, caret: 'initial' });
       } else {
         // a 1ª tela como o usuário vê (com a barra inferior); depois a página inteira em fatias, sem os fixos
-        await page.screenshot({ path: `${OUT}/${tag}/${name}-0.png` });
+        await page.screenshot({ path: `${OUT}/${tag}/${name}-0.png`, caret: 'initial' });
         await page.addStyleTag({ content: '.fixed{display:none!important}' });
         const height = await page.evaluate(() => document.documentElement.scrollHeight);
         for (let y = 0, k = 1; y < height; y += SLICE, k++)
@@ -838,11 +900,13 @@ async function capture(browser: Browser, routes: [string, string][]) {
             path: `${OUT}/${tag}/${name}-${k}.png`,
             fullPage: true,
             clip: { x: 0, y, width: size.width, height: Math.min(SLICE, height - y) },
+            caret: 'initial',
           });
       }
       console.log(
         `${tag.padEnd(5)} ${name.padEnd(22)} ${res?.status()}${overflow > 0 ? `  ROLAGEM LATERAL ${overflow}px` : ''}`,
       );
+      for (const line of flush()) console.log(line);
     }
     await context.close();
   }
@@ -852,8 +916,7 @@ async function capture(browser: Browser, routes: [string, string][]) {
 async function captureInteractions(browser: Browser, ids: Awaited<ReturnType<typeof detailIds>>) {
   mkdirSync(`${OUT}/i`, { recursive: true });
   const context = await browser.newContext({ ...MOBILE, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo' });
-  if (THEME) await context.addInitScript((t) => localStorage.setItem('finah-theme', t), THEME);
-  const page = await context.newPage();
+  const { page, flush } = await prepare(context);
   await login(page);
   const open = async (path: string, click: () => Promise<void>) => {
     await page.goto(BASE + path, { waitUntil: 'networkidle', timeout: 120_000 });
@@ -902,8 +965,9 @@ async function captureInteractions(browser: Browser, ids: Awaited<ReturnType<typ
     if (filter && !name.includes(filter)) continue;
     await step();
     await page.waitForTimeout(400);
-    await page.screenshot({ path: `${OUT}/i/${name}.png` });
+    await page.screenshot({ path: `${OUT}/i/${name}.png`, caret: 'initial' });
     console.log(`i ${name}`);
+    for (const line of flush()) console.log(line);
   }
   await context.close();
 }
@@ -929,6 +993,7 @@ async function main() {
     ['cartao-importar', `/cartoes/${ids.card}/importar`],
     ['importacao-revisao', `/importacoes/${ids.batch}`],
     ['fatura', `/cartoes/faturas/${ids.invoice}`],
+    ['fatura-atual', `/cartoes/faturas/${ids.openInvoice}`],
     ['compra-parcelada', `/cartoes/compras/${ids.plan}`],
     ['fixos', '/fixos'],
     ['fixo-novo', '/fixos/novo'],
@@ -972,7 +1037,11 @@ async function main() {
   ];
 
   const server = startServer();
-  const browser = await chromium.launch();
+  // o navegador em pt-BR, para o campo de data sair dd/mm/aaaa: no Linux vale o LANG do processo (nem o locale do
+  // contexto nem o --lang mudam o formato)
+  const browser = await chromium.launch({
+    env: { ...process.env, LANG: 'pt_BR.UTF-8', LANGUAGE: 'pt_BR:pt' },
+  });
   try {
     await waitForServer();
     await capture(browser, routes);
