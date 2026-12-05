@@ -4,7 +4,8 @@ import { cn } from '@/lib/utils';
 /**
  * Linha de lista (DESIGN.md §8): ícone da categoria num quadrado vazado de 32px, título 16px/550, detalhe 13px em tinta
  * 2 com vírgulas (nunca " · "), valor à direita. 64px no toque e 52px com ponteiro fino. Com `href`, a linha inteira
- * é o link; a `action` (ex.: "Paguei") fica fora do link, para não aninhar controles.
+ * é o link; a `action` (ex.: "Paguei") fica fora do link, para não aninhar controles, e leva o valor para o começo
+ * da linha de detalhe ("− R$ 890,00, [Atrasada desde 28/11]").
  */
 export function ListRow({
   icon,
@@ -27,7 +28,12 @@ export function ListRow({
   href?: string;
   action?: React.ReactNode;
 }) {
-  const facts = (detail ?? []).filter((d) => d !== null && d !== undefined && d !== false && d !== '');
+  // Com `action` (ex.: "Paguei"), o valor sai da direita e abre a 2ª linha, antes da situação (esboço UX §7.1): o título
+  // fica com a largura toda ao lado da ação e a Tag de atraso não disputa espaço com o valor.
+  const valueInDetail = action !== undefined && value !== undefined;
+  const facts = [...(valueInDetail ? [value] : []), ...(detail ?? [])].filter(
+    (d) => d !== null && d !== undefined && d !== false && d !== '',
+  );
   const body = (
     <>
       {icon !== undefined && (
@@ -47,17 +53,23 @@ export function ListRow({
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="truncate text-base font-[550]">{title}</span>
         {facts.length > 0 && (
-          <span className="truncate text-[0.8125rem] text-muted-foreground">
+          // Sem `truncate`: a situação (Tag) nunca é cortada; se não couber, o fato desce de linha.
+          <span
+            data-slot="list-row-detail"
+            className="flex flex-wrap items-center gap-x-1 gap-y-1 text-[0.8125rem] text-muted-foreground"
+          >
             {facts.map((f, i) => (
-              <span key={i}>
-                {i > 0 && ', '}
+              <span key={i} className="inline-flex items-center">
                 {f}
+                {i < facts.length - 1 && ','}
               </span>
             ))}
           </span>
         )}
       </span>
-      {value !== undefined && <span className="shrink-0 text-right text-base">{value}</span>}
+      {value !== undefined && !valueInDetail && (
+        <span className="shrink-0 text-right text-base">{value}</span>
+      )}
     </>
   );
   const rowBox = 'flex min-h-16 min-w-0 items-center gap-3 px-4 py-2 pointer-fine:min-h-13';
@@ -68,7 +80,8 @@ export function ListRow({
           href={href}
           className={cn(
             rowBox,
-            'flex-1 transition-[background-color] duration-120 ease-concreto hover:bg-accent active:bg-accent/60',
+            // o ListGroup corta o que passa da borda (raio): o anel de foco vai para dentro
+            'flex-1 transition-[background-color] duration-120 ease-concreto hover:bg-accent focus-visible:outline-offset-[-2px] active:bg-accent/60',
           )}
         >
           {body}
