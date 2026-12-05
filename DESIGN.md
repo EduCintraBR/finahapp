@@ -51,7 +51,7 @@ pyftsubset Archivo-wdth-wght.ttf \
 | Título de seção        | `text-[1.1875rem]` (19px) | 19px                           | 600                     | `h2`                                                                                  |
 | Corpo, campos          | `text-base`               | **16px**                       | 400–550                 | **mínimo em input, select e textarea, em todas as larguras** (sem zoom no iOS/iPadOS) |
 | Rótulo, célula         | `text-sm`                 | 14px                           | 400–600                 | rótulos de número, colunas                                                            |
-| Metadado               | `text-[0.8125rem]` (13px) | 13px                           | 400–600                 | linha de detalhe, legenda                                                             |
+| Metadado               | `text-meta` (13px)        | 13px                           | 400–600                 | linha de detalhe, legenda                                                             |
 | Barra inferior, trilho | `text-xs`                 | 12px                           | 500–600 / `wdth 88–90%` | "Lançamentos" cabe em 75px                                                            |
 
 Regras:

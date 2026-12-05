@@ -30,6 +30,9 @@
   --text-figure-l--line-height: 1.15;
   --text-figure-m: 1.25rem;
   --text-figure-m--line-height: 1.25;
+  /* metadado (DESIGN.md §3): linha de detalhe, legenda, tag; entre o text-xs (12) e o text-sm (14) */
+  --text-meta: 0.8125rem;
+  --text-meta--line-height: calc(1.125 / 0.8125);
   /* forma de concreto: 3px em tags, 4px em controles, 8px em folhas, sheet e dialog */
   --radius-xs: 0.125rem;
   --radius-sm: 0.1875rem;

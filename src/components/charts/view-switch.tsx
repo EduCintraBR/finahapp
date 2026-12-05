@@ -84,7 +84,7 @@ export function ViewSwitch<T extends string>({
             >
               {o.amount}
             </span>
-            {o.hint && <span className="text-[0.8125rem] text-muted-foreground">{o.hint}</span>}
+            {o.hint && <span className="text-meta text-muted-foreground">{o.hint}</span>}
           </button>
         );
       })}

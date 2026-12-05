@@ -14,6 +14,11 @@ describe('cn com o tema do Concreto', () => {
     expect(cn('text-income', 'text-figure-m')).toBe('text-income text-figure-m');
   });
 
+  it('text-meta (13px) é tamanho: convive com a cor e substitui text-sm', () => {
+    expect(cn('text-meta', 'text-muted-foreground')).toBe('text-meta text-muted-foreground');
+    expect(cn('text-sm', 'text-meta')).toBe('text-meta');
+  });
+
   it('ainda resolve conflitos do mesmo grupo', () => {
     expect(cn('text-sm', 'text-figure-m')).toBe('text-figure-m');
     expect(cn('ease-out', 'ease-concreto')).toBe('ease-concreto');
