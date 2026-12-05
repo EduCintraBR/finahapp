@@ -7,6 +7,7 @@ import {
   fallsInInvoice,
   isCurrentOpenInvoice,
   MAX_WINDOW_DAYS,
+  previousClosingDate,
   purchaseWindow,
 } from './current-invoice';
 
@@ -183,5 +184,96 @@ describe('checkInvoicePurchaseDate (D99)', () => {
       'Esta data não cai nesta fatura: escolha um dia de 03/12/2026 a 02/01/2027.',
     );
     expect(checkInvoicePurchaseDate('2027-01-03', w)).not.toBeNull();
+  });
+});
+
+describe('previousClosingDate (régua do ciclo)', () => {
+  const store: CardTerms = {
+    kind: 'STORE_CREDIT',
+    closingDay: null,
+    dueDay: 11,
+    closeBeforeDays: 7,
+    firstDueDays: 40,
+  };
+
+  it('cartão no caso normal: devolve o fechamento da fatura gravada do mês anterior', () => {
+    const dec = win('2026-12-01');
+    const jan = win('2027-01-01');
+    expect(previousClosingDate(nubank, jan, [dec, jan])).toBe('2026-12-03');
+  });
+
+  it('cartão com o mês anterior sem fatura gravada (buraco ou 1ª fatura): usa a regra do cartão', () => {
+    const oct = { ...win('2026-10-01'), closingDate: '2026-10-01' };
+    const jan = win('2027-01-01');
+    // 1ª fatura do cartão
+    expect(previousClosingDate(nubank, jan, [jan])).toBe('2026-12-03');
+    // Mês anterior sem compra (mesmo havendo fatura gravada meses antes, não pega a "linha anterior")
+    expect(previousClosingDate(nubank, jan, [oct, jan])).toBe('2026-12-03');
+  });
+
+  it('cartão com a fatura anterior gravada e datas editadas: prevalece a data editada', () => {
+    const dec = { ...win('2026-12-01'), closingDate: '2026-12-06' };
+    const jan = win('2027-01-01');
+    expect(previousClosingDate(nubank, jan, [dec, jan])).toBe('2026-12-06');
+  });
+
+  it('crediário na 2ª fatura do ciclo devolve o fechamento da 1ª; na 1ª devolve null', () => {
+    const jan = {
+      referenceMonth: '2027-01-01',
+      closingDate: '2027-01-04',
+      dueDate: '2027-01-11',
+      totalCents: 10_000,
+      paidCents: 0,
+    };
+    const feb = {
+      referenceMonth: '2027-02-01',
+      closingDate: '2027-02-04',
+      dueDate: '2027-02-11',
+      totalCents: 10_000,
+      paidCents: 0,
+    };
+    const oldCycle = {
+      referenceMonth: '2026-11-01',
+      closingDate: '2026-11-04',
+      dueDate: '2026-11-11',
+      totalCents: 10_000,
+      paidCents: 10_000,
+    };
+    expect(previousClosingDate(store, jan, [jan, feb])).toBeNull();
+    expect(previousClosingDate(store, jan, [oldCycle, jan, feb])).toBeNull();
+    expect(previousClosingDate(store, feb, [jan, feb])).toBe('2027-01-04');
+  });
+
+  it('propriedade (cartão): previousClosingDate === purchaseWindow(...).from (regra e data editada)', () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 1, max: 31 }),
+        fc.integer({ min: 1, max: 31 }),
+        fc.integer({ min: 0, max: 36 }),
+        fc.integer({ min: -5, max: 5 }),
+        fc.boolean(),
+        (closingDay, dueDay, k, shift, materializePrev) => {
+          fc.pre(closingDay !== dueDay);
+          const c = card(closingDay, dueDay);
+          const r = { closingDay, dueDay };
+          const ref = addMonths('2026-01-01', k);
+          const target = { ...ruleInvoice(ref, r), totalCents: 0, paidCents: 0 };
+          let invoices: (ReturnType<typeof ruleInvoice> & { totalCents: number; paidCents: number })[] = [];
+          if (materializePrev) {
+            const prevRule = ruleInvoice(addMonths(ref, -1), r);
+            const prevPrevRule = ruleInvoice(addMonths(ref, -2), r);
+            const editedClosing = addDays(prevRule.closingDate, shift);
+            fc.pre(
+              compareDates(editedClosing, prevPrevRule.closingDate) > 0 &&
+                compareDates(editedClosing, target.closingDate) < 0,
+            );
+            invoices = [{ ...prevRule, closingDate: editedClosing, totalCents: 0, paidCents: 0 }, target];
+          }
+          const w = purchaseWindow(c, target, invoices, FAR);
+          expect(w).not.toBeNull();
+          expect(previousClosingDate(c, target, invoices)).toBe(w!.from);
+        },
+      ),
+    );
   });
 });

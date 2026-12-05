@@ -3,9 +3,9 @@
  * e só datas que caem nela pela alocação de sempre (invariante 5; no crediário, o ciclo D73). Nada aqui decide
  * fatura por conta própria: tudo sai de `placePurchase`, a mesma regra do servidor ao gravar a compra.
  */
-import { addDays, compareDates, formatDateBR, type ISODate } from '../dates';
+import { addDays, addMonths, compareDates, formatDateBR, monthStart, type ISODate } from '../dates';
 import type { Cents } from '../money';
-import type { CardTerms, InvoiceWindow } from './invoices';
+import { cardRule, windowFor, type CardTerms, type InvoiceWindow } from './invoices';
 import { placePurchase } from './store-credit';
 
 type Materialized = readonly (InvoiceWindow & { totalCents: Cents; paidCents: Cents })[];
@@ -71,4 +71,23 @@ export function checkInvoicePurchaseDate(
     return `Esta data não cai nesta fatura: escolha um dia de ${formatDateBR(window.from)} a ${formatDateBR(window.to)}.`;
   }
   return null;
+}
+
+/**
+ * Fechamento do ciclo anterior à fatura `target` (régua do ciclo na tela de fatura).
+ * - Cartão: fechamento do mês anterior (`referenceMonth − 1 mês`), prevalecendo a fatura gravada (datas
+ *   editadas) e usando a regra do cartão quando não houve compra naquele mês.
+ * - Crediário: fechamento da fatura gravada de `referenceMonth − 1 mês`, se existir; null na 1ª fatura do ciclo,
+ *   que começa na compra e não num fechamento (D73).
+ */
+export function previousClosingDate(
+  card: CardTerms,
+  target: InvoiceWindow,
+  invoices: Materialized,
+): ISODate | null {
+  const prevMonth = addMonths(monthStart(target.referenceMonth), -1);
+  if (card.kind === 'STORE_CREDIT') {
+    return invoices.find((i) => monthStart(i.referenceMonth) === prevMonth)?.closingDate ?? null;
+  }
+  return windowFor(prevMonth, invoices, cardRule(card)).closingDate;
 }
