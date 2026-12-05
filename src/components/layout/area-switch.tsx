@@ -93,7 +93,7 @@ export function AreaLink({ variant }: { variant: 'rail' | 'sidebar' }) {
       className={
         variant === 'rail'
           ? 'flex min-h-14 flex-col items-center justify-center gap-1 px-1 text-xs font-medium text-muted-foreground [font-stretch:88%] focus-visible:outline-offset-[-2px] pointer-fine:hover:text-foreground'
-          : 'flex min-h-10 items-center gap-3 rounded-md px-2 text-sm text-muted-foreground pointer-fine:hover:bg-accent pointer-fine:hover:text-foreground'
+          : 'flex min-h-11 items-center gap-3 rounded-md px-2 text-sm text-muted-foreground pointer-fine:min-h-10 pointer-fine:hover:bg-accent pointer-fine:hover:text-foreground'
       }
     >
       <span

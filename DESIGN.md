@@ -78,6 +78,7 @@ Tokens nos dois temas, nos nomes atuais do shadcn/Tailwind (a R0a trocou os valo
 | Fio                                                   | `--border`                                      | `#302e29`       | `#d3d2cb`       | decorativo                                                   |
 | Fio forte (borda de controle)                         | `--rule-strong` (`border-rule-strong`)          | `#4a4740`       | `#aeaca3`       | —                                                            |
 | Amarelo concreto                                      | `--accent-fill` (`bg-accent-fill`), `--warning` | `#f2c230`       | `#f2c230`       | só preenchimento, com `--accent-fill-foreground` (11:1)      |
+| Fio do item atual da navegação                        | `--nav-indicator` (`bg-nav-indicator`)          | `#f2c230`       | `#8a6500`       | 11.0 / 4.5 (trilho 11.5 / 4.0; amarelo puro: 1.26)           |
 | Receita                                               | `--income`                                      | `#6cc489`       | `#1a6c3e`       | 8.7 / 5.4                                                    |
 | Despesa (`<Amount direction="out">`)                  | `text-foreground`                               | tinta           | tinta           | 15.5 (vai com o "−")                                         |
 | `--expense` (apelido temporário do perigo, até R1–R6) | `--expense`                                     | `#f2735a`       | `#b0341b`       | 6.5 / 5.2; sai quando as telas trocarem para `--destructive` |
@@ -165,7 +166,7 @@ Dados: só o que o Início já carrega (`monthlySpend` e `grossSpend` por catego
   - Barra inferior: Início · Lançamentos · (+) · Relatórios · Mais.
   - Trilho: + · Início · Lançamentos · Relatórios · Cartões · Mais.
   - Sidebar: Lançar · Início · Lançamentos · Relatórios · Cartões · grupos Planejamento e Conta · Ajustes.
-- **Item atual:** fio amarelo de 3px junto ao ícone + rótulo em tinta e peso 600 + `aria-current="page"`. No trilho também ganha o fundo da folha; na sidebar, um bloco amarelo atrás do ícone. Na barra inferior, nada amarelo cheio além do `+`. No celular, as telas do "Mais" acendem o "Mais".
+- **Item atual:** fio amarelo de 3px junto ao ícone (`--nav-indicator`, amarelo escurecido no claro) + rótulo em tinta e peso 600 + `aria-current="page"`. No trilho também ganha o fundo da folha; na sidebar, um bloco amarelo atrás do ícone. Na barra inferior, nada amarelo cheio além do `+`. No celular, as telas do "Mais" acendem o "Mais".
 - **Trilho:** rótulo visível sob cada ícone (12px, `wdth 88%`), itens e `+` com ≥ 56px, `safe-area-inset-left`, cabe no iPhone grande deitado (844×390).
 - **Tema:** no celular, o botão de tema sai do topo e vai para o menu do avatar ou para Ajustes (D-UI-6). A partir de 768 continua no topo.
 - **O `+`:** quadrado amarelo de 48px. Abre o painel do `+` como sheet inferior no celular e como dialog a partir de 768×600.

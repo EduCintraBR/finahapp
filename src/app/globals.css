@@ -94,6 +94,7 @@
   --color-warning-text: var(--warning-text);
   --color-accent-fill: var(--accent-fill);
   --color-accent-fill-foreground: var(--accent-fill-foreground);
+  --color-nav-indicator: var(--nav-indicator);
   --color-rule-strong: var(--rule-strong);
   --color-series-1: var(--series-1);
   --color-series-2: var(--series-2);
@@ -115,6 +116,7 @@
    --input = mudo (borda de campo, ≥ 3:1) · --primary = tinta invertida · --ring = foco
    --expense = apelido temporário do perigo (as telas usam text-expense para atraso; trocam para --destructive tela a tela); a despesa em tinta com "−" vem do <Amount> · --destructive = perigo (atraso, negativo)
    --warning / --accent-fill = amarelo concreto, só como preenchimento, com texto em tinta por cima
+   --nav-indicator = fio de 3px do item atual da navegação: amarelo escurecido no claro (≥ 3:1 sobre trilho e folha)
    --muted/--secondary/--accent = superfície de realce (hover, skeleton), um passo acima da folha */
 
 /* ───────── claro · papel ───────── */
@@ -148,6 +150,7 @@
   --warning-text: #1a1915;
   --accent-fill: #f2c230;
   --accent-fill-foreground: #1a1915;
+  --nav-indicator: #8a6500;
   --sidebar: #e0e0da;
   --sidebar-foreground: #1a1915;
   --sidebar-primary: #1a1915;
@@ -201,6 +204,7 @@
   --warning-text: #efebe1;
   --accent-fill: #f2c230;
   --accent-fill-foreground: #141411;
+  --nav-indicator: #f2c230;
   --sidebar: #0e0e0c;
   --sidebar-foreground: #efebe1;
   --sidebar-primary: #efebe1;

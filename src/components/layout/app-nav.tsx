@@ -185,9 +185,9 @@ function PlusAction({
 
 type LinkProps = { item: NavItem; href: string; current: boolean };
 
-/** Indicador do item atual: fio amarelo de 3px junto ao ícone (o bloco amarelo cheio é só do +). */
+/** Indicador do item atual: fio amarelo de 3px junto ao ícone (`--nav-indicator`, escurecido no claro para ≥ 3:1; o bloco amarelo cheio é só do +). */
 const IND_LINE =
-  'relative flex items-center justify-center before:absolute before:inset-x-3 before:h-[3px] before:bg-accent-fill before:opacity-0 group-aria-[current=page]:before:opacity-100';
+  'relative flex items-center justify-center before:absolute before:inset-x-3 before:h-[3px] before:bg-nav-indicator before:opacity-0 group-aria-[current=page]:before:opacity-100';
 
 function BarLink({ item: { label, icon: Icon }, href, current }: LinkProps) {
   return (
@@ -229,7 +229,7 @@ function SideLink({ item: { label, icon: Icon }, href, current }: LinkProps) {
       <Link
         href={href}
         aria-current={current ? 'page' : undefined}
-        className="group flex min-h-10 items-center gap-3 rounded-md px-2 text-sm text-muted-foreground transition-[background-color,color] duration-120 ease-concreto aria-[current=page]:font-semibold aria-[current=page]:text-foreground pointer-fine:hover:bg-accent pointer-fine:hover:text-foreground"
+        className="group flex min-h-11 items-center gap-3 rounded-md px-2 text-sm text-muted-foreground transition-[background-color,color] duration-120 ease-concreto aria-[current=page]:font-semibold aria-[current=page]:text-foreground pointer-fine:min-h-10 pointer-fine:hover:bg-accent pointer-fine:hover:text-foreground"
       >
         <span className="flex h-7 w-8 shrink-0 items-center justify-center rounded-sm group-aria-[current=page]:bg-accent-fill group-aria-[current=page]:text-accent-fill-foreground">
           <Icon className="size-[18px]" aria-hidden />

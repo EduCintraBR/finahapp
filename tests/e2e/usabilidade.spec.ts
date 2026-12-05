@@ -39,7 +39,7 @@ test('tema: padrão escuro; no celular a troca fica em Ajustes (D-UI-6), com esc
   await group.getByRole('radio', { name: 'Claro' }).click();
   await expect.poll(() => theme(page)).toBe('light');
   const bg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-  expect(bg).not.toBe('rgb(15, 18, 19)');
+  expect(bg).not.toBe('rgb(20, 20, 17)'); // fundo do escuro (Concreto, #141411)
 
   await page.reload();
   expect(await theme(page)).toBe('light'); // guardado neste aparelho
