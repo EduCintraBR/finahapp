@@ -9,7 +9,7 @@ export const THEME_KEY = 'finah-theme';
 export const DEFAULT_THEME: ThemePreference = 'dark';
 
 /** Cor da barra do navegador/PWA em cada tema (acompanha o fundo). */
-export const THEME_COLOR: Record<ResolvedTheme, string> = { dark: '#0f1213', light: '#f5f7f7' };
+export const THEME_COLOR: Record<ResolvedTheme, string> = { dark: '#141411', light: '#ebebe7' };
 
 export const THEME_LABEL: Record<ThemePreference, string> = {
   dark: 'Escuro',

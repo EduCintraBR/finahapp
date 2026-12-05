@@ -3,6 +3,7 @@ import { headers } from 'next/headers';
 import { ServiceWorkerRegister } from '@/components/pwa/service-worker-register';
 import { SIDEBAR_INIT_SCRIPT } from '@/lib/sidebar';
 import { THEME_COLOR, THEME_INIT_SCRIPT } from '@/lib/theme';
+import { archivo } from './fonts';
 import './globals.css';
 
 export const metadata: Metadata = {
@@ -33,7 +34,7 @@ export default async function RootLayout({ children }: LayoutProps<'/'>) {
   // nonce do CSP (src/proxy.ts): sem ele o navegador bloqueia o script inline do tema
   const nonce = (await headers()).get('x-nonce') ?? undefined;
   return (
-    <html lang="pt-BR" data-theme="dark" suppressHydrationWarning>
+    <html lang="pt-BR" data-theme="dark" className={archivo.variable} suppressHydrationWarning>
       <head>
         {/* antes da primeira pintura: aplica o tema e o menu lateral escolhidos neste aparelho (evita piscar) */}
         <script
