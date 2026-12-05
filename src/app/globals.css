@@ -95,7 +95,7 @@
    Mapa: --background = chão (paper) · --card/--popover = folha (paper-2) · --sidebar = trilho (paper-3)
    --foreground = tinta (ink) · --muted-foreground = tinta 2 (ink-2) · --border = fio (rule)
    --input = mudo (borda de campo, ≥ 3:1) · --primary = tinta invertida · --ring = foco
-   --expense = tinta (a despesa leva o "−", não o vermelho) · --destructive = perigo (atraso, negativo)
+   --expense = apelido temporário do perigo (as telas usam text-expense para atraso; trocam para --destructive tela a tela); a despesa em tinta com "−" vem do <Amount> · --destructive = perigo (atraso, negativo)
    --warning / --accent-fill = amarelo concreto, só como preenchimento, com texto em tinta por cima
    --muted/--secondary/--accent = superfície de realce (hover, skeleton), um passo acima da folha */
 
@@ -122,8 +122,8 @@
   --primary: #1a1915;
   --primary-foreground: #f8f8f5;
   --ring: #1a1915;
-  --income: #1d7443;
-  --expense: #1a1915;
+  --income: #1a6c3e;
+  --expense: #b0341b;
   --warning: #f2c230;
   --warning-foreground: #1a1915;
   --warning-text: #1a1915;
@@ -138,12 +138,12 @@
   --sidebar-border: #d3d2cb;
   --sidebar-ring: #1a1915;
   /* séries dos gráficos (o previsto é contorno ou tracejado, nunca degradê) */
-  --series-1: #c99400;
+  --series-1: #9c7300;
   --series-2: #2f6fb8;
   --series-3: #c2502c;
   --series-4: #2f8a52;
   --series-5: #8a5aa6;
-  --series-other: #a9a294;
+  --series-other: #7f796c;
   --chart-1: var(--series-1);
   --chart-2: var(--series-2);
   --chart-3: var(--series-3);
@@ -175,7 +175,7 @@
   --primary-foreground: #141411;
   --ring: #f2c230;
   --income: #6cc489;
-  --expense: #efebe1;
+  --expense: #f2735a;
   --warning: #f2c230;
   --warning-foreground: #141411;
   --warning-text: #efebe1;
@@ -194,7 +194,7 @@
   --series-3: #e0785a;
   --series-4: #8fcf9f;
   --series-5: #c9a0dc;
-  --series-other: #5d5a52;
+  --series-other: #76726a;
   --overlay-shadow: 0 12px 32px -8px rgb(0 0 0 / 0.45), 0 2px 6px rgb(0 0 0 / 0.25);
 }
 

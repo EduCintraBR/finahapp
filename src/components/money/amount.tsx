@@ -1,7 +1,7 @@
 import { formatBRL, type Cents } from '@/domain/money';
 import { cn } from '@/lib/utils';
 
-/** Valor em BRL. `direction` colore e põe o sinal: entrada (+, verde) ou saída (−, vermelho). */
+/** Valor em BRL. `direction` põe o sinal: entrada (+, verde) ou saída (−, em tinta; o vermelho é só de atraso e negativo). */
 export function Amount({
   cents,
   direction,
@@ -20,7 +20,7 @@ export function Amount({
       className={cn(
         'whitespace-nowrap tabular-nums',
         direction === 'in' && 'text-income',
-        direction === 'out' && 'text-expense',
+        direction === 'out' && 'text-foreground',
         className,
       )}
     >

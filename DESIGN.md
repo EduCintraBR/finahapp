@@ -66,44 +66,46 @@ Regras:
 
 Tokens nos dois temas, nos nomes atuais do shadcn/Tailwind (a R0a trocou os valores, não os nomes). Contraste WCAG medido; texto ≥ 4.5:1. O chão claro é cinza neutro (v1.2), não creme: o detector do Impeccable marca creme (`cream-palette`) como superfície de IA.
 
-| Papel                                                 | Variável (utilitário)                           | Escuro (padrão) | Claro           | Contraste no chão (esc. / claro)                        |
-| ----------------------------------------------------- | ----------------------------------------------- | --------------- | --------------- | ------------------------------------------------------- |
-| Chão                                                  | `--background` (`bg-background`)                | `#141411`       | `#ebebe7`       | —                                                       |
-| Folha (grupos de lista), popover                      | `--card`, `--popover`                           | `#1c1b18`       | `#f8f8f5`       | —                                                       |
-| Trilho, barra, sidebar                                | `--sidebar`                                     | `#0e0e0c`       | `#e0e0da`       | —                                                       |
-| Realce (hover, skeleton, chip)                        | `--muted`, `--secondary`, `--accent`            | `#262521`       | `#e0e0da`       | —                                                       |
-| Tinta                                                 | `--foreground`                                  | `#efebe1`       | `#1a1915`       | 15.5 / 15.5                                             |
-| Tinta 2 (rótulos)                                     | `--muted-foreground`                            | `#aaa597`       | `#5c584f`       | 7.5 / 5.9                                               |
-| Mudo (borda de campo, placeholder, contorno da régua) | `--input`                                       | `#8b877c`       | `#625e55`       | ≥ 4.5 nos dois temas                                    |
-| Fio                                                   | `--border`                                      | `#302e29`       | `#d3d2cb`       | decorativo                                              |
-| Fio forte (borda de controle)                         | `--rule-strong` (`border-rule-strong`)          | `#4a4740`       | `#aeaca3`       | —                                                       |
-| Amarelo concreto                                      | `--accent-fill` (`bg-accent-fill`), `--warning` | `#f2c230`       | `#f2c230`       | só preenchimento, com `--accent-fill-foreground` (11:1) |
-| Receita                                               | `--income`                                      | `#6cc489`       | `#1d7443`       | 8.7 / 4.8                                               |
-| Despesa                                               | `--expense`                                     | tinta           | tinta           | 15.5 (vai com o "−")                                    |
-| Atraso, negativo, destrutivo                          | `--destructive`                                 | `#f2735a`       | `#b0341b`       | 6.5 / 5.2                                               |
-| Botão principal                                       | `--primary` / `--primary-foreground`            | tinta invertida | tinta invertida | 15.5                                                    |
-| Foco                                                  | `--ring`                                        | amarelo         | tinta           | ≥ 3:1                                                   |
+| Papel                                                 | Variável (utilitário)                           | Escuro (padrão) | Claro           | Contraste no chão (esc. / claro)                             |
+| ----------------------------------------------------- | ----------------------------------------------- | --------------- | --------------- | ------------------------------------------------------------ |
+| Chão                                                  | `--background` (`bg-background`)                | `#141411`       | `#ebebe7`       | —                                                            |
+| Folha (grupos de lista), popover                      | `--card`, `--popover`                           | `#1c1b18`       | `#f8f8f5`       | —                                                            |
+| Trilho, barra, sidebar                                | `--sidebar`                                     | `#0e0e0c`       | `#e0e0da`       | —                                                            |
+| Realce (hover, skeleton, chip)                        | `--muted`, `--secondary`, `--accent`            | `#262521`       | `#e0e0da`       | —                                                            |
+| Tinta                                                 | `--foreground`                                  | `#efebe1`       | `#1a1915`       | 15.5 / 15.5                                                  |
+| Tinta 2 (rótulos)                                     | `--muted-foreground`                            | `#aaa597`       | `#5c584f`       | 7.5 / 5.9                                                    |
+| Mudo (borda de campo, placeholder, contorno da régua) | `--input`                                       | `#8b877c`       | `#625e55`       | ≥ 4.5 nos dois temas                                         |
+| Fio                                                   | `--border`                                      | `#302e29`       | `#d3d2cb`       | decorativo                                                   |
+| Fio forte (borda de controle)                         | `--rule-strong` (`border-rule-strong`)          | `#4a4740`       | `#aeaca3`       | —                                                            |
+| Amarelo concreto                                      | `--accent-fill` (`bg-accent-fill`), `--warning` | `#f2c230`       | `#f2c230`       | só preenchimento, com `--accent-fill-foreground` (11:1)      |
+| Receita                                               | `--income`                                      | `#6cc489`       | `#1a6c3e`       | 8.7 / 5.4                                                    |
+| Despesa (`<Amount direction="out">`)                  | `text-foreground`                               | tinta           | tinta           | 15.5 (vai com o "−")                                         |
+| `--expense` (apelido temporário do perigo, até R1–R6) | `--expense`                                     | `#f2735a`       | `#b0341b`       | 6.5 / 5.2; sai quando as telas trocarem para `--destructive` |
+| Atraso, negativo, destrutivo                          | `--destructive`                                 | `#f2735a`       | `#b0341b`       | 6.5 / 5.2                                                    |
+| Botão principal                                       | `--primary` / `--primary-foreground`            | tinta invertida | tinta invertida | 15.5                                                         |
+| Foco                                                  | `--ring`                                        | amarelo         | tinta           | ≥ 3:1                                                        |
 
 Semântica do dinheiro:
 
 - **Receita:** "+" e `text-income`.
-- **Despesa:** "−" (o caractere U+2212) em tinta. Antes era vermelha.
+- **Despesa:** "−" (o caractere U+2212) em tinta, pelo `<Amount>`. Antes era vermelha.
 - **Pendente / previsto:** tinta 2 + sublinhado tracejado, com o "−" na despesa (prop `pending` do `<Amount>`, R0b).
 - **Atrasado e saldo negativo:** `text-destructive`.
 - **"Vence hoje":** tag amarela cheia (`bg-accent-fill text-accent-fill-foreground`).
 - **Aviso** (`--warning-text`) é tinta: o alerta vem do texto e da tag, não de texto amarelo.
-- No tema claro, receita e perigo ficam abaixo de 4.5:1 sobre a superfície de realce `#e0e0da` (4.4 e 4.7): texto verde não vai sobre `bg-muted`/`bg-sidebar`.
+- `text-expense` / `bg-expense` ainda marcam perigo em cerca de 30 lugares (atraso, orçamento estourado, saldo negativo). Por isso `--expense` segue igual ao perigo até cada tela trocar para `--destructive`; a despesa em tinta vem só do `<Amount>`.
+- Receita no claro (`#1a6c3e`): 5.4 no chão, 6.1 na folha, 4.9 na superfície de realce `#e0e0da`.
 
 Gráficos: no Início **não há cor por categoria** (seção 6, Início): barras em tinta 2, "Outras" em mudo, mês escolhido em tinta. As séries `--color-series-1…5` + `--color-series-other` (os `--chart-*` apontam para elas) ficam para os gráficos do Relatórios (R4) que comparam categorias; antes do R4 a série 1 deixa de repetir o amarelo de destaque (revisão no R4, com CVD e 3:1 nos dois temas). O previsto é contorno ou tracejado, nunca degradê.
 
 | Série  | Escuro    | Claro     |
 | ------ | --------- | --------- |
-| 1      | `#f2c230` | `#c99400` |
+| 1      | `#f2c230` | `#9c7300` |
 | 2      | `#6aa6e8` | `#2f6fb8` |
 | 3      | `#e0785a` | `#c2502c` |
 | 4      | `#8fcf9f` | `#2f8a52` |
 | 5      | `#c9a0dc` | `#8a5aa6` |
-| Outras | `#5d5a52` | `#a9a294` |
+| Outras | `#76726a` | `#7f796c` |
 
 A cor da barra do navegador/PWA acompanha o chão: `THEME_COLOR` em `src/lib/theme.ts` e o `manifest.ts`.
 
@@ -138,14 +140,13 @@ Prioridade: celular 1, iPad 2, desktop 3.
 
 ### Início
 
-Ordem por faixa (U3 preservado; "Gastos do mês" volta para perto do topo a pedido do usuário, v1.2):
+Ordem por faixa (U3 preservado; "Gastos do mês" volta para perto do topo a pedido do usuário, v1.2). **Decidido pelo usuário:** abaixo de 768px o painel vem logo depois dos Pendentes; não há alternativa em aberto.
 
-| Faixa                         | Ordem                                                                                                                                                                |
-| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 375 / 390 / 430 (recomendada) | Saldo → Previsto → 4 números → régua → Pendentes (3, com "Paguei") → **Gastos do mês** → Cartões → Orçamentos → Últimos lançamentos                                  |
-| 375, alternativa              | Gastos **antes** dos Pendentes; custa o "Paguei" da 1ª tela (J3, U3). Escolha do usuário                                                                             |
-| 820 (iPad retrato)            | Saldo e régua na largura toda; abaixo, **Pendentes e Gastos lado a lado** (Cartões e Orçamentos sob os Pendentes); Últimos lançamentos no fim, na largura toda       |
-| 1180 e 1440                   | Coluna principal: Saldo → 4 números → régua → **Gastos do mês**. Coluna lateral: Pendentes → Cartões → Orçamentos → Últimos lançamentos (colunas de altura parecida) |
+| Faixa                   | Ordem                                                                                                                                                                |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| < 768 (375 / 390 / 430) | Saldo → Previsto → 4 números → régua → Pendentes (3, com "Paguei") → **Gastos do mês** → Cartões → Orçamentos → Últimos lançamentos                                  |
+| 820 (iPad retrato)      | Saldo e régua na largura toda; abaixo, **Pendentes e Gastos lado a lado** (Cartões e Orçamentos sob os Pendentes); Últimos lançamentos no fim, na largura toda       |
+| 1180 e 1440             | Coluna principal: Saldo → 4 números → régua → **Gastos do mês**. Coluna lateral: Pendentes → Cartões → Orçamentos → Últimos lançamentos (colunas de altura parecida) |
 
 ### Painel "Gastos do mês"
 
@@ -224,6 +225,8 @@ Dados: só o que o Início já carrega (`monthlySpend` e `grossSpend` por catego
 - "Lançar compra" na tela do cartão e na fatura (sai "Nova compra").
 - "Falta pagar R$ X" na faixa do adiantamento; "Desfazer" com rótulo visível e alvo ≥ 44px.
 - "Registrar parcelamento antigo" no lugar de "Parcelamento em andamento".
+- UX-8: "Paga antes do vencimento" só para contas pagas antes do vencimento; parcelas continuam com "Antecipar".
+- "A pagar" / "A receber" no lugar de "Pendente" nos rótulos de situação.
 - Intocáveis: "Adiantar fatura", "Adiantado", "Falta pagar (até agora)", "Paguei", "Previsto", "Saiu" × "Saídas", "A pagar" / "A receber".
 
 ## 12. Proibido (vale para todo PR)

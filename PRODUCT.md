@@ -29,7 +29,7 @@ Não é um banco nem um agregador: é o caderno de contas da casa, com fatura de
 ## Capabilities and Constraints
 
 - Jornadas críticas, na ordem: lançar em 2 toques (+); Início sem rolar; "Paguei" (com aporte quando falta saldo); fatura atual (Adiantar fatura, Lançar compra, Pagar fatura, Desfazer); Lançamentos/Fixos/Orçamentos/Categorias; Importação, Relatórios/Projeção, Casa, Empréstimos, Benefícios.
-- Início: o painel "Gastos do mês" fica perto do topo (pedido do usuário): no celular, como 1ª seção da rolagem, logo depois dos Pendentes; no iPad e no desktop, como 2º bloco da coluna principal.
+- Início: o painel "Gastos do mês" fica perto do topo (pedido e decisão do usuário): abaixo de 768px, logo depois dos Pendentes; em 820px, ao lado dos Pendentes; em 1180/1440px, abaixo da régua, na coluna principal.
 - Vocabulário canônico que não muda: "Adiantar fatura" / "Adiantado" / "Falta pagar (até agora)" (nunca "Antecipação" para isso; "Antecipar" é de parcelas), "Paguei", "Previsto", "Saiu" × "Saídas", "A pagar" / "A receber". UX-12: "Lançar compra" no cartão e na fatura, "Falta pagar R$ X", "Desfazer" com rótulo, "Registrar parcelamento antigo".
 - Baseline U1–U4a: barra inferior Início · Lançamentos · (+) · Relatórios · Mais.
 - Só front-end no redesign: contratos de formulário, `<Amount>`, helpers de data, CSP `font-src 'self'` (fontes self-hosted via `next/font/local`, OFL), Tailwind 4 + radix-ui + cva + lucide-react + recharts.
