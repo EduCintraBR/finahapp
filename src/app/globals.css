@@ -13,6 +13,12 @@
     @slot;
   }
 }
+/* UX-10: janela central só com largura de tablet E altura de sobra; abaixo disso (iPhone deitado inclusive), sheet. */
+@custom-variant dialog-wide {
+  @media (min-width: 48rem) and (min-height: 37.5rem) {
+    @slot;
+  }
+}
 
 @theme inline {
   /* Archivo (next/font/local, src/app/fonts.ts): a classe da variável fica no <html> */
@@ -34,10 +40,8 @@
   --radius-3xl: var(--radius);
   --radius-4xl: var(--radius);
   --shadow-overlay: var(--overlay-shadow);
-  /* movimento só de estado */
+  /* movimento só de estado: duration-120 (micro) e duration-200 (curto) com ease-concreto */
   --ease-concreto: cubic-bezier(0.16, 1, 0.3, 1);
-  --duration-micro: 120ms;
-  --duration-short: 200ms;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -53,6 +57,7 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -116,6 +121,7 @@
   --accent: #e0e0da;
   --accent-foreground: #1a1915;
   --destructive: #b0341b;
+  --destructive-foreground: #f8f8f5;
   --border: #d3d2cb;
   --rule-strong: #aeaca3;
   --input: #625e55;
@@ -168,6 +174,7 @@
   --accent: #262521;
   --accent-foreground: #efebe1;
   --destructive: #f2735a;
+  --destructive-foreground: #141411;
   --border: #302e29;
   --rule-strong: #4a4740;
   --input: #8b877c;

@@ -11,6 +11,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
+import { chipVariants } from '@/components/ui/chip';
 import { cn } from '@/lib/utils';
 
 export type FilterOption = { label: string; href: string; active: boolean };
@@ -34,12 +35,7 @@ export function FilterChip({
         <button
           type="button"
           aria-label={value ? `${label}: ${value}` : label}
-          className={cn(
-            'inline-flex h-8 shrink-0 items-center gap-1 rounded-full border px-3 text-sm whitespace-nowrap transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
-            value
-              ? 'border-primary/60 bg-primary/10 font-medium text-primary'
-              : 'text-muted-foreground hover:bg-accent',
-          )}
+          className={chipVariants({ active: Boolean(value) })}
         >
           {value ?? label}
           <ChevronDown className="size-3.5 opacity-70" aria-hidden />
@@ -59,8 +55,8 @@ export function FilterChip({
                   scroll={false}
                   aria-current={o.active ? 'true' : undefined}
                   className={cn(
-                    'flex items-center justify-between gap-3 rounded-md px-3 py-2.5 text-sm transition-colors hover:bg-accent',
-                    o.active && 'font-medium text-primary',
+                    'flex min-h-12 items-center justify-between gap-3 rounded-md px-3 text-base transition-[background-color] duration-120 ease-concreto hover:bg-accent active:bg-accent/60',
+                    o.active && 'font-semibold text-foreground',
                   )}
                 >
                   {o.label}

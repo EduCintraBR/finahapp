@@ -183,7 +183,7 @@ export default async function EntriesPage({ searchParams }: PageProps<'/lancamen
           />
         </form>
         <div
-          className="-mx-4 flex [scrollbar-width:none] gap-2 overflow-x-auto px-4 pb-1"
+          className="-mx-4 flex [scrollbar-width:none] gap-2 overflow-x-auto px-4 py-1"
           aria-label="Filtros"
         >
           {chips.map((c) => (

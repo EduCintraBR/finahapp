@@ -7,7 +7,7 @@ import { cn } from '@/lib/utils';
 import { errorDigest, reportError, type ErrorBoundaryName } from '@/lib/report-error';
 
 /**
- * Conteúdo das telas de erro (`error.tsx` e `global-error.tsx`): mensagem amigável, "Tentar novamente" e volta ao
+ * Conteúdo das telas de erro (`error.tsx` e `global-error.tsx`): causa em linguagem simples, "Tentar de novo" e volta ao
  * Início. Nunca mostra a mensagem nem o stack do erro (podem trazer valores ou detalhes do banco); só o código
  * curto que o Next.js gera para casar com o log do servidor.
  *
@@ -47,7 +47,7 @@ export function ErrorState({
       )}
       data-testid="error-state"
     >
-      <div className="flex size-12 items-center justify-center rounded-full bg-warning/15 text-warning-text">
+      <div className="flex size-12 items-center justify-center rounded-md border border-rule-strong text-foreground">
         <AlertTriangle className="size-6" aria-hidden />
       </div>
       <div className="space-y-1.5">
@@ -65,7 +65,7 @@ export function ErrorState({
           onClick={() => startTransition(() => retry())}
         >
           <RefreshCw className={cn(pending && 'motion-safe:animate-spin')} aria-hidden />
-          {pending ? 'Tentando…' : 'Tentar novamente'}
+          {pending ? 'Tentando…' : 'Tentar de novo'}
         </Button>
         {showHome && (
           <Button asChild variant="outline" size="lg" className="w-full sm:w-auto">
