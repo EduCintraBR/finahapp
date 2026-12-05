@@ -56,7 +56,7 @@ export function ListRow({
           // Sem `truncate`: a situação (Tag) nunca é cortada; se não couber, o fato desce de linha.
           <span
             data-slot="list-row-detail"
-            className="flex flex-wrap items-center gap-x-1 gap-y-1 text-[0.8125rem] text-muted-foreground"
+            className="flex flex-wrap items-center gap-x-1 gap-y-1 text-meta text-muted-foreground"
           >
             {facts.map((f, i) => (
               <span key={i} className="inline-flex items-center">

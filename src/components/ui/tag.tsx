@@ -29,7 +29,7 @@ export function Tag({
       data-slot="tag"
       data-tone={tone}
       className={cn(
-        'inline-flex h-[22px] w-fit shrink-0 items-center gap-1.5 rounded-sm px-1.5 text-[0.8125rem] leading-none font-medium whitespace-nowrap',
+        'inline-flex h-[22px] w-fit shrink-0 items-center gap-1.5 rounded-sm px-1.5 text-meta leading-none font-medium whitespace-nowrap',
         tone === 'paid' && 'px-0',
         TONE[tone],
         className,

@@ -51,7 +51,10 @@ export function ErrorState({
         <AlertTriangle className="size-6" aria-hidden />
       </div>
       <div className="space-y-1.5">
-        <h1 id="error-state-title" className="text-xl font-semibold tracking-tight">
+        <h1
+          id="error-state-title"
+          className="text-[1.4375rem] leading-tight font-semibold tracking-[-0.01em]"
+        >
           {title}
         </h1>
         <p className="text-sm text-muted-foreground">{description}</p>

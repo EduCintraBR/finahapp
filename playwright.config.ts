@@ -2,8 +2,10 @@ import { defineConfig, devices } from '@playwright/test';
 import { e2eEnv } from './tests/e2e/env';
 
 /**
- * E2E no navegador (Chromium) contra `next dev` na porta 3100 e um banco SEPARADO (finah_e2e),
- * recriado a cada execução. Precisa do Postgres do Compose no ar: `docker compose up -d db`.
+ * E2E no navegador contra `next dev` na porta 3100 e um banco SEPARADO (finah_e2e), recriado a cada execução.
+ * Precisa do Postgres do Compose no ar: `docker compose up -d db`.
+ * Projetos: `celular` (a suíte principal, Chromium 375px) e os smokes `@dispositivos` do shell (`ipad-webkit` e
+ * `desktop-chromium`, em tests/e2e/dispositivos/), que só navegam e rodam depois.
  */
 export default defineConfig({
   testDir: 'tests/e2e',
@@ -17,13 +19,35 @@ export default defineConfig({
   globalSetup: './tests/e2e/global-setup.ts',
   use: {
     baseURL: e2eEnv.baseURL,
-    ...devices['iPhone 13'],
-    browserName: 'chromium',
-    viewport: { width: 375, height: 812 },
     locale: 'pt-BR',
     timezoneId: 'America/Sao_Paulo',
     trace: 'retain-on-failure',
   },
+  projects: [
+    {
+      // a suíte de sempre: iPhone em 375px, Chromium
+      name: 'celular',
+      testIgnore: 'dispositivos/**',
+      use: { ...devices['iPhone 13'], browserName: 'chromium', viewport: { width: 375, height: 812 } },
+    },
+    {
+      // @dispositivos (R0c): smoke do shell no iPad, em WebKit (o motor do Safari), retrato e paisagem. Toque e sem
+      // ponteiro fino: as regras `pointer-fine:` ficam desligadas, como no aparelho.
+      name: 'ipad-webkit',
+      testMatch: 'dispositivos/ipad.spec.ts',
+      use: {
+        ...devices['iPad Pro 11'],
+        browserName: 'webkit',
+        viewport: { width: 820, height: 1180 },
+      },
+    },
+    {
+      // @dispositivos (R0c): smoke do shell no desktop em Chromium 1440×900, com mouse e teclado
+      name: 'desktop-chromium',
+      testMatch: 'dispositivos/desktop.spec.ts',
+      use: { ...devices['Desktop Chrome'], browserName: 'chromium', viewport: { width: 1440, height: 900 } },
+    },
+  ],
   webServer: {
     command: 'pnpm exec next dev --port 3100',
     // /login não depende do banco: o webServer sobe ANTES do globalSetup criar o finah_e2e.

@@ -1,4 +1,6 @@
 import type { NextConfig } from 'next';
+import { withCn } from 'cn/next';
+import { CN_BUILD_OPTIONS } from './src/lib/cn-build';
 import { SECURITY_HEADERS } from './src/lib/csp';
 
 const nextConfig: NextConfig = {
@@ -32,4 +34,6 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default nextConfig;
+// Compila as tabelas do `cn` (merge de classes) para as classes do projeto antes de cada build/dev: o navegador
+// recebe só as tabelas, não o compilador do `cn/config` (~9 KB gzip por rota).
+export default withCn(nextConfig, CN_BUILD_OPTIONS);

@@ -33,5 +33,14 @@ export default defineConfig([
     files: ['tests/acceptance/**'],
     rules: { '@typescript-eslint/no-explicit-any': 'off' },
   },
-  globalIgnores(['.next/**', '.next-*/**', 'out/**', 'build/**', 'dist/**', 'next-env.d.ts', 'drizzle/**']),
+  globalIgnores([
+    '.next/**',
+    '.next-*/**',
+    'src/lib/cn-tables.ts',
+    'out/**',
+    'build/**',
+    'dist/**',
+    'next-env.d.ts',
+    'drizzle/**',
+  ]),
 ]);

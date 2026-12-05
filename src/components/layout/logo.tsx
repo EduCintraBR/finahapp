@@ -1,12 +1,17 @@
 import Link from 'next/link';
+import { cn } from '@/lib/utils';
 
-export function Logo() {
+/** "finah" em caixa baixa, 800 e largo: a marca no topo da sidebar (≥ 1280px). */
+export function Wordmark({ href = '/', className }: { href?: string; className?: string }) {
   return (
-    <Link href="/" className="flex items-center gap-2 font-semibold tracking-tight">
-      {/* eslint-disable-next-line @next/next/no-img-element -- SVG estático pequeno */}
-      <img src="/icon.svg" alt="" width={28} height={28} className="rounded-md" />
-      {/* só o ícone nas telas estreitas: o cabeçalho precisa caber seletor de mês, tema e perfil em 375px */}
-      <span className="hidden text-lg min-[420px]:inline">Finah</span>
+    <Link
+      href={href}
+      className={cn(
+        'flex min-h-11 items-center text-xl font-extrabold tracking-[-0.03em] [font-stretch:112%]',
+        className,
+      )}
+    >
+      finah
     </Link>
   );
 }

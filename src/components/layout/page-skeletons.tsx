@@ -1,5 +1,6 @@
 import { Card } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
+import { ListRowsSkeleton } from '@/components/ui/states';
 import { cn } from '@/lib/utils';
 
 /**
@@ -22,10 +23,10 @@ function LoadingRegion({ className, children }: { className?: string; children: 
 function HeaderSkeleton({ back, action }: { back?: boolean; action?: boolean }) {
   return (
     <div className="space-y-1">
-      {back && <Skeleton className="mb-2 h-8 w-24" />}
+      {back && <Skeleton className="mb-2 h-11 w-24" />}
       <div className="flex items-center justify-between gap-2">
         <div className="space-y-2 py-0.5">
-          <Skeleton className="h-7 w-40" />
+          <Skeleton className="h-[1.8rem] w-40" />
           <Skeleton className="h-4 w-28" />
         </div>
         {action && <Skeleton className="h-9 w-28 shrink-0 max-sm:hidden" />}
@@ -68,12 +69,14 @@ function ListCardSkeleton({
 }
 
 /** Qualquer tela sem esqueleto próprio. */
+/** `loading.tsx` genérico (DESIGN.md §8): título e uma folha com linhas no formato da lista, sem spinner. */
 export function GenericPageSkeleton() {
   return (
     <LoadingRegion className="mx-auto max-w-3xl space-y-4">
       <HeaderSkeleton />
-      <Skeleton className="h-28 w-full rounded-xl" />
-      <ListCardSkeleton rows={4} />
+      <div className="overflow-hidden rounded-lg border bg-card">
+        <ListRowsSkeleton rows={6} announce={false} />
+      </div>
     </LoadingRegion>
   );
 }

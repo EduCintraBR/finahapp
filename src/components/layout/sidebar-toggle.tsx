@@ -23,7 +23,8 @@ function subscribe(cb: () => void) {
 }
 
 /**
- * Botão do cabeçalho (só ≥ md, onde existe o menu lateral) que esconde e mostra o menu. O estado vem do aparelho
+ * Botão do cabeçalho (só ≥ 1280px, onde existe a sidebar) que recolhe a sidebar para o trilho de 80px e a expande
+ * de novo (D96). O estado vem do aparelho
  * por useSyncExternalStore: o servidor renderiza o padrão (aberto) e o script do <head> já escondeu o menu antes da
  * primeira pintura, então nada pisca.
  */
@@ -35,10 +36,10 @@ export function SidebarToggle({ className }: { className?: string }) {
     <Button
       type="button"
       variant="ghost"
-      size="icon-sm"
-      className={cn('hidden md:inline-flex', className)}
-      aria-label={collapsed ? 'Mostrar menu' : 'Esconder menu'}
-      aria-controls="app-sidebar"
+      size="icon"
+      className={cn('hidden xl:inline-flex', className)}
+      aria-label={collapsed ? 'Expandir menu' : 'Recolher menu'}
+      aria-controls="app-nav"
       aria-expanded={!collapsed}
       onClick={() => {
         setSidebarState(collapsed ? 'open' : 'collapsed');

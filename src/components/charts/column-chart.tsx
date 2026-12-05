@@ -46,7 +46,7 @@ export function ColumnChart({
       <figcaption className="flex items-baseline justify-between gap-3">
         <span className="text-sm font-medium">{caption}</span>
         {averageCents !== undefined && (
-          <span className="text-[0.8125rem] text-muted-foreground tabular-nums">
+          <span className="text-meta text-muted-foreground tabular-nums">
             média {formatBRL(averageCents)}
           </span>
         )}

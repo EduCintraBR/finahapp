@@ -5,9 +5,13 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { ImageResponse } from 'next/og';
 
-const BRAND = '#1f7a68';
+// Concreto: chão escuro e o "f" em tinta (o mesmo desenho do public/icon.svg)
+const BRAND = '#141411';
+const INK = '#efebe1';
+// a barra do "f" no amarelo do Concreto (o mesmo do + e da régua do mês)
+const ACCENT = '#f2c230';
 
-/** "F" do logo; `scale` = fração do lado ocupada pelo desenho (maskable precisa de margem de segurança). */
+/** "f" da marca; `scale` = fração do lado ocupada pelo desenho (maskable precisa de margem de segurança). */
 function Icon({ size, rounded, scale }: { size: number; rounded: boolean; scale: number }) {
   const s = (size * scale) / 64;
   return (
@@ -19,11 +23,12 @@ function Icon({ size, rounded, scale }: { size: number; rounded: boolean; scale:
         alignItems: 'center',
         justifyContent: 'center',
         background: BRAND,
-        borderRadius: rounded ? size * 0.22 : 0,
+        borderRadius: rounded ? size * 0.14 : 0,
       }}
     >
       <svg width={64 * s} height={64 * s} viewBox="0 0 64 64">
-        <path d="M22 48V16h22v6H29v7h13v6H29v13z" fill="#ffffff" />
+        <path d="M24 52V20c0-6 3.8-9 10-9h8v8h-5c-2.2 0-3 .9-3 3v30z" fill={INK} />
+        <path d="M16 26h28v8H16z" fill={ACCENT} />
       </svg>
     </div>
   );

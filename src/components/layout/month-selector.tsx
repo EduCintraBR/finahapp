@@ -10,7 +10,8 @@ import { MONTH_PARAM } from './month-link';
 import { isMonthRoute } from './nav-items';
 
 /**
- * Seletor de mês (?mes=AAAA-MM) das telas que dependem do mês (isMonthRoute). Sem parâmetro = mês atual.
+ * Seletor de mês (?mes=AAAA-MM) das telas que dependem do mês (isMonthRoute). Sem parâmetro = mês atual. Setas de
+ * 44×44 que não encolhem; os atalhos `[` e `]` (keyboard-shortcuts.tsx) clicam nelas pelo `data-shortcut`.
  * `currentMonth` vem do servidor (today() em America/Sao_Paulo), nunca do relógio do aparelho.
  */
 export function MonthSelector({ currentMonth, className }: { currentMonth: ISODate; className?: string }) {
@@ -31,25 +32,24 @@ export function MonthSelector({ currentMonth, className }: { currentMonth: ISODa
   const isCurrent = selected === currentMonth;
 
   return (
-    <div className={cn('flex items-center gap-1', className)}>
-      <Button asChild variant="ghost" size="icon-sm" aria-label="Mês anterior">
-        <Link href={hrefFor(addMonths(selected, -1))} scroll={false}>
-          <ChevronLeft />
+    <div className={cn('flex flex-none items-center', className)}>
+      <Button asChild variant="ghost" size="icon" aria-label="Mês anterior" aria-keyshortcuts="[">
+        <Link href={hrefFor(addMonths(selected, -1))} scroll={false} data-shortcut="month-prev">
+          <ChevronLeft className="size-5" />
         </Link>
       </Button>
       <Link
         href={hrefFor(currentMonth)}
         scroll={false}
         title={isCurrent ? undefined : 'Voltar para o mês atual'}
-        className="min-w-28 rounded-md px-1 py-1 text-center text-sm font-medium whitespace-nowrap first-letter:uppercase"
+        className="flex min-h-11 items-center rounded-md px-1 text-base font-semibold whitespace-nowrap"
         aria-live="polite"
       >
-        {formatMonthLabel(selected)}
-        {!isCurrent && <span className="ml-1 align-middle text-xs text-primary">•</span>}
+        <span className="inline-block first-letter:uppercase">{formatMonthLabel(selected)}</span>
       </Link>
-      <Button asChild variant="ghost" size="icon-sm" aria-label="Próximo mês">
-        <Link href={hrefFor(addMonths(selected, 1))} scroll={false}>
-          <ChevronRight />
+      <Button asChild variant="ghost" size="icon" aria-label="Próximo mês" aria-keyshortcuts="]">
+        <Link href={hrefFor(addMonths(selected, 1))} scroll={false} data-shortcut="month-next">
+          <ChevronRight className="size-5" />
         </Link>
       </Button>
     </div>

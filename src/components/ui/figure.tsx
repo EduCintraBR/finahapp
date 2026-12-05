@@ -25,7 +25,7 @@ export function Figure({
     <>
       <span className="text-sm text-muted-foreground">{label}</span>
       <span className="text-figure-m font-semibold tracking-[-0.01em] [font-stretch:105%]">{children}</span>
-      {hint && <span className="text-[0.8125rem] text-muted-foreground">{hint}</span>}
+      {hint && <span className="text-meta text-muted-foreground">{hint}</span>}
     </>
   );
   if (href) {

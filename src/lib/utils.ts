@@ -1,16 +1,11 @@
-import { createCn } from 'cn/config';
+import { createCn } from 'cn/engine';
+import tables from './cn-tables';
 
 /**
- * `cn` (clsx + merge do Tailwind) com o tema do Concreto. Sem o `extend`, o merge lê `text-figure-*` como cor e
- * descarta `text-foreground`/`text-income` ao lado dele (e vice-versa), e não sabe que `ease-concreto` e
- * `shadow-overlay` substituem `ease-*` e `shadow-*`. Importe sempre daqui, nunca de `'cn'` direto (regra do ESLint).
+ * `cn` (clsx + merge do Tailwind) com o tema do Concreto. As tabelas do merge são compiladas no build
+ * (`withCn` no `next.config.ts`, opções em `cn-build.ts`) a partir das classes usadas no `src` e do `@theme` do
+ * `globals.css`: o compilador do `cn/config` não vai para o navegador. Sem o tema, o merge lê `text-figure-*` como
+ * cor e apaga `text-foreground`/`text-income` ao lado dele.
+ * Importe sempre daqui, nunca de `'cn'` direto (regra do ESLint).
  */
-export const cn = createCn({
-  extend: {
-    theme: {
-      text: ['figure-xl', 'figure-l', 'figure-m'],
-      ease: ['concreto'],
-      shadow: ['overlay'],
-    },
-  },
-});
+export const cn = createCn(tables);

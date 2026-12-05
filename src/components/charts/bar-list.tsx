@@ -37,7 +37,7 @@ export function BarList({
           <>
             <span className="flex items-baseline gap-3">
               <span className="min-w-0 flex-1 truncate text-sm">{it.label}</span>
-              <span className="text-[0.8125rem] text-muted-foreground tabular-nums">
+              <span className="text-meta text-muted-foreground tabular-nums">
                 {pctFormat.format(it.pct)}%
               </span>
               <Amount cents={it.cents} className="text-sm font-medium" />
