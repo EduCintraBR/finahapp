@@ -21,7 +21,7 @@ async function login(page: Page, user: { email: string; password: string }) {
   await loginWith2fa(page, user, { goto: false });
 }
 
-const balanceCard = (page: Page) => page.locator('[data-slot=card]').filter({ hasText: 'Saldo atual' });
+const balanceCard = (page: Page) => page.getByRole('region', { name: 'Saldo' });
 
 let page: Page;
 
@@ -104,7 +104,10 @@ test('baixa em 2 toques a partir da Home, com valor real', async () => {
   await dialog.getByRole('button', { name: 'Confirmar' }).click(); // toque 2
 
   await expect(dialog).toBeHidden();
-  await expect(page.getByRole('listitem').filter({ hasText: 'Internet' })).toHaveCount(0);
+  // sai dos Pendentes (e passa a aparecer em "Últimos lançamentos", que também é lista)
+  await expect(
+    page.getByRole('region', { name: 'Pendentes' }).getByRole('listitem').filter({ hasText: 'Internet' }),
+  ).toHaveCount(0);
   await expect(balanceCard(page)).toContainText(brl('771,55'));
 });
 

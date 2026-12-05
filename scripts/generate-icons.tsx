@@ -27,8 +27,11 @@ function Icon({ size, rounded, scale }: { size: number; rounded: boolean; scale:
       }}
     >
       <svg width={64 * s} height={64 * s} viewBox="0 0 64 64">
-        <path d="M24 52V20c0-6 3.8-9 10-9h8v8h-5c-2.2 0-3 .9-3 3v30z" fill={INK} />
-        <path d="M16 26h28v8H16z" fill={ACCENT} />
+        {/* 2 unidades à direita: o "f" ocupa 16–44 e fica no centro do quadrado */}
+        <g transform="translate(2 0)">
+          <path d="M24 52V20c0-6 3.8-9 10-9h8v8h-5c-2.2 0-3 .9-3 3v30z" fill={INK} />
+          <path d="M16 26h28v8H16z" fill={ACCENT} />
+        </g>
       </svg>
     </div>
   );

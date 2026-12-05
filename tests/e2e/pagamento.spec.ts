@@ -20,15 +20,14 @@ const noHorizontalScroll = async () =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
 /** "R$ 1.234,56" → centavos (o primeiro valor do texto). */
 const cents = (text: string) => {
-  const m = /(-?)R\$\s([\d.]+),(\d{2})/.exec(text.replace(/ /g, ' '));
+  const m = /([-−]?)\s?R\$\s([\d.]+),(\d{2})/.exec(text.replace(/\s/g, ' '));
   if (!m) throw new Error(`sem valor em: ${text}`);
   return (m[1] ? -1 : 1) * Number(m[2]!.replace(/\./g, '') + m[3]);
 };
-const homeCard = (label: string) => page.locator('[data-slot=card]').filter({ hasText: label }).first();
 const balance = async () => {
   await page.goto('/');
-  // o card traz "Saldo atual · Conta principal R$ x": o primeiro valor é o saldo
-  return cents(await visibleText(homeCard('Saldo atual')));
+  // a região do saldo traz "Saldo atual, Conta principal R$ x": o primeiro valor é o saldo
+  return cents(await visibleText(page.getByRole('region', { name: 'Saldo' })));
 };
 const kpiAmount = async (slug: string) => cents(await visibleText(page.getByTestId(`kpi-${slug}`)));
 

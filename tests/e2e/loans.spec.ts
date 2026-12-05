@@ -20,7 +20,7 @@ const noHorizontalScroll = async () =>
 
 /** "R$ 1.234,56" → centavos. */
 const cents = (text: string) => {
-  const m = /(-?)R\$\s([\d.]+),(\d{2})/.exec(text.replace(/ /g, ' '));
+  const m = /([-−]?)\s?R\$\s([\d.]+),(\d{2})/.exec(text.replace(/\s/g, ' '));
   if (!m) throw new Error(`sem valor em: ${text}`);
   return (m[1] ? -1 : 1) * Number(m[2]!.replace(/\./g, '') + m[3]);
 };
@@ -41,10 +41,9 @@ const openPay = async () => {
     await expect(sheet).toBeVisible({ timeout: 1_000 });
   }).toPass();
 };
-const homeCard = (label: string) => page.locator('[data-slot=card]').filter({ hasText: label }).first();
 const accountBalance = async () => {
   await page.goto('/');
-  return cents(await visibleText(homeCard('Saldo atual')));
+  return cents(await visibleText(page.getByRole('region', { name: 'Saldo' })));
 };
 
 test.beforeAll(async ({ browser }) => {
@@ -90,7 +89,7 @@ test('cadastrar: o total com juros vira parcelas e o valor recebido entra no sal
 
   expect(await accountBalance()).toBe(before + 1_000_000); // entrou no saldo da conta
   // ...mas não é receita: o "Entrou" da Home não inclui o valor recebido
-  await expect(homeCard('Entrou')).not.toContainText(brl('10.000,00'));
+  await expect(page.getByTestId('kpi-entrou')).not.toContainText(brl('10.000,00'));
 });
 
 test('antecipar as 3 últimas parcelas com um valor só: o desconto é calculado', async () => {

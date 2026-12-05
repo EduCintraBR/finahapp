@@ -96,7 +96,7 @@ export function IconPicker({
             id={id}
             type="button"
             className={cn(
-              'flex h-11 w-full min-w-0 items-center gap-2 rounded-md border border-input bg-transparent px-3 text-left text-base outline-none dark:bg-input/30 pointer-fine:text-sm',
+              'flex h-11 w-full min-w-0 items-center gap-2 rounded-md border border-input bg-transparent px-3 text-left text-base outline-none dark:bg-card pointer-fine:text-sm',
               'focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring',
             )}
           >

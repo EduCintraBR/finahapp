@@ -28,7 +28,7 @@ export function ShowMoreList({
           type="button"
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
-          className="flex w-full items-center justify-center gap-1 border-t px-4 py-2.5 text-sm font-medium text-primary transition-colors outline-none hover:bg-muted/40 focus-visible:bg-muted/40"
+          className="flex min-h-12 w-full items-center justify-center gap-1 border-t px-4 text-sm font-semibold transition-[background-color] duration-120 ease-concreto hover:bg-accent focus-visible:outline-offset-[-2px]"
         >
           {open ? 'Ver menos' : `Ver todos os ${items.length} ${noun}`}
           <ChevronDown className={cn('size-4 transition-transform', open && 'rotate-180')} aria-hidden />

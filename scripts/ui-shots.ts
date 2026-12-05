@@ -810,7 +810,7 @@ async function login(page: Page) {
   lastStep = totpStep(Date.now());
   await page.getByLabel('Código').fill(totpCode(TOTP, lastStep));
   await page.getByRole('button', { name: 'Entrar' }).click();
-  await page.getByRole('heading', { name: /Olá,/ }).waitFor({ timeout: 120_000 });
+  await page.getByRole('heading', { name: 'Início', exact: true }).waitFor({ timeout: 120_000 });
 }
 
 const MOBILE = { ...devices['iPhone 13'], viewport: { width: 375, height: 812 }, deviceScaleFactor: 1.6 };
@@ -981,6 +981,8 @@ async function main() {
 
   const routes: [string, string][] = [
     ['inicio', '/'],
+    // fora do mês atual: o seletor de mês mostra "voltar para <mês>"
+    ['inicio-mes-anterior', `/?mes=${toMonthParam(addMonths(monthStart(hoje), -1))}`],
     ['lancamentos', '/lancamentos'],
     ['lancamento-novo', '/lancamentos/novo'],
     ['lancamento-detalhe', `/lancamentos/${ids.entry}`],
@@ -1010,6 +1012,9 @@ async function main() {
     ['projecao', '/relatorios/projecao'],
     ['resumo-entrou', '/resumo/entrou'],
     ['resumo-saiu', '/resumo/saiu'],
+    ['resumo-a-receber', '/resumo/a-receber'],
+    ['resumo-a-pagar', '/resumo/a-pagar'],
+    ['resumo-previsto', '/resumo/previsto'],
     ['ajustes', '/ajustes'],
     ['categorias', '/categorias'],
     ['subcategorias', '/categorias/subcategorias'],

@@ -18,7 +18,8 @@ test('saldo, previsão, Entrou, Saiu, A receber e A pagar na 1ª tela, sem rolar
 }) => {
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
   const navTop = (await page.getByRole('navigation', { name: 'Navegação principal' }).boundingBox())!.y;
-  await expect(page.getByRole('heading', { name: /^Olá, / })).toBeInViewport();
+  // o h1 "Início" é só para leitor de tela (D-UI-1): existe, mas não ocupa a tela
+  await expect(page.getByRole('heading', { level: 1, name: 'Início', exact: true })).toBeAttached();
   for (const id of [
     'balance-main',
     'end-of-month',
@@ -40,7 +41,7 @@ test('pendentes: o total a pagar aparece no título, negativo', async ({ page })
   await expect(region).toBeVisible();
   const total = region.getByTestId('pending-total');
   if ((await region.getByRole('listitem').count()) > 0 && (await total.count()) > 0) {
-    await expect(total).toHaveText(/^−R\$\s[\d.]+,\d{2}$/);
+    await expect(total).toHaveText(/^−\sR\$\s[\d.]+,\d{2}$/); // em tinta, com o "−" (o vermelho é só de atraso)
     await expect(total).toBeInViewport();
   }
 });

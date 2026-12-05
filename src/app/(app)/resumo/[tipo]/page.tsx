@@ -1,15 +1,30 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { ArrowLeft, ChevronRight, CreditCard, Repeat } from 'lucide-react';
-import { EntryList } from '@/components/entries/entry-list';
+import { CreditCard, Repeat } from 'lucide-react';
+import { CategoryIcon } from '@/components/categories/category-icon';
+import { dayLabel } from '@/components/dates/day-label';
+import { DueTag } from '@/components/entries/pending-list';
 import { monthSuffix } from '@/components/layout/month-link';
-import { Amount } from '@/components/money/amount';
-import { Badge } from '@/components/ui/badge';
+import { PageHeader } from '@/components/layout/page-header';
+import { Amount, directionOf } from '@/components/money/amount';
 import { Button } from '@/components/ui/button';
+import { ListGroup, ListRow } from '@/components/ui/list-row';
+import { Tag } from '@/components/ui/tag';
 import { getDb } from '@/db/client';
+import type { EntryRow } from '@/db/queries/entries';
 import { SUMMARY_KINDS, summaryDetail, type SummaryKind } from '@/db/queries/summary-detail';
-import { formatDateBR, formatMonthLabel, monthStart, today, toMonthParam } from '@/domain/dates';
+import { isScheduled } from '@/domain/account/rules';
+import {
+  formatDateBR,
+  formatMonthLabel,
+  monthStart,
+  parseISODate,
+  today,
+  toMonthParam,
+  type ISODate,
+} from '@/domain/dates';
+import { KIND_LABEL, PAYMENT_METHOD_LABEL } from '@/lib/labels';
 import { resolveMonth } from '@/lib/month';
 import { ensureOccurrences } from '@/server/ensure-occurrences';
 
@@ -31,6 +46,64 @@ const EMPTY: Record<SummaryKind, string> = {
 
 const isKind = (v: string): v is SummaryKind => (SUMMARY_KINDS as readonly string[]).includes(v);
 
+/** Título de seção (19px). */
+function SectionTitle({ children }: { children: React.ReactNode }) {
+  return <h2 className="text-[1.1875rem] font-semibold tracking-[-0.01em]">{children}</h2>;
+}
+
+/** Lançamentos do detalhe, por dia (D-UI-7: "Sexta, 4 de dezembro"), em `ListRow`; pendente em tinta 2 e tracejado. */
+function EntriesByDay({
+  entries,
+  month,
+  today,
+  returnTo,
+}: {
+  entries: EntryRow[];
+  month: ISODate;
+  today: ISODate;
+  returnTo: string;
+}) {
+  const groups = new Map<ISODate, EntryRow[]>();
+  for (const e of entries) groups.set(e.date, [...(groups.get(e.date) ?? []), e]);
+  const year = parseISODate(month).year;
+  const qs = `?voltar=${encodeURIComponent(returnTo)}`;
+  return (
+    <div className="flex flex-col gap-4">
+      {[...groups].map(([date, items]) => (
+        <section key={date} aria-label={dayLabel(date)} className="flex flex-col gap-2">
+          <h3 className="px-1 text-sm font-medium text-muted-foreground">
+            {dayLabel(date, { withYear: parseISODate(date).year !== year })}
+          </h3>
+          <ListGroup>
+            {items.map((e) => {
+              const pending = e.status === 'PENDING';
+              return (
+                <ListRow
+                  key={e.id}
+                  href={`/lancamentos/${e.id}${qs}`}
+                  icon={<CategoryIcon name={e.categoryIcon} />}
+                  title={e.description}
+                  detail={[
+                    e.categoryName ?? KIND_LABEL[e.kind],
+                    PAYMENT_METHOD_LABEL[e.paymentMethod],
+                    pending && e.dueDate && <DueTag key="due" dueDate={e.dueDate} today={today} />,
+                    isScheduled(e, today) && (
+                      <Tag key="sched" tone="open">
+                        Agendado para {formatDateBR(e.postedDate!).slice(0, 5)}
+                      </Tag>
+                    ),
+                  ]}
+                  value={<Amount cents={e.amountCents} direction={directionOf(e.kind)} pending={pending} />}
+                />
+              );
+            })}
+          </ListGroup>
+        </section>
+      ))}
+    </div>
+  );
+}
+
 export default async function SummaryDetailPage({ params, searchParams }: PageProps<'/resumo/[tipo]'>) {
   await ensureOccurrences();
   const { tipo } = await params;
@@ -42,6 +115,7 @@ export default async function SummaryDetailPage({ params, searchParams }: PagePr
   const d = await summaryDetail(getDb(), tipo, month, hoje);
   const empty = d.entries.length + d.invoices.length + d.projected.length === 0;
   const direction = tipo === 'entrou' || tipo === 'a-receber' ? 'in' : 'out';
+  const ahead = tipo === 'a-receber' || tipo === 'a-pagar';
   const label = formatMonthLabel(month);
 
   const about: Record<SummaryKind, string> = {
@@ -53,99 +127,87 @@ export default async function SummaryDetailPage({ params, searchParams }: PagePr
   };
 
   return (
-    <div className="mx-auto max-w-3xl space-y-4">
-      <Button asChild variant="ghost" size="sm" className="-ml-2">
-        <Link href={`/${suffix}`}>
-          <ArrowLeft aria-hidden /> Início
-        </Link>
-      </Button>
-
-      <div className="space-y-1">
-        <h1 className="text-2xl font-semibold tracking-tight">
-          {TITLE[tipo]} · <span className="first-letter:uppercase">{label}</span>
-        </h1>
+    <div className="mx-auto flex max-w-3xl flex-col gap-6">
+      <div className="flex flex-col gap-2">
+        <PageHeader
+          back={{ href: `/${suffix}`, label: 'Início' }}
+          title={TITLE[tipo]}
+          description={<span className="inline-block first-letter:uppercase">{label}</span>}
+        />
         <Amount
           cents={d.totalCents}
           direction={d.totalCents > 0 ? direction : undefined}
-          className="text-3xl font-semibold"
+          pending={ahead && d.totalCents > 0}
+          className="text-figure-l font-[650] tracking-[-0.025em] [font-stretch:112%]"
           data-testid="detail-total"
         />
-        <p className="text-sm text-muted-foreground">{about[tipo]}</p>
+        <p className="max-w-[65ch] text-sm text-muted-foreground">{about[tipo]}</p>
       </div>
 
       {empty && (
-        <p className="rounded-xl border bg-card px-4 py-10 text-center text-sm text-muted-foreground">
+        <p className="rounded-lg border bg-card px-4 py-10 text-center text-sm text-muted-foreground">
           {EMPTY[tipo]}
         </p>
       )}
 
       {d.entries.length > 0 && (
-        <section aria-label="Lançamentos" className="space-y-2">
-          <h2 className="px-1 text-sm font-medium text-muted-foreground">Lançamentos</h2>
-          <EntryList entries={d.entries} today={hoje} returnTo={`/resumo/${tipo}${suffix}`} />
+        <section aria-label="Lançamentos" className="flex flex-col gap-3">
+          <SectionTitle>Lançamentos</SectionTitle>
+          <EntriesByDay
+            entries={d.entries}
+            month={month}
+            today={hoje}
+            returnTo={`/resumo/${tipo}${suffix}`}
+          />
         </section>
       )}
 
       {d.invoices.length > 0 && (
-        <section aria-label="Faturas" className="space-y-2">
-          <h2 className="px-1 text-sm font-medium text-muted-foreground">Faturas</h2>
-          <div className="divide-y overflow-hidden rounded-xl border bg-card">
+        <section aria-label="Faturas" className="flex flex-col gap-3">
+          <SectionTitle>Faturas</SectionTitle>
+          <ListGroup>
             {d.invoices.map((i) => (
-              <Link
+              <ListRow
                 key={i.invoiceId}
-                href={`/cartoes/faturas/${i.invoiceId}`}
                 data-testid="invoice-line"
-                className="flex items-center gap-3 px-4 py-3 text-sm hover:bg-muted/50"
-              >
-                <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-warning/20 text-warning-text">
-                  <CreditCard className="size-4" aria-hidden />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="truncate font-medium">Fatura {i.cardName}</div>
-                  <div className="text-xs text-muted-foreground">
-                    vence {formatDateBR(i.dueDate)} · {i.closed ? 'fechada' : 'aberta'} · falta pagar
-                  </div>
-                </div>
-                <Amount cents={i.remainingCents} className="font-medium" />
-                <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-              </Link>
+                href={`/cartoes/faturas/${i.invoiceId}`}
+                icon={<CreditCard />}
+                title={`Fatura ${i.cardName}`}
+                detail={[`vence ${formatDateBR(i.dueDate)}`, i.closed ? 'fechada' : 'aberta', 'falta pagar']}
+                value={<Amount cents={i.remainingCents} direction="out" pending />}
+              />
             ))}
-          </div>
+          </ListGroup>
         </section>
       )}
 
       {d.projected.length > 0 && (
-        <section aria-label="Previstos pelos fixos" className="space-y-2">
-          <h2 className="px-1 text-sm font-medium text-muted-foreground">Previstos pelos seus fixos</h2>
-          <div className="divide-y overflow-hidden rounded-xl border bg-card">
+        <section aria-label="Previstos pelos fixos" className="flex flex-col gap-3">
+          <SectionTitle>Previstos pelos seus fixos</SectionTitle>
+          <ListGroup>
             {d.projected.map((p) => (
-              <Link
+              <ListRow
                 key={`${p.templateId}-${p.dueDate}`}
-                href={`/fixos/${p.templateId}`}
                 data-testid="projected-line"
-                className="flex items-center gap-3 px-4 py-3 text-sm hover:bg-muted/50"
-              >
-                <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
-                  <Repeat className="size-4" aria-hidden />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="truncate font-medium">{p.description}</div>
-                  <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                    {p.subscription ? 'cobrança' : 'vence'} {formatDateBR(p.dueDate)}
-                    <Badge variant="outline">Previsto</Badge>
-                    {p.subscription && <Badge variant="outline">no cartão</Badge>}
-                  </div>
-                </div>
-                <Amount cents={p.amountCents} className="font-medium" />
-                <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-              </Link>
+                href={`/fixos/${p.templateId}`}
+                icon={<Repeat />}
+                title={p.description}
+                detail={[
+                  `${p.subscription ? 'cobrança' : 'vence'} ${formatDateBR(p.dueDate)}`,
+                  <Tag key="prev" tone="open">
+                    Previsto
+                  </Tag>,
+                  p.subscription && 'no cartão',
+                ]}
+                value={<Amount cents={p.amountCents} direction={direction} pending />}
+              />
             ))}
-          </div>
+          </ListGroup>
         </section>
       )}
 
       {(tipo === 'entrou' || tipo === 'saiu') && (
-        <Button asChild variant="outline" size="sm">
+        <Button asChild variant="outline" className="w-fit">
           <Link
             href={`/lancamentos?mes=${toMonthParam(month)}&tipo=${tipo === 'entrou' ? 'INCOME' : 'EXPENSE'}`}
           >

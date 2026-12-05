@@ -16,21 +16,23 @@ test('Home: caixa do mês, gasto Mensal × Bruto e últimos lançamentos; bate c
 }) => {
   await expect(page.getByText(/Saldo atual/)).toBeVisible();
   await expect(page.getByText(/Previsto no fim do mês/)).toBeVisible();
-  await expect(page.getByRole('img', { name: /Gastos por categoria/ })).toBeVisible();
-  await expect(page.getByRole('img', { name: /Saídas por mês/ })).toBeVisible();
+  await expect(page.getByRole('list', { name: 'Gastos por categoria' })).toBeVisible();
+  await expect(page.getByRole('table', { name: 'Saídas por mês' })).toBeAttached(); // a tabela do gráfico, para leitor de tela
   await expect(page.getByText('Gastos do mês')).toBeVisible();
   await expect(page.getByText('Últimos lançamentos')).toBeVisible();
-  const mensal = await visibleText(page.getByTestId('spend-monthly'));
-  const bruto = await visibleText(page.getByTestId('spend-gross'));
+  // cada opção do ViewSwitch traz o nome, a dica e o total da visão: fica só o valor
+  const amountOf = async (testId: string) =>
+    /R\$\s[\d.]+,\d{2}/.exec(await visibleText(page.getByTestId(testId)))![0];
+  const mensal = await amountOf('spend-monthly');
+  const bruto = await amountOf('spend-gross');
   expect(mensal).toMatch(/R\$/);
   await page.screenshot({ path: 'test-results/fase4-home.png', fullPage: true });
   // sem rolagem horizontal em 375px
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
 
   await page
-    .locator('[data-slot=card]')
-    .filter({ hasText: 'Gastos do mês' })
-    .getByRole('link', { name: 'Detalhes' })
+    .getByRole('region', { name: 'Gastos do mês' })
+    .getByRole('link', { name: 'Ver relatório do mês' })
     .click();
   await expect(page.getByRole('heading', { name: 'Relatórios' })).toBeVisible();
   await expect(page.getByTestId('report-total')).toHaveText(mensal);

@@ -29,8 +29,9 @@ test('resumo do mês: Saídas = Saiu + A pagar, e os números são os mesmos da 
   ];
   expect(saidas).toBe(saiu + aPagar);
   await page.goto('/');
-  expect(await kpi(page, 'saiu')).toBe(saiu);
-  expect(await kpi(page, 'a-pagar')).toBe(aPagar);
+  // na Início, as saídas vêm com o sinal "−" (DESIGN.md §4): compara o valor
+  expect(Math.abs(await kpi(page, 'saiu'))).toBe(saiu);
+  expect(Math.abs(await kpi(page, 'a-pagar'))).toBe(aPagar);
   expect(await kpi(page, 'entrou')).toBe(entrou);
 });
 

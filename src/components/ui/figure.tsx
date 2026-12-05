@@ -4,8 +4,8 @@ import { cn } from '@/lib/utils';
 /**
  * Número do mês (DESIGN.md §8): rótulo `text-sm` em tinta 2 e o valor em `text-figure-m`. Substitui o KPI com ícone em
  * círculo. O valor vem pronto (normalmente um `<Amount>`, que leva o `data-testid` `kpi-*`); aqui não há conta.
- * Com `href`, o número inteiro é o link; o anel de foco vai para dentro, porque a `FigureGrid` corta o que passa da
- * borda.
+ * Com `href`, o número inteiro é o link (os outros atributos, como `data-testid`, vão para ele); o anel de foco vai
+ * para dentro, porque a `FigureGrid` corta o que passa da borda.
  */
 export function Figure({
   label,
@@ -31,6 +31,7 @@ export function Figure({
   if (href) {
     return (
       <Link
+        {...(props as React.ComponentProps<'a'>)}
         href={href}
         data-slot="figure"
         className={cn(
