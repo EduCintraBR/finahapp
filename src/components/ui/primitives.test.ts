@@ -2,8 +2,24 @@ import { createElement as h } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { Amount } from '@/components/money/amount';
+import { cn } from '@/lib/utils';
 import { Chip } from './chip';
+import { ListRow } from './list-row';
+import { ListRowsSkeleton } from './states';
 import { Tag } from './tag';
+
+describe('cn com o tema do Concreto', () => {
+  it('text-figure-* é tamanho, não cor: convive com a cor', () => {
+    expect(cn('text-figure-m', 'text-foreground')).toBe('text-figure-m text-foreground');
+    expect(cn('text-income', 'text-figure-m')).toBe('text-income text-figure-m');
+  });
+
+  it('ainda resolve conflitos do mesmo grupo', () => {
+    expect(cn('text-sm', 'text-figure-m')).toBe('text-figure-m');
+    expect(cn('ease-out', 'ease-concreto')).toBe('ease-concreto');
+    expect(cn('shadow-lg', 'shadow-overlay')).toBe('shadow-overlay');
+  });
+});
 
 describe('Tag', () => {
   it('atrasada é perigo cheio (vermelho) e sempre traz o texto', () => {
@@ -48,6 +64,47 @@ describe('Amount', () => {
   it('saldo negativo fica em perigo; positivo não', () => {
     expect(renderToStaticMarkup(h(Amount, { cents: -500, balance: true }))).toContain('text-destructive');
     expect(renderToStaticMarkup(h(Amount, { cents: 500, balance: true }))).not.toContain('text-destructive');
+  });
+});
+
+describe('ListRow', () => {
+  const row = (extra: Record<string, unknown>) =>
+    renderToStaticMarkup(
+      h(ListRow, {
+        title: 'Condomínio',
+        value: h(Amount, { cents: 89000, direction: 'out', pending: true }),
+        detail: [h(Tag, { key: 't', tone: 'late' }, 'Atrasada desde 28/11')],
+        ...extra,
+      }),
+    );
+
+  it('com ação, o valor abre a linha de detalhe, antes da situação, e nada ali é truncado', () => {
+    const html = row({ action: h('button', null, 'Paguei') });
+    const detail = html.slice(html.indexOf('data-slot="list-row-detail"'));
+    expect(detail.indexOf('890,00')).toBeGreaterThan(-1);
+    expect(detail.indexOf('890,00')).toBeLessThan(detail.indexOf('Atrasada desde 28/11'));
+    expect(detail.slice(0, detail.indexOf('Atrasada'))).not.toContain('truncate');
+    expect(detail).toContain('flex-wrap');
+  });
+
+  it('sem ação, o valor fica à direita, fora do detalhe', () => {
+    const html = row({});
+    const detail = html.slice(html.indexOf('data-slot="list-row-detail"'));
+    expect(html).toContain('890,00');
+    expect(detail.slice(0, detail.indexOf('</span></span>'))).not.toContain('890,00');
+  });
+
+  it('o link da linha leva o anel de foco para dentro', () => {
+    expect(row({ href: '/lancamentos/1' })).toContain('focus-visible:outline-offset-[-2px]');
+  });
+});
+
+describe('ListRowsSkeleton', () => {
+  it('anuncia "Carregando…" para leitor de tela e esconde o desenho', () => {
+    const html = renderToStaticMarkup(h(ListRowsSkeleton, { rows: 2 }));
+    expect(html).toContain('role="status"');
+    expect(html).toContain('Carregando…');
+    expect(html).toMatch(/<ul[^>]*aria-hidden="true"/);
   });
 });
 
