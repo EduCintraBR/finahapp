@@ -123,12 +123,29 @@ export const MORE_GROUPS: { title: string; items: NavItem[] }[] = [
 
 export const MORE_ITEMS: NavItem[] = MORE_GROUPS.flatMap((g) => g.items);
 
-/** Sidebar do desktop: tudo, agrupado. */
+/**
+ * Trilho do iPad (768–1279px) e da sidebar recolhida: o (+) fica no topo, à parte. Cartões ganha lugar próprio; o
+ * resto continua no "Mais".
+ */
+export const RAIL_ITEMS: NavItem[] = [
+  NAV_ITEMS.home,
+  NAV_ITEMS.entries,
+  NAV_ITEMS.reports,
+  NAV_ITEMS.cards,
+  NAV_ITEMS.more,
+];
+
+/**
+ * Sidebar do notebook e do desktop (≥ 1280px, UX-6): os principais, os grupos Planejamento e Conta e, no pé, Ajustes.
+ * "Lançar" (atalho N) fica acima, à parte; a troca de área (D81), no pé.
+ */
 export const SIDEBAR_GROUPS: { title?: string; items: NavItem[] }[] = [
-  { items: [NAV_ITEMS.home, NAV_ITEMS.entries, NAV_ITEMS.reports] },
-  // a Casa fica nas abas de área, no topo da sidebar
-  ...MORE_GROUPS.filter((g) => g.title !== 'App' && g.title !== 'Outras áreas'),
-  { items: [NAV_ITEMS.settings] },
+  { items: [NAV_ITEMS.home, NAV_ITEMS.entries, NAV_ITEMS.reports, NAV_ITEMS.cards] },
+  {
+    title: 'Planejamento',
+    items: [NAV_ITEMS.budgets, NAV_ITEMS.recurring, NAV_ITEMS.loans, NAV_ITEMS.benefits],
+  },
+  { title: 'Conta', items: [NAV_ITEMS.import, NAV_ITEMS.checkpoint, NAV_ITEMS.categories] },
 ];
 
 // ───────────── Casa (D81): área separada, com menu e Início próprios ─────────────
@@ -196,12 +213,18 @@ export const CASA_MORE_GROUPS: { title: string; items: NavItem[] }[] = [
 
 export const CASA_MORE_ITEMS: NavItem[] = CASA_MORE_GROUPS.flatMap((g) => g.items);
 
+export const CASA_RAIL_ITEMS: NavItem[] = [
+  CASA_ITEMS.home,
+  CASA_ITEMS.stock,
+  CASA_ITEMS.search,
+  CASA_ITEMS.more,
+];
+
 export const CASA_SIDEBAR_GROUPS: { title?: string; items: NavItem[] }[] = [
   {
     items: [CASA_ITEMS.home, CASA_ITEMS.stock, CASA_ITEMS.rotation, CASA_ITEMS.shopping, CASA_ITEMS.search],
   },
   { title: 'Cadastros', items: [CASA_ITEMS.categories, CASA_ITEMS.locations, CASA_ITEMS.people] },
-  { items: [NAV_ITEMS.settings] },
 ];
 
 export type Area = 'financas' | 'casa';

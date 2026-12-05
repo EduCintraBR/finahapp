@@ -268,7 +268,7 @@ export function EntryList({
           {/* o dia fica preso no topo enquanto a lista dele rola (logo abaixo do cabeçalho do app) */}
           <h3
             className={cn(
-              'sticky top-[calc(3.5rem+env(safe-area-inset-top))] z-10 -mx-1 mb-1 bg-background/95 px-2 py-1.5 text-xs font-medium tracking-wide uppercase backdrop-blur',
+              'sticky top-[calc(3.5rem+env(safe-area-inset-top))] z-10 -mx-1 mb-1 bg-background px-2 py-1.5 text-xs font-medium tracking-wide uppercase',
               key === CARRIED ? 'text-expense' : 'text-muted-foreground',
             )}
           >

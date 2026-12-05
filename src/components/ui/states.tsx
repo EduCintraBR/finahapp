@@ -28,13 +28,24 @@ export function EmptyState({
  * Carregando no formato das linhas da lista (sem spinner no meio): quadrado de 32px, duas linhas de texto e o valor.
  * Sem pulsar para quem pediu menos movimento.
  */
-export function ListRowsSkeleton({ rows = 4, className }: { rows?: number; className?: string }) {
+export function ListRowsSkeleton({
+  rows = 4,
+  announce = true,
+  className,
+}: {
+  rows?: number;
+  /** `false` quando a região em volta já anuncia "Carregando…" (um `role="status"` por região) */
+  announce?: boolean;
+  className?: string;
+}) {
   return (
     <>
       {/* o desenho é aria-hidden; quem usa leitor de tela ouve só "Carregando…" */}
-      <span role="status" className="sr-only">
-        Carregando…
-      </span>
+      {announce && (
+        <span role="status" className="sr-only">
+          Carregando…
+        </span>
+      )}
       <ul data-slot="list-skeleton" aria-hidden className={cn('divide-y', className)}>
         {Array.from({ length: rows }, (_, i) => (
           <li key={i} className="flex min-h-16 items-center gap-3 px-4 py-2 pointer-fine:min-h-13">

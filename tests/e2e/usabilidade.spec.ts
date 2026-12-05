@@ -25,24 +25,24 @@ const theme = (page: Page) => page.locator('html').getAttribute('data-theme');
 const noHorizontalScroll = async (page: Page) =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
 
-test('tema: padrão escuro, alterna pelo botão do cabeçalho, escolha completa em Ajustes e persiste', async ({
+test('tema: padrão escuro; no celular a troca fica em Ajustes (D-UI-6), com escolha completa, e persiste', async ({
   page,
 }) => {
   expect(await theme(page)).toBe('dark');
   await expect(page.getByRole('link', { name: 'Mês anterior' })).toBeVisible(); // o cabeçalho cabe em 375px
   await noHorizontalScroll(page);
+  // no celular o botão rápido saiu do topo (ele fica a partir de 768px; ver dispositivos/ipad.spec.ts)
+  await expect(page.getByRole('button', { name: /Mudar para o tema/ })).toHaveCount(0);
 
-  await page.getByRole('button', { name: 'Mudar para o tema claro' }).click();
+  await page.goto('/ajustes');
+  const group = page.getByRole('radiogroup', { name: 'Tema' });
+  await group.getByRole('radio', { name: 'Claro' }).click();
   await expect.poll(() => theme(page)).toBe('light');
   const bg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
   expect(bg).not.toBe('rgb(15, 18, 19)');
 
   await page.reload();
   expect(await theme(page)).toBe('light'); // guardado neste aparelho
-  await expect(page.getByRole('button', { name: 'Mudar para o tema escuro' })).toBeVisible();
-
-  await page.goto('/ajustes');
-  const group = page.getByRole('radiogroup', { name: 'Tema' });
   await expect(group.getByRole('radio', { name: 'Claro' })).toHaveAttribute('aria-checked', 'true');
   await group.getByRole('radio', { name: 'Escuro' }).click();
   await expect.poll(() => theme(page)).toBe('dark');

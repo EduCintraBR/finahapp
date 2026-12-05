@@ -1,6 +1,7 @@
 /**
- * Menu lateral do desktop/iPad (≥ md): aberto (padrão) ou escondido. A escolha fica no aparelho (localStorage),
- * como o tema. O estado vai para <html data-sidebar>; o CSS (variante `sidebar-collapsed`) só olha para esse atributo.
+ * Sidebar do notebook/desktop (≥ 1280px): aberta (padrão) ou recolhida para o trilho (D96). A escolha fica no
+ * aparelho (localStorage), como o tema. O estado vai para <html data-sidebar>; o CSS (variante `nav-wide`) só olha
+ * para esse atributo.
  */
 export type SidebarState = 'open' | 'collapsed';
 
