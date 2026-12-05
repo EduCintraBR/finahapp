@@ -22,7 +22,7 @@ const fold = (s: string) =>
     .toLowerCase();
 
 const TILE =
-  'flex min-h-16 flex-col items-center justify-center gap-1 rounded-xl border p-1.5 text-center text-[11px] leading-tight transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 active:scale-[0.98] aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:text-primary';
+  'flex min-h-16 flex-col items-center justify-center gap-1 rounded-xl border p-1.5 text-center text-[11px] leading-tight transition-colors outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.98] aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:text-primary';
 
 /**
  * Escolha do ícone da categoria/subcategoria: um botão mostra o atual e abre um painel com a grade do catálogo
@@ -96,8 +96,8 @@ export function IconPicker({
             id={id}
             type="button"
             className={cn(
-              'flex h-9 w-full min-w-0 items-center gap-2 rounded-md border border-input bg-transparent px-3 text-left text-base shadow-xs outline-none md:text-sm dark:bg-input/30',
-              'focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50',
+              'flex h-11 w-full min-w-0 items-center gap-2 rounded-md border border-input bg-transparent px-3 text-left text-base outline-none dark:bg-input/30 pointer-fine:text-sm',
+              'focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring',
             )}
           >
             <CategoryIcon name={shownIcon} className="size-4 shrink-0 text-primary" />
