@@ -576,3 +576,106 @@ describe('D99: crediário (STORE_CREDIT) com ciclo ativo e sem ciclo ativo', () 
     ).rejects.toThrow('não é mais a atual em aberto');
   });
 });
+
+describe('getInvoiceDetail: previousClosingDate (régua do ciclo)', () => {
+  it('cartão: devolve a data da regra na 1ª fatura e em buraco de mês, o fechamento da anterior no caso normal e a data editada após updateInvoiceDates', async () => {
+    const { id: cardId } = await createStandardCard('Nubank Régua');
+
+    // 1) 1ª fatura do cartão (NEXT_MONTH) e 2ª fatura (NEXT_MONTH + 1) via compra 2x
+    const { invoiceId: inv1 } = await createCardPurchase(ctx, {
+      cardId,
+      amount: 10_000,
+      installments: 2,
+      description: 'Compra 2x',
+      categoryId: mercado,
+      date: TODAY,
+      beneficiaryUserId: null,
+      notes: null,
+    });
+    const invs = await q<{ id: string; ref: string; closing: string; due: string }>(
+      `select id, reference_month::text as ref, closing_date::text as closing, due_date::text as due
+       from invoices where credit_card_id = $1 order by reference_month`,
+      [cardId],
+    );
+    expect(invs).toHaveLength(2);
+    const inv2 = invs[1]!.id;
+
+    // 1ª fatura sem anterior gravada → vem da regra (closingDay=1 de CURRENT_MONTH)
+    const d1 = (await getInvoiceDetail(db, inv1, TODAY))!;
+    expect(d1.previousClosingDate).toBe(CURRENT_MONTH);
+
+    // 2ª fatura no caso normal → vem o closingDate da 1ª fatura gravada
+    const d2 = (await getInvoiceDetail(db, inv2, TODAY))!;
+    expect(d2.previousClosingDate).toBe(invs[0]!.closing);
+
+    // Após updateInvoiceDates na fatura anterior → devolve o novo fechamento editado
+    const editedClosing = addDays(invs[0]!.closing, 3);
+    await updateInvoiceDates(ctx, inv1, {
+      closingDate: editedClosing,
+      dueDate: invs[0]!.due,
+    });
+    const d2AfterEdit = (await getInvoiceDetail(db, inv2, TODAY))!;
+    expect(d2AfterEdit.previousClosingDate).toBe(editedClosing);
+
+    // Buraco de mês: grava uma fatura 2 meses antes de inv1 (sem gravar CURRENT_MONTH);
+    // previousClosingDate de inv1 continua sendo a regra de CURRENT_MONTH, não a linha anterior do banco.
+    const twoMonthsAgo = addMonths(CURRENT_MONTH, -2);
+    await createCardPurchase(ctx, {
+      cardId,
+      amount: 3_000,
+      installments: 1,
+      description: 'Compra antiga',
+      categoryId: mercado,
+      date: twoMonthsAgo,
+      beneficiaryUserId: null,
+      notes: null,
+    });
+    const d1WithGap = (await getInvoiceDetail(db, inv1, TODAY))!;
+    expect(d1WithGap.previousClosingDate).toBe(CURRENT_MONTH);
+  });
+
+  it('crediário (STORE_CREDIT): 1ª fatura devolve null; 2ª devolve o fechamento da 1ª (inclusive após edição)', async () => {
+    const { id: scId } = await createCard(ctx, {
+      name: 'Crediário Régua',
+      kind: 'STORE_CREDIT',
+      issuer: null,
+      last4: null,
+      isAdditional: false,
+      holderName: null,
+      limitTotal: 150_000,
+      firstDueDays: 40,
+      closeBeforeDays: 7,
+    });
+
+    const { invoiceId: scInv1 } = await createCardPurchase(ctx, {
+      cardId: scId,
+      amount: 12_000,
+      installments: 2,
+      description: 'Pedido 2x',
+      categoryId: mercado,
+      date: TODAY,
+      beneficiaryUserId: null,
+      notes: null,
+    });
+    const invs = await q<{ id: string; closing: string; due: string }>(
+      `select id, closing_date::text as closing, due_date::text as due
+       from invoices where credit_card_id = $1 order by reference_month`,
+      [scId],
+    );
+    expect(invs).toHaveLength(2);
+    const scInv2 = invs[1]!.id;
+
+    // 1ª fatura do ciclo → null
+    expect((await getInvoiceDetail(db, scInv1, TODAY))!.previousClosingDate).toBeNull();
+    // 2ª fatura do ciclo → fechamento da 1ª
+    expect((await getInvoiceDetail(db, scInv2, TODAY))!.previousClosingDate).toBe(invs[0]!.closing);
+
+    // Após editar o fechamento da 1ª fatura → 2ª reflete a data editada
+    const editedClosing = addDays(invs[0]!.closing, -1);
+    await updateInvoiceDates(ctx, scInv1, {
+      closingDate: editedClosing,
+      dueDate: invs[0]!.due,
+    });
+    expect((await getInvoiceDetail(db, scInv2, TODAY))!.previousClosingDate).toBe(editedClosing);
+  });
+});
