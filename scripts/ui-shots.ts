@@ -839,6 +839,9 @@ function contextOptions(size: (typeof SIZES)[number]) {
 const SLICE = 1150;
 
 /**
+ * As capturas usam caret: 'initial': o padrão do Playwright põe caret-color nos campos e, se a foto sai antes da
+ * hidratação, o React acusa um "hydration mismatch" que não existe no app.
+ *
  * O selo do modo dev do Next ("N Issues") não é da tela: some das capturas. Os avisos que ele contaria (erros do
  * console e da página) vão para o log, ao lado da rota, para ninguém perdê-los.
  */
@@ -874,10 +877,9 @@ async function capture(browser: Browser, routes: [string, string][]) {
     });
     const { page, flush } = await prepare(context);
     if (!filter || 'login'.includes(filter)) {
-      // espera a página hidratar: a captura põe caret-color nos campos, e antes da hidratação isso vira um aviso
-      // falso de "hydration mismatch" no console
+      // espera a página hidratar antes da captura
       await page.goto(`${BASE}/login`, { waitUntil: 'networkidle' });
-      await page.screenshot({ path: `${OUT}/${tag}/login.png` });
+      await page.screenshot({ path: `${OUT}/${tag}/login.png`, caret: 'initial' });
     }
     await login(page);
     for (const line of flush()) console.log(`${tag.padEnd(5)} login${line}`);
@@ -887,10 +889,10 @@ async function capture(browser: Browser, routes: [string, string][]) {
       await page.waitForTimeout(300);
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       if (size.kind !== 'phone') {
-        await page.screenshot({ path: `${OUT}/${tag}/${name}.png`, fullPage: true });
+        await page.screenshot({ path: `${OUT}/${tag}/${name}.png`, fullPage: true, caret: 'initial' });
       } else {
         // a 1ª tela como o usuário vê (com a barra inferior); depois a página inteira em fatias, sem os fixos
-        await page.screenshot({ path: `${OUT}/${tag}/${name}-0.png` });
+        await page.screenshot({ path: `${OUT}/${tag}/${name}-0.png`, caret: 'initial' });
         await page.addStyleTag({ content: '.fixed{display:none!important}' });
         const height = await page.evaluate(() => document.documentElement.scrollHeight);
         for (let y = 0, k = 1; y < height; y += SLICE, k++)
@@ -898,6 +900,7 @@ async function capture(browser: Browser, routes: [string, string][]) {
             path: `${OUT}/${tag}/${name}-${k}.png`,
             fullPage: true,
             clip: { x: 0, y, width: size.width, height: Math.min(SLICE, height - y) },
+            caret: 'initial',
           });
       }
       console.log(
@@ -962,7 +965,7 @@ async function captureInteractions(browser: Browser, ids: Awaited<ReturnType<typ
     if (filter && !name.includes(filter)) continue;
     await step();
     await page.waitForTimeout(400);
-    await page.screenshot({ path: `${OUT}/i/${name}.png` });
+    await page.screenshot({ path: `${OUT}/i/${name}.png`, caret: 'initial' });
     console.log(`i ${name}`);
     for (const line of flush()) console.log(line);
   }
