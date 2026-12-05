@@ -225,8 +225,8 @@ Dados: só o que o Início já carrega (`monthlySpend` e `grossSpend` por catego
 - "Lançar compra" na tela do cartão e na fatura (sai "Nova compra").
 - "Falta pagar R$ X" na faixa do adiantamento; "Desfazer" com rótulo visível e alvo ≥ 44px.
 - "Registrar parcelamento antigo" no lugar de "Parcelamento em andamento".
-- UX-8: "Paga antes do vencimento" só para contas pagas antes do vencimento; parcelas continuam com "Antecipar".
-- "A pagar" / "A receber" no lugar de "Pendente" nos rótulos de situação.
+- "A pagar" / "A receber" no lugar de "Pendente" nas linhas e nos rótulos ("A pagar, vence 10/12"; a situação só aparece quando é exceção). "Pendentes" continua como nome da seção do Início.
+- UX-8: conta paga antes do vencimento: "Paga antes do vencimento" na linha do pagamento e "Substituída pelo pagamento de dd/mm" na original, no lugar de "Antecipado" / "Pago antes". Só para contas; parcelas continuam com "Antecipar".
 - Intocáveis: "Adiantar fatura", "Adiantado", "Falta pagar (até agora)", "Paguei", "Previsto", "Saiu" × "Saídas", "A pagar" / "A receber".
 
 ## 12. Proibido (vale para todo PR)
