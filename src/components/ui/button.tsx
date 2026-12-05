@@ -1,19 +1,20 @@
 import * as React from 'react';
 import { cva, type VariantProps } from 'class-variance-authority';
-import { cn } from 'cn';
+import { cn } from '@/lib/utils';
 import { Slot } from 'radix-ui';
 
 /**
  * Botão Concreto (DESIGN.md §8): raio 4px, 44px de altura; transição só de cor e fundo (120ms), nunca `transition-all`.
  * Estados: padrão, hover, foco (anel global de 2px do globals.css), ativo, desabilitado, carregando (`aria-busy`),
- * erro (`aria-invalid`) e sucesso (`data-success`). Os tamanhos compactos (`sm`, `xs`, `icon-sm`, `icon-xs`) mantêm o
+ * erro (`aria-invalid`) e sucesso (`data-success`). Erro e sucesso pintam o texto só em `outline`, `ghost` e `link`: sobre o
+ * fundo cheio do principal e do destrutivo o vermelho/verde não tem contraste (o desenho deles fica para o R1). Os tamanhos compactos (`sm`, `xs`, `icon-sm`, `icon-xs`) mantêm o
  * desenho menor e ganham um `::after` invisível que leva o alvo de toque a 44px; deixe ~8px entre dois deles e não os
  * ponha dentro de `overflow-hidden` rente à borda (o alvo seria cortado).
  */
 const TARGET_44 = "relative after:absolute after:content-['']";
 
 const buttonVariants = cva(
-  "inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-md text-sm font-medium whitespace-nowrap transition-[background-color,color,border-color] duration-120 ease-concreto disabled:pointer-events-none disabled:opacity-50 aria-busy:cursor-progress aria-busy:opacity-80 aria-invalid:border-destructive aria-invalid:text-destructive data-success:text-income [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+  "inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-md text-sm font-medium whitespace-nowrap transition-[background-color,color,border-color] duration-120 ease-concreto disabled:pointer-events-none disabled:opacity-50 aria-busy:cursor-progress aria-busy:opacity-80 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
   {
     variants: {
       variant: {
@@ -23,11 +24,12 @@ const buttonVariants = cva(
           'bg-destructive text-destructive-foreground hover:bg-destructive/88 active:bg-destructive/76',
         // secundário: fio forte + tinta
         outline:
-          'border border-rule-strong bg-transparent text-foreground hover:bg-accent active:bg-accent/60 aria-invalid:border-destructive',
+          'border border-rule-strong bg-transparent text-foreground hover:bg-accent active:bg-accent/60 aria-invalid:border-destructive aria-invalid:text-destructive data-success:text-income',
         secondary: 'bg-secondary text-secondary-foreground hover:bg-secondary/80 active:bg-secondary/60',
         // quieto: só texto em tinta 2
-        ghost: 'text-muted-foreground hover:bg-accent hover:text-foreground active:bg-accent/60',
-        link: 'text-foreground underline underline-offset-4 hover:decoration-2 active:text-muted-foreground',
+        ghost:
+          'text-muted-foreground hover:bg-accent hover:text-foreground active:bg-accent/60 aria-invalid:text-destructive data-success:text-income',
+        link: 'text-foreground underline underline-offset-4 hover:decoration-2 active:text-muted-foreground aria-invalid:text-destructive data-success:text-income',
       },
       size: {
         default: 'h-11 px-4 has-[>svg]:px-3',

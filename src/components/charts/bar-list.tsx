@@ -30,7 +30,7 @@ export function BarList({
   className?: string;
 }) {
   return (
-    <ul data-slot="bar-list" aria-live="polite" className={cn('flex flex-col', className)}>
+    <ul data-slot="bar-list" className={cn('flex flex-col', className)}>
       {items.map((it) => {
         const width = maxCents > 0 ? Math.min(Math.max(it.cents / maxCents, 0), 1) * 100 : 0;
         const row = (
@@ -61,7 +61,7 @@ export function BarList({
                 href={it.href}
                 className={cn(
                   box,
-                  '-mx-2 px-2 transition-[background-color] duration-120 ease-concreto hover:bg-accent active:bg-accent/60',
+                  '-mx-2 px-2 transition-[background-color] duration-120 ease-concreto hover:bg-accent focus-visible:outline-offset-[-2px] active:bg-accent/60',
                 )}
               >
                 {row}

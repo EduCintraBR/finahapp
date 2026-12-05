@@ -1,25 +1,50 @@
+import Link from 'next/link';
 import { cn } from '@/lib/utils';
 
 /**
  * Número do mês (DESIGN.md §8): rótulo `text-sm` em tinta 2 e o valor em `text-figure-m`. Substitui o KPI com ícone em
  * círculo. O valor vem pronto (normalmente um `<Amount>`, que leva o `data-testid` `kpi-*`); aqui não há conta.
+ * Com `href`, o número inteiro é o link; o anel de foco vai para dentro, porque a `FigureGrid` corta o que passa da
+ * borda.
  */
 export function Figure({
   label,
   hint,
+  href,
   className,
   children,
   ...props
 }: Omit<React.ComponentProps<'div'>, 'children'> & {
   label: React.ReactNode;
   hint?: React.ReactNode;
+  href?: string;
   children: React.ReactNode;
 }) {
-  return (
-    <div data-slot="figure" className={cn('flex min-w-0 flex-col gap-1 bg-card p-4', className)} {...props}>
+  const box = cn('flex min-w-0 flex-col gap-1 bg-card p-4', className);
+  const content = (
+    <>
       <span className="text-sm text-muted-foreground">{label}</span>
       <span className="text-figure-m font-semibold tracking-[-0.01em] [font-stretch:105%]">{children}</span>
       {hint && <span className="text-[0.8125rem] text-muted-foreground">{hint}</span>}
+    </>
+  );
+  if (href) {
+    return (
+      <Link
+        href={href}
+        data-slot="figure"
+        className={cn(
+          box,
+          'transition-[background-color] duration-120 ease-concreto hover:bg-accent focus-visible:outline-offset-[-2px] active:bg-accent/60',
+        )}
+      >
+        {content}
+      </Link>
+    );
+  }
+  return (
+    <div data-slot="figure" className={box} {...props}>
+      {content}
     </div>
   );
 }

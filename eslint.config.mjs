@@ -17,7 +17,16 @@ export default defineConfig([
         { object: 'Number', property: 'parseFloat', message: 'Use parseBRL de @/domain/money.' },
       ],
       '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
+      // O `cn` sem o tema do Concreto descarta classes (text-figure-* vira cor): só o de @/lib/utils.
+      'no-restricted-imports': [
+        'error',
+        { paths: [{ name: 'cn', message: "Use `cn` de '@/lib/utils' (tem o tema do Concreto)." }] },
+      ],
     },
+  },
+  {
+    files: ['src/lib/utils.ts'],
+    rules: { 'no-restricted-imports': 'off' },
   },
   {
     // As queries de referência do teste de aceitação usam linhas não tipadas do PGlite.
