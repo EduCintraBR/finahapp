@@ -21,7 +21,7 @@ Fonte da verdade do visual do Finah. Aprovado pelo usuário em 05/12/2026 (dire�
 
 - **Família:** Archivo (Omnibus-Type), licença **SIL OFL 1.1** (`src/app/fonts/OFL.txt`). Arquivo variável `wght 100–900`, `wdth 62–125`.
 - **Self-host** via `next/font/local` em `src/app/fonts.ts`: CSP `font-src 'self'`, nada de rede no build nem em tempo de execução, preload só desse arquivo. A classe `archivo.variable` fica no `<html>` e alimenta `--font-sans`. `font-synthesis: none` no `html`.
-- **Arquivo:** `src/app/fonts/Archivo-Variable.woff2`, **114.924 bytes** (o TTF variável completo tem 658.596). Teto: 120 KB.
+- **Arquivo:** `src/app/fonts/Archivo-Variable.woff2`, **114.708 bytes** (o TTF variável completo tem 658.596). Teto: 120 KB.
 
 ### Como refazer o recorte
 
@@ -32,9 +32,10 @@ pyftsubset Archivo-wdth-wght.ttf \
   --output-file=src/app/fonts/Archivo-Variable.woff2 --flavor=woff2 \
   --unicodes='U+0000-00FF,U+0100-017F,U+0131,U+0152-0153,U+0218-021B,U+0237,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+1E9E,U+2000-206F,U+20AC,U+20B9,U+20BA,U+20BD,U+20BF,U+2074,U+2113,U+2116,U+2122,U+2190-2193,U+2212,U+2215,U+FEFF,U+FFFD' \
   --layout-features='ccmp,locl,mark,mkmk,kern,liga,tnum,lnum,rvrn' \
-  --no-hinting --desubroutinize
+  --desubroutinize
 ```
 
+- **Não use `--no-hinting`:** sem a tabela `prep` o Chrome no Linux/Android arredonda o avanço das letras e abre buracos no texto ("at ual", "Atras ada"), visto nas capturas a 1,6x; com o hinting o arquivo fica até menor.
 - Sem instanciar: os eixos `wght 100–900` e `wdth 62–125` continuam inteiros (`fvar` conferido).
 - Cobertura: latin (Basic + Latin-1) e latin-ext A, mais ș/ț, ẞ, aspas e travessões, `−` (U+2212), setas e moedas comuns (€, ₹, ₺, ₽, ₿). Ficaram de fora o latin-ext B e o vietnamita (U+1E00–1EFF): com eles o arquivo passa de 120 KB.
 - `tnum` fica no arquivo. Os algarismos padrão da Archivo já são de forma (lining); o `lnum` original só desfaz o `onum` (estilo antigo), que não entra no recorte, então pedir `lining-nums` não muda nada e o resultado é o mesmo.
