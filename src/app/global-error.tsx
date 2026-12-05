@@ -3,6 +3,7 @@
 import { useEffect } from 'react';
 import { ErrorState } from '@/components/errors/error-state';
 import { applyTheme, readThemePreference } from '@/lib/theme';
+import { archivo } from './fonts';
 import './globals.css';
 
 /**
@@ -15,7 +16,7 @@ export default function GlobalError({ error, retry }: { error: unknown; retry: (
   }, []);
 
   return (
-    <html lang="pt-BR" data-theme="dark" suppressHydrationWarning>
+    <html lang="pt-BR" data-theme="dark" className={archivo.variable} suppressHydrationWarning>
       <body className="min-h-dvh bg-background text-foreground">
         <title>Algo deu errado · Finah</title>
         <main className="flex min-h-dvh items-center justify-center px-4 pt-safe">
