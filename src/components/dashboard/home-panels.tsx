@@ -139,7 +139,7 @@ export function CardRow({
 
 /**
  * Um orçamento na Início (D79): nome, a situação em `Tag` quando foge do normal ("Perto do limite" sem amarelo; o
- * "Passou" em vermelho, como a barra), o gasto e o limite com centavos e o `Meter` quadrado.
+ * "Passou" em vermelho, como a barra), o gasto e o limite com centavos, quanto falta ou passou e o `Meter` quadrado.
  */
 export function BudgetRow({ line, href }: { line: BudgetLine; href: string }) {
   const over = line.level === 'over';
@@ -156,7 +156,16 @@ export function BudgetRow({ line, href }: { line: BudgetLine; href: string }) {
           </span>
           <span className="text-meta text-muted-foreground">
             <Amount cents={line.spentCents} className="text-foreground" /> de{' '}
-            <Amount cents={line.limitCents} />
+            <Amount cents={line.limitCents} />,{' '}
+            {over ? (
+              <span className="font-medium text-destructive">
+                passou <Amount cents={-line.remainingCents} />
+              </span>
+            ) : (
+              <>
+                falta <Amount cents={line.remainingCents} className="text-foreground" />
+              </>
+            )}
           </span>
         </span>
         <Meter

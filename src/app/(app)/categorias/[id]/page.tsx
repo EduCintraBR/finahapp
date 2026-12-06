@@ -13,9 +13,9 @@ import {
 import { ActionButton } from '@/components/forms/action-button';
 import { FormCard } from '@/components/forms/form-card';
 import { PageHeader } from '@/components/layout/page-header';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { CardContent } from '@/components/ui/card';
+import { Tag } from '@/components/ui/tag';
 import { getDb } from '@/db/client';
 import { listManagedCategories, type ManagedCategory } from '@/db/queries/lookups';
 import { isProtectedCategory } from '@/domain/categories';
@@ -91,10 +91,12 @@ export default async function EditCategoryPage({ params, searchParams }: PagePro
       <PageHeader
         title={c.name}
         description={
-          <span className="flex flex-wrap items-center gap-1.5">
-            {kindLabel}
-            {parent ? ` · subcategoria de ${parent.name}` : ''} · {usageLabel(c.usageCount).toLowerCase()}
-            {c.archived && <Badge variant="secondary">Arquivada</Badge>}
+          <span className="flex flex-wrap items-center gap-2">
+            <span>
+              {kindLabel}
+              {parent ? `, subcategoria de ${parent.name}` : ''}, {usageLabel(c.usageCount).toLowerCase()}
+            </span>
+            {c.archived && <Tag tone="neutral">Arquivada</Tag>}
           </span>
         }
         back={back}
@@ -139,11 +141,9 @@ export default async function EditCategoryPage({ params, searchParams }: PagePro
       )}
 
       {(canChangeLevel || !isProtected) && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Mais opções</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
+        <section aria-label="Mais opções" className="space-y-4 rounded-lg border bg-card p-4 sm:p-5">
+          <h2 className="text-base font-semibold">Mais opções</h2>
+          <div className="space-y-4">
             {canChangeLevel && <ChangeLevelForm c={c} parents={parents} />}
             {c.archived ? (
               <ActionButton
@@ -164,8 +164,8 @@ export default async function EditCategoryPage({ params, searchParams }: PagePro
                 }}
               />
             )}
-          </CardContent>
-        </Card>
+          </div>
+        </section>
       )}
     </div>
   );

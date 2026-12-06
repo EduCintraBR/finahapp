@@ -226,7 +226,8 @@ const SOURCE_TAG: Record<CashFlow['source'], { label: string; tone: TagTone } | 
 };
 
 function badgeFor(f: CashFlow): { label: string; tone: TagTone } | null {
-  if (f.overdue) return { label: 'Atrasado', tone: 'late' };
+  // receita vencida é "Atrasado"; conta e fatura, "Atrasada" (como na Início e em Lançamentos)
+  if (f.overdue) return { label: f.amountCents > 0 ? 'Atrasado' : 'Atrasada', tone: 'late' };
   if (f.source === 'PENDING' && f.amountCents > 0) return { label: 'A receber', tone: 'open' };
   return SOURCE_TAG[f.source];
 }

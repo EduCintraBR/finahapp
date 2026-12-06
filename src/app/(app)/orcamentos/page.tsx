@@ -7,8 +7,8 @@ import { BudgetForm } from '@/components/budgets/budget-forms';
 import { CategoryIcon } from '@/components/categories/category-icon';
 import { PageHeader } from '@/components/layout/page-header';
 import { Amount } from '@/components/money/amount';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { SheetAction } from '@/components/ui/sheet-action';
+import { EmptyState } from '@/components/ui/states';
 import { getDb } from '@/db/client';
 import {
   budgetHistory,
@@ -58,9 +58,10 @@ export default async function BudgetsPage({ searchParams }: PageProps<'/orcament
   ];
   const detail = (id: string) => `/orcamentos/${id}?mes=${mes}`;
   const empty = !view.cap && view.lines.length === 0;
+  const hasOver = view.alerts.some((a) => a.level === 'over');
 
   return (
-    <div className="mx-auto max-w-2xl space-y-4 lg:max-w-5xl">
+    <div className="mx-auto max-w-2xl space-y-5 lg:max-w-5xl">
       <PageHeader
         title="Orçamentos"
         description={<span className="block first-letter:uppercase">{monthLabel}</span>}
@@ -81,27 +82,38 @@ export default async function BudgetsPage({ searchParams }: PageProps<'/orcament
       {view.alerts.length > 0 && (
         <section
           aria-label="Alertas"
-          className="space-y-2 rounded-xl border border-warning/60 bg-warning/10 px-4 py-3"
+          className={cn(
+            'space-y-2 rounded-lg border border-l-[3px] bg-card px-4 py-3.5',
+            hasOver ? 'border-l-destructive' : 'border-l-foreground',
+          )}
           data-testid="budget-alerts"
         >
           <h2 className="flex items-center gap-2 text-sm font-semibold">
-            <AlertTriangle className="size-4 text-warning-text" aria-hidden />
+            <AlertTriangle
+              className={cn('size-4', hasOver ? 'text-destructive' : 'text-foreground')}
+              aria-hidden
+            />
             {view.alerts.length === 1 ? '1 alerta' : `${view.alerts.length} alertas`} em {monthLabel}
           </h2>
           <ul className="space-y-1 text-sm">
             {view.alerts.map((a) => (
               <li key={a.id}>
-                <Link href={detail(a.id)} className="hover:underline">
-                  <span className="font-medium">{a.name}</span> {alertText(a)}
-                  {a.level === 'over' ? (
-                    <>
-                      : passou <Amount cents={-a.remainingCents} className="font-medium text-expense" />
-                    </>
-                  ) : (
-                    <>
-                      : falta <Amount cents={a.remainingCents} className="font-medium" />
-                    </>
-                  )}
+                <Link
+                  href={detail(a.id)}
+                  className="inline-flex min-h-9 items-center hover:underline hover:underline-offset-4"
+                >
+                  <span>
+                    <span className="font-medium">{a.name}</span> {alertText(a)}
+                    {a.level === 'over' ? (
+                      <>
+                        : passou <Amount cents={-a.remainingCents} className="font-medium text-destructive" />
+                      </>
+                    ) : (
+                      <>
+                        : falta <Amount cents={a.remainingCents} className="font-medium" />
+                      </>
+                    )}
+                  </span>
                 </Link>
               </li>
             ))}
@@ -110,95 +122,91 @@ export default async function BudgetsPage({ searchParams }: PageProps<'/orcament
       )}
 
       {empty ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>Nenhum orçamento em {monthLabel}</CardTitle>
-            <CardDescription>
+        <section className="rounded-lg border bg-card">
+          <EmptyState>
+            <span className="block font-semibold text-foreground">Nenhum orçamento em {monthLabel}</span>
+            <span className="mt-1 block max-w-[65ch] text-sm">
               Defina um teto para todos os gastos do mês e limites por categoria (Mercado, Lazer…). O app
               compara com o Gasto Mensal (o que sai no mês: contas, gastos no benefício e as faturas que
               vencem no mês) e avisa quando passar de 80% e do limite.
-            </CardDescription>
-          </CardHeader>
-        </Card>
+            </span>
+          </EmptyState>
+        </section>
       ) : (
-        <div className="grid gap-4 lg:grid-cols-2 lg:items-start">
-          <Card className="gap-3">
-            <CardHeader className="pb-0">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <CardTitle>{CAP_NAME}</CardTitle>
-                  <CardDescription>Todos os gastos do mês (Gasto Mensal)</CardDescription>
-                </div>
-                {view.cap && <LevelBadge level={view.cap.level} />}
+        <div className="grid gap-5 lg:grid-cols-2 lg:items-start">
+          <section aria-label={CAP_NAME} className="space-y-4 rounded-lg border bg-card p-4 sm:p-5">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-[1.1875rem] font-semibold tracking-[-0.01em]">{CAP_NAME}</h2>
+                <p className="text-meta text-muted-foreground">Todos os gastos do mês (Gasto Mensal)</p>
               </div>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              {view.cap ? (
-                <Link href={detail(view.cap.id)} className="block" data-testid="budget-cap">
-                  <BudgetBar {...view.cap} />
-                </Link>
-              ) : (
-                <p className="text-sm text-muted-foreground">
-                  Sem teto em {monthLabel}. Gasto Mensal até agora:{' '}
-                  <Amount cents={view.totalSpentCents} className="font-medium text-foreground" />.
-                </p>
-              )}
-              {history.some((p) => p.limitCents !== null) && (
-                <div className="border-t pt-4">
-                  <h3 className="mb-2 text-sm font-medium">Últimos 6 meses</h3>
-                  <BudgetChart
-                    title={`Gasto Mensal × teto do mês nos últimos 6 meses`}
-                    data={history.map((p) => ({ ...p, selected: p.month === month }))}
-                  />
-                </div>
-              )}
-            </CardContent>
-          </Card>
+              {view.cap && <LevelBadge level={view.cap.level} />}
+            </div>
 
-          <Card className="gap-0 pb-0">
-            <CardHeader className="pb-3">
-              <CardTitle>Por categoria</CardTitle>
-              <CardDescription>
-                Do mais apertado para o mais folgado. Toque para ver o histórico.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="divide-y border-t px-0">
-              {view.lines.length === 0 ? (
-                <p className="px-6 py-6 text-center text-sm text-muted-foreground">
-                  Nenhuma categoria com orçamento neste mês.
-                </p>
-              ) : (
-                view.lines.map((l) => (
-                  <Link
-                    key={l.id}
-                    href={detail(l.id)}
-                    className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/40 sm:px-6"
-                  >
-                    <span className="grid size-9 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground">
-                      <CategoryIcon name={l.icon} className="size-4" />
-                    </span>
-                    <div className="min-w-0 flex-1 space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="truncate text-sm font-medium">{l.name}</span>
-                        <LevelBadge level={l.level} />
-                      </div>
-                      <BudgetBar {...l} size="sm" />
-                    </div>
-                    <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                  </Link>
-                ))
-              )}
-              <p
-                className={cn(
-                  'px-4 py-3 text-xs text-muted-foreground sm:px-6',
-                  view.lines.length === 0 && 'border-t',
-                )}
+            {view.cap ? (
+              <Link
+                href={detail(view.cap.id)}
+                className="-m-2 block rounded-md p-2 transition-[background-color] duration-120 ease-concreto hover:bg-accent focus-visible:outline-offset-[-2px]"
+                data-testid="budget-cap"
               >
-                Gastos sem orçamento de categoria em {monthLabel}:{' '}
-                <Amount cents={view.unbudgetedCents} className="font-medium text-foreground" />
+                <BudgetBar {...view.cap} />
+              </Link>
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                Sem teto em {monthLabel}. Gasto Mensal até agora:{' '}
+                <Amount cents={view.totalSpentCents} className="font-medium text-foreground" />.
               </p>
-            </CardContent>
-          </Card>
+            )}
+
+            {history.some((p) => p.limitCents !== null) && (
+              <div className="border-t pt-4">
+                <h3 className="mb-3 text-sm font-semibold">Últimos 6 meses</h3>
+                <BudgetChart
+                  title="Gasto Mensal × teto do mês nos últimos 6 meses"
+                  data={history.map((p) => ({ ...p, selected: p.month === month }))}
+                />
+              </div>
+            )}
+          </section>
+
+          <section aria-label="Por categoria" className="overflow-hidden rounded-lg border bg-card">
+            <header className="border-b px-4 py-3.5 sm:px-5">
+              <h2 className="text-[1.1875rem] font-semibold tracking-[-0.01em]">Por categoria</h2>
+              <p className="text-meta text-muted-foreground">
+                Do mais apertado para o mais folgado. Toque para ver o histórico.
+              </p>
+            </header>
+            {view.lines.length === 0 ? (
+              <EmptyState>Nenhuma categoria com orçamento neste mês.</EmptyState>
+            ) : (
+              <ul className="divide-y">
+                {view.lines.map((l) => (
+                  <li key={l.id}>
+                    <Link
+                      href={detail(l.id)}
+                      className="flex min-h-16 items-center gap-3 px-4 py-3 transition-[background-color] duration-120 ease-concreto hover:bg-accent focus-visible:outline-offset-[-2px] sm:px-5"
+                    >
+                      <span className="flex size-8 shrink-0 items-center justify-center rounded-sm border border-rule-strong text-muted-foreground [&_svg]:size-4">
+                        <CategoryIcon name={l.icon} />
+                      </span>
+                      <div className="min-w-0 flex-1 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate text-base font-[550]">{l.name}</span>
+                          <LevelBadge level={l.level} />
+                        </div>
+                        <BudgetBar {...l} size="sm" />
+                      </div>
+                      <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="border-t px-4 py-3 text-meta text-muted-foreground sm:px-5">
+              Gastos sem orçamento de categoria em {monthLabel}:{' '}
+              <Amount cents={view.unbudgetedCents} className="font-medium text-foreground" />
+            </p>
+          </section>
         </div>
       )}
     </div>
