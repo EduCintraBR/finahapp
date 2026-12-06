@@ -33,7 +33,7 @@ export function CheckpointForm({ today }: { today: string }) {
       <div className="space-y-2 text-sm">
         <p className="font-medium">Conferência registrada.</p>
         {diff === 0 ? (
-          <p>O saldo do app bate com o banco. 👌</p>
+          <p>O saldo do app bate com o banco.</p>
         ) : adjustmentTransactionId ? (
           <p>
             Lançamos um ajuste de <Amount cents={Math.abs(diff)} direction={diff > 0 ? 'in' : 'out'} /> para o
@@ -74,25 +74,31 @@ export function CheckpointForm({ today }: { today: string }) {
         <Button
           type="button"
           variant="outline"
-          className="w-full"
+          className="h-11 w-full"
           disabled={previewing}
           onClick={() => preview(date)}
         >
           {previewing ? 'Calculando…' : 'Ver saldo do app nessa data'}
         </Button>
       ) : (
-        <div className="space-y-3 rounded-lg bg-muted p-3 text-sm">
-          <div className="flex justify-between">
+        <div className="space-y-3 rounded-lg border p-3 text-sm focus-within:border-foreground">
+          <div className="flex items-baseline justify-between gap-3">
             <span className="text-muted-foreground">
               Saldo do app em {date.split('-').reverse().join('/')}
             </span>
             <Amount cents={computed} className="font-medium" />
           </div>
-          <p className="text-xs text-muted-foreground">
+          <p className="text-meta text-muted-foreground">
             Se o banco mostrar outro valor, o app lança um ajuste com a diferença exata nessa data.
           </p>
           <div className="flex flex-col gap-2 sm:flex-row">
-            <Button type="submit" name="applyAdjustment" value="true" disabled={pending} className="flex-1">
+            <Button
+              type="submit"
+              name="applyAdjustment"
+              value="true"
+              disabled={pending}
+              className="h-11 flex-1"
+            >
               Registrar e ajustar se precisar
             </Button>
             <Button
@@ -101,7 +107,7 @@ export function CheckpointForm({ today }: { today: string }) {
               value="false"
               variant="outline"
               disabled={pending}
-              className="flex-1"
+              className="h-11 flex-1"
             >
               Só registrar
             </Button>

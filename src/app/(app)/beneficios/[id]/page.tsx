@@ -1,16 +1,18 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { ArrowLeft, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { DetailColumns } from '@/components/layout/detail-columns';
 import { MONTH_PARAM } from '@/components/layout/month-link';
+import { PageHeader } from '@/components/layout/page-header';
 import { BenefitEditForm, EndBenefitForm } from '@/components/benefits/benefit-forms';
 import { ActionButton } from '@/components/forms/action-button';
 import { Amount } from '@/components/money/amount';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { chipVariants } from '@/components/ui/chip';
 import { SheetAction } from '@/components/ui/sheet-action';
+import { EmptyState } from '@/components/ui/states';
+import { Tag } from '@/components/ui/tag';
 import { getDb } from '@/db/client';
 import { getBenefitCard, listBenefitMovements } from '@/db/queries/benefits';
 import { creditDateFor } from '@/domain/benefits/credits';
@@ -67,86 +69,96 @@ export default async function BenefitCardPage({ params, searchParams }: PageProp
   const lastMonthSuggestion =
     creditThisMonth <= 0 ? toMonthParam(current) : toMonthParam(addMonths(current, -1));
 
+  const subtitle = [
+    card.issuer,
+    card.last4 && `final ${card.last4}`,
+    `crédito ${card.creditRule === 'DAY_OF_MONTH' ? `todo dia ${card.creditDay}` : RULE_LABEL[card.creditRule]}`,
+  ]
+    .filter(Boolean)
+    .join(', ');
+
   return (
-    <div className="mx-auto max-w-2xl space-y-4 lg:max-w-5xl">
-      <Button asChild variant="ghost" size="sm" className="-ml-2">
-        <Link href="/cartoes">
-          <ArrowLeft aria-hidden /> Cartões
-        </Link>
-      </Button>
+    <div className="mx-auto max-w-2xl space-y-5 lg:max-w-5xl">
+      <PageHeader title={card.name} description={subtitle} back={{ href: '/cartoes', label: 'Cartões' }} />
 
       <DetailColumns
         aside={
           <>
-            <Card>
-              <CardHeader>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge variant={card.ended || card.endMonth ? 'outline' : 'secondary'}>
-                    {card.ended
-                      ? 'Encerrado'
-                      : card.endMonth
-                        ? `Encerra em ${formatMonthShort(card.endMonth)}`
-                        : 'Ativo'}
-                  </Badge>
-                  {card.last4 && <Badge variant="outline">final {card.last4}</Badge>}
-                </div>
-                <CardTitle className="text-xl">{card.name}</CardTitle>
-                <Amount cents={card.totalBalanceCents} className="text-3xl font-semibold" />
-                <CardDescription>
-                  {card.issuer ? `${card.issuer} · ` : ''}crédito{' '}
-                  {card.creditRule === 'DAY_OF_MONTH'
-                    ? `todo dia ${card.creditDay}`
-                    : RULE_LABEL[card.creditRule]}
+            <section aria-label="Saldo do cartão" className="space-y-4 rounded-lg border bg-card p-4 sm:p-5">
+              <div className="space-y-2">
+                {/* sem opacidade no encerrado: a Tag diz o estado (contraste ≥ 4,5:1) */}
+                <Tag tone={card.ended || card.endMonth ? 'neutral' : 'paid'}>
+                  {card.ended
+                    ? 'Encerrado'
+                    : card.endMonth
+                      ? `Encerra em ${formatMonthShort(card.endMonth)}`
+                      : 'Ativo'}
+                </Tag>
+                <p className="text-meta text-muted-foreground">Saldo total</p>
+                <Amount
+                  cents={card.totalBalanceCents}
+                  className="block text-figure-l font-[650] tracking-[-0.025em] [font-stretch:112%] sm:text-figure-xl"
+                />
+                <p className="text-meta text-muted-foreground">
                   {card.nextCreditDate
-                    ? ` · próximo em ${formatDateBR(card.nextCreditDate)}`
+                    ? `Próximo crédito em ${formatDateBR(card.nextCreditDate)}`
                     : card.ended
-                      ? ` · encerrado (último crédito em ${formatMonthLabel(card.endMonth!)})`
-                      : ''}
-                </CardDescription>
-              </CardHeader>
-            </Card>
+                      ? `Encerrado, último crédito em ${formatMonthLabel(card.endMonth!)}`
+                      : 'Sem próximo crédito'}
+                </p>
+              </div>
+            </section>
 
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-1">
               {card.wallets.map((w) => (
-                <Card key={w.id}>
-                  <CardHeader className="pb-2">
-                    <CardDescription>{w.name}</CardDescription>
+                <section
+                  key={w.id}
+                  data-slot="card"
+                  aria-label={w.name}
+                  className="space-y-3 rounded-lg border bg-card p-4"
+                >
+                  <div className="space-y-0.5">
+                    <h2 className="text-base font-semibold">{w.name}</h2>
                     <Amount
                       cents={w.balanceCents}
-                      className="text-2xl font-semibold"
+                      className="block text-figure-m font-[650] tracking-[-0.02em] [font-stretch:112%]"
                       data-testid={`saldo-${w.name}`}
                     />
-                  </CardHeader>
-                  <CardContent className="space-y-1 text-sm">
-                    <div className="flex justify-between text-muted-foreground">
-                      <span>Crédito mensal</span>
+                  </div>
+                  <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1.5 border-t pt-3 text-sm">
+                    <dt className="text-muted-foreground">Crédito mensal</dt>
+                    <dd className="text-right">
                       <Amount cents={w.monthlyCreditCents} />
-                    </div>
-                    <div className="flex justify-between text-muted-foreground">
-                      <span className="first-letter:uppercase">Creditado em {formatMonthLabel(month)}</span>
+                    </dd>
+                    <dt className="text-muted-foreground first-letter:uppercase">
+                      Creditado em {formatMonthLabel(month)}
+                    </dt>
+                    <dd className="text-right">
                       <Amount
                         cents={w.creditedInMonthCents}
                         direction={w.creditedInMonthCents ? 'in' : undefined}
                       />
-                    </div>
-                    <div className="flex justify-between text-muted-foreground">
-                      <span className="first-letter:uppercase">Gasto em {formatMonthLabel(month)}</span>
+                    </dd>
+                    <dt className="text-muted-foreground first-letter:uppercase">
+                      Gasto em {formatMonthLabel(month)}
+                    </dt>
+                    <dd className="text-right">
                       <Amount
                         cents={w.spentInMonthCents}
                         direction={w.spentInMonthCents ? 'out' : undefined}
                       />
-                    </div>
-                    <Button asChild size="sm" variant="outline" className="mt-2 w-full">
-                      <Link href={`/lancamentos/novo?tipo=beneficio&carteira=${w.id}`}>
-                        <Plus aria-hidden /> Novo gasto
-                      </Link>
-                    </Button>
-                  </CardContent>
-                </Card>
+                    </dd>
+                  </dl>
+                  <Button asChild variant="outline" className="h-11 w-full">
+                    <Link href={`/lancamentos/novo?tipo=beneficio&carteira=${w.id}`}>
+                      <Plus aria-hidden /> Novo gasto
+                    </Link>
+                  </Button>
+                </section>
               ))}
             </div>
 
-            {/* ações em botões que abrem painel (antes: bloco <details> e card de encerrar com o vermelho à vista) */}
+            {/* ações em botões que abrem painel (o vermelho cheio só dentro do "Encerrar") */}
             <div className={cn('grid gap-2', !card.endMonth && 'grid-cols-2')}>
               <SheetAction label="Editar" title="Editar cartão de benefícios" icon={<Pencil aria-hidden />}>
                 <BenefitEditForm
@@ -178,15 +190,15 @@ export default async function BenefitCardPage({ params, searchParams }: PageProp
           </>
         }
       >
-        <Card className="gap-0 pb-0">
-          <CardHeader className="pb-3">
-            <CardTitle>Histórico</CardTitle>
-            <CardDescription>
+        <section aria-label="Histórico" className="overflow-hidden rounded-lg border bg-card">
+          <header className="space-y-2 border-b px-4 py-3">
+            <h2 className="text-[1.1875rem] font-semibold tracking-[-0.01em]">Histórico</h2>
+            <p className="text-meta text-muted-foreground">
               {filtered ? `Só ${filtered.name}: c` : 'C'}réditos, saldo inicial e gastos, do mais recente para
               o mais antigo. Toque num gasto para editar.
-            </CardDescription>
+            </p>
             {card.wallets.length > 1 && (
-              <nav aria-label="Carteira" className="flex flex-wrap gap-2 pt-2">
+              <nav aria-label="Carteira" className="flex flex-wrap gap-2 py-1">
                 {[{ id: undefined, name: 'Todas' }, ...card.wallets].map((w) => (
                   <Link
                     key={w.id ?? 'todas'}
@@ -194,10 +206,8 @@ export default async function BenefitCardPage({ params, searchParams }: PageProp
                     scroll={false}
                     aria-current={filtered?.id === w.id ? 'true' : undefined}
                     className={cn(
-                      'rounded-full border px-3 py-1.5 text-sm transition-colors',
-                      filtered?.id === w.id
-                        ? 'border-primary bg-primary/10 font-medium text-primary'
-                        : 'hover:bg-accent',
+                      chipVariants({ active: filtered?.id === w.id }),
+                      'focus-visible:outline-offset-2',
                     )}
                   >
                     {w.name}
@@ -205,65 +215,73 @@ export default async function BenefitCardPage({ params, searchParams }: PageProp
                 ))}
               </nav>
             )}
-          </CardHeader>
-          <CardContent className="divide-y border-t px-0">
-            {movements.length === 0 ? (
-              <p className="px-4 py-6 text-center text-sm text-muted-foreground">
-                {filtered ? `Nada lançado em ${filtered.name}.` : 'Nada lançado ainda.'}
-              </p>
-            ) : (
-              movements.map((m) => {
+          </header>
+          {movements.length === 0 ? (
+            <EmptyState>{filtered ? `Nada lançado em ${filtered.name}.` : 'Nada lançado ainda.'}</EmptyState>
+          ) : (
+            <ul className="divide-y">
+              {movements.map((m) => {
+                const spend = m.type === 'SPEND';
+                // metadados separados por vírgula (nunca " · "), como nas outras listas
+                const facts = [
+                  formatDateBR(m.date),
+                  m.walletName,
+                  spend && m.categoryName,
+                  spend && `por ${m.createdByName}`,
+                ]
+                  .filter(Boolean)
+                  .join(', ');
                 const body = (
                   <>
-                    <div className="min-w-0 flex-1">
-                      <div className="font-medium break-words">{m.description}</div>
-                      <div className="text-xs text-muted-foreground">
-                        {formatDateBR(m.date)} · {m.walletName}
-                        {m.type === 'SPEND' && m.categoryName ? ` · ${m.categoryName}` : ''}
-                        {m.type === 'SPEND' ? ` · por ${m.createdByName}` : ''}
-                      </div>
-                    </div>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-base font-[550] break-words">{m.description}</span>
+                      <span className="block text-meta text-muted-foreground">{facts}</span>
+                    </span>
                     <Amount
                       cents={m.amountCents}
                       direction={m.kind === 'INCOME' ? 'in' : 'out'}
-                      className="font-medium"
+                      className="shrink-0 text-base font-medium whitespace-nowrap"
                     />
                   </>
                 );
                 return (
-                  <div key={m.id} className="flex items-center gap-3 px-4 py-3 text-sm">
-                    {m.type === 'SPEND' ? (
-                      <Link
-                        href={entryHref(m.id)}
-                        className="-my-3 flex min-w-0 flex-1 items-center gap-3 py-3 hover:opacity-80"
-                      >
-                        {body}
-                      </Link>
-                    ) : (
-                      body
-                    )}
-                    {m.type === 'SPEND' && (
-                      <div className="shrink-0">
-                        <ActionButton
-                          action={deleteBenefitSpendAction}
-                          fields={{ id: m.id }}
-                          label="Excluir"
-                          variant="destructive"
-                          icon={<Trash2 aria-hidden />}
-                          confirm={{
-                            title: 'Excluir este gasto?',
-                            description: `${m.description} volta para o saldo de ${m.walletName} e sai dos relatórios. Fica registrado no histórico de alterações.`,
-                            confirmLabel: 'Excluir',
-                          }}
-                        />
-                      </div>
-                    )}
-                  </div>
+                  <li key={m.id}>
+                    <div className="flex items-center">
+                      {spend ? (
+                        <Link
+                          href={entryHref(m.id)}
+                          className="flex min-h-16 min-w-0 flex-1 items-center gap-3 py-2.5 pr-2 pl-4 transition-[background-color] duration-120 ease-concreto hover:bg-accent focus-visible:outline-offset-[-2px] active:bg-accent/60 pointer-fine:min-h-13"
+                        >
+                          {body}
+                        </Link>
+                      ) : (
+                        <div className="flex min-h-16 min-w-0 flex-1 items-center gap-3 py-2.5 pr-4 pl-4 pointer-fine:min-h-13">
+                          {body}
+                        </div>
+                      )}
+                      {spend && (
+                        <div className="shrink-0 pr-2">
+                          <ActionButton
+                            action={deleteBenefitSpendAction}
+                            fields={{ id: m.id }}
+                            label="Excluir"
+                            variant="destructive"
+                            icon={<Trash2 aria-hidden />}
+                            confirm={{
+                              title: 'Excluir este gasto?',
+                              description: `${m.description} volta para o saldo de ${m.walletName} e sai dos relatórios. Fica registrado no histórico de alterações.`,
+                              confirmLabel: 'Excluir',
+                            }}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </li>
                 );
-              })
-            )}
-          </CardContent>
-        </Card>
+              })}
+            </ul>
+          )}
+        </section>
       </DetailColumns>
     </div>
   );
