@@ -93,7 +93,7 @@ export function PendingLineActions({
   return (
     <div className="space-y-3">
       {line.suggestion && (
-        <div className="flex flex-wrap items-center gap-2 rounded-md bg-income/10 px-3 py-2 text-sm">
+        <div className="flex flex-wrap items-center gap-2 rounded-md border px-3 py-2 text-sm">
           <span className="min-w-0 flex-1">
             Já lançado: <span className="font-medium">{line.suggestion.label}</span>
           </span>
@@ -119,7 +119,7 @@ export function PendingLineActions({
       />
 
       {line.blockedBefore && line.kind !== 'CREDIT' && line.kind !== 'PAYMENT' && (
-        <p className="rounded-md bg-warning/10 px-3 py-2 text-sm">
+        <p className="rounded-md border px-3 py-2 text-sm">
           Compra de antes do início do controle ({formatDateBR(line.blockedBefore)}). Para lançá-la, importe
           antes o extrato da conta desse período (o app recua o início do controle sozinho) e volte aqui; ou
           ignore a linha.
@@ -127,7 +127,7 @@ export function PendingLineActions({
       )}
 
       {showCreate && line.kind !== 'CREDIT' && !(line.blockedBefore && line.kind !== 'PAYMENT') && (
-        <form action={create} className="grid grid-cols-2 gap-3 sm:rounded-md sm:border sm:p-3">
+        <form action={create} className="grid grid-cols-2 gap-3 border-t pt-3">
           <input type="hidden" name="id" value={line.id} />
           {line.kind === 'PAYMENT' ? (
             <>
@@ -143,7 +143,7 @@ export function PendingLineActions({
                   <option value="PREVIOUS">{invoiceLabels.previous}</option>
                 </NativeSelect>
               </Field>
-              <p className="col-span-2 text-xs text-muted-foreground">
+              <p className="col-span-2 text-meta text-muted-foreground">
                 Sai da conta principal na data da linha. Se a fatura anterior não estiver no app, ela recebe o
                 saldo correspondente para o limite fechar.
               </p>
@@ -214,7 +214,7 @@ export function PendingLineActions({
       )}
 
       {line.kind === 'CREDIT' && (
-        <p className="text-xs text-muted-foreground">
+        <p className="text-meta text-muted-foreground">
           Estornos ainda não são criados pela importação: registre na tela da compra (Estorno) e ignore esta
           linha.
         </p>
@@ -246,8 +246,8 @@ export function BatchActions({
   const [accepted, acceptAll, acceptPending] = useActionState(acceptAllAction, null);
   const [created, createAll, createPending] = useActionState(createAllAction, null);
   return (
-    <div className="space-y-2">
-      <div className="flex flex-col gap-2 sm:flex-row">
+    <div className="space-y-2 has-[>:only-child:empty]:hidden">
+      <div className="flex flex-col gap-2 empty:hidden sm:flex-row">
         {suggested > 0 && (
           <form action={acceptAll} className="flex-1">
             <input type="hidden" name="batchId" value={batchId} />

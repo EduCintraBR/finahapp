@@ -33,7 +33,7 @@ test('abrir a categoria pela pizza e por Relatórios, e trocar a categoria de um
   await bars.getByRole('link').first().click();
   await expect(page).toHaveURL(/\/relatorios\/categoria\/.+visao=bruto.+de=inicio/);
   await expect(page.getByTestId('category-total')).toBeVisible();
-  await expect(page.getByText(/Gasto Bruto ·/)).toBeVisible();
+  await expect(page.getByText(/Gasto Bruto,/)).toBeVisible();
   await page.getByRole('link', { name: 'Início' }).first().click();
   await expect(page).toHaveURL(/\/(\?.*)?$/);
 

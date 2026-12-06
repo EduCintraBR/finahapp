@@ -37,11 +37,11 @@ test('Home: caixa do mês, gasto Mensal × Bruto e últimos lançamentos; bate c
   await expect(page.getByRole('heading', { name: 'Relatórios' })).toBeVisible();
   await expect(page.getByTestId('report-total')).toHaveText(mensal);
 
-  await page.getByRole('tab', { name: 'Bruto (compras)' }).click();
-  await expect(page.getByText(/^Gasto Bruto ·/)).toBeVisible();
+  await page.getByRole('link', { name: 'Bruto (compras)' }).click();
+  await expect(page.getByText(/^Gasto Bruto,/)).toBeVisible();
   await expect(page.getByTestId('report-total')).toHaveText(bruto);
   await expect(page.getByRole('list', { name: 'Gasto por categoria' })).toBeVisible();
-  await expect(page.getByText('Evolução · 12 meses')).toBeVisible();
+  await expect(page.getByText('Evolução, 12 meses')).toBeVisible();
   await expect(page.locator('.recharts-line')).toHaveCount(2);
   await page.screenshot({ path: 'test-results/fase4-relatorios.png', fullPage: true });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);

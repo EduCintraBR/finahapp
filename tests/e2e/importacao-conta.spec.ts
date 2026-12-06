@@ -48,7 +48,7 @@ test('importar o extrato da conta: criar em lote, pagamento de fatura e transfer
   }
   const payment = page
     .locator('[data-testid=account-line]')
-    .filter({ has: page.locator('div.truncate', { hasText: /^Pagamento de fatura$/ }) });
+    .filter({ has: page.getByRole('heading', { name: 'Pagamento de fatura', exact: true }) });
   if (await payment.getByRole('button', { name: 'Não é esse' }).isVisible()) {
     await payment.getByRole('button', { name: 'Não é esse' }).click();
   }

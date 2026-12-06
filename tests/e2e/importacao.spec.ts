@@ -49,7 +49,7 @@ test('importar a fatura: criar em lote, confirmar o total da parcela 1/2 e bater
     page.getByText(/Faltam revisar uma a uma: Farmacia Exemplo \(confirme o total da compra\)/),
   ).toBeVisible();
 
-  const farmacia = page.locator('[data-slot=card]').filter({ hasText: 'Farmacia Exemplo - Parcela 1/2' });
+  const farmacia = page.getByRole('article').filter({ hasText: 'Farmacia Exemplo - Parcela 1/2' });
   await expect(farmacia.getByLabel('Valor total da compra')).toHaveValue('174,76');
   await farmacia.getByLabel('Valor total da compra').fill('174,75');
   await farmacia.getByRole('button', { name: 'Criar lançamento' }).click();

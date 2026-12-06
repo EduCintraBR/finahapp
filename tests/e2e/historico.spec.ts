@@ -55,7 +55,7 @@ test('importar o mês anterior ao início: mostra o recuo, confirma, ignora em l
   await alert.getByRole('button', { name: 'Recuar o início e importar' }).click();
   await expect(page).toHaveURL(/\/importacoes\//);
   await expect(page.getByText('Extrato da conta', { exact: true })).toBeVisible();
-  await expect(page.getByText('4 linhas · 4 a revisar')).toBeVisible();
+  await expect(page.getByText('4 linhas, 4 a revisar')).toBeVisible();
   const reviewUrl = page.url();
 
   // um lançamento no app de mesmo valor que a linha de 28/mês passado (R$ 2.000,00), para "trocar match".

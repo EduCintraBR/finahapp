@@ -156,7 +156,9 @@ test('o empréstimo aparece na Home e na lista, e a projeção desconta as parce
   await page.goto('/emprestimos');
   await expect(page.getByRole('link', { name: /Empréstimo pessoal/ })).toContainText('parcelas pagas');
   await page.goto('/relatorios/projecao');
-  await expect(page.getByText('· Empréstimos').first()).toBeVisible();
+  await expect(
+    page.getByTestId('projection-month').getByText('Empréstimos', { exact: true }).first(),
+  ).toBeVisible();
 });
 
 test('excluir um empréstimo sem pagamentos devolve o saldo; com pagamento, não deixa', async () => {
