@@ -88,6 +88,9 @@ test('fatura atual em aberto mostra "Adiantar fatura" (não "Pagar fatura")', as
   await expect(payBtn()).toHaveCount(0);
   await expect(page.getByText('Falta pagar (até agora)')).toBeVisible();
   await noHorizontalScroll();
+  // a fatura com saldo entra na régua do mês do vencimento (listInvoicesDue)
+  await page.goto(`/${dueQs}`);
+  await expect(page.getByTestId('month-ruler')).toHaveAttribute('aria-label', /\d+ a pagar/);
   balanceBefore = await balance();
 });
 

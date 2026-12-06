@@ -33,6 +33,7 @@ import {
   anticipationSavings,
   cashSummary,
   grossSpend,
+  listInvoicesDue,
   monthlySpend,
   NO_CATEGORY_KEY,
   total,
@@ -85,6 +86,7 @@ export default async function HomePage({ searchParams }: PageProps<'/'>) {
     monthlyByMonth,
     savings,
     pending,
+    invoicesDue,
     cards,
     entries,
     categories,
@@ -100,6 +102,7 @@ export default async function HomePage({ searchParams }: PageProps<'/'>) {
     monthlySpend(db, sixMonthsAgo, end, 'month'),
     anticipationSavings(db, month, end),
     listPending(db, month, hoje),
+    listInvoicesDue(db, month, hoje),
     listCardMonthViews(db, hoje, month),
     listEntries(db, { month }),
     listCategories(db, { includeArchived: true }),
@@ -161,9 +164,10 @@ export default async function HomePage({ searchParams }: PageProps<'/'>) {
   const monthLabel = formatMonthLabel(month);
   const activeLoans = loans.filter((l) => !l.summary.settled);
   const pendingPayable = pendingPayableCents(pending);
-  const overdueCount = pending.filter(
-    (e) => directionOf(e.kind) === 'out' && e.dueDate !== null && compareDates(e.dueDate, hoje) < 0,
-  ).length;
+  const overdueCount =
+    pending.filter(
+      (e) => directionOf(e.kind) === 'out' && e.dueDate !== null && compareDates(e.dueDate, hoje) < 0,
+    ).length + invoicesDue.filter((i) => compareDates(i.dueDate, hoje) < 0).length;
   const budgetLines = [
     ...(budgetView.cap ? [budgetView.cap] : []),
     ...budgetView.lines.filter((l) => l.level !== 'ok').slice(0, 3),
@@ -189,7 +193,10 @@ export default async function HomePage({ searchParams }: PageProps<'/'>) {
           month={month}
           today={hoje}
           href={`/resumo/previsto${suffix}`}
-          pending={pending.map((e) => ({ dueDate: e.dueDate, income: directionOf(e.kind) === 'in' }))}
+          pending={[
+            ...pending.map((e) => ({ dueDate: e.dueDate, income: directionOf(e.kind) === 'in' })),
+            ...invoicesDue.map((i) => ({ dueDate: i.dueDate, income: false })),
+          ]}
         />
       </div>
 
