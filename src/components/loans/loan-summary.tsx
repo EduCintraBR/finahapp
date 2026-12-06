@@ -38,10 +38,16 @@ export function LoanListRow({ l, href }: { l: LoanView; href: string }) {
       detail={[
         l.lender,
         `${s.paidCount} de ${l.installmentCount} parcelas pagas`,
-        !s.settled && s.nextDueDate && `próxima ${formatDateBR(s.nextDueDate)}`,
-        loanStatusTag(s),
+        !s.settled && s.nextDueDate && `próxima ${formatDateBR(s.nextDueDate).slice(0, 5)}`,
+        // no grupo "Quitados" o cabeçalho já diz a situação: evita repetir a tag em cada linha
+        !s.settled && loanStatusTag(s),
       ]}
-      value={<Amount cents={s.remainingCents} className="font-semibold" />}
+      value={
+        <span className="flex flex-col items-end">
+          <span className="text-meta leading-tight text-muted-foreground">Falta pagar</span>
+          <Amount cents={s.remainingCents} className="font-semibold" />
+        </span>
+      }
     />
   );
 }

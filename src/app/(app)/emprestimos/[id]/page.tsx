@@ -84,7 +84,10 @@ export default async function LoanPage({ params }: PageProps<'/emprestimos/[id]'
                   data-testid="loan-remaining"
                 />
               </div>
-              <Meter value={s.paidCount} max={loan.installmentCount} label={progress} />
+              {/* o parágrafo logo abaixo já comunica o progresso em texto: barra decorativa para leitor de tela */}
+              <div aria-hidden="true">
+                <Meter value={s.paidCount} max={loan.installmentCount} label="" />
+              </div>
               <p className="text-sm text-muted-foreground">
                 {progress}
                 {s.nextDueDate && !s.settled ? `, próxima em ${formatDateBR(s.nextDueDate)}` : ''}
@@ -111,7 +114,7 @@ export default async function LoanPage({ params }: PageProps<'/emprestimos/[id]'
                 />
               </Stat>
               {s.lateFeesCents > 0 && (
-                <Stat label="Acréscimo por atraso">
+                <Stat label="Acréscimos pagos">
                   <Amount cents={s.lateFeesCents} className="text-destructive" />
                 </Stat>
               )}

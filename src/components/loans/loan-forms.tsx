@@ -1,7 +1,6 @@
 'use client';
 
 import { type FormEvent, startTransition, useActionState, useState } from 'react';
-import { Check } from 'lucide-react';
 import { createLoanAction, payLoanAction } from '@/app/(app)/emprestimos/actions';
 import { Field, FormError, MoneyInput } from '@/components/forms/fields';
 import { FundingFields, useFundingRequest } from '@/components/forms/funding-fields';
@@ -225,28 +224,27 @@ export function LoanInstallments({
             const diffPaid = isPaid ? i.scheduledCents - i.paidCents! : 0;
             const facts = isPaid
               ? [
-                  <Tag key="paid" tone="paid">
-                    Paga em {formatDateBR(i.paidDate!)}
-                  </Tag>,
-                  `venceu ${formatDateBR(i.dueDate)}`,
+                  `vencimento ${formatDateBR(i.dueDate)}`,
                   i.daysEarly !== null && i.daysEarly > 0 && `adiantou ${plural(i.daysEarly, 'dia', 'dias')}`,
                   i.daysEarly !== null && i.daysEarly < 0 && `atrasou ${plural(-i.daysEarly, 'dia', 'dias')}`,
                 ]
-              : [
-                  `vence ${formatDateBR(i.dueDate)}`,
-                  i.overdue && (
-                    <Tag key="late" tone="late">
-                      Atrasada
-                    </Tag>
-                  ),
-                ];
+                  .filter(Boolean)
+                  .join(', ')
+              : `${i.overdue ? 'venceu' : 'vence'} ${formatDateBR(i.dueDate)}`;
             const body = (
               <>
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className="text-base font-[550]">
-                    {i.number}/{total}
+                  <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className="text-base font-[550]">
+                      {i.number}/{total}
+                    </span>
+                    {isPaid ? (
+                      <Tag tone="paid">Paga em {formatDateBR(i.paidDate!)}</Tag>
+                    ) : (
+                      i.overdue && <Tag tone="late">Atrasada</Tag>
+                    )}
                   </span>
-                  <Facts items={facts} />
+                  <span className="text-meta text-muted-foreground">{facts}</span>
                   {isPaid && diffPaid !== 0 && (
                     <span className={cn('text-meta', diffPaid > 0 ? 'text-income' : 'text-destructive')}>
                       {diffPaid > 0
@@ -267,12 +265,7 @@ export function LoanInstallments({
             return (
               <li key={i.id} data-testid="loan-installment">
                 {isPaid ? (
-                  <div className={row}>
-                    <span aria-hidden className="grid size-5 shrink-0 place-items-center">
-                      <Check className="size-4" />
-                    </span>
-                    {body}
-                  </div>
+                  <div className={row}>{body}</div>
                 ) : (
                   <label
                     className={cn(
@@ -362,21 +355,5 @@ export function LoanInstallments({
         </DialogContent>
       </Dialog>
     </>
-  );
-}
-
-/** Fatos da linha unidos por vírgula (DESIGN.md: nunca " · "); os vazios somem, a Tag nunca é cortada. */
-function Facts({ items }: { items: React.ReactNode[] }) {
-  const facts = items.filter((f) => f !== null && f !== undefined && f !== false && f !== '');
-  if (facts.length === 0) return null;
-  return (
-    <span className="flex flex-wrap items-center gap-x-1 gap-y-1 text-meta text-muted-foreground">
-      {facts.map((f, i) => (
-        <span key={i} className="inline-flex items-center">
-          {f}
-          {i < facts.length - 1 && ','}
-        </span>
-      ))}
-    </span>
   );
 }

@@ -128,7 +128,7 @@ test('pagar a 1ª parcela com atraso e valor maior: aparece o acréscimo', async
   await expect(page.getByTestId('pay-preview')).toContainText('acréscimo de R$');
   await page.getByRole('button', { name: 'Registrar pagamento' }).click();
   await expect(page.getByText(/Pagamento registrado/)).toContainText('acréscimo de');
-  await expect(page.getByText('Acréscimo por atraso')).toBeVisible();
+  await expect(page.getByText('Acréscimos pagos')).toBeVisible();
   await expect(page.getByTestId('loan-remaining')).toContainText(brl('8.000,00'));
 });
 
