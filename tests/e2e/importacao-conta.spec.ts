@@ -38,7 +38,7 @@ test('importar o extrato da conta: criar em lote, pagamento de fatura e transfer
   });
   await page.getByRole('button', { name: 'Importar e revisar' }).click();
   await expect(page).toHaveURL(/\/importacoes\//);
-  await expect(page.getByText('Extrato da conta', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Extrato da conta', exact: true })).toBeVisible();
   await expect(page.getByText(/no app:.*no arquivo:/)).toBeVisible();
 
   // lote: tudo menos o pagamento de fatura sem par (pede a fatura) e linhas com sugestão
