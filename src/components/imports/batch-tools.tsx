@@ -17,14 +17,16 @@ const BULK_FORM = 'bulk-ignore-form';
 /** Caixa de seleção de uma linha: pertence ao formulário de ignorar em lote, mesmo estando fora dele. */
 export function LineCheckbox({ lineId }: { lineId: string }) {
   return (
-    <input
-      type="checkbox"
-      name="lineId"
-      value={lineId}
-      form={BULK_FORM}
-      aria-label="Marcar esta linha"
-      className="mt-1 size-4 shrink-0 accent-primary"
-    />
+    <label className="flex size-11 shrink-0 cursor-pointer items-center justify-center">
+      <input
+        type="checkbox"
+        name="lineId"
+        value={lineId}
+        form={BULK_FORM}
+        aria-label="Marcar esta linha"
+        className="size-5 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2"
+      />
+    </label>
   );
 }
 
@@ -49,15 +51,15 @@ export function BulkIgnoreBar({
   const [state, action, busy] = useActionState(ignoreSelectedAction, null);
   if (pending < 2) return null;
   return (
-    <form id={BULK_FORM} action={action} className="space-y-2 rounded-md border border-dashed p-3 text-sm">
+    <form id={BULK_FORM} action={action} className="space-y-2 text-sm">
       <input type="hidden" name="batchId" value={batchId} />
       <p className="text-muted-foreground">
         {additionalCard
-          ? 'Esta é a fatura do titular do cartão adicional: marque (☑) só as compras do casal e ignore o resto de uma vez.'
-          : 'Marque (☑) as linhas que não quer lançar para ignorá-las de uma vez.'}
+          ? 'Esta é a fatura do titular do cartão adicional: marque só as compras do casal e ignore o resto de uma vez.'
+          : 'Marque as linhas que não quer lançar para ignorá-las de uma vez.'}
       </p>
       <div className="flex flex-wrap gap-2">
-        <Button type="button" size="sm" variant="ghost" onClick={() => setAll(true)}>
+        <Button type="button" size="sm" variant="ghost" className="-ml-3" onClick={() => setAll(true)}>
           Marcar todas
         </Button>
         <Button type="button" size="sm" variant="ghost" onClick={() => setAll(false)}>
@@ -101,7 +103,7 @@ export function RefreshSuggestionsButton({
     <form action={action} className="space-y-1">
       <input type="hidden" name="batchId" value={batchId} />
       <input type="hidden" name="kind" value={kind} />
-      <Button type="submit" size="sm" variant="ghost" disabled={busy}>
+      <Button type="submit" size="sm" variant="ghost" className="-ml-3" disabled={busy}>
         {busy ? 'Procurando…' : 'Atualizar sugestões'}
       </Button>
       <FormError message={state && !state.ok ? state.error : null} />
@@ -125,7 +127,7 @@ export function CandidatePicker({
   if (candidates.length === 0) return null;
   return (
     <details className="rounded-md border text-sm">
-      <summary className="cursor-pointer px-3 py-2 text-muted-foreground">
+      <summary className="flex min-h-11 cursor-pointer items-center px-3 py-2 text-muted-foreground">
         {hasSuggestion
           ? 'Não é esse? Trocar por outro lançamento'
           : 'Conciliar com um lançamento que já existe'}{' '}
@@ -136,8 +138,8 @@ export function CandidatePicker({
           <li key={c.id} className="flex items-center gap-2 px-3 py-2">
             <div className="min-w-0 flex-1">
               <div className="truncate">{c.label}</div>
-              <div className="text-xs text-muted-foreground">
-                {formatDateBR(c.date)} · {c.detail}
+              <div className="text-meta text-muted-foreground">
+                {formatDateBR(c.date)}, {c.detail}
               </div>
             </div>
             <form action={action}>

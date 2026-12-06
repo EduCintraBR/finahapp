@@ -1,9 +1,9 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { ArrowLeft } from 'lucide-react';
+import { PageHeader } from '@/components/layout/page-header';
 import { Amount } from '@/components/money/amount';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Figure } from '@/components/ui/figure';
 import { getDb } from '@/db/client';
 import { projection } from '@/db/queries/reports';
 import {
@@ -40,48 +40,37 @@ export default async function ProjectionPage({ searchParams }: PageProps<'/relat
   const canLess = compareDates(until, addMonths(current, 3)) > 0;
 
   return (
-    <div className="mx-auto max-w-2xl space-y-4">
-      <Button asChild variant="ghost" size="sm" className="-ml-2">
-        <Link href="/relatorios">
-          <ArrowLeft aria-hidden /> Relatórios
-        </Link>
-      </Button>
+    <div className="mx-auto max-w-2xl space-y-5">
+      <PageHeader title="Projeção" back={{ href: '/relatorios', label: 'Relatórios' }} />
 
-      <Card>
-        <CardHeader>
-          <CardDescription className="first-letter:uppercase">
-            Saldo estimado no fim de {formatMonthLabel(until)}
-          </CardDescription>
-          <CardTitle className="text-2xl">
-            {last && (
-              <Amount
-                cents={last.estimatedBalanceCents}
-                className={last.estimatedBalanceCents < 0 ? 'text-expense' : undefined}
-              />
-            )}
-          </CardTitle>
-          <CardDescription>
-            Estimativa: parte do saldo previsto para o fim deste mês e soma o resultado de cada mês. Entram
-            receitas e contas fixas cadastradas, a estimativa dos recorrentes, contas e receitas avulsas já
-            lançadas, o que falta pagar das faturas já agendadas e as assinaturas no cartão. Compras futuras
-            no cartão ainda não feitas não entram.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="flex gap-2">
+      <section aria-label="Resumo da projeção" className="space-y-4 rounded-lg border bg-card p-4 sm:p-5">
+        <Figure
+          label={`Saldo estimado no fim de ${formatMonthLabel(until)}`}
+          hint="Estimativa: parte do saldo previsto para o fim deste mês e soma o resultado de cada mês. Entram receitas e contas fixas cadastradas, a estimativa dos recorrentes, contas e receitas avulsas já lançadas, o que falta pagar das faturas já agendadas e as assinaturas no cartão. Compras futuras no cartão ainda não feitas não entram."
+          className="p-0"
+        >
+          {last && (
+            <Amount
+              cents={last.estimatedBalanceCents}
+              className={last.estimatedBalanceCents < 0 ? 'text-expense' : undefined}
+            />
+          )}
+        </Figure>
+        <div className="flex gap-2">
           {canLess && (
-            <Button asChild variant="outline" size="sm">
+            <Button asChild variant="outline">
               <Link href={`/relatorios/projecao?ate=${toMonthParam(addMonths(until, -3))}`}>− 3 meses</Link>
             </Button>
           )}
           {canMore && (
-            <Button asChild variant="outline" size="sm">
+            <Button asChild variant="outline">
               <Link href={`/relatorios/projecao?ate=${toMonthParam(addMonths(until, 3))}`}>+ 3 meses</Link>
             </Button>
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </section>
 
-      <ul className="space-y-2" aria-label="Projeção por mês">
+      <ul className="space-y-3" aria-label="Projeção por mês">
         {rows.map((r) => {
           const out =
             r.fixedCents +
@@ -92,47 +81,43 @@ export default async function ProjectionPage({ searchParams }: PageProps<'/relat
             r.pendingOutCents +
             r.scheduledOutCents;
           return (
-            <li key={r.month}>
-              <Card className="gap-2 py-4" data-testid="projection-month">
-                <CardContent className="space-y-2 px-4 text-sm">
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className="font-medium first-letter:uppercase">{formatMonthLabel(r.month)}</span>
-                    <Amount
-                      cents={Math.abs(r.resultCents)}
-                      direction={r.resultCents >= 0 ? 'in' : 'out'}
-                      className="font-semibold"
-                    />
-                  </div>
-                  {/* uma coluna só: receitas, saídas e, recuadas, as partes das saídas (antes as duas colunas se misturavam) */}
-                  <dl className="grid gap-y-1 text-xs text-muted-foreground">
-                    <Row label="Receitas" cents={r.incomeCents} strong />
-                    <Row label="Saídas" cents={out} strong />
-                    {r.fixedCents > 0 && <Row label="· Fixos" cents={r.fixedCents} sub />}
-                    {r.variableCents > 0 && (
-                      <Row label="· Recorrentes (estimado)" cents={r.variableCents} sub />
-                    )}
-                    {r.invoicesCents > 0 && <Row label="· Faturas" cents={r.invoicesCents} sub />}
-                    {r.loansCents > 0 && <Row label="· Empréstimos" cents={r.loansCents} sub />}
-                    {r.pendingOutCents > 0 && (
-                      <Row label="· Contas a pagar avulsas" cents={r.pendingOutCents} sub />
-                    )}
-                    {r.scheduledOutCents > 0 && <Row label="· Agendados" cents={r.scheduledOutCents} sub />}
-                    {r.subscriptionsCents > 0 && (
-                      <Row label="· Assinaturas" cents={r.subscriptionsCents} sub />
-                    )}
-                  </dl>
-                  <Link
-                    href={`/resumo/previsto?mes=${toMonthParam(r.month)}`}
-                    className="flex items-center justify-between gap-2 border-t pt-2 text-xs hover:underline"
-                  >
-                    <span className="text-muted-foreground">Saldo estimado no fim do mês · dia a dia</span>
-                    <Amount
-                      cents={r.estimatedBalanceCents}
-                      className={r.estimatedBalanceCents < 0 ? 'font-medium text-expense' : 'font-medium'}
-                    />
-                  </Link>
-                </CardContent>
-              </Card>
+            <li key={r.month} className="rounded-lg border bg-card" data-testid="projection-month">
+              <div className="space-y-3 p-4 text-sm sm:p-5">
+                <div className="flex items-baseline justify-between gap-2">
+                  <h2 className="text-[1.1875rem] font-semibold tracking-[-0.01em] first-letter:uppercase">
+                    {formatMonthLabel(r.month)}
+                  </h2>
+                  <Amount
+                    cents={Math.abs(r.resultCents)}
+                    direction={r.resultCents >= 0 ? 'in' : 'out'}
+                    className="font-semibold"
+                  />
+                </div>
+                {/* uma coluna só: receitas, saídas e, recuadas, as partes das saídas (antes as duas colunas se misturavam) */}
+                <dl className="grid gap-y-1 text-meta text-muted-foreground">
+                  <Row label="Receitas" cents={r.incomeCents} strong />
+                  <Row label="Saídas" cents={out} strong />
+                  {r.fixedCents > 0 && <Row label="Fixos" cents={r.fixedCents} sub />}
+                  {r.variableCents > 0 && <Row label="Recorrentes (estimado)" cents={r.variableCents} sub />}
+                  {r.invoicesCents > 0 && <Row label="Faturas" cents={r.invoicesCents} sub />}
+                  {r.loansCents > 0 && <Row label="Empréstimos" cents={r.loansCents} sub />}
+                  {r.pendingOutCents > 0 && (
+                    <Row label="Contas a pagar avulsas" cents={r.pendingOutCents} sub />
+                  )}
+                  {r.scheduledOutCents > 0 && <Row label="Agendados" cents={r.scheduledOutCents} sub />}
+                  {r.subscriptionsCents > 0 && <Row label="Assinaturas" cents={r.subscriptionsCents} sub />}
+                </dl>
+                <Link
+                  href={`/resumo/previsto?mes=${toMonthParam(r.month)}`}
+                  className="flex min-h-11 items-center justify-between gap-2 border-t pt-2 text-meta hover:underline focus-visible:outline-offset-2"
+                >
+                  <span className="text-muted-foreground">Saldo estimado no fim do mês, dia a dia</span>
+                  <Amount
+                    cents={r.estimatedBalanceCents}
+                    className={r.estimatedBalanceCents < 0 ? 'font-medium text-expense' : 'font-medium'}
+                  />
+                </Link>
+              </div>
             </li>
           );
         })}
