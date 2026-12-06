@@ -91,11 +91,25 @@ export function CardRow({
         detail={[
           s.card.isAdditional && 'adicional',
           store && 'crediário',
-          shown
-            ? `fatura de ${formatMonthShort(shown.referenceMonth)} ${INVOICE_STATE_LABEL[shown.state].toLowerCase()}, vence ${formatDateBR(shown.dueDate).slice(0, 5)}`
-            : idle
-              ? 'nenhuma fatura em aberto'
-              : `sem fatura em ${formatMonthShort(s.viewMonth)}`,
+          ...(shown
+            ? shown.state === 'OVERDUE'
+              ? [
+                  <Tag key="late" tone="late">
+                    {formatMonthShort(shown.referenceMonth)} atrasada
+                  </Tag>,
+                  `venceu ${formatDateBR(shown.dueDate).slice(0, 5)}`,
+                ]
+              : [
+                  `fatura de ${formatMonthShort(shown.referenceMonth)} ${INVOICE_STATE_LABEL[shown.state].toLowerCase()}`,
+                  shown.dueDate === today && shown.remainingCents > 0 ? (
+                    <Tag key="today" tone="today">
+                      Vence hoje
+                    </Tag>
+                  ) : (
+                    `vence ${formatDateBR(shown.dueDate).slice(0, 5)}`
+                  ),
+                ]
+            : [idle ? 'nenhuma fatura em aberto' : `sem fatura em ${formatMonthShort(s.viewMonth)}`]),
           s.availableCents !== null && (
             <span key="limit" className="whitespace-nowrap">
               disponível {formatBRL(s.availableCents)}
@@ -109,12 +123,12 @@ export function CardRow({
           />
         }
       />
-      {unpaidList.map((unpaid) => (
-        <li key={unpaid.id} className="flex">
+      {unpaidList.map((unpaid, idx) => (
+        <li key={unpaid.id} className={cn('flex', idx < unpaidList.length - 1 && 'border-b-0')}>
           <Link
             href={`/cartoes/faturas/${unpaid.id}`}
             data-testid="card-unpaid-invoice"
-            className="flex min-h-11 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1 py-2 pr-4 pl-15 text-meta text-muted-foreground transition-[background-color] duration-120 ease-concreto hover:bg-accent focus-visible:outline-offset-[-2px]"
+            className="ml-8 flex min-h-11 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1 border-l border-rule-strong py-2 pr-4 pl-6 text-meta text-muted-foreground transition-[background-color] duration-120 ease-concreto hover:bg-accent focus-visible:outline-offset-[-2px]"
           >
             {/* fora de ordem (lista de links do leitor de tela), o link diz de qual cartão é a fatura */}
             <span className="sr-only">{s.card.name}, fatura </span>

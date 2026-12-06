@@ -37,7 +37,7 @@ test('cadastrar crediário: prazo da 1ª fatura e fechamento antes do vencimento
 
   await expect(page).toHaveURL(/\/cartoes\/[0-9a-f-]{36}$/);
   storeUrl = page.url();
-  await expect(page.getByText(/1ª fatura vence 40 dias após a compra · fecha 7 dias antes/)).toBeVisible();
+  await expect(page.getByText(/1ª fatura vence 40 dias após a compra, fecha 7 dias antes/)).toBeVisible();
   await expect(page.getByText(/^Disponível/).first()).toContainText(brl('650,00'));
   await expect(page.getByRole('link', { name: 'Importar fatura (OFX)' })).toHaveCount(0);
   await noHorizontalScroll();
@@ -45,7 +45,7 @@ test('cadastrar crediário: prazo da 1ª fatura e fechamento antes do vencimento
 
 test('compra parcelada com juros: valor da compra, total a pagar e prévia do acréscimo', async () => {
   await page.goto(storeUrl);
-  await page.getByRole('link', { name: 'Nova compra' }).click();
+  await page.getByRole('link', { name: 'Lançar compra' }).click();
   await expect(page).toHaveURL(/tipo=cartao&cartao=/);
   await page.getByLabel('Valor da compra').fill('10000');
   await expect(page.getByLabel('Valor da compra')).toHaveValue('100,00');
@@ -80,7 +80,7 @@ test('o limite desconta o total com juros e a página mostra os juros das compra
 
 test('sem total, a compra no crediário fica sem juros', async () => {
   await page.goto(storeUrl);
-  await page.getByRole('link', { name: 'Nova compra' }).click();
+  await page.getByRole('link', { name: 'Lançar compra' }).click();
   await page.getByLabel('Valor da compra').fill('2000');
   await page.getByLabel('Descrição').fill('Capinha');
   await pickCategory(page, 'Compras');
@@ -115,7 +115,7 @@ test('corrigir o vencimento de uma fatura vale para todas as faturas do crediár
   await expect(page.getByText(/Datas atualizadas/)).toBeVisible();
 
   await page.goto(storeUrl);
-  const due = page.getByText(new RegExp('^vence ' + day + '/[0-9]{2}'));
+  const due = page.getByText(new RegExp('^(Vence|Venceu) ' + day + '/[0-9]{2}'));
   await expect(due).toHaveCount(total);
   await noHorizontalScroll();
 });

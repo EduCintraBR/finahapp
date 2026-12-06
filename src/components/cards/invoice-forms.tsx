@@ -77,7 +77,7 @@ export function PayInvoiceDialog({
   return (
     <Dialog open={open} onOpenChange={openChange}>
       <DialogTrigger asChild>
-        <Button className="w-full sm:w-auto">{title}</Button>
+        <Button className="h-11 w-full">{title}</Button>
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>
