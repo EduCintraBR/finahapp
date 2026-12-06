@@ -1,9 +1,13 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { Suspense } from 'react';
 import { Search } from 'lucide-react';
 import { auth } from '@/auth';
 import { EntriesSummary } from '@/components/entries/entries-summary';
+import { EntryDetailPane } from '@/components/entries/entry-detail';
 import { EntryList } from '@/components/entries/entry-list';
+import { DetailErrorBoundary, EntryDetailSkeleton, EntrySplitList } from '@/components/entries/entry-split';
+import { DETAIL_PARAM, withDetail } from '@/components/entries/split-url';
 import { MoreFilters } from '@/components/entries/more-filters';
 import { monthSuffix } from '@/components/layout/month-link';
 import { PageHeader } from '@/components/layout/page-header';
@@ -17,6 +21,7 @@ import { categoryLabel } from '@/domain/categories';
 import { monthStart, today, toMonthParam } from '@/domain/dates';
 import { ACCOUNT_PAYMENT_METHODS, PAYMENT_METHOD_LABEL } from '@/lib/labels';
 import { resolveMonth } from '@/lib/month';
+import { cn } from '@/lib/utils';
 import { ensureOccurrences } from '@/server/ensure-occurrences';
 
 export const metadata: Metadata = { title: 'Lançamentos' };
@@ -54,9 +59,14 @@ export default async function EntriesPage({ searchParams }: PageProps<'/lancamen
 
   const current = monthStart(hoje);
   const suffix = monthSuffix(month, current);
-  // os filtros vivem na URL: cada opção é um link que troca só o seu parâmetro
+  // D-UI-8: `?detalhe=<id>` abre o lançamento ao lado da lista (a partir de 1024px; abaixo, no lugar dela)
+  const detailId = str(sp[DETAIL_PARAM]);
+  // os filtros vivem na URL: cada opção é um link que troca só o seu parâmetro (e fecha o painel: o item aberto
+  // pode não estar mais na lista filtrada)
   const params = Object.fromEntries(
-    Object.entries(sp).flatMap(([k, v]) => (typeof v === 'string' && v !== '' ? [[k, v]] : [])),
+    Object.entries(sp).flatMap(([k, v]) =>
+      typeof v === 'string' && v !== '' && k !== DETAIL_PARAM ? [[k, v]] : [],
+    ),
   );
   const hrefWith = (key: string, value?: string) => {
     const next = new URLSearchParams(params);
@@ -142,14 +152,22 @@ export default async function EntriesPage({ searchParams }: PageProps<'/lancamen
   const mesParam = toMonthParam(month);
   const clearHref = `/lancamentos?mes=${mesParam}`;
   const returnTo = `/lancamentos?${new URLSearchParams(params)}`;
+  const listHref = `/lancamentos${withDetail(params, null)}`;
+  const paneHref = detailId ? `/lancamentos${withDetail(params, detailId)}` : listHref;
+  // abaixo de 1024px, com o painel aberto (link direto, iPad girado), o detalhe ocupa a tela no lugar da lista
+  const listOnlyWide = detailId ? 'hidden lg:block' : undefined;
 
   return (
     <div className="space-y-5">
       <PageHeader title="Lançamentos" />
 
-      {summary && <EntriesSummary summary={summary} suffix={suffix} />}
+      {summary && (
+        <div className={listOnlyWide}>
+          <EntriesSummary summary={summary} suffix={suffix} />
+        </div>
+      )}
 
-      <div className="space-y-2.5">
+      <div className={cn('space-y-2.5', listOnlyWide)}>
         <form method="get" role="search" className="relative">
           {Object.entries(params)
             .filter(([k]) => k !== 'q')
@@ -177,7 +195,7 @@ export default async function EntriesPage({ searchParams }: PageProps<'/lancamen
           {activeFilters > 0 && (
             <Link
               href={clearHref}
-              className="inline-flex min-h-11 shrink-0 items-center rounded-md px-2 text-sm font-semibold underline decoration-rule-strong underline-offset-4 transition-[background-color] duration-120 ease-concreto hover:bg-accent"
+              className="inline-flex min-h-11 shrink-0 items-center rounded-md px-2 text-sm font-semibold underline decoration-rule-strong underline-offset-4 transition-[background-color] duration-120 ease-concreto hover:bg-accent focus-visible:outline-offset-2"
             >
               Limpar filtros
             </Link>
@@ -190,16 +208,42 @@ export default async function EntriesPage({ searchParams }: PageProps<'/lancamen
         )}
       </div>
 
-      <EntryList
-        entries={entries}
-        today={hoje}
-        returnTo={returnTo}
-        month={month}
-        viewerId={session?.user?.id}
-        table
-        hasFilters={activeFilters > 0}
-        clearHref={clearHref}
-      />
+      <div
+        className={cn(
+          detailId &&
+            'lg:grid lg:grid-cols-[minmax(0,1fr)_23rem] lg:items-start lg:gap-5 xl:grid-cols-[minmax(0,1fr)_24rem] xl:gap-6 2xl:grid-cols-[minmax(0,1fr)_26rem]',
+        )}
+      >
+        <div className={cn('min-w-0', listOnlyWide)}>
+          <EntrySplitList activeId={detailId}>
+            <EntryList
+              entries={entries}
+              today={hoje}
+              returnTo={returnTo}
+              month={month}
+              viewerId={session?.user?.id}
+              table
+              hasFilters={activeFilters > 0}
+              clearHref={clearHref}
+              activeId={detailId}
+            />
+          </EntrySplitList>
+        </div>
+        {detailId && (
+          // não é diálogo: os atalhos N, /, [ e ] seguem valendo com o painel aberto; rolagem própria abaixo do topo
+          <aside
+            aria-label="Detalhe do lançamento"
+            data-testid="entry-detail-pane"
+            className="min-w-0 lg:sticky lg:top-[calc(3.5rem+1rem+env(safe-area-inset-top))] lg:max-h-[calc(100dvh-4.5rem-env(safe-area-inset-top))] lg:overflow-y-auto lg:overscroll-contain"
+          >
+            <DetailErrorBoundary key={detailId} closeHref={listHref}>
+              <Suspense key={detailId} fallback={<EntryDetailSkeleton />}>
+                <EntryDetailPane id={detailId} listHref={listHref} paneHref={paneHref} users={users} />
+              </Suspense>
+            </DetailErrorBoundary>
+          </aside>
+        )}
+      </div>
     </div>
   );
 }

@@ -1028,6 +1028,8 @@ async function main() {
     ['lancamentos', '/lancamentos'],
     ['lancamento-novo', '/lancamentos/novo'],
     ['lancamento-detalhe', `/lancamentos/${ids.entry}`],
+    // D-UI-8: lista e detalhe lado a lado (a partir de 1024px; abaixo, o detalhe no lugar da lista)
+    ['lancamentos-painel', `/lancamentos?detalhe=${ids.entry}`],
     ['lancamentos-importar', '/lancamentos/importar'],
     ['mais', '/mais'],
     ['cartoes', '/cartoes'],

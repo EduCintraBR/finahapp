@@ -1,11 +1,13 @@
 /**
  * Lista de Lançamentos no celular (PLANO-UI, Fase E): resumo do mês com as Saídas (U4 = Saiu + A pagar) e os
- * filtros em botões que abrem um painel, guardados na URL. Só lê: não cria nem altera dados.
+ * filtros em botões que abrem um painel, guardados na URL; o detalhe ao lado (D-UI-8) não vale no celular. Só lê:
+ * não cria nem altera dados.
  */
 import { expect, test, type Page } from '@playwright/test';
 import { e2eEnv } from './env';
 import { login } from './login';
 import { visibleText } from './home';
+import { createSplitEntries, removeSplitEntries } from './dispositivos/split-data';
 
 const cents = (text: string) => {
   const m = text.match(/(−|-)?\s*R\$\s*([\d.]+,\d{2})/);
@@ -79,4 +81,30 @@ test('filtros em botões: escolher no painel muda a URL e a lista; "Limpar filtr
   await page.getByLabel('Filtros').getByRole('link', { name: 'Limpar filtros' }).click();
   await expect(page).not.toHaveURL(/meio=/);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+});
+
+test('D-UI-8 no celular: tocar abre a tela inteira; link com ?detalhe= mostra o detalhe no lugar da lista', async ({
+  page,
+}) => {
+  const created = await createSplitEntries('celular');
+  try {
+    await page.goto('/lancamentos');
+    const first = page.locator(`main a[data-entry-id="${created[0]!.id}"]`);
+    await expect(first).toBeVisible();
+    const id = created[0]!.id;
+    await first.click();
+    await expect(page).toHaveURL(new RegExp(`/lancamentos/${id}\\?voltar=`));
+    await expect(page.getByRole('complementary', { name: 'Detalhe do lançamento' })).toHaveCount(0);
+
+    await page.goto(`/lancamentos?detalhe=${id}`);
+    const pane = page.getByRole('complementary', { name: 'Detalhe do lançamento' });
+    await expect(pane.getByRole('heading', { level: 2 })).toBeVisible();
+    await expect(page.locator(`main a[data-entry-id="${id}"]`)).toBeHidden();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+    await pane.getByRole('link', { name: 'Fechar' }).click();
+    await expect(page).not.toHaveURL(/detalhe=/);
+    await expect(page.locator(`main a[data-entry-id="${id}"]`)).toBeVisible();
+  } finally {
+    await removeSplitEntries(created);
+  }
 });

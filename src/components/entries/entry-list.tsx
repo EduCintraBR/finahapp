@@ -17,11 +17,9 @@ import { cn } from '@/lib/utils';
 /** Situação só quando foge do normal: pago na data é o caso comum e não ganha selo (UX §6.2, UX-8). */
 function StatusTags({ e, today }: { e: EntryRow; today: ISODate }) {
   const scheduled = isScheduled(e, today);
-  const income = e.kind === 'INCOME';
+  const income = directionOf(e.kind) === 'in';
   if (e.status === 'PENDING') {
-    const due = e.dueDate ? (
-      <DueTag dueDate={e.dueDate} today={today} income={directionOf(e.kind) === 'in'} />
-    ) : null;
+    const due = e.dueDate ? <DueTag dueDate={e.dueDate} today={today} income={income} /> : null;
     const isOverdueOrToday = e.dueDate !== null && compareDates(e.dueDate, today) <= 0;
     return (
       <span className="inline-flex flex-wrap items-center gap-1.5 text-meta text-muted-foreground">
@@ -95,6 +93,7 @@ export function EntryRowItem({
   showDate = false,
   table = false,
   hideRecurring = false,
+  active = false,
 }: {
   e: EntryRow;
   today: ISODate;
@@ -106,6 +105,8 @@ export function EntryRowItem({
   table?: boolean;
   /** histórico de um fixo: todas as linhas são do fixo, então o ícone não diz nada */
   hideRecurring?: boolean;
+  /** aberto no painel ao lado (D-UI-8): fio de 3px à esquerda e fundo, nunca só cor */
+  active?: boolean;
 }) {
   const pending = e.status === 'PENDING';
   const inactive = e.status === 'CANCELLED' || e.status === 'ANTICIPATED';
@@ -127,9 +128,11 @@ export function EntryRowItem({
     <Link
       href={href}
       data-entry-id={e.id}
+      aria-current={active ? 'true' : undefined}
       className={cn(
         'flex min-h-16 min-w-0 items-center gap-3 px-4 py-2.5 transition-[background-color] duration-120 ease-concreto hover:bg-accent focus-visible:outline-offset-[-2px] active:bg-accent/60 pointer-fine:min-h-13',
         table && TABLE_COLS,
+        active && 'border-l-[3px] border-l-nav-indicator bg-muted/50 pl-[13px]',
       )}
     >
       <span className="relative flex size-8 shrink-0 items-center justify-center rounded-sm border border-rule-strong text-muted-foreground [&_svg]:size-4">
@@ -225,6 +228,7 @@ export function EntryList({
   table = false,
   hasFilters = false,
   clearHref,
+  activeId,
 }: {
   entries: EntryRow[];
   today: ISODate;
@@ -236,6 +240,8 @@ export function EntryList({
   /** lista filtrada: ajusta o texto do estado vazio */
   hasFilters?: boolean;
   clearHref?: string;
+  /** lançamento aberto no painel ao lado (D-UI-8) */
+  activeId?: string;
 }) {
   if (entries.length === 0) {
     return (
@@ -324,6 +330,7 @@ export function EntryList({
                     href={`/lancamentos/${e.id}${qs}`}
                     viewerId={viewerId}
                     table={table}
+                    active={e.id === activeId}
                   />
                 </li>
               ))}

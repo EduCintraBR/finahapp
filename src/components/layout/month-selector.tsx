@@ -26,6 +26,7 @@ export function MonthSelector({ currentMonth, className }: { currentMonth: ISODa
 
   const hrefFor = (month: ISODate) => {
     const next = new URLSearchParams(params.toString());
+    next.delete('detalhe'); // D-UI-8: o lançamento aberto ao lado é de outro mês
     if (month === currentMonth) next.delete(MONTH_PARAM);
     else next.set(MONTH_PARAM, toMonthParam(month));
     const qs = next.toString();
@@ -54,7 +55,7 @@ export function MonthSelector({ currentMonth, className }: { currentMonth: ISODa
             href={hrefFor(currentMonth)}
             scroll={false}
             aria-label={`${label.charAt(0).toUpperCase()}${label.slice(1)}. ${back}`}
-            className="flex min-h-11 flex-col items-center justify-center rounded-md px-1 leading-tight whitespace-nowrap md:hidden"
+            className="flex min-h-11 flex-col items-center justify-center rounded-md px-1 leading-tight whitespace-nowrap focus-visible:outline-offset-[-2px] md:hidden"
           >
             <span className="text-base font-semibold">{monthText}</span>
             <span className="text-xs text-muted-foreground underline underline-offset-2">
