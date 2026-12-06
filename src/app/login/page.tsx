@@ -9,8 +9,8 @@ export default async function LoginPage({ searchParams }: PageProps<'/login'>) {
 
   return (
     // Concreto (DESIGN.md §8): uma folha só, sem sombra; a marca à esquerda, como no topo do app
-    <main className="flex min-h-dvh items-center justify-center px-4 py-8 pt-safe">
-      <div className="w-full max-w-sm space-y-6">
+    <main className="flex min-h-dvh items-center justify-center px-4 pt-safe">
+      <div className="w-full max-w-sm space-y-6 py-8">
         <header className="flex items-center gap-3">
           {/* eslint-disable-next-line @next/next/no-img-element -- SVG estático pequeno */}
           <img src="/icon.svg" alt="" width={40} height={40} className="rounded-md" />
