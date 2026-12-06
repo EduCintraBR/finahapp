@@ -337,7 +337,9 @@ export function LoanInstallments({
                     ? `Programado ${formatBRL(scheduledSum)} · acréscimo de ${formatBRL(-diff)}`
                     : `Programado ${formatBRL(scheduledSum)} · sem desconto`}
             </p>
-            {fundingShort !== undefined && <FundingFields shortCents={fundingShort} idPrefix="loan" />}
+            {fundingShort !== undefined && (
+              <FundingFields shortCents={fundingShort} idPrefix="loan" request={state} />
+            )}
             <FormError message={state && !state.ok ? state.error : null} />
             <Button type="submit" disabled={pending || selected.length === 0} className="h-11 w-full">
               {pending ? 'Registrando…' : 'Registrar pagamento'}

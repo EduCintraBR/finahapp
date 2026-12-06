@@ -124,7 +124,7 @@ export function PayInvoiceDialog({
             </Field>
           </div>
           {fundingShort !== undefined && (
-            <FundingFields shortCents={fundingShort} idPrefix={`inv-${invoiceId}`} />
+            <FundingFields shortCents={fundingShort} idPrefix={`inv-${invoiceId}`} request={state} />
           )}
           <FormError message={clientError ?? (state && !state.ok ? state.error : null)} />
           <DialogFooter>

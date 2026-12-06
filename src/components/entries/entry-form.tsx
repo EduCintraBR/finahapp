@@ -536,7 +536,9 @@ export function EntryForm({
         </button>
       )}
 
-      {fundingShort !== undefined && <FundingFields shortCents={fundingShort} idPrefix="entry" />}
+      {fundingShort !== undefined && (
+        <FundingFields shortCents={fundingShort} idPrefix="entry" request={state} />
+      )}
 
       <FormError message={state && !state.ok ? state.error : null} />
 
