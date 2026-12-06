@@ -162,6 +162,7 @@ export default async function TemplatePage({ params }: PageProps<'/fixos/[id]'>)
                   today={hoje}
                   href={`/lancamentos/${e.id}?voltar=/fixos/${t.id}`}
                   showDate
+                  hideRecurring
                 />
               ))
             )}

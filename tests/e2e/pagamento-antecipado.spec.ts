@@ -102,7 +102,7 @@ test('o pagamento fica neste mês, com o desconto, ligado à conta original', as
 test('no mês do vencimento a conta original aparece marcada, sem somar', async () => {
   await page.goto(`/lancamentos?mes=${nextParam}`);
   const row = page.getByRole('link', { name: /Parcela antecipada/ });
-  await expect(row).toContainText('Substituída por pagamento anterior');
+  await expect(row).toContainText('Substituída pelo pagamento');
   await noHorizontalScroll();
 });
 

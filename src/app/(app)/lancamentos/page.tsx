@@ -84,7 +84,7 @@ export default async function EntriesPage({ searchParams }: PageProps<'/lancamen
     },
     {
       label: 'Situação',
-      ...chip('status', filters.status, 'Pagos e a pagar', [
+      ...chip('status', filters.status, 'Todas', [
         ['POSTED', 'Pagos'],
         ['PENDING', 'A pagar ou receber'],
       ]),

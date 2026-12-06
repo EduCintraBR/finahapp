@@ -34,13 +34,6 @@ export const KIND_LABEL: Record<string, string> = {
   ADJUSTMENT_OUT: 'Ajuste (saída)',
 };
 
-export const STATUS_LABEL: Record<string, string> = {
-  PENDING: 'Pendente',
-  POSTED: 'Pago',
-  CANCELLED: 'Cancelado',
-  ANTICIPATED: 'Pago antes',
-};
-
 export const RECURRING_TYPE_LABEL: Record<string, string> = {
   FIXED: 'Fixo (valor exato)',
   RECURRING_VARIABLE: 'Recorrente (valor estimado)',

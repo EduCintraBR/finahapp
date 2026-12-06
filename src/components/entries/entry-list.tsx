@@ -3,6 +3,7 @@ import { Repeat } from 'lucide-react';
 import { CategoryIcon } from '@/components/categories/category-icon';
 import { dayLabel } from '@/components/dates/day-label';
 import { DueTag } from '@/components/entries/pending-list';
+import { dayTotal } from './day-total';
 import { Amount, directionOf } from '@/components/money/amount';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/states';
@@ -31,7 +32,8 @@ function StatusTags({ e, today }: { e: EntryRow; today: ISODate }) {
     return <Tag tone="open">Agendado para {formatDateBR(e.postedDate!).slice(0, 5)}</Tag>;
   }
   if (e.status === 'CANCELLED') return <Tag tone="neutral">Cancelado</Tag>;
-  if (e.status === 'ANTICIPATED') return <Tag tone="neutral">Substituída por pagamento anterior</Tag>;
+  // a data do pagamento só vem no detalhe ("Substituída pelo pagamento de dd/mm"); a lista não consulta a outra linha
+  if (e.status === 'ANTICIPATED') return <Tag tone="neutral">Substituída pelo pagamento</Tag>;
   if (e.anticipatesId) return <Tag tone="paid">Paga antes do vencimento</Tag>;
   return null;
 }
@@ -39,11 +41,11 @@ function StatusTags({ e, today }: { e: EntryRow; today: ISODate }) {
 /**
  * Colunas da tabela de lançamentos guiadas por container query (@container, DESIGN.md §6 e D-UI-8):
  * - < 42rem (celular ou lista estreita ao lado do detalhe): linhas planas Concreto;
- * - 42rem–58rem (iPad retrato 820px): ícone · Descrição (+ categoria) · Meio · Situação · Valor;
+ * - 42rem–58rem (iPad retrato 820px): ícone · Descrição (+ categoria, meio e de quem embaixo) · Situação · Valor;
  * - ≥ 58rem (iPad paisagem 1180px e desktop 1440px): ícone · Descrição · Categoria · Meio · De quem · Situação · Valor.
  */
 const TABLE_COLS =
-  '@[42rem]:grid @[42rem]:grid-cols-[2rem_minmax(0,1fr)_6.5rem_11.5rem_7.5rem] @[42rem]:items-center @[42rem]:gap-x-3 @[58rem]:grid-cols-[2rem_minmax(0,1fr)_8.5rem_8.5rem_5.5rem_11.5rem_7.5rem] @[58rem]:gap-x-4';
+  '@[42rem]:grid @[42rem]:grid-cols-[2rem_minmax(0,1fr)_11.5rem_7.5rem] @[42rem]:items-center @[42rem]:gap-x-3 @[58rem]:grid-cols-[2rem_minmax(0,1fr)_8.5rem_8.5rem_5.5rem_11.5rem_7.5rem] @[58rem]:gap-x-4';
 
 /** Cabeçalho da tabela de lançamentos (minúsculas, sem caixa alta espaçada — Hallmark Gate 67). */
 function TableHeader() {
@@ -55,11 +57,26 @@ function TableHeader() {
       <span />
       <span>Descrição</span>
       <span className="hidden @[58rem]:block">Categoria</span>
-      <span>Meio</span>
+      <span className="hidden @[58rem]:block">Meio</span>
       <span className="hidden @[58rem]:block">De quem</span>
       <span>Situação</span>
       <span className="text-right">Valor</span>
     </div>
+  );
+}
+
+/** Título com o ícone de fixo preso à última palavra: quando o título quebra, o ícone não cai sozinho na linha. */
+function Title({ text, recurring }: { text: string; recurring: boolean }) {
+  if (!recurring) return text;
+  const cut = text.trimEnd().lastIndexOf(' ');
+  return (
+    <>
+      {text.slice(0, cut + 1)}
+      <span className="whitespace-nowrap">
+        {text.slice(cut + 1).trimEnd()}
+        <Repeat className="ml-1.5 inline size-3.5 align-[-0.125em] text-muted-foreground" aria-label="Fixo" />
+      </span>
+    </>
   );
 }
 
@@ -75,6 +92,7 @@ export function EntryRowItem({
   viewerId,
   showDate = false,
   table = false,
+  hideRecurring = false,
 }: {
   e: EntryRow;
   today: ISODate;
@@ -84,6 +102,8 @@ export function EntryRowItem({
   showDate?: boolean;
   /** quando o contêiner atinge 42rem, vira linha de tabela */
   table?: boolean;
+  /** histórico de um fixo: todas as linhas são do fixo, então o ícone não diz nada */
+  hideRecurring?: boolean;
 }) {
   const pending = e.status === 'PENDING';
   const inactive = e.status === 'CANCELLED' || e.status === 'ANTICIPATED';
@@ -126,18 +146,12 @@ export function EntryRowItem({
       <span className={cn('flex min-w-0 flex-1 flex-col gap-0.5', table && '@[42rem]:contents')}>
         <span className={cn('min-w-0', table && '@[42rem]:col-start-2')}>
           <span className="line-clamp-2 text-base font-[550] break-words">
-            {e.description}
-            {e.recurringTemplateId && (
-              <Repeat
-                className="ml-1.5 inline size-3.5 align-[-0.125em] text-muted-foreground"
-                aria-label="Fixo"
-              />
-            )}
+            <Title text={e.description} recurring={e.recurringTemplateId !== null && !hideRecurring} />
           </span>
           {/* no iPad retrato (42–58rem) a categoria fica logo sob a descrição, liberando largura para ela */}
           {table && (
             <span className="hidden truncate text-meta text-muted-foreground @[42rem]:block @[58rem]:hidden">
-              {category}
+              {category}, {method}
               {e.beneficiaryName ? `, de ${e.beneficiaryName}` : ''}
             </span>
           )}
@@ -150,7 +164,7 @@ export function EntryRowItem({
         {table && (
           <>
             <span className="hidden truncate text-sm @[58rem]:col-start-3 @[58rem]:block">{category}</span>
-            <span className="hidden truncate text-sm text-muted-foreground @[42rem]:col-start-3 @[42rem]:block @[58rem]:col-start-4">
+            <span className="hidden truncate text-sm text-muted-foreground @[58rem]:col-start-4 @[58rem]:block">
               {method}
             </span>
             <span className="hidden truncate text-sm text-muted-foreground @[58rem]:col-start-5 @[58rem]:block">
@@ -163,7 +177,7 @@ export function EntryRowItem({
         <span
           className={cn(
             'empty:hidden',
-            table && '@[42rem]:col-start-4 @[42rem]:empty:block @[58rem]:col-start-6',
+            table && '@[42rem]:col-start-3 @[42rem]:empty:block @[58rem]:col-start-6',
           )}
         >
           {status}
@@ -176,7 +190,7 @@ export function EntryRowItem({
         pending={pending}
         className={cn(
           'shrink-0 text-base font-medium whitespace-nowrap',
-          table && '@[42rem]:col-start-5 @[42rem]:text-right @[58rem]:col-start-7',
+          table && '@[42rem]:col-start-4 @[42rem]:text-right @[58rem]:col-start-7',
           inactive && 'text-muted-foreground line-through',
         )}
       />
@@ -186,11 +200,14 @@ export function EntryRowItem({
 
 const CARRIED = 'carried';
 
-/** Soma líquida do dia (só lançamentos ativos: exclui cancelados e substituídos), exibida com ≥ 2 itens (UX §7.2). */
-function dayNetCents(items: EntryRow[]): number | null {
-  const active = items.filter((e) => e.status !== 'CANCELLED' && e.status !== 'ANTICIPATED');
-  if (active.length < 2) return null;
-  return active.reduce((sum, e) => sum + (e.kind === 'INCOME' ? e.amountCents : -e.amountCents), 0);
+function DayAmount({ cents, pending = false }: { cents: number; pending?: boolean }) {
+  return (
+    <Amount
+      cents={Math.abs(cents)}
+      direction={cents > 0 ? 'in' : cents < 0 ? 'out' : undefined}
+      pending={pending}
+    />
+  );
 }
 
 /**
@@ -265,7 +282,7 @@ export function EntryList({
       {table && <TableHeader />}
       {[...groups].map(([key, items]) => {
         const heading = label(key);
-        const dayNet = key === CARRIED ? null : dayNetCents(items);
+        const total = key === CARRIED ? null : dayTotal(items, today);
         return (
           <section key={key} aria-label={heading}>
             <div className="sticky top-[calc(3.5rem+env(safe-area-inset-top))] z-10 flex items-baseline justify-between gap-3 bg-background py-2">
@@ -277,12 +294,23 @@ export function EntryList({
               >
                 {heading}
               </h2>
-              {dayNet !== null && (
-                <Amount
-                  cents={Math.abs(dayNet)}
-                  direction={dayNet > 0 ? 'in' : dayNet < 0 ? 'out' : undefined}
-                  className="shrink-0 text-meta font-medium text-muted-foreground"
-                />
+              {total && (
+                <span className="flex shrink-0 flex-wrap items-baseline justify-end gap-x-2 text-meta font-medium text-muted-foreground">
+                  {total.realized !== null && (
+                    <span title="Líquido do dia">
+                      <span className="sr-only">Líquido do dia: </span>
+                      <DayAmount cents={total.realized} />
+                    </span>
+                  )}
+                  {total.planned !== null && (
+                    <span
+                      title="Previsto do dia, com o que ainda vai pagar ou receber"
+                      className="font-normal"
+                    >
+                      previsto <DayAmount cents={total.planned} pending />
+                    </span>
+                  )}
+                </span>
               )}
             </div>
             <ul className="divide-y overflow-hidden rounded-lg border bg-card">

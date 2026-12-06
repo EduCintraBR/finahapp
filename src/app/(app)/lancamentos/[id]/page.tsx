@@ -200,7 +200,7 @@ export default async function EntryPage({ params, searchParams }: PageProps<'/la
             {isOccurrence && (
               <Link
                 href={`/fixos/${entry.recurringTemplateId}`}
-                className="inline-flex min-h-9 items-center gap-1 rounded-sm px-1 text-meta font-semibold underline decoration-rule-strong underline-offset-4 transition-[background-color] duration-120 ease-concreto hover:bg-accent"
+                className="inline-flex min-h-11 items-center gap-1 rounded-sm px-1 text-meta font-semibold underline decoration-rule-strong underline-offset-4 transition-[background-color] duration-120 ease-concreto hover:bg-accent"
               >
                 <Repeat className="size-3.5" aria-hidden /> ver fixo
               </Link>
