@@ -239,6 +239,13 @@ test('tela do cartão (UX-11): adianta a fatura atual direto do bloco do topo', 
   const paid = await cents(paidCard);
   const free = await cents(available());
   await expect(advanceBtn()).toBeVisible();
+  // UX-12: "Lançar compra" do bloco "Fatura atual" leva o mesmo &fatura= da tela da fatura
+  await expect(page.getByRole('link', { name: 'Lançar compra' })).toHaveAttribute(
+    'href',
+    new RegExp(
+      `^/lancamentos/novo\\?tipo=cartao&cartao=${cardUrl.split('/').pop()}&fatura=${invoiceUrl.split('/').pop()}$`,
+    ),
+  );
   await noHorizontalScroll();
 
   await advance(); // sugestão = o que falta

@@ -227,7 +227,7 @@ export default async function HomePage({ searchParams }: PageProps<'/'>) {
               className="flex min-h-11 items-center justify-between gap-2 border-t px-4 py-2.5 text-meta text-muted-foreground transition-[background-color] duration-120 ease-concreto hover:bg-accent focus-visible:outline-offset-[-2px]"
             >
               <span>
-                {invoicesDue.length} {invoicesDue.length === 1 ? 'fatura' : 'faturas'},{' '}
+                Mais {invoicesDue.length} {invoicesDue.length === 1 ? 'fatura' : 'faturas'},{' '}
                 <strong className="font-semibold text-foreground">{formatBRL(invoicesDueTotal)}</strong>, em
                 Cartões
               </span>

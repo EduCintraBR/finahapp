@@ -62,7 +62,7 @@ export default async function CardsPage({ searchParams }: PageProps<'/cartoes'>)
       ) : cards.length === 0 ? null : (
         <div className="grid gap-4 sm:grid-cols-2">
           {cards.map((s) => (
-            <CardSummaryCard key={s.card.id} s={s} href={`/cartoes/${s.card.id}${suffix}`} />
+            <CardSummaryCard key={s.card.id} s={s} today={hoje} href={`/cartoes/${s.card.id}${suffix}`} />
           ))}
         </div>
       )}
@@ -87,7 +87,7 @@ export default async function CardsPage({ searchParams }: PageProps<'/cartoes'>)
         ) : (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             {stores.map((s) => (
-              <CardSummaryCard key={s.card.id} s={s} href={`/cartoes/${s.card.id}${suffix}`} />
+              <CardSummaryCard key={s.card.id} s={s} today={hoje} href={`/cartoes/${s.card.id}${suffix}`} />
             ))}
           </div>
         )}

@@ -150,6 +150,7 @@ export default async function CardPage({ params, searchParams }: PageProps<'/car
                     amountText={formatDecimalBR(cur.remainingCents)}
                     today={hoje}
                     additionalHolder={c.isAdditional ? c.holderName : null}
+                    triggerClassName="h-auto min-h-11 w-full py-2 text-center leading-snug whitespace-normal"
                     advance={{
                       remainingCents: cur.remainingCents,
                       closingDate: cur.closingDate,
@@ -157,9 +158,15 @@ export default async function CardPage({ params, searchParams }: PageProps<'/car
                     }}
                   />
                 )}
-                {/* UX-12: "Lançar compra" também na tela do cartão (antes "Nova compra") */}
-                <Button asChild variant={canAdvance ? 'outline' : 'default'} className="h-11 w-full">
-                  <Link href={`/lancamentos/novo?tipo=cartao&cartao=${c.id}`}>
+                {/* UX-12: "Lançar compra" também na tela do cartão, com &fatura quando a atual já existe */}
+                <Button
+                  asChild
+                  variant={canAdvance ? 'outline' : 'default'}
+                  className="h-auto min-h-11 w-full py-2 text-center leading-snug whitespace-normal"
+                >
+                  <Link
+                    href={`/lancamentos/novo?tipo=cartao&cartao=${c.id}${cur.id && cur.state === 'OPEN' ? `&fatura=${cur.id}` : ''}`}
+                  >
                     <Plus aria-hidden /> Lançar compra
                   </Link>
                 </Button>
@@ -183,19 +190,30 @@ export default async function CardPage({ params, searchParams }: PageProps<'/car
                     <li key={u.id}>
                       <Link
                         href={`/cartoes/faturas/${u.id}`}
-                        className="flex min-h-13 flex-wrap items-center gap-x-2 gap-y-1 px-4 py-2.5 text-sm transition-[background-color] duration-120 ease-concreto hover:bg-accent focus-visible:outline-offset-[-2px]"
+                        className="flex min-h-13 items-center gap-2 px-4 py-2.5 text-sm transition-[background-color] duration-120 ease-concreto hover:bg-accent focus-visible:outline-offset-[-2px]"
                       >
-                        <Tag tone={u.state === 'OVERDUE' ? 'late' : 'neutral'}>
-                          {formatMonthShort(u.referenceMonth)}{' '}
-                          {u.state === 'OVERDUE' ? 'atrasada' : 'fechada'}
-                        </Tag>
-                        <span className="text-muted-foreground">
-                          Falta pagar{' '}
-                          <strong className="font-semibold text-foreground">
-                            {formatBRL(u.remainingCents)}
-                          </strong>
+                        <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1 text-muted-foreground">
+                          <Tag tone={u.state === 'OVERDUE' ? 'late' : 'neutral'}>
+                            {formatMonthShort(u.referenceMonth)}{' '}
+                            {u.state === 'OVERDUE' ? 'atrasada' : 'fechada'}
+                          </Tag>
+                          <span className="whitespace-nowrap">
+                            falta pagar{' '}
+                            <strong className="font-semibold text-foreground">
+                              {formatBRL(u.remainingCents)}
+                            </strong>
+                            ,
+                          </span>
+                          {u.dueDate === hoje ? (
+                            <Tag tone="today">Vence hoje</Tag>
+                          ) : (
+                            <span className="whitespace-nowrap">
+                              {u.state === 'OVERDUE' ? 'venceu' : 'vence'}{' '}
+                              {formatDateBR(u.dueDate).slice(0, 5)}
+                            </span>
+                          )}
                         </span>
-                        <ChevronRight className="ml-auto size-4 shrink-0 text-muted-foreground" aria-hidden />
+                        <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
                       </Link>
                     </li>
                   ))}
@@ -235,7 +253,7 @@ export default async function CardPage({ params, searchParams }: PageProps<'/car
             <SheetAction
               label={store ? 'Editar crediário' : 'Editar cartão'}
               variant="ghost"
-              className="-ml-2 text-muted-foreground underline decoration-rule-strong underline-offset-4"
+              className="-ml-2 w-auto text-muted-foreground underline decoration-rule-strong underline-offset-4"
             >
               <div className="space-y-6">
                 <CardForm

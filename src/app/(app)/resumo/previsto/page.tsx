@@ -241,8 +241,8 @@ export default async function ForecastPage({ searchParams }: PageProps<'/resumo/
         >
           <h2 className="text-[1.1875rem] font-semibold tracking-[-0.01em]">Ainda em aberto deste mês</h2>
           <p className="max-w-[65ch] text-meta text-muted-foreground">
-            Contas e faturas vencidas em {label} ainda sem baixa. Elas contam no saldo previsto de hoje, não
-            no saldo do fim de {label}.
+            Contas, receitas e faturas vencidas até {label} ainda sem baixa. Elas contam no saldo previsto de
+            hoje, não no saldo do fim de {label}.
           </p>
           <ListGroup>
             {pastPending.map((e) => (

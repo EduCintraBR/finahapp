@@ -71,6 +71,17 @@ test('fatura atual em aberto: mostra "Lançar compra" abaixo de "Adiantar fatura
   const add = (await launch().boundingBox())!;
   expect(add.y).toBeGreaterThan(pay.y);
   await noHorizontalScroll();
+  // fora de 375px (sm:flex-row): os dois botões precisam caber dentro do card, sem estourar para fora
+  for (const width of [820, 1180]) {
+    await page.setViewportSize({ width, height: 900 });
+    const cardBox = (await page.locator('[data-slot="card"]').first().boundingBox())!;
+    const payWide = (await page.getByRole('button', { name: 'Adiantar fatura' }).boundingBox())!;
+    const addWide = (await launch().boundingBox())!;
+    expect(payWide.x + payWide.width).toBeLessThanOrEqual(cardBox.x + cardBox.width + 1);
+    expect(addWide.x + addWide.width).toBeLessThanOrEqual(cardBox.x + cardBox.width + 1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
+  await page.setViewportSize({ width: 375, height: 812 });
   await page.screenshot({ path: 'test-results/fatura-compra-botao.png', fullPage: true });
 });
 

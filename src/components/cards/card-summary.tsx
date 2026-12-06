@@ -5,7 +5,7 @@ import { Meter } from '@/components/ui/meter';
 import { Tag, type TagTone } from '@/components/ui/tag';
 import type { CardMonthView, CardSummary, InvoiceSummary } from '@/db/queries/cards';
 import { INVOICE_STATE_LABEL } from '@/domain/card/invoices';
-import { formatDateBR, formatMonthLabel, formatMonthShort } from '@/domain/dates';
+import { formatDateBR, formatMonthLabel, formatMonthShort, type ISODate } from '@/domain/dates';
 import { formatBRL } from '@/domain/money';
 import { cn } from '@/lib/utils';
 
@@ -71,7 +71,7 @@ export function LimitBar({ s }: { s: CardSummary }) {
  * e, abaixo, a do próprio mês e todas as fechadas/atrasadas por pagar; em outro mês mostra a fatura daquele mês ou
  * "Sem fatura". O limite é sempre o de agora.
  */
-export function CardSummaryCard({ s, href }: { s: CardMonthView; href: string }) {
+export function CardSummaryCard({ s, href, today }: { s: CardMonthView; href: string; today: ISODate }) {
   const open = s.currentInvoice;
   const store = s.card.kind === 'STORE_CREDIT';
   // crediário sem ciclo ativo (D73): a "fatura atual" é só a que uma compra de hoje abriria
@@ -119,7 +119,7 @@ export function CardSummaryCard({ s, href }: { s: CardMonthView; href: string })
             cents={shown.totalCents}
             className="block text-figure-m font-[650] tracking-[-0.02em] [font-stretch:108%]"
           />
-          {shown.paidCents > 0 && (
+          {shown.paidCents > 0 && shown.state !== 'PAID' && (
             <div className="text-meta text-muted-foreground">
               {shown.state === 'OPEN' ? 'Adiantado' : 'Pago'} {formatBRL(shown.paidCents)}, falta pagar{' '}
               {formatBRL(shown.remainingCents)}
@@ -145,7 +145,8 @@ export function CardSummaryCard({ s, href }: { s: CardMonthView; href: string })
             className="block text-figure-m font-[650] tracking-[-0.02em] text-muted-foreground [font-stretch:108%]"
           />
           <div className="text-meta text-muted-foreground">
-            Nenhuma fatura lançada para {formatMonthLabel(s.viewMonth)} neste cartão.
+            Nenhuma fatura lançada para {formatMonthLabel(s.viewMonth)} neste {store ? 'crediário' : 'cartão'}
+            .
           </div>
         </div>
       )}
@@ -167,15 +168,22 @@ export function CardSummaryCard({ s, href }: { s: CardMonthView; href: string })
           {unpaidList.map((u) => (
             <div
               key={u.id ?? u.referenceMonth}
-              className="flex flex-wrap items-center gap-x-2 gap-y-1 text-meta"
+              className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-meta text-muted-foreground"
             >
               <Tag tone={u.state === 'OVERDUE' ? 'late' : 'neutral'}>
                 {formatMonthShort(u.referenceMonth)} {u.state === 'OVERDUE' ? 'atrasada' : 'fechada'}
               </Tag>
-              <span className="text-muted-foreground">
+              <span className="whitespace-nowrap">
                 falta pagar{' '}
-                <strong className="font-semibold text-foreground">{formatBRL(u.remainingCents)}</strong>
+                <strong className="font-semibold text-foreground">{formatBRL(u.remainingCents)}</strong>,
               </span>
+              {u.dueDate === today ? (
+                <Tag tone="today">Vence hoje</Tag>
+              ) : (
+                <span className="whitespace-nowrap">
+                  {u.state === 'OVERDUE' ? 'venceu' : 'vence'} {formatDateBR(u.dueDate).slice(0, 5)}
+                </span>
+              )}
             </div>
           ))}
         </div>
