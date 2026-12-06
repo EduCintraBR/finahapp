@@ -100,7 +100,7 @@ export default async function BudgetsPage({ searchParams }: PageProps<'/orcament
               <li key={a.id}>
                 <Link
                   href={detail(a.id)}
-                  className="inline-flex min-h-9 items-center hover:underline hover:underline-offset-4"
+                  className="inline-flex min-h-11 items-center hover:underline hover:underline-offset-4"
                 >
                   <span>
                     <span className="font-medium">{a.name}</span> {alertText(a)}
@@ -194,7 +194,7 @@ export default async function BudgetsPage({ searchParams }: PageProps<'/orcament
                           <span className="truncate text-base font-[550]">{l.name}</span>
                           <LevelBadge level={l.level} />
                         </div>
-                        <BudgetBar {...l} size="sm" />
+                        <BudgetBar {...l} />
                       </div>
                       <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
                     </Link>

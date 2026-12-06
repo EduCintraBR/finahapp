@@ -36,7 +36,6 @@ export function BudgetBar({
   level: BudgetLevel;
   percent: number;
   remainingCents: number;
-  size?: 'sm' | 'md';
 }) {
   const over = level === 'over';
   return (

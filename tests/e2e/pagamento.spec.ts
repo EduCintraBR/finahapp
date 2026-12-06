@@ -95,7 +95,8 @@ test('receita sem "Recebi" fica a receber e atrasada, e só entra no saldo na ba
   await expect(page).toHaveURL(/\/lancamentos(\?|$)/);
 
   const row = page.getByRole('link', { name: /Freela a receber/ });
-  await expect(row).toContainText(opening !== today() ? 'Atrasada desde' : 'Vence hoje');
+  // receita vencida é "Atrasado" (conta e fatura, "Atrasada"), igual na Início, no Resumo e no detalhe
+  await expect(row).toContainText(opening !== today() ? 'Atrasado desde' : 'Vence hoje');
   expect(await balance()).toBe(before); // não entrou sozinha, mesmo com a data já vencida
 
   await row.click();

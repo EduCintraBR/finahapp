@@ -25,6 +25,10 @@ export type BudgetChartPoint = {
   selected: boolean;
 };
 
+/** Eixo X só com o mês ("nov"), e o ano no janeiro ("jan/27"): os 6 rótulos cabem em 375px; o ano completo fica na
+ * tabela e na dica. */
+const monthTick = (label: string) => (label.startsWith('jan') ? label : label.slice(0, 3));
+
 /** Concreto: gasto em tinta/mudo, estouro em perigo (`--destructive`), sem amarelo em barra. */
 const barFill = (d: BudgetChartPoint) =>
   d.level === 'over' ? 'var(--destructive)' : d.selected ? 'var(--foreground)' : 'var(--muted-foreground)';
@@ -87,6 +91,7 @@ export function BudgetChart({ data, title }: { data: BudgetChartPoint[]; title: 
             <CartesianGrid vertical={false} stroke="var(--border)" />
             <XAxis
               dataKey="label"
+              tickFormatter={monthTick}
               tickLine={false}
               axisLine={false}
               tick={{ fill: 'var(--muted-foreground)', fontSize: 12 }}

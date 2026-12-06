@@ -19,7 +19,9 @@ function StatusTags({ e, today }: { e: EntryRow; today: ISODate }) {
   const scheduled = isScheduled(e, today);
   const income = e.kind === 'INCOME';
   if (e.status === 'PENDING') {
-    const due = e.dueDate ? <DueTag dueDate={e.dueDate} today={today} /> : null;
+    const due = e.dueDate ? (
+      <DueTag dueDate={e.dueDate} today={today} income={directionOf(e.kind) === 'in'} />
+    ) : null;
     const isOverdueOrToday = e.dueDate !== null && compareDates(e.dueDate, today) <= 0;
     return (
       <span className="inline-flex flex-wrap items-center gap-1.5 text-meta text-muted-foreground">

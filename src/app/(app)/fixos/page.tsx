@@ -9,18 +9,17 @@ import { EmptyState } from '@/components/ui/states';
 import { Tag } from '@/components/ui/tag';
 import { getDb } from '@/db/client';
 import { listTemplates, type TemplateRow } from '@/db/queries/entries';
-import { compareDates, formatMonthLabel, monthStart, today } from '@/domain/dates';
+import { compareDates, formatMonthShort, monthStart, today } from '@/domain/dates';
 import { PAYMENT_METHOD_LABEL } from '@/lib/labels';
-import { cn } from '@/lib/utils';
 
 export const metadata: Metadata = { title: 'Fixos e recorrentes' };
 
 function statusOf(t: TemplateRow, month: string) {
   if (!t.isActive) return { label: 'Desativado', active: false };
   if (t.endMonth && compareDates(t.endMonth, month) < 0)
-    return { label: `Encerrado em ${formatMonthLabel(t.endMonth)}`, active: false };
+    return { label: `Encerrado em ${formatMonthShort(t.endMonth)}`, active: false };
   if (compareDates(t.startMonth, month) > 0)
-    return { label: `Começa em ${formatMonthLabel(t.startMonth)}`, active: true };
+    return { label: `Começa em ${formatMonthShort(t.startMonth)}`, active: true };
   return { label: null, active: true };
 }
 
@@ -91,7 +90,6 @@ export default async function TemplatesPage() {
                         href={`/fixos/${t.id}`}
                         icon={<Repeat />}
                         title={t.description}
-                        className={cn(!st.active && 'opacity-65')}
                         detail={[
                           `dia ${t.dayOfMonth}`,
                           t.categoryName,

@@ -65,7 +65,7 @@ export function PendingList({
       icon={<CategoryIcon name={e.categoryIcon} />}
       title={e.description}
       value={<Amount cents={e.amountCents} direction={directionOf(e.kind)} pending />}
-      detail={[<DueTag key="due" dueDate={e.dueDate!} today={today} income={e.kind === 'INCOME'} />]}
+      detail={[<DueTag key="due" dueDate={e.dueDate!} today={today} income={directionOf(e.kind) === 'in'} />]}
       action={
         <ConfirmPaymentDialog
           id={e.id}
