@@ -4,7 +4,7 @@ import { FormCard } from '@/components/forms/form-card';
 import { PageHeader } from '@/components/layout/page-header';
 import { LotForm } from '@/components/stock/stock-forms';
 import { Button } from '@/components/ui/button';
-import { CardContent, CardDescription, CardHeader } from '@/components/ui/card';
+import { CardContent } from '@/components/ui/card';
 import { getDb } from '@/db/client';
 import { listStockLocations, stockOverview } from '@/db/queries/stock';
 import { today } from '@/domain/dates';
@@ -35,17 +35,15 @@ export default async function StockEntryPage({ searchParams }: PageProps<'/casa/
 
   return (
     <div className="mx-auto max-w-lg space-y-4">
-      <PageHeader title="Dar entrada" back={{ href: '/casa', label: 'Casa' }} />
+      <PageHeader
+        title="Dar entrada"
+        description="Cada entrada vira um lote com código próprio (ex.: ARR-03) e a validade dele. Na hora de usar, o app sugere o que vence primeiro."
+        back={{ href: '/casa', label: 'Casa' }}
+      />
       <FormCard>
-        <CardHeader>
-          <CardDescription>
-            Cada entrada vira um lote com código próprio (ex.: ARR-03) e a validade dele. Na hora de usar, o
-            app sugere o que vence primeiro.
-          </CardDescription>
-        </CardHeader>
         <CardContent>
           {options.length === 0 ? (
-            <div className="space-y-3 text-sm text-muted-foreground">
+            <div className="flex flex-col items-start gap-3 text-base text-muted-foreground">
               <p>Cadastre o primeiro produto para dar entrada.</p>
               <Button asChild>
                 <Link href="/casa/produtos/novo">Cadastrar produto</Link>
