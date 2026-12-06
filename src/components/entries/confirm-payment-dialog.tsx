@@ -15,13 +15,16 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { formatDateBR } from '@/domain/dates';
 
 /** Carteira do cartão de benefícios que pode pagar a conta; `label` já traz o saldo. */
 export type PayWithWallet = { id: string; label: string };
 
 /**
  * "Confirmar pagamento" (baixa): data e valor reais, pré-preenchidos com hoje e o estimado. Despesa pode ser paga
- * com uma carteira do cartão de benefícios (D69); sem saldo na conta, pede o aporte (de onde veio o que faltou).
+ * com uma carteira do cartão de benefícios (D69); sem saldo na conta, vira um 2º passo, "Falta saldo na conta", que
+ * pede o aporte (de onde veio o que faltou). Os campos do 1º passo continuam no formulário (escondidos), com o que
+ * foi digitado; "Voltar" mostra de novo e desliga o aporte até o servidor pedir outra vez.
  */
 export function ConfirmPaymentDialog({
   id,
@@ -47,6 +50,7 @@ export function ConfirmPaymentDialog({
   const [amount, setAmount] = useState(amountText);
   const [date, setDate] = useState(today);
   const [walletId, setWalletId] = useState('');
+  const [editing, setEditing] = useState(false);
   const [state, action, pending] = useActionState(
     async (prev: Awaited<ReturnType<typeof confirmPaymentAction>> | null, fd: FormData) => {
       const r = await confirmPaymentAction(prev, fd);
@@ -58,9 +62,12 @@ export function ConfirmPaymentDialog({
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
+    setEditing(false);
     startTransition(() => action(fd));
   };
   const short = !income && !walletId && state && !state.ok ? state.details?.fundingShortCents : undefined;
+  // 2º passo: o servidor disse quanto falta na conta
+  const funding = short !== undefined && !editing;
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -73,59 +80,81 @@ export function ConfirmPaymentDialog({
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{income ? 'Confirmar recebimento' : 'Confirmar pagamento'}</DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
+          <DialogTitle>
+            {funding ? 'Falta saldo na conta' : income ? 'Confirmar recebimento' : 'Confirmar pagamento'}
+          </DialogTitle>
+          <DialogDescription>
+            {funding ? `${description}: R$ ${amount} em ${formatDateBR(date)}` : description}
+          </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="space-y-4">
           <input type="hidden" name="id" value={id} />
           <input type="hidden" name="version" value={version} />
-          <Field label={income ? 'Valor recebido' : 'Valor pago'} htmlFor={`amount-${id}`}>
-            <MoneyInput
-              id={`amount-${id}`}
-              name="amount"
-              required
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-            />
-          </Field>
-          <Field label="Data" htmlFor={`date-${id}`}>
-            <Input
-              id={`date-${id}`}
-              name="date"
-              type="date"
-              required
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-            />
-          </Field>
-          {!income && wallets.length > 0 && (
-            <Field
-              label="Pagar com"
-              htmlFor={`wallet-${id}`}
-              hint={
-                walletId
-                  ? 'O valor sai da carteira do cartão de benefícios, não da conta.'
-                  : 'Conta bancária, ou uma carteira do cartão de benefícios.'
-              }
-            >
-              <NativeSelect
-                id={`wallet-${id}`}
-                name="walletId"
-                value={walletId}
-                onChange={(e) => setWalletId(e.target.value)}
-              >
-                <option value="">Conta bancária</option>
-                {wallets.map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {w.label}
-                  </option>
-                ))}
-              </NativeSelect>
+          <div hidden={funding} className="space-y-4">
+            <Field label={income ? 'Valor recebido' : 'Valor pago'} htmlFor={`amount-${id}`}>
+              <MoneyInput
+                id={`amount-${id}`}
+                name="amount"
+                required
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+              />
             </Field>
+            <Field label="Data" htmlFor={`date-${id}`}>
+              <Input
+                id={`date-${id}`}
+                name="date"
+                type="date"
+                required
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+              />
+            </Field>
+            {!income && wallets.length > 0 && (
+              <Field
+                label="Pagar com"
+                htmlFor={`wallet-${id}`}
+                hint={
+                  walletId
+                    ? 'O valor sai da carteira do cartão de benefícios, não da conta.'
+                    : 'Conta bancária, ou uma carteira do cartão de benefícios.'
+                }
+              >
+                <NativeSelect
+                  id={`wallet-${id}`}
+                  name="walletId"
+                  value={walletId}
+                  onChange={(e) => setWalletId(e.target.value)}
+                >
+                  <option value="">Conta bancária</option>
+                  {wallets.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.label}
+                    </option>
+                  ))}
+                </NativeSelect>
+              </Field>
+            )}
+          </div>
+          {/* "Voltar" sai do aporte de verdade: desabilitado, o bloco não é validado nem enviado (o que foi digitado
+              fica); se ainda faltar saldo, o servidor pede de novo, com a falta nova */}
+          {short !== undefined && (
+            <fieldset hidden={!funding} disabled={!funding} className="min-w-0">
+              <FundingFields shortCents={short} idPrefix={`pay-${id}`} />
+            </fieldset>
           )}
-          {short !== undefined && <FundingFields shortCents={short} idPrefix={`pay-${id}`} />}
-          <FormError message={state && !state.ok ? state.error : null} />
-          <DialogFooter>
+          <FormError message={state && !state.ok && !editing ? state.error : null} />
+          <DialogFooter className="gap-2">
+            {funding && (
+              <Button
+                type="button"
+                variant="ghost"
+                className="w-full sm:w-auto"
+                onClick={() => setEditing(true)}
+              >
+                Voltar
+              </Button>
+            )}
             <Button type="submit" className="h-11 w-full sm:w-auto" disabled={pending}>
               {pending ? 'Confirmando…' : 'Confirmar'}
             </Button>

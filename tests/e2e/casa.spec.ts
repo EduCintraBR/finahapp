@@ -326,6 +326,6 @@ test('a busca acha o remédio pelo princípio ativo e por quem usa', async () =>
 test('a volta para as Finanças pelo Mais da Casa', async () => {
   await bottomNav().getByRole('link', { name: 'Mais', exact: true }).click();
   await page.getByRole('link', { name: /Finanças/ }).click();
-  await expect(page.getByRole('heading', { name: /Olá,/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Início', exact: true })).toBeVisible();
   await expect(bottomNav().getByRole('link', { name: 'Lançamentos' })).toBeVisible();
 });

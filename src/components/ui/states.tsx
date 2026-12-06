@@ -38,26 +38,26 @@ export function ListRowsSkeleton({
   announce?: boolean;
   className?: string;
 }) {
+  const list = (
+    <ul data-slot="list-skeleton" aria-hidden className={cn('divide-y', className)}>
+      {Array.from({ length: rows }, (_, i) => (
+        <li key={i} className="flex min-h-16 items-center gap-3 px-4 py-2 pointer-fine:min-h-13">
+          <span className="size-8 shrink-0 rounded-sm bg-muted motion-safe:animate-pulse" />
+          <span className="flex flex-1 flex-col gap-1.5">
+            <span className="h-4 w-2/5 rounded-sm bg-muted motion-safe:animate-pulse" />
+            <span className="h-3 w-3/5 rounded-sm bg-muted motion-safe:animate-pulse" />
+          </span>
+          <span className="h-4 w-16 rounded-sm bg-muted motion-safe:animate-pulse" />
+        </li>
+      ))}
+    </ul>
+  );
+  if (!announce) return list;
+  // um `role="status"` só, no contêiner: o desenho é aria-hidden e o leitor de tela ouve só "Carregando…"
   return (
-    <>
-      {/* o desenho é aria-hidden; quem usa leitor de tela ouve só "Carregando…" */}
-      {announce && (
-        <span role="status" className="sr-only">
-          Carregando…
-        </span>
-      )}
-      <ul data-slot="list-skeleton" aria-hidden className={cn('divide-y', className)}>
-        {Array.from({ length: rows }, (_, i) => (
-          <li key={i} className="flex min-h-16 items-center gap-3 px-4 py-2 pointer-fine:min-h-13">
-            <span className="size-8 shrink-0 rounded-sm bg-muted motion-safe:animate-pulse" />
-            <span className="flex flex-1 flex-col gap-1.5">
-              <span className="h-4 w-2/5 rounded-sm bg-muted motion-safe:animate-pulse" />
-              <span className="h-3 w-3/5 rounded-sm bg-muted motion-safe:animate-pulse" />
-            </span>
-            <span className="h-4 w-16 rounded-sm bg-muted motion-safe:animate-pulse" />
-          </li>
-        ))}
-      </ul>
-    </>
+    <div role="status" data-slot="list-skeleton-region">
+      <span className="sr-only">Carregando…</span>
+      {list}
+    </div>
   );
 }

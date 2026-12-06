@@ -1,0 +1,62 @@
+import { addDays, compareDates, monthEnd, monthStart, parseISODate, type ISODate } from '@/domain/dates';
+
+/** Marca sob o dia: conta atrasada, conta a pagar ou valor a receber (uma por dia, nessa prioridade). */
+export type RulerMark = 'late' | 'pay' | 'receive';
+
+export type RulerDay = {
+  date: ISODate;
+  day: number;
+  /** passado = cheio, hoje = amarelo, futuro = contorno */
+  state: 'past' | 'today' | 'future';
+  mark: RulerMark | null;
+};
+
+export type Ruler = {
+  days: RulerDay[];
+  /** atrasados de meses anteriores ainda sem baixa: marcador antes do dia 1 */
+  earlierLate: number;
+  counts: Record<RulerMark, number>;
+};
+
+/** O que a régua precisa de um pendente: o vencimento e se é entrada. */
+export type RulerItem = { dueDate: ISODate | null; income: boolean };
+
+const RANK: Record<RulerMark, number> = { late: 3, pay: 2, receive: 1 };
+
+/**
+ * Régua do mês da Início (D-UI-4): um quadrado por dia e uma marca por dia com pendência. Só apresentação, a partir
+ * dos pendentes que a tela já carrega (`listPending`): nenhuma conta de dinheiro. "Atrasado" é vencimento antes de
+ * hoje, para conta ou receita (como no resto do app). Em mês passado ou futuro não há "hoje".
+ */
+export function buildRuler(month: ISODate, today: ISODate, pending: RulerItem[]): Ruler {
+  const first = monthStart(month);
+  const last = monthEnd(month);
+  const counts: Record<RulerMark, number> = { late: 0, pay: 0, receive: 0 };
+  const marks = new Map<ISODate, RulerMark>();
+  let earlierLate = 0;
+
+  for (const p of pending) {
+    if (!p.dueDate) continue;
+    const mark: RulerMark = compareDates(p.dueDate, today) < 0 ? 'late' : p.income ? 'receive' : 'pay';
+    counts[mark] += 1;
+    if (compareDates(p.dueDate, first) < 0) {
+      if (mark === 'late') earlierLate += 1;
+      continue;
+    }
+    if (compareDates(p.dueDate, last) > 0) continue;
+    const prev = marks.get(p.dueDate);
+    if (!prev || RANK[mark] > RANK[prev]) marks.set(p.dueDate, mark);
+  }
+
+  const days: RulerDay[] = [];
+  for (let d = first; compareDates(d, last) <= 0; d = addDays(d, 1)) {
+    const cmp = compareDates(d, today);
+    days.push({
+      date: d,
+      day: parseISODate(d).day,
+      state: cmp < 0 ? 'past' : cmp === 0 ? 'today' : 'future',
+      mark: marks.get(d) ?? null,
+    });
+  }
+  return { days, earlierLate, counts };
+}

@@ -11,8 +11,14 @@ describe('dayLabel', () => {
 
   it('acerta a virada de ano e o 29 de fevereiro', () => {
     expect(dayLabel('2026-12-31')).toBe('Quinta, 31 de dezembro');
-    expect(dayLabel('2027-01-01')).toBe('Sexta, 1 de janeiro');
+    expect(dayLabel('2027-01-01')).toBe('Sexta, 1º de janeiro');
     expect(dayLabel('2028-02-29')).toBe('Terça, 29 de fevereiro');
+  });
+
+  it('o dia 1 é ordinal (1º); os outros, cardinais', () => {
+    expect(dayLabel('2026-12-01')).toBe('Terça, 1º de dezembro');
+    expect(dayLabel('2026-12-10')).toBe('Quinta, 10 de dezembro');
+    expect(dayLabel('2026-12-21')).toBe('Segunda, 21 de dezembro');
   });
 
   it('põe o ano quando pedido', () => {

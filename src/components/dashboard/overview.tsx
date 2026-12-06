@@ -5,13 +5,10 @@ import {
   CalendarClock,
   ChevronRight,
   Receipt,
-  TrendingDown,
-  TrendingUp,
   type LucideIcon,
 } from 'lucide-react';
 import { Amount } from '@/components/money/amount';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
+import { Figure, FigureGrid } from '@/components/ui/figure';
 import type { CashSummary } from '@/db/queries/reports';
 import { formatMonthLabel, type ISODate } from '@/domain/dates';
 import { formatBRL } from '@/domain/money';
@@ -77,18 +74,23 @@ export function KpiLink({
   );
 }
 
+/** "R$ 3.482,17" → "3.482,17": o "R$" do número herói vai num corpo menor, em tinta 2. */
+const digits = (cents: number) => formatBRL(Math.abs(cents)).replace(/^R\$\s*/, '');
+
 /**
- * A 1ª tela da Início (U3): o saldo em destaque com a previsão do fim do mês e os quatro números do mês, em duas
- * linhas com as entradas à esquerda e as saídas à direita: o que já aconteceu (Entrou, Saiu) e o que ainda vai
- * acontecer (A receber, A pagar; D72: inclui os atrasados). No mês atual: o saldo de agora e para onde ele vai.
- * Em outro mês: o saldo no fim daquele mês (real, se já passou; estimado, se é futuro) e o de hoje em segundo plano.
+ * A 1ª tela da Início (U3, DESIGN.md §6): o saldo como número herói (sem card e sem degradê), o previsto do fim do
+ * mês com o que ainda muda até lá e os quatro números do mês numa grade com fio, entradas à esquerda e saídas à
+ * direita: o que já aconteceu (Entrou, Saiu) e o que ainda vai acontecer (A receber, A pagar; D72: com os
+ * atrasados). No mês atual: o saldo de agora e para onde ele vai. Em outro mês: o saldo no fim daquele mês (real,
+ * se já passou; estimado, se é futuro) e o de hoje em segundo plano. Nenhuma conta aqui: tudo vem do servidor.
  */
-export function BalanceHero({
+export function HomeSummary({
   month,
   isCurrentMonth,
   accountName,
   balanceCents,
   summary,
+  overdueCount,
   suffix = '',
 }: {
   month: ISODate;
@@ -96,75 +98,113 @@ export function BalanceHero({
   accountName: string;
   balanceCents: number;
   summary: CashSummary;
+  /** pendentes a pagar já vencidos (a nota sob "A pagar") */
+  overdueCount: number;
   suffix?: string;
 }) {
   const main = isCurrentMonth ? balanceCents : summary.endOfMonthCents;
+  const negative = main < 0;
   const delta = summary.endOfMonthCents - balanceCents;
-  const Trend = delta >= 0 ? TrendingUp : TrendingDown;
+  const previsto = `/resumo/previsto${suffix}`;
   return (
-    <Card className="gap-0 overflow-hidden border-primary/20 bg-gradient-to-br from-primary/15 via-card to-card py-0">
-      <CardContent className="space-y-1.5 px-4 pt-4 pb-3.5 sm:px-6 sm:pt-5">
+    <section aria-label="Saldo" className="flex flex-col gap-4">
+      <div className="flex flex-col gap-1">
         <div className="flex items-center justify-between gap-3">
-          <div className="min-w-0 truncate text-sm text-muted-foreground">
-            {isCurrentMonth ? 'Saldo atual' : `Saldo no fim de ${formatMonthLabel(month)}`} · {accountName}
-          </div>
-          <Button
-            asChild
-            variant="outline"
-            size="sm"
-            className="-my-1 h-7 shrink-0 bg-background/60 px-2.5 text-xs"
+          <p className="min-w-0 text-sm text-muted-foreground">
+            {isCurrentMonth ? 'Saldo atual' : `Saldo no fim de ${formatMonthLabel(month)}`}, {accountName}
+          </p>
+          <Link
+            href="/conta/conferencia"
+            className="-my-2 -mr-2 inline-flex min-h-11 shrink-0 items-center rounded-md px-2 text-sm font-semibold transition-[background-color] duration-120 ease-concreto hover:bg-accent"
           >
-            <Link href="/conta/conferencia">Conferir</Link>
-          </Button>
+            Conferir
+          </Link>
         </div>
-        <Amount
-          cents={main}
+        <p
           data-testid="balance-main"
           className={cn(
-            'block text-4xl font-semibold tracking-tight sm:text-5xl',
-            main < 0 && 'text-expense',
+            'text-figure-xl font-[650] tracking-[-0.025em] whitespace-nowrap [font-stretch:112%] tabular-nums lg:text-[3rem]',
+            negative && 'text-destructive',
           )}
-        />
-        {/* D94: abre o previsto dia a dia (como chegamos nesse número, menor saldo, cartão) */}
-        {isCurrentMonth ? (
-          <Link
-            href={`/resumo/previsto${suffix}`}
-            className="group -mx-1.5 flex w-fit flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md px-1.5 py-0.5 text-sm transition-colors outline-none hover:bg-muted/50 focus-visible:ring-[3px] focus-visible:ring-ring/50"
-            data-testid="end-of-month"
-          >
-            <Trend className={cn('size-4', delta >= 0 ? 'text-income' : 'text-expense')} aria-hidden />
-            <span className="text-muted-foreground">{END_LABEL[summary.endOfMonthKind]}:</span>
-            <span className="font-semibold tabular-nums">{formatBRL(summary.endOfMonthCents)}</span>
-            {delta !== 0 && (
-              <span
-                className={cn(
-                  'rounded-full px-2 py-0.5 text-xs font-medium tabular-nums',
-                  delta > 0 ? 'bg-income/15 text-income' : 'bg-expense/15 text-expense',
-                )}
-              >
-                {delta > 0 ? '+' : '−'}
-                {formatBRL(Math.abs(delta))}
-              </span>
+        >
+          {negative && '− '}
+          <span
+            className={cn(
+              'align-[0.55em] text-[0.45em] font-medium tracking-normal',
+              !negative && 'text-muted-foreground',
             )}
-            <ChevronRight
-              className="size-3.5 opacity-60 transition-transform group-hover:translate-x-0.5"
-              aria-hidden
-            />
-          </Link>
-        ) : (
-          <Link
-            href={`/resumo/previsto${suffix}`}
-            className="group flex w-fit items-center gap-1 text-xs text-muted-foreground hover:underline"
-            data-testid="end-of-month"
           >
-            {END_LABEL[summary.endOfMonthKind]} · saldo de hoje: {formatBRL(balanceCents)}
-            <ChevronRight className="size-3 opacity-60" aria-hidden />
-          </Link>
-        )}
-      </CardContent>
+            R$
+          </span>
+          {'\u00a0'}
+          {digits(main)}
+        </p>
+        {/* D94: abre o previsto dia a dia (como chegamos nesse número, menor saldo, cartão) */}
+        <Link
+          href={previsto}
+          data-testid="end-of-month"
+          className="group -mx-2 flex items-center gap-3 rounded-md px-2 py-1 transition-[background-color] duration-120 ease-concreto hover:bg-accent focus-visible:outline-offset-[-2px]"
+        >
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="text-sm text-muted-foreground">
+              {isCurrentMonth ? END_LABEL[summary.endOfMonthKind] : 'Saldo de hoje'}
+            </span>
+            <span className="flex flex-wrap items-baseline gap-x-2">
+              <Amount
+                cents={isCurrentMonth ? summary.endOfMonthCents : balanceCents}
+                pending={isCurrentMonth}
+                balance
+                className="text-figure-m font-semibold tracking-[-0.01em] [font-stretch:105%]"
+              />
+              {isCurrentMonth && delta !== 0 && (
+                <span className="text-meta whitespace-nowrap text-muted-foreground tabular-nums">
+                  {delta > 0 ? '+ ' : '− '}
+                  {formatBRL(Math.abs(delta))} até lá
+                </span>
+              )}
+            </span>
+          </span>
+          <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+        </Link>
+      </div>
 
-      <MonthKpis summary={summary} suffix={suffix} className="border-t bg-background/30" />
-    </Card>
+      <FigureGrid>
+        <Figure label="Entrou" href={`/resumo/entrou${suffix}`} data-testid="kpi-entrou">
+          <Amount
+            cents={summary.incomeReceivedCents}
+            direction={summary.incomeReceivedCents > 0 ? 'in' : undefined}
+          />
+        </Figure>
+        <Figure label="Saiu" href={`/resumo/saiu${suffix}`} data-testid="kpi-saiu">
+          <Amount cents={summary.outPaidCents} direction={summary.outPaidCents > 0 ? 'out' : undefined} />
+        </Figure>
+        <Figure label="A receber" href={`/resumo/a-receber${suffix}`} data-testid="kpi-a-receber">
+          <Amount
+            cents={summary.incomePendingCents}
+            direction={summary.incomePendingCents > 0 ? 'in' : undefined}
+            pending={summary.incomePendingCents > 0}
+          />
+        </Figure>
+        <Figure
+          label="A pagar"
+          href={`/resumo/a-pagar${suffix}`}
+          data-testid="kpi-a-pagar"
+          hint={
+            overdueCount > 0 ? (
+              <span className="font-medium text-destructive">
+                {overdueCount === 1 ? '1 conta atrasada' : `${overdueCount} contas atrasadas`}
+              </span>
+            ) : undefined
+          }
+        >
+          <Amount
+            cents={summary.outPendingCents}
+            direction={summary.outPendingCents > 0 ? 'out' : undefined}
+            pending={summary.outPendingCents > 0}
+          />
+        </Figure>
+      </FigureGrid>
+    </section>
   );
 }
 

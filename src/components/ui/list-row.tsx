@@ -51,7 +51,8 @@ export function ListRow({
         </span>
       )}
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="truncate text-base font-[550]">{title}</span>
+        {/* nome longo quebra em até 2 linhas, sem cortar no meio da palavra ("Empréstimo consignado") */}
+        <span className="line-clamp-2 text-base font-[550] break-words">{title}</span>
         {facts.length > 0 && (
           // Sem `truncate`: a situação (Tag) nunca é cortada; se não couber, o fato desce de linha.
           <span

@@ -810,7 +810,7 @@ async function login(page: Page) {
   lastStep = totpStep(Date.now());
   await page.getByLabel('Código').fill(totpCode(TOTP, lastStep));
   await page.getByRole('button', { name: 'Entrar' }).click();
-  await page.getByRole('heading', { name: /Olá,/ }).waitFor({ timeout: 120_000 });
+  await page.getByRole('heading', { name: 'Início', exact: true }).waitFor({ timeout: 120_000 });
 }
 
 const MOBILE = { ...devices['iPhone 13'], viewport: { width: 375, height: 812 }, deviceScaleFactor: 1.6 };
@@ -886,6 +886,7 @@ async function capture(browser: Browser, routes: [string, string][]) {
     for (const [name, path] of routes) {
       if (filter && !name.includes(filter)) continue;
       const res = await page.goto(BASE + path, { waitUntil: 'networkidle', timeout: 120_000 });
+      await AFTER_LOAD[name]?.(page);
       await page.waitForTimeout(300);
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       if (size.kind !== 'phone') {
@@ -972,6 +973,16 @@ async function captureInteractions(browser: Browser, ids: Awaited<ReturnType<typ
   await context.close();
 }
 
+/** telas que precisam de um toque antes da captura, em todos os tamanhos (pelo nome da rota) */
+const AFTER_LOAD: Record<string, (page: Page) => Promise<void>> = {
+  // a lista de pendentes aberta no lugar: a partir de 1024px, ela não pode empurrar os Gastos do mês
+  'inicio-pendentes-abertos': (page) =>
+    page
+      .getByRole('region', { name: 'Pendentes' })
+      .getByRole('button', { name: /^Ver todos os \d+ pendentes/ })
+      .click(),
+};
+
 async function main() {
   const hoje = today();
   console.log(`ui:shots → ${OUT} (banco ${DB_NAME}, hoje ${hoje})`);
@@ -981,6 +992,9 @@ async function main() {
 
   const routes: [string, string][] = [
     ['inicio', '/'],
+    ['inicio-pendentes-abertos', '/'],
+    // fora do mês atual: o seletor de mês mostra "voltar para <mês>"
+    ['inicio-mes-anterior', `/?mes=${toMonthParam(addMonths(monthStart(hoje), -1))}`],
     ['lancamentos', '/lancamentos'],
     ['lancamento-novo', '/lancamentos/novo'],
     ['lancamento-detalhe', `/lancamentos/${ids.entry}`],
@@ -1010,6 +1024,9 @@ async function main() {
     ['projecao', '/relatorios/projecao'],
     ['resumo-entrou', '/resumo/entrou'],
     ['resumo-saiu', '/resumo/saiu'],
+    ['resumo-a-receber', '/resumo/a-receber'],
+    ['resumo-a-pagar', '/resumo/a-pagar'],
+    ['resumo-previsto', '/resumo/previsto'],
     ['ajustes', '/ajustes'],
     ['categorias', '/categorias'],
     ['subcategorias', '/categorias/subcategorias'],

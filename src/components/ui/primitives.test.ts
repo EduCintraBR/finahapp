@@ -110,6 +110,14 @@ describe('ListRowsSkeleton', () => {
     expect(html).toContain('role="status"');
     expect(html).toContain('Carregando…');
     expect(html).toMatch(/<ul[^>]*aria-hidden="true"/);
+    // um `role="status"` só, no contêiner (não um por linha)
+    expect(html.match(/role="status"/g)).toHaveLength(1);
+    expect(html).toMatch(/^<div role="status"/);
+  });
+
+  it('sem anúncio quando a região em volta já anuncia', () => {
+    const html = renderToStaticMarkup(h(ListRowsSkeleton, { rows: 2, announce: false }));
+    expect(html).not.toContain('role="status"');
   });
 });
 

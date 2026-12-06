@@ -97,6 +97,7 @@ Implementações de referência em SQL em `tests/acceptance/card-ledger.test.ts`
 - Mudou o schema → `pnpm db:generate`, revise o SQL gerado, nunca edite migração já aplicada.
 - Antes de dizer que terminou: `pnpm typecheck && pnpm lint && pnpm test && pnpm test:acceptance` (e `pnpm test:e2e` se mexeu em tela).
 - Páginas autenticadas ficam em `src/app/(app)/` (segmento `force-dynamic`): nada ali pode rodar no `next build`.
+- Front-end: usou classe nova do tema (ou token novo, que vai sempre no `@theme` do `globals.css`)? Rode `pnpm build` ou `pnpm test` e versione o `src/lib/cn-tables.ts` reescrito (o `cn-tables.test.ts` falha se ficar velho). O `force-dynamic` do `(app)/layout.tsx` fica.
 - Drizzle: não use subconsulta correlacionada dentro de `sql` referenciando a tabela externa (ex.: `invoices.id`) numa query de tabela única: a coluna sai sem qualificação e a soma vira zero em silêncio. Prefira agregações agrupadas (ver `invoiceRows` em `src/db/queries/cards.ts`) e cubra queries de tela com teste de aceitação.
 - Ambiguidade de regra financeira → pare e pergunte; não invente comportamento.
 

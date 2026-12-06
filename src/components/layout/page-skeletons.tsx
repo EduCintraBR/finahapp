@@ -1,3 +1,4 @@
+import { HOME_AREA, HOME_GRID } from '@/components/dashboard/home-grid';
 import { Card } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ListRowsSkeleton } from '@/components/ui/states';
@@ -29,7 +30,7 @@ function HeaderSkeleton({ back, action }: { back?: boolean; action?: boolean }) 
           <Skeleton className="h-[1.8rem] w-40" />
           <Skeleton className="h-4 w-28" />
         </div>
-        {action && <Skeleton className="h-9 w-28 shrink-0 max-sm:hidden" />}
+        {action && <Skeleton className="h-11 w-28 shrink-0 max-sm:hidden" />}
       </div>
     </div>
   );
@@ -81,69 +82,56 @@ export function GenericPageSkeleton() {
   );
 }
 
-/** Telas de detalhe estreitas: Resumo, Previsto, Projeção, cartão. */
+/** Telas de detalhe estreitas: Resumo, Previsto, Projeção, cartão (voltar, título, número e a lista). */
 export function DetailPageSkeleton({ className = 'max-w-3xl' }: { className?: string }) {
   return (
     <LoadingRegion className={cn('mx-auto space-y-4', className)}>
-      <Skeleton className="h-8 w-24" />
+      <Skeleton className="h-11 w-24" />
       <div className="space-y-2">
         <Skeleton className="h-7 w-48" />
-        <Skeleton className="h-9 w-40" />
+        <Skeleton className="h-11 w-40" />
         <Skeleton className="h-4 w-56" />
       </div>
-      <Skeleton className="h-40 w-full rounded-xl" />
-      <ListCardSkeleton rows={5} title={false} />
+      <Skeleton className="h-40 w-full rounded-lg" />
+      <div className="overflow-hidden rounded-lg border bg-card">
+        <ListRowsSkeleton rows={5} announce={false} />
+      </div>
     </LoadingRegion>
   );
 }
 
 /**
- * Início: mesma ordem da tela no celular (saldo, pendentes, gastos, cartões) e as duas colunas do desktop. As colunas
- * usam `contents` no celular para que a ordem (`order-*`) valha entre elas, como em `(inicio)/page.tsx`.
+ * Início: a mesma grade da tela (`HOME_GRID`/`HOME_AREA`, na mesma ordem de HTML): saldo, os 4 números e a régua,
+ * depois Pendentes e Gastos; no iPad retrato, lado a lado; a partir de 1024px, as duas colunas.
  */
 export function HomeSkeleton() {
-  return (
-    <LoadingRegion className="space-y-4">
-      <HeaderSkeleton />
-      <div className="flex flex-col gap-5 lg:grid lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start xl:grid-cols-[minmax(0,1fr)_24rem]">
-        <div className="contents lg:flex lg:flex-col lg:gap-5">
-          {/* saldo + previsão do mês + Entrou/Saiu */}
-          <Card className="order-1 gap-0 overflow-hidden py-0 lg:order-none">
-            <div className="space-y-3 px-4 pt-4 pb-3.5 sm:px-6 sm:pt-5">
-              <Skeleton className="h-4 w-32" />
-              <Skeleton className="h-9 w-44" />
-              <Skeleton className="h-4 w-52" />
-            </div>
-            <div className="grid grid-cols-2 border-t">
-              {[0, 1].map((i) => (
-                <div key={i} className="space-y-2 px-4 py-3 sm:px-6">
-                  <Skeleton className="h-3 w-14" />
-                  <Skeleton className="h-5 w-24" />
-                </div>
-              ))}
-            </div>
-          </Card>
-          {/* gastos do mês */}
-          <Card className="order-3 gap-0 py-0 lg:order-none">
-            <div className="flex items-center justify-between gap-3 px-5 pt-4 sm:px-6">
-              <Skeleton className="h-5 w-32" />
-              <Skeleton className="h-4 w-16" />
-            </div>
-            <div className="grid grid-cols-2 gap-3 px-5 pt-3 sm:px-6">
-              <Skeleton className="h-14 rounded-lg" />
-              <Skeleton className="h-14 rounded-lg" />
-            </div>
-            <div className="flex justify-center px-5 py-5 sm:px-6">
-              <Skeleton className="size-40 rounded-full" />
-            </div>
-          </Card>
-        </div>
-        {/* pendentes e cartões (coluna lateral no desktop) */}
-        <div className="contents lg:flex lg:flex-col lg:gap-5">
-          <ListCardSkeleton rows={4} className="order-2 lg:order-none" />
-          <Skeleton className="order-4 h-28 w-full rounded-xl lg:order-none" />
-        </div>
+  const section = (rows: number) => (
+    <>
+      <Skeleton className="h-6 w-36" />
+      <div className="overflow-hidden rounded-lg border bg-card">
+        <ListRowsSkeleton rows={rows} announce={false} />
       </div>
+    </>
+  );
+  return (
+    <LoadingRegion className={HOME_GRID}>
+      {/* saldo, previsto, os 4 números e a régua */}
+      <div className={cn('flex flex-col gap-4', HOME_AREA.top)}>
+        <Skeleton className="h-4 w-48" />
+        <Skeleton className="h-11 w-52" />
+        <Skeleton className="h-11 w-40" />
+        <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border md:grid-cols-4">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="flex flex-col gap-2 bg-card p-4">
+              <Skeleton className="h-4 w-16" />
+              <Skeleton className="h-6 w-28" />
+            </div>
+          ))}
+        </div>
+        <Skeleton className="h-6 w-full" />
+      </div>
+      <div className={cn('flex flex-col gap-3', HOME_AREA.pending)}>{section(3)}</div>
+      <div className={cn('flex flex-col gap-3', HOME_AREA.spend)}>{section(5)}</div>
     </LoadingRegion>
   );
 }
@@ -164,7 +152,7 @@ export function EntriesSkeleton() {
         </div>
       </Card>
       <div className="space-y-2">
-        <Skeleton className="h-9 w-full" />
+        <Skeleton className="h-11 w-full" />
         <div className="flex gap-2">
           <Skeleton className="h-8 w-20 rounded-full" />
           <Skeleton className="h-8 w-24 rounded-full" />

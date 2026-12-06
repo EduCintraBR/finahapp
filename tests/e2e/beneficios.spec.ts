@@ -24,7 +24,7 @@ const brl = (v: string) => new RegExp(`R\\$\\s${v.replace(/\./g, '\\.')}`);
 /** O saldo da conta na Home, para provar que o cartão de benefícios não mexe nele. */
 const accountBalance = async () => {
   await page.goto('/');
-  return visibleText(page.locator('[data-slot=card]').filter({ hasText: 'Saldo atual' }).first());
+  return visibleText(page.getByRole('region', { name: 'Saldo' }));
 };
 
 test.beforeAll(async ({ browser }) => {

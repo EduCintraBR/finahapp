@@ -20,19 +20,18 @@ const nextParam = toMonthParam(nextMonth);
 const noHorizontalScroll = async () =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
 const cents = (text: string) => {
-  const m = /(-?)R\$\s([\d.]+),(\d{2})/.exec(text.replace(/ /g, ' '));
+  const m = /([-−]?)\s?R\$\s([\d.]+),(\d{2})/.exec(text.replace(/\s/g, ' '));
   if (!m) throw new Error(`sem valor em: ${text}`);
   return (m[1] ? -1 : 1) * Number(m[2]!.replace(/\./g, '') + m[3]);
 };
 const balance = async () => {
   await page.goto('/');
-  return cents(
-    await visibleText(page.locator('[data-slot=card]').filter({ hasText: 'Saldo atual' }).first()),
-  );
+  return cents(await visibleText(page.getByRole('region', { name: 'Saldo' })));
 };
 const nextMonthPayable = async () => {
   await page.goto(`/?mes=${nextParam}`);
-  return cents(await visibleText(page.getByTestId('kpi-a-pagar')));
+  // "A pagar" vem com o sinal "−" (DESIGN.md §4): o valor a pagar é o módulo
+  return Math.abs(cents(await visibleText(page.getByTestId('kpi-a-pagar'))));
 };
 
 test.beforeAll(async ({ browser }) => {

@@ -13,6 +13,9 @@ import { isMonthRoute } from './nav-items';
  * Seletor de mês (?mes=AAAA-MM) das telas que dependem do mês (isMonthRoute). Sem parâmetro = mês atual. Setas de
  * 44×44 que não encolhem; os atalhos `[` e `]` (keyboard-shortcuts.tsx) clicam nelas pelo `data-shortcut`.
  * `currentMonth` vem do servidor (today() em America/Sao_Paulo), nunca do relógio do aparelho.
+ * Fora do mês atual, a volta fica à vista (sem amarelo): abaixo de 768px o mês vira um link de 2 linhas nos 44px
+ * ("Novembro de 2026" e, embaixo, "voltar para dezembro"); a partir de 768px, um botão quieto ao lado da seta. A troca
+ * de mês é anunciada por um `role="status"` invisível, não pelo link.
  */
 export function MonthSelector({ currentMonth, className }: { currentMonth: ISODate; className?: string }) {
   const pathname = usePathname();
@@ -30,6 +33,9 @@ export function MonthSelector({ currentMonth, className }: { currentMonth: ISODa
   };
 
   const isCurrent = selected === currentMonth;
+  const label = formatMonthLabel(selected);
+  const back = `Voltar para ${formatMonthLabel(currentMonth).split(' ')[0]}`;
+  const monthText = <span className="inline-block first-letter:uppercase">{label}</span>;
 
   return (
     <div className={cn('flex flex-none items-center', className)}>
@@ -38,20 +44,43 @@ export function MonthSelector({ currentMonth, className }: { currentMonth: ISODa
           <ChevronLeft className="size-5" />
         </Link>
       </Button>
-      <Link
-        href={hrefFor(currentMonth)}
-        scroll={false}
-        title={isCurrent ? undefined : 'Voltar para o mês atual'}
-        className="flex min-h-11 items-center rounded-md px-1 text-base font-semibold whitespace-nowrap"
-        aria-live="polite"
-      >
-        <span className="inline-block first-letter:uppercase">{formatMonthLabel(selected)}</span>
-      </Link>
+      {isCurrent ? (
+        <span className="flex min-h-11 items-center px-1 text-base font-semibold whitespace-nowrap">
+          {monthText}
+        </span>
+      ) : (
+        <>
+          <Link
+            href={hrefFor(currentMonth)}
+            scroll={false}
+            aria-label={`${label.charAt(0).toUpperCase()}${label.slice(1)}. ${back}`}
+            className="flex min-h-11 flex-col items-center justify-center rounded-md px-1 leading-tight whitespace-nowrap md:hidden"
+          >
+            <span className="text-base font-semibold">{monthText}</span>
+            <span className="text-xs text-muted-foreground underline underline-offset-2">
+              {back.toLowerCase()}
+            </span>
+          </Link>
+          <span className="hidden min-h-11 items-center px-1 text-base font-semibold whitespace-nowrap md:flex">
+            {monthText}
+          </span>
+        </>
+      )}
       <Button asChild variant="ghost" size="icon" aria-label="Próximo mês" aria-keyshortcuts="]">
         <Link href={hrefFor(addMonths(selected, 1))} scroll={false} data-shortcut="month-next">
           <ChevronRight className="size-5" />
         </Link>
       </Button>
+      {!isCurrent && (
+        <Button asChild variant="ghost" size="sm" className="ml-1 hidden md:inline-flex">
+          <Link href={hrefFor(currentMonth)} scroll={false}>
+            {back}
+          </Link>
+        </Button>
+      )}
+      <span role="status" className="sr-only">
+        {label}
+      </span>
     </div>
   );
 }

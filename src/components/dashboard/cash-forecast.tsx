@@ -9,7 +9,6 @@ import {
   ChevronRight,
   CreditCard,
   ShieldCheck,
-  Sparkles,
 } from 'lucide-react';
 import {
   CartesianGrid,
@@ -23,15 +22,17 @@ import {
   type TooltipContentProps,
 } from 'recharts';
 import type { NameType, ValueType } from 'recharts/types/component/DefaultTooltipContent';
+import { dayLabel } from '@/components/dates/day-label';
 import { MoneyInput, NativeSelect } from '@/components/forms/fields';
 import { Amount } from '@/components/money/amount';
-import { Card, CardContent } from '@/components/ui/card';
+import { Chip } from '@/components/ui/chip';
 import { Label } from '@/components/ui/label';
+import { Tag, type TagTone } from '@/components/ui/tag';
 import {
+  addDays,
   addMonths,
   compareDates,
   formatDateBR,
-  formatDayLabel,
   formatMonthLabel,
   monthEnd,
   monthStart,
@@ -66,7 +67,9 @@ const shortDate = (d: ISODate) => formatDateBR(d).slice(0, 5);
 
 // ─────────── gráfico ───────────
 
-type ChartRow = { date: ISODate; label: string; base: number; sim?: number };
+/** `past`/`future` repetem `base` até ontem e de ontem em diante (as duas se encontram em ontem): passado contínuo, futuro
+ * tracejado (cheio = aconteceu) */
+type ChartRow = { date: ISODate; label: string; base: number; past?: number; future?: number; sim?: number };
 
 const compact = new Intl.NumberFormat('pt-BR', {
   style: 'currency',
@@ -81,15 +84,15 @@ function ChartTooltip({ active, payload }: TooltipContentProps<ValueType, NameTy
   const row = payload[0]!.payload as ChartRow;
   return (
     <div className="rounded-md border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md">
-      <div className="mb-1 font-medium">{formatDayLabel(row.date)}</div>
+      <div className="mb-1 font-medium">{dayLabel(row.date)}</div>
       <div className="flex items-center gap-2">
-        <span className="h-0.5 w-3 rounded-full bg-series-1" aria-hidden />
+        <span className="h-0.5 w-3 bg-foreground" aria-hidden />
         <span className="text-muted-foreground">Saldo</span>
         <span className="ml-auto font-medium tabular-nums">{formatBRL(row.base)}</span>
       </div>
       {row.sim !== undefined && (
         <div className="flex items-center gap-2">
-          <span className="h-0.5 w-3 rounded-full bg-series-2" aria-hidden />
+          <span className="w-3 border-t-2 border-dotted border-series-2" aria-hidden />
           <span className="text-muted-foreground">Com a simulação</span>
           <span className="ml-auto font-medium tabular-nums">{formatBRL(row.sim)}</span>
         </div>
@@ -115,11 +118,11 @@ function BalanceChart({
       {simulated && (
         <div className="flex gap-4 text-xs text-muted-foreground" aria-hidden>
           <span className="flex items-center gap-1.5">
-            <span className="h-0.5 w-4 rounded-full bg-series-1" />
+            <span className="w-4 border-t-2 border-dashed border-foreground" />
             Saldo previsto
           </span>
           <span className="flex items-center gap-1.5">
-            <span className="h-0.5 w-4 rounded-full border-t-2 border-dashed border-series-2" />
+            <span className="w-4 border-t-2 border-dotted border-series-2" />
             Com a simulação
           </span>
         </div>
@@ -147,7 +150,7 @@ function BalanceChart({
               width={64}
               tick={{ fill: 'var(--muted-foreground)', fontSize: 11 }}
             />
-            <ReferenceLine y={0} stroke="var(--expense)" strokeDasharray="4 4" strokeOpacity={0.7} />
+            <ReferenceLine y={0} stroke="var(--destructive)" strokeDasharray="4 4" strokeOpacity={0.7} />
             {showToday && todayLabel && (
               <ReferenceLine
                 x={todayLabel}
@@ -165,14 +168,26 @@ function BalanceChart({
               content={ChartTooltip}
               cursor={{ stroke: 'var(--muted-foreground)', strokeWidth: 1, strokeDasharray: '3 3' }}
             />
+            {/* em tinta (o amarelo é só do +, da seleção e do "agora"): o que aconteceu contínuo, o previsto tracejado */}
             <Line
               type="stepAfter"
-              dataKey="base"
-              name="Saldo previsto"
-              stroke="var(--series-1)"
+              dataKey="past"
+              name="Saldo"
+              stroke="var(--foreground)"
               strokeWidth={2}
               dot={false}
-              activeDot={{ r: 5, fill: 'var(--series-1)', stroke: 'var(--card)', strokeWidth: 2 }}
+              activeDot={{ r: 5, fill: 'var(--foreground)', stroke: 'var(--card)', strokeWidth: 2 }}
+              isAnimationActive={false}
+            />
+            <Line
+              type="stepAfter"
+              dataKey="future"
+              name="Saldo previsto"
+              stroke="var(--foreground)"
+              strokeWidth={2}
+              strokeDasharray="6 4"
+              dot={false}
+              activeDot={{ r: 5, fill: 'var(--foreground)', stroke: 'var(--card)', strokeWidth: 2 }}
               isAnimationActive={false}
             />
             {simulated && (
@@ -182,7 +197,7 @@ function BalanceChart({
                 name="Com a simulação"
                 stroke="var(--series-2)"
                 strokeWidth={2}
-                strokeDasharray="5 4"
+                strokeDasharray="2 3"
                 dot={false}
                 activeDot={{ r: 5, fill: 'var(--series-2)', stroke: 'var(--card)', strokeWidth: 2 }}
                 isAnimationActive={false}
@@ -197,23 +212,23 @@ function BalanceChart({
 
 // ─────────── lista dia a dia ───────────
 
-const SOURCE_BADGE: Record<CashFlow['source'], { label: string; className: string } | null> = {
+/** Situação do movimento em `Tag` (DESIGN.md §8): previsto em contorno tracejado, atraso em perigo cheio. */
+const SOURCE_TAG: Record<CashFlow['source'], { label: string; tone: TagTone } | null> = {
   REALIZED: null,
-  PENDING: { label: 'A pagar', className: 'bg-warning/20 text-warning-text' },
-  SCHEDULED: { label: 'Agendado', className: 'bg-primary/10 text-primary' },
-  INVOICE: { label: 'Fatura', className: 'bg-muted text-muted-foreground' },
-  LOAN: { label: 'Empréstimo', className: 'bg-muted text-muted-foreground' },
-  FIXED: { label: 'Fixo', className: 'bg-muted text-muted-foreground' },
-  VARIABLE: { label: 'Estimado', className: 'bg-muted text-muted-foreground' },
-  SUBSCRIPTION: { label: 'Assinatura', className: 'bg-muted text-muted-foreground' },
-  SIMULATION: { label: 'Simulação', className: 'bg-series-2/15 text-foreground' },
+  PENDING: { label: 'A pagar', tone: 'open' },
+  SCHEDULED: { label: 'Agendado', tone: 'open' },
+  INVOICE: { label: 'Fatura', tone: 'neutral' },
+  LOAN: { label: 'Empréstimo', tone: 'neutral' },
+  FIXED: { label: 'Fixo', tone: 'neutral' },
+  VARIABLE: { label: 'Estimado', tone: 'open' },
+  SUBSCRIPTION: { label: 'Assinatura', tone: 'neutral' },
+  SIMULATION: { label: 'Simulação', tone: 'open' },
 };
 
-function badgeFor(f: CashFlow) {
-  if (f.overdue) return { label: 'Atrasado', className: 'bg-expense/15 text-expense' };
-  if (f.source === 'PENDING' && f.amountCents > 0)
-    return { label: 'A receber', className: 'bg-income/15 text-income' };
-  return SOURCE_BADGE[f.source];
+function badgeFor(f: CashFlow): { label: string; tone: TagTone } | null {
+  if (f.overdue) return { label: 'Atrasado', tone: 'late' };
+  if (f.source === 'PENDING' && f.amountCents > 0) return { label: 'A receber', tone: 'open' };
+  return SOURCE_TAG[f.source];
 }
 
 function FlowRow({ f }: { f: CashFlow }) {
@@ -223,26 +238,21 @@ function FlowRow({ f }: { f: CashFlow }) {
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-1.5">
           <span className="truncate">{f.label}</span>
-          {badge && (
-            <span
-              className={cn('shrink-0 rounded-full px-1.5 py-px text-[11px] font-medium', badge.className)}
-            >
-              {badge.label}
-            </span>
-          )}
+          {badge && <Tag tone={badge.tone}>{badge.label}</Tag>}
         </span>
         {(f.detail || f.overdue) && (
-          <span className="block truncate text-xs text-muted-foreground">
+          <span className="block truncate text-meta text-muted-foreground">
             {f.overdue ? `Venceu em ${formatDateBR(f.originalDate)}` : f.detail}
-            {f.overdue && f.detail ? ` · ${f.detail}` : ''}
-            {f.source === 'SUBSCRIPTION' ? ` · cobra em ${shortDate(f.originalDate)}` : ''}
+            {f.overdue && f.detail ? `, ${f.detail}` : ''}
+            {f.source === 'SUBSCRIPTION' ? `, cobra em ${shortDate(f.originalDate)}` : ''}
           </span>
         )}
       </span>
       <Amount
         cents={Math.abs(f.amountCents)}
         direction={f.amountCents >= 0 ? 'in' : 'out'}
-        className={cn('shrink-0 text-sm', f.source === 'REALIZED' && 'opacity-80')}
+        pending={f.source !== 'REALIZED'}
+        className="shrink-0 text-sm"
       />
     </>
   );
@@ -251,7 +261,7 @@ function FlowRow({ f }: { f: CashFlow }) {
       {f.href ? (
         <Link
           href={f.href}
-          className="flex items-center gap-3 rounded-md px-2 py-1.5 transition-colors outline-none hover:bg-muted/50 focus-visible:bg-muted/50"
+          className="flex min-h-11 items-center gap-3 rounded-md px-2 py-1.5 transition-[background-color] duration-120 ease-concreto hover:bg-accent focus-visible:outline-offset-[-2px]"
         >
           {body}
         </Link>
@@ -270,25 +280,22 @@ function DayBlock({ day, today }: { day: ForecastDay; today: ISODate }) {
       data-testid="forecast-day"
       data-date={day.date}
       className={cn(
-        'rounded-xl border bg-card',
-        isToday && 'border-primary/40',
-        negative && 'border-expense/40',
+        'rounded-lg border bg-card',
+        isToday && 'border-foreground',
+        negative && 'border-destructive',
       )}
     >
       <div className="flex items-baseline justify-between gap-2 px-3 pt-2.5 pb-1">
-        <span className="flex items-center gap-2 text-sm font-medium">
-          {formatDayLabel(day.date)}
-          {isToday && (
-            <span className="rounded-full bg-primary px-1.5 py-px text-[11px] text-primary-foreground">
-              Hoje
-            </span>
-          )}
+        <span className="flex items-center gap-2 text-sm font-semibold">
+          {dayLabel(day.date)}
+          {isToday && <Tag tone="today">Hoje</Tag>}
         </span>
         <span className="text-right">
-          <span className="block text-[11px] text-muted-foreground">Saldo no fim do dia</span>
+          <span className="block text-xs text-muted-foreground">Saldo no fim do dia</span>
           <Amount
             cents={day.closingCents}
-            className={cn('text-sm font-semibold', negative && 'text-expense')}
+            balance
+            className="text-sm font-semibold"
             data-testid="forecast-day-balance"
           />
         </span>
@@ -302,19 +309,19 @@ function DayBlock({ day, today }: { day: ForecastDay; today: ISODate }) {
   );
 }
 
-/** Dias seguidos sem movimento viram uma linha só ("27 a 29/11 · sem movimento"). */
+/** Dias seguidos sem movimento viram uma linha só ("27 a 29/11, sem movimento"). */
 function QuietRun({ days, today }: { days: ForecastDay[]; today: ISODate }) {
   const first = days[0]!;
   const last = days.at(-1)!;
   const negative = last.closingCents < 0;
   const hasToday = days.some((d) => d.date === today);
   return (
-    <li className="flex items-center justify-between gap-2 px-3 py-1 text-xs text-muted-foreground">
+    <li className="flex items-center justify-between gap-2 px-3 py-1 text-meta text-muted-foreground">
       <span>
-        {days.length === 1 ? shortDate(first.date) : `${shortDate(first.date)} a ${shortDate(last.date)}`} ·
+        {days.length === 1 ? shortDate(first.date) : `${shortDate(first.date)} a ${shortDate(last.date)}`},
         sem movimento{hasToday ? ' (hoje)' : ''}
       </span>
-      <Amount cents={last.closingCents} className={cn(negative && 'text-expense')} />
+      <Amount cents={last.closingCents} className={cn(negative && 'text-destructive')} />
     </li>
   );
 }
@@ -364,34 +371,34 @@ function CardRoomList({
             <button
               type="button"
               onClick={() => onPick(c.id)}
-              className="flex w-full items-center gap-3 px-1 py-2.5 text-left transition-colors outline-none hover:bg-muted/40 focus-visible:bg-muted/40"
+              className="flex min-h-12 w-full items-center gap-3 px-1 py-2.5 text-left transition-[background-color] duration-120 ease-concreto hover:bg-accent focus-visible:outline-offset-[-2px]"
               data-testid="card-room"
             >
               <CreditCard className="size-4 shrink-0 text-muted-foreground" aria-hidden />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm font-medium">{c.name}</span>
-                <span className="block text-xs text-muted-foreground">
+                <span className="block text-meta text-muted-foreground">
                   Compra hoje cai na fatura de {shortDate(due)}
-                  {c.availableCents !== null && ` · limite livre ${formatBRL(c.availableCents)}`}
+                  {c.availableCents !== null && `, limite livre ${formatBRL(c.availableCents)}`}
                 </span>
               </span>
               <span className="shrink-0 text-right">
-                <span className="block text-[11px] text-muted-foreground">À vista, até</span>
+                <span className="block text-xs text-muted-foreground">À vista, até</span>
                 {value === null ? (
-                  <span className="text-sm text-muted-foreground">—</span>
+                  <span className="text-sm text-muted-foreground">Sem previsão</span>
                 ) : (
                   <Amount
                     cents={value}
-                    className={cn('text-sm font-semibold', value === 0 ? 'text-expense' : 'text-income')}
+                    className={cn('text-sm font-semibold', value === 0 && 'text-destructive')}
                   />
                 )}
                 {value === 0 && low && low.closingCents < 0 && (
-                  <span className="block text-[11px] text-expense">
+                  <span className="block text-xs text-destructive">
                     já fica negativa em {shortDate(low.date)}
                   </span>
                 )}
                 {limited && value !== 0 && (
-                  <span className="block text-[11px] text-muted-foreground">pelo limite</span>
+                  <span className="block text-xs text-muted-foreground">pelo limite</span>
                 )}
               </span>
             </button>
@@ -426,19 +433,19 @@ function SimulationResult({
   const overLimit = card.availableCents !== null && amountCents > card.availableCents;
   return (
     <div
-      className="space-y-3 rounded-lg border bg-muted/30 p-3 text-sm"
+      className="space-y-3 rounded-lg border p-3 text-sm"
       data-testid="simulation-result"
       aria-live="polite"
     >
       {neg ? (
-        <p className="flex gap-2 font-medium text-expense">
+        <p className="flex gap-2 font-medium text-destructive">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
           <span>
             A conta fica negativa em {formatDateBR(neg.date)} ({formatBRL(neg.closingCents)}).
           </span>
         </p>
       ) : (
-        <p className="flex gap-2 font-medium text-income">
+        <p className="flex gap-2 font-medium">
           <ShieldCheck className="mt-0.5 size-4 shrink-0" aria-hidden />
           <span>A conta continua positiva até {formatDateBR(horizonEnd)}.</span>
         </p>
@@ -451,7 +458,7 @@ function SimulationResult({
         </p>
       )}
       {overLimit && (
-        <p className="flex gap-2 text-warning-text">
+        <p className="flex gap-2 font-medium">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
           Passa do limite livre do cartão ({formatBRL(card.availableCents!)}).
         </p>
@@ -460,7 +467,7 @@ function SimulationResult({
         {[...charges, ...outside].map((c) => (
           <li key={c.label} className="flex justify-between gap-2">
             <span className="text-muted-foreground">
-              {c.label} · fatura de {formatDateBR(c.date)}
+              {c.label}, fatura de {formatDateBR(c.date)}
             </span>
             <Amount cents={c.amountCents} />
           </li>
@@ -518,11 +525,7 @@ export function CashForecastExplorer({
 
   const sim = useMemo(() => {
     if (!card || amountCents < installments) return null;
-    const all = purchaseCharges(
-      amountCents,
-      card.dueDates.slice(0, installments),
-      `Simulação · ${card.name}`,
-    );
+    const all = purchaseCharges(amountCents, card.dueDates.slice(0, installments), `Simulação: ${card.name}`);
     const charges = all.filter((c) => compareDates(c.date, horizonEnd) <= 0);
     const outside = all.filter((c) => compareDates(c.date, horizonEnd) > 0);
     if (charges.length === 0) return null;
@@ -552,6 +555,9 @@ export function CashForecastExplorer({
     date: d.date,
     label: d.date.slice(8),
     base: d.closingCents,
+    // o salto de hoje (o que ainda entra e sai hoje) já é previsto: o contínuo vai até ontem e o tracejado sai dele
+    past: compareDates(d.date, today) < 0 ? d.closingCents : undefined,
+    future: compareDates(d.date, addDays(today, -1)) >= 0 ? d.closingCents : undefined,
     ...(sim ? { sim: days[i]!.closingCents } : {}),
   }));
 
@@ -560,171 +566,157 @@ export function CashForecastExplorer({
 
   return (
     <div className="space-y-4">
-      <Card className="gap-3 py-4">
-        <CardContent className="space-y-3 px-4">
-          <BalanceChart rows={chartRows} today={today} showToday={isCurrent} simulated={Boolean(sim)} />
-          {!isPast && (
-            <div className="grid gap-2 sm:grid-cols-2">
-              {neg ? (
-                <div
-                  className="flex gap-2 rounded-lg bg-expense/10 px-3 py-2 text-sm text-expense"
-                  data-testid="forecast-negative"
-                >
-                  <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
-                  <span>
-                    <span className="font-medium">Fica negativo em {formatDateBR(neg.date)}</span>
-                    <span className="block text-xs">
-                      Saldo previsto no fim do dia: {formatBRL(neg.closingCents)}
-                    </span>
+      <div className="space-y-3 rounded-lg border bg-card p-4">
+        <BalanceChart rows={chartRows} today={today} showToday={isCurrent} simulated={Boolean(sim)} />
+        {!isPast && (
+          <div className="grid gap-2 sm:grid-cols-2">
+            {neg ? (
+              <div
+                className="flex gap-2 rounded-lg border border-destructive px-3 py-2 text-sm text-destructive"
+                data-testid="forecast-negative"
+              >
+                <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
+                <span>
+                  <span className="font-medium">Fica negativo em {formatDateBR(neg.date)}</span>
+                  <span className="block text-xs">
+                    Saldo previsto no fim do dia: {formatBRL(neg.closingCents)}
                   </span>
-                </div>
-              ) : (
-                <div className="flex gap-2 rounded-lg bg-income/10 px-3 py-2 text-sm text-income">
-                  <ShieldCheck className="mt-0.5 size-4 shrink-0" aria-hidden />
-                  <span className="font-medium">
-                    {sim ? 'Com a simulação, n' : 'N'}enhum dia negativo
-                    {isCurrent ? ' até o fim do mês' : ' neste mês'}
+                </span>
+              </div>
+            ) : (
+              <div className="flex gap-2 rounded-lg border px-3 py-2 text-sm">
+                <ShieldCheck className="mt-0.5 size-4 shrink-0" aria-hidden />
+                <span className="font-medium">
+                  {sim ? 'Com a simulação, n' : 'N'}enhum dia negativo
+                  {isCurrent ? ' até o fim do mês' : ' neste mês'}
+                </span>
+              </div>
+            )}
+            {low && (
+              <div className="flex gap-2 rounded-lg border px-3 py-2 text-sm" data-testid="forecast-lowest">
+                <CalendarCheck className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
+                <span>
+                  <span className="text-muted-foreground">
+                    Menor saldo{isCurrent ? ' daqui até o fim do mês' : ''}
                   </span>
-                </div>
-              )}
-              {low && (
-                <div
-                  className="flex gap-2 rounded-lg bg-muted/50 px-3 py-2 text-sm"
-                  data-testid="forecast-lowest"
-                >
-                  <CalendarCheck className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
-                  <span>
-                    <span className="text-muted-foreground">
-                      Menor saldo{isCurrent ? ' daqui até o fim do mês' : ''}
-                    </span>
-                    <span className="block font-medium">
-                      <Amount cents={low.cents} className={cn(low.cents < 0 && 'text-expense')} /> em{' '}
-                      {formatDateBR(low.date)}
-                    </span>
+                  <span className="block font-medium">
+                    <Amount cents={low.cents} balance /> em {formatDateBR(low.date)}
                   </span>
-                </div>
-              )}
-            </div>
-          )}
-          {sim && (
-            <p className="text-sm text-muted-foreground">
-              Com a simulação, o mês termina em{' '}
-              <Amount
-                cents={end.closingCents}
-                className={cn('font-medium text-foreground', end.closingCents < 0 && 'text-expense')}
-              />
-              .
-            </p>
-          )}
-        </CardContent>
-      </Card>
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+        {sim && (
+          <p className="text-sm text-muted-foreground">
+            Com a simulação, o mês termina em{' '}
+            <Amount
+              cents={end.closingCents}
+              balance
+              className={cn('font-medium', end.closingCents >= 0 && 'text-foreground')}
+            />
+            .
+          </p>
+        )}
+      </div>
 
       {!isPast && cards.length > 0 && card && (
-        <Card className="gap-3 py-4" id="cartao">
-          <CardContent className="space-y-3 px-4">
-            <div className="space-y-1">
-              <h2 className="flex items-center gap-2 font-semibold">
-                <Sparkles className="size-4 text-primary" aria-hidden /> Posso gastar no cartão?
-              </h2>
-              <p className="text-xs text-muted-foreground">
-                Quanto dá para gastar hoje sem a conta ficar negativa em nenhum dia, do vencimento da fatura
-                até {formatMonthLabel(monthStart(horizonEnd))}. Nada é gravado.
-              </p>
-              <div className="flex flex-wrap gap-1.5 pt-1" role="group" aria-label="Até quando olhar">
-                {HORIZONS.map((h) => (
-                  <button
-                    key={h}
-                    type="button"
-                    onClick={() => setHorizon(h)}
-                    aria-pressed={horizon === h}
-                    className={cn(
-                      'rounded-full border px-2.5 py-0.5 text-xs transition-colors',
-                      horizon === h ? 'border-primary bg-primary/10 text-primary' : 'text-muted-foreground',
-                    )}
-                  >
-                    {h} meses
-                  </button>
-                ))}
-              </div>
+        <section
+          className="space-y-3 rounded-lg border bg-card p-4"
+          id="cartao"
+          aria-label="Posso gastar no cartão?"
+        >
+          <div className="space-y-1">
+            <h2 className="text-[1.1875rem] font-semibold tracking-[-0.01em]">Posso gastar no cartão?</h2>
+            <p className="text-xs text-muted-foreground">
+              Quanto dá para gastar hoje sem a conta ficar negativa em nenhum dia, do vencimento da fatura até{' '}
+              {formatMonthLabel(monthStart(horizonEnd))}. Nada é gravado.
+            </p>
+            <div className="flex flex-wrap gap-2 pt-1" role="group" aria-label="Até quando olhar">
+              {HORIZONS.map((h) => (
+                <Chip key={h} active={horizon === h} onClick={() => setHorizon(h)}>
+                  {h} meses
+                </Chip>
+              ))}
             </div>
+          </div>
 
-            <CardRoomList cards={cards} points={horizonPoints} onPick={setCardId} />
+          <CardRoomList cards={cards} points={horizonPoints} onPick={setCardId} />
 
-            <div className="space-y-3 border-t pt-3">
-              <h3 className="text-sm font-medium">Simular uma compra</h3>
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                <div className="col-span-2 space-y-1 sm:col-span-1">
-                  <Label htmlFor="sim-card">Cartão</Label>
-                  <NativeSelect id="sim-card" value={card.id} onChange={(e) => setCardId(e.target.value)}>
-                    {cards.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </NativeSelect>
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="sim-amount">Valor</Label>
-                  <MoneyInput id="sim-amount" value={amount} onChange={(e) => setAmount(e.target.value)} />
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="sim-installments">Parcelas</Label>
-                  <NativeSelect
-                    id="sim-installments"
-                    value={installments}
-                    onChange={(e) => setInstallments(Number(e.target.value))}
-                  >
-                    {card.dueDates.map((_, i) => (
-                      <option key={i + 1} value={i + 1}>
-                        {i === 0 ? 'À vista' : `${i + 1}x`}
-                      </option>
-                    ))}
-                  </NativeSelect>
-                </div>
+          <div className="space-y-3 border-t pt-3">
+            <h3 className="text-sm font-medium">Simular uma compra</h3>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              <div className="col-span-2 space-y-1 sm:col-span-1">
+                <Label htmlFor="sim-card">Cartão</Label>
+                <NativeSelect id="sim-card" value={card.id} onChange={(e) => setCardId(e.target.value)}>
+                  {cards.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </NativeSelect>
               </div>
-              {amountCents > 0 && amountCents < installments && (
-                <p className="text-xs text-expense">Cada parcela precisa ter pelo menos R$ 0,01.</p>
-              )}
-              {sim && (
-                <SimulationResult
-                  charges={sim.charges}
-                  outside={sim.outside}
-                  basePoints={horizonPoints}
-                  simPoints={sim.simPoints}
-                  card={card}
-                  amountCents={amountCents}
-                  horizonEnd={horizonEnd}
-                />
-              )}
-              {amount && (
-                <button
-                  type="button"
-                  onClick={() => setAmount('')}
-                  className="text-xs font-medium text-primary hover:underline"
+              <div className="space-y-1">
+                <Label htmlFor="sim-amount">Valor</Label>
+                <MoneyInput id="sim-amount" value={amount} onChange={(e) => setAmount(e.target.value)} />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="sim-installments">Parcelas</Label>
+                <NativeSelect
+                  id="sim-installments"
+                  value={installments}
+                  onChange={(e) => setInstallments(Number(e.target.value))}
                 >
-                  Limpar simulação
-                </button>
-              )}
+                  {card.dueDates.map((_, i) => (
+                    <option key={i + 1} value={i + 1}>
+                      {i === 0 ? 'À vista' : `${i + 1}x`}
+                    </option>
+                  ))}
+                </NativeSelect>
+              </div>
             </div>
-          </CardContent>
-        </Card>
+            {amountCents > 0 && amountCents < installments && (
+              <p className="text-xs text-destructive">Cada parcela precisa ter pelo menos R$ 0,01.</p>
+            )}
+            {sim && (
+              <SimulationResult
+                charges={sim.charges}
+                outside={sim.outside}
+                basePoints={horizonPoints}
+                simPoints={sim.simPoints}
+                card={card}
+                amountCents={amountCents}
+                horizonEnd={horizonEnd}
+              />
+            )}
+            {amount && (
+              <button
+                type="button"
+                onClick={() => setAmount('')}
+                className="min-h-11 text-sm font-semibold underline decoration-rule-strong underline-offset-4"
+              >
+                Limpar simulação
+              </button>
+            )}
+          </div>
+        </section>
       )}
 
       <section className="space-y-2" aria-label="Dia a dia">
-        <h2 className="font-semibold">Dia a dia</h2>
+        <h2 className="text-[1.1875rem] font-semibold tracking-[-0.01em]">Dia a dia</h2>
         {pastDays.length > 0 && (
-          <div className="rounded-xl border bg-card">
+          <div className="rounded-lg border bg-card">
             <button
               type="button"
               onClick={() => setPastOpen((v) => !v)}
               aria-expanded={pastOpen}
-              className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-sm"
+              className="flex min-h-12 w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-sm transition-[background-color] duration-120 ease-concreto hover:bg-accent focus-visible:outline-offset-[-2px]"
             >
               <span>
                 <span className="font-medium">
                   Dias que já passaram ({shortDate(pastDays[0]!.date)} a {shortDate(pastDays.at(-1)!.date)})
                 </span>
-                <span className="block text-xs text-muted-foreground">
+                <span className="block text-meta text-muted-foreground">
                   Saldo real, com o que já foi pago e recebido
                 </span>
               </span>

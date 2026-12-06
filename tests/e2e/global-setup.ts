@@ -93,7 +93,7 @@ async function warmUp() {
     await code.waitFor({ timeout: 90_000 });
     await code.fill(totpCode(E2E_TOTP_SECRET, totpStep(Date.now())));
     await page.getByRole('button', { name: 'Entrar' }).click();
-    await page.getByRole('heading', { name: /Olá,/ }).waitFor({ timeout: 90_000 });
+    await page.getByRole('heading', { name: 'Início', exact: true }).waitFor({ timeout: 90_000 });
     for (const path of WARM_ROUTES) await page.goto(path);
   } finally {
     await browser.close();

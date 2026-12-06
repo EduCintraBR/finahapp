@@ -23,14 +23,17 @@ const pctFormat = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 });
 export function BarList({
   items,
   maxCents,
+  label,
   className,
 }: {
   items: BarListItem[];
   maxCents: number;
+  /** nome da lista para leitor de tela, ex.: "Gastos por categoria" */
+  label?: string;
   className?: string;
 }) {
   return (
-    <ul data-slot="bar-list" className={cn('flex flex-col', className)}>
+    <ul data-slot="bar-list" aria-label={label} className={cn('flex flex-col', className)}>
       {items.map((it) => {
         const width = maxCents > 0 ? Math.min(Math.max(it.cents / maxCents, 0), 1) * 100 : 0;
         const row = (

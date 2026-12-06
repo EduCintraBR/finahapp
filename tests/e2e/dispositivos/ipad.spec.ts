@@ -62,6 +62,11 @@ for (const [label, size] of [
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(50);
     expect((await page.locator('header').first().boundingBox())!.y).toBe(0);
+    // o trilho é fixo e ocupa a altura toda da janela, também com a página rolada (o corte nas capturas fullPage
+    // é da captura, não da tela)
+    const rail = (await nav().boundingBox())!;
+    expect(rail.y).toBe(0);
+    expect(rail.height).toBe(size.height);
   });
 }
 

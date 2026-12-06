@@ -35,7 +35,7 @@ function CreditRuleFields({
           name="creditRule"
           value={rule}
           onChange={(e) => setRule(e.target.value as Rule)}
-          className="h-11 w-full min-w-0 rounded-md border border-input bg-transparent px-3 py-1 text-base outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring dark:bg-input/30 pointer-fine:text-sm"
+          className="h-11 w-full min-w-0 rounded-md border border-input bg-transparent px-3 py-1 text-base outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring dark:bg-card pointer-fine:text-sm"
         >
           <option value="LAST_BUSINESS_DAY">No último dia útil do mês</option>
           <option value="DAY_OF_MONTH">Em um dia fixo do mês</option>
