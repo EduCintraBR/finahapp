@@ -4,7 +4,7 @@ import { type FormEvent, startTransition, useActionState, useState } from 'react
 import { Check } from 'lucide-react';
 import { createLoanAction, payLoanAction } from '@/app/(app)/emprestimos/actions';
 import { Field, FormError, MoneyInput } from '@/components/forms/fields';
-import { FundingFields } from '@/components/forms/funding-fields';
+import { FundingFields, useFundingRequest } from '@/components/forms/funding-fields';
 import { StickyActions } from '@/components/forms/sticky-actions';
 import { Amount } from '@/components/money/amount';
 import { Button } from '@/components/ui/button';
@@ -175,11 +175,18 @@ export function LoanInstallments({
     const fd = new FormData(e.currentTarget);
     startTransition(() => action(fd));
   };
-  const fundingShort = state && !state.ok ? state.details?.fundingShortCents : undefined;
+  // fechar o painel ou trocar parcelas esquece a resposta: as parcelas marcadas ficam fora do formulário (D69)
+  const { shown, stale, forget, onFormChange } = useFundingRequest(state);
+  const fundingShort = shown && !shown.ok ? shown.details?.fundingShortCents : undefined;
+  const openChange = (next: boolean) => {
+    setOpen(next);
+    if (!next) forget();
+  };
 
   const choose = (ids: string[]) => {
     setChosen(ids);
     setPaidText(null); // trocou as parcelas: volta a sugerir a soma
+    forget();
   };
   const toggle = (id: string) =>
     choose(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]);
@@ -297,7 +304,7 @@ export function LoanInstallments({
         </StickyActions>
       )}
 
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog open={open} onOpenChange={openChange}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Pagar parcelas</DialogTitle>
@@ -309,7 +316,7 @@ export function LoanInstallments({
               · programado {formatBRL(scheduledSum)}
             </DialogDescription>
           </DialogHeader>
-          <form onSubmit={submit} className="space-y-3">
+          <form onSubmit={submit} onChange={onFormChange} className="space-y-3">
             <input type="hidden" name="loanId" value={loanId} />
             {selected.map((id) => (
               <input key={id} type="hidden" name="installmentId" value={id} />
@@ -338,9 +345,9 @@ export function LoanInstallments({
                     : `Programado ${formatBRL(scheduledSum)} · sem desconto`}
             </p>
             {fundingShort !== undefined && (
-              <FundingFields shortCents={fundingShort} idPrefix="loan" request={state} />
+              <FundingFields shortCents={fundingShort} idPrefix="loan" stale={stale} />
             )}
-            <FormError message={state && !state.ok ? state.error : null} />
+            <FormError message={!stale && shown && !shown.ok ? shown.error : null} />
             <Button type="submit" disabled={pending || selected.length === 0} className="h-11 w-full">
               {pending ? 'Registrando…' : 'Registrar pagamento'}
             </Button>

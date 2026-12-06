@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { type FormEvent, useCallback, useState } from 'react';
 import { Field, MoneyInput } from '@/components/forms/fields';
 import { Input } from '@/components/ui/input';
 import { formatBRL, formatDecimalBR } from '@/domain/money';
@@ -10,45 +10,28 @@ import { formatBRL, formatDecimalBR } from '@/domain/money';
  * isso vira uma entrada no saldo (fora das receitas) com a observação, para ele entender depois.
  * `shortCents` = o mínimo exigido (vem do servidor).
  *
- * A falta vale para o valor e a data daquele envio. `request` é a resposta do servidor que pediu o aporte (o `state`
- * do `useActionState`): se a pessoa mexe em qualquer outro campo do formulário depois dela (baixa o valor, troca a
- * data, outra parcela), o bloco some e fica desabilitado, então não é validado nem enviado. Sem isso, o "Valor do
- * aporte" antigo ia junto e o servidor, que aceita qualquer aporte que cubra a falta, gravava um aporte maior que a
- * falta nova. O que foi digitado fica; se ainda faltar saldo, o servidor pede de novo, com a falta nova (e uma resposta
- * nova reabre o bloco).
+ * A falta vale para o valor e a data daquele envio. O formulário-pai controla `stale` via `useFundingRequest`:
+ * quando a pessoa mexe em qualquer outro campo depois da resposta do servidor (baixa o valor, troca a data, outra
+ * parcela), o bloco fica oculto e desabilitado (não é validado nem enviado) e o `<FormError>` da falta antiga some
+ * junto. Sem isso, o "Valor do aporte" antigo ia junto e o servidor, que aceita qualquer aporte que cubra a falta,
+ * gravava um aporte maior que a falta nova. Enquanto o formulário fica aberto, o que foi digitado em "De onde veio"
+ * continua; se ainda faltar saldo, o servidor pede de novo com a falta nova.
+ *
+ * Quando o bloco sai da tela (fecha o painel, troca parcelas, desmarca "Já paguei", troca o tipo), `forget()` em
+ * `useFundingRequest` descarta a resposta antiga para o bloco não voltar ao reabrir.
  */
 export function FundingFields({
   shortCents,
   idPrefix,
-  request,
+  stale = false,
 }: {
   shortCents: number;
   idPrefix: string;
-  request?: unknown;
+  stale?: boolean;
 }) {
-  const ref = useRef<HTMLFieldSetElement>(null);
-  // a resposta do servidor depois da qual o formulário mudou: o aporte dela não vale mais
-  const [changedAfter, setChangedAfter] = useState<unknown>(undefined);
-  const stale = request !== undefined && changedAfter === request;
-
-  useEffect(() => {
-    const fieldset = ref.current;
-    const form = fieldset?.form ?? fieldset?.closest('form');
-    if (!fieldset || !form || request === undefined) return;
-    const onEdit = (e: Event) => {
-      if (!fieldset.contains(e.target as Node)) setChangedAfter(request);
-    };
-    form.addEventListener('input', onEdit);
-    form.addEventListener('change', onEdit);
-    return () => {
-      form.removeEventListener('input', onEdit);
-      form.removeEventListener('change', onEdit);
-    };
-  }, [request]);
-
   return (
     <fieldset
-      ref={ref}
+      data-funding-fields=""
       hidden={stale}
       disabled={stale}
       aria-label="Aporte"
@@ -78,4 +61,40 @@ export function FundingFields({
       </Field>
     </fieldset>
   );
+}
+
+/** Campos cujo valor muda o cálculo da falta de saldo (editar descrição, meio ou observações não caduca o aporte). */
+const BALANCE_FIELDS = new Set(['amount', 'paid', 'date']);
+
+/**
+ * Controla a validade da resposta do servidor (`state` do `useActionState`) que pediu aporte (D69):
+ * - `onFormChange`: ligado no `onChange` do `<form>` (roda no mesmo lote do React, depois do `onChange` de campos
+ *   controlados como `MoneyInput`). Mudar valor ou data (`amount`, `paid`, `date`) enquanto `FundingFields` está no
+ *   formulário marca `stale = true`, escondendo/desabilitando o bloco (preservando "De onde veio") e sumindo com o
+ *   `<FormError>`. Editar descrição, meio ou observações mantém o bloco visível.
+ * - `forget()`: o bloco saiu da tela (fechou painel, trocou parcelas, desmarcou "Já paguei", trocou tipo) →
+ *   descarta `shown` até a próxima resposta, para o bloco não reaparecer ao voltar.
+ */
+export function useFundingRequest<S>(state: S) {
+  const [forgotten, setForgotten] = useState<{ state: S } | null>(null);
+  const [edited, setEdited] = useState<{ state: S } | null>(null);
+  const isForgotten = forgotten !== null && forgotten.state === state;
+  const shown = isForgotten ? null : state;
+  const stale = isForgotten || (edited !== null && edited.state === state);
+  const forget = useCallback(
+    () => setForgotten((prev) => (prev && prev.state === state ? prev : { state })),
+    [state],
+  );
+  const onFormChange = useCallback(
+    (e: FormEvent<HTMLFormElement>) => {
+      if (!(e.target instanceof Element)) return;
+      if (e.target.closest('[data-funding-fields]')) return;
+      const name = e.target.getAttribute('name');
+      if (!name || !BALANCE_FIELDS.has(name)) return;
+      if (!e.currentTarget.querySelector('[data-funding-fields]')) return;
+      setEdited((prev) => (prev && prev.state === state ? prev : { state }));
+    },
+    [state],
+  );
+  return { shown, stale, forget, onFormChange };
 }
