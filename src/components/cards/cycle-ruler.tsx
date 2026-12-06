@@ -31,9 +31,9 @@ export function CycleRuler({ cycle, className }: { cycle: Cycle; className?: str
       className={cn('space-y-2', className)}
       data-testid="invoice-cycle"
     >
-      <div aria-hidden className="relative h-3 rounded-[2px] border border-rule-strong">
+      <div aria-hidden className="relative h-3 rounded-[2px] border border-input">
         <span
-          className="absolute inset-y-0 left-0 bg-muted-foreground/60"
+          className="absolute inset-y-0 left-0 bg-muted-foreground"
           style={{ width: `${cycle.filledPct}%` }}
         />
         {cycle.closingPct !== null && (
