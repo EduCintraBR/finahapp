@@ -247,6 +247,7 @@ export function EntryDetailView({
           <Button asChild variant="ghost" size="icon" className="size-11 shrink-0">
             <Link
               href={listHref ?? back}
+              replace
               scroll={false}
               aria-label="Fechar"
               title="Fechar (Esc)"
@@ -526,7 +527,14 @@ export async function EntryDetailPane({
           </h2>
         </DetailPaneFocus>
         <Button asChild variant="ghost" size="icon" className="size-11 shrink-0">
-          <Link href={listHref} scroll={false} aria-label="Fechar" title="Fechar (Esc)" data-pane-close="">
+          <Link
+            href={listHref}
+            replace
+            scroll={false}
+            aria-label="Fechar"
+            title="Fechar (Esc)"
+            data-pane-close=""
+          >
             <X aria-hidden />
           </Link>
         </Button>

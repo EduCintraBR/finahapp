@@ -1,8 +1,16 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { Component, useCallback, useEffect, useRef, type MouseEvent, type ReactNode } from 'react';
+import { unstable_rethrow, usePathname, useRouter, useSearchParams } from 'next/navigation';
+import {
+  Component,
+  startTransition,
+  useCallback,
+  useEffect,
+  useRef,
+  type MouseEvent,
+  type ReactNode,
+} from 'react';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { withDetail } from './split-url';
@@ -20,7 +28,7 @@ let focusRowOf: string | null = null;
  * celular, no iPad em pé, com modificador (nova aba) ou sem JS, abrem a tela inteira. A partir de 1024px, o clique
  * simples abre o painel (`?detalhe=<id>`, sem rolar a lista): `push` ao abrir (Voltar do navegador fecha) e `replace`
  * ao trocar de linha (não empilha histórico). `Esc` fecha o painel só quando não há diálogo ou menu aberto (o 1º `Esc`
- * é do diálogo), e o foco volta para a linha.
+ * é do diálogo) nem foco num campo, e o foco volta para a linha.
  */
 export function EntrySplitList({ activeId, children }: { activeId?: string; children: ReactNode }) {
   const router = useRouter();
@@ -52,6 +60,7 @@ export function EntrySplitList({ activeId, children }: { activeId?: string; chil
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.isComposing || document.querySelector(OVERLAY)) return;
+      if ((e.target as Element).matches?.('input, textarea, select')) return; // no campo, o Esc é do campo
       close();
     };
     // "Fechar" é um link (funciona sem JS); com JS, devolve o foco à linha
@@ -103,7 +112,8 @@ export class DetailErrorBoundary extends Component<
   { failed: boolean }
 > {
   override state = { failed: false };
-  static getDerivedStateFromError() {
+  static getDerivedStateFromError(error: unknown) {
+    unstable_rethrow(error); // redirect e notFound são do Next, não falha do painel
     return { failed: true };
   }
   override render() {
@@ -120,15 +130,18 @@ function DetailError({ closeHref, reset }: { closeHref: string; reset: () => voi
       <div className="flex flex-wrap gap-2">
         <Button
           className="h-11"
-          onClick={() => {
-            reset();
-            router.refresh();
-          }}
+          onClick={() =>
+            // juntos na transição: o aviso só sai quando os dados novos chegam (senão redesenha a resposta com erro)
+            startTransition(() => {
+              router.refresh();
+              reset();
+            })
+          }
         >
           Tentar de novo
         </Button>
         <Button asChild variant="ghost" className="h-11">
-          <Link href={closeHref} scroll={false} data-pane-close="">
+          <Link href={closeHref} replace scroll={false} data-pane-close="">
             Fechar
           </Link>
         </Button>

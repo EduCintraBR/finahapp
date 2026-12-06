@@ -66,3 +66,16 @@ export async function removeSplitEntries(entries: SplitEntry[]) {
     await client.end();
   }
 }
+
+/**
+ * Derruba só a carga do detalhe de uma despesa a pagar: ele lê os cartões de benefícios; a lista, não. `false` desfaz.
+ */
+export async function breakDetail(broken: boolean) {
+  const { client } = createDb(e2eEnv.databaseUrl, { max: 1 });
+  const [from, to] = broken ? ['benefit_cards', 'benefit_cards_off'] : ['benefit_cards_off', 'benefit_cards'];
+  try {
+    await client.unsafe(`alter table if exists ${from} rename to ${to}`);
+  } finally {
+    await client.end();
+  }
+}

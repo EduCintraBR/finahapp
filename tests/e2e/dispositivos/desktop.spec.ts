@@ -8,7 +8,7 @@ import { addMonths, monthStart, toMonthParam, today } from '../../../src/domain/
 import { e2eEnv } from '../env';
 import { moreAction } from '../forms';
 import { login } from '../login';
-import { createSplitEntries, removeSplitEntries, type SplitEntry } from './split-data';
+import { breakDetail, createSplitEntries, removeSplitEntries, type SplitEntry } from './split-data';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -183,6 +183,10 @@ test.describe('D-UI-8: lista e detalhe lado a lado', () => {
     await page.keyboard.press('/');
     await expect(page.getByRole('searchbox', { name: 'Buscar descrição' })).toBeFocused();
     await expect(pane()).toBeVisible();
+    await page.keyboard.press('Escape'); // no campo, o Esc é do campo: o painel fica
+    await page.waitForTimeout(500);
+    await expect(page).toHaveURL(/detalhe=/);
+    await expect(pane()).toBeVisible();
 
     await pane().getByRole('heading', { level: 2 }).click();
     await page.keyboard.press(']');
@@ -201,6 +205,47 @@ test.describe('D-UI-8: lista e detalhe lado a lado', () => {
     await expect(pane()).toHaveCount(0);
     await expect(page).not.toHaveURL(/detalhe=/);
     await expect(row(rows[0]!)).toBeFocused();
+  });
+
+  test('Fechar e depois Voltar do navegador não reabre o painel', async () => {
+    await page.goto('/lancamentos');
+    await expect(page.locator('html[data-shortcuts="on"]')).toHaveCount(1);
+    await row(rows[0]!).click();
+    await expect(pane().getByRole('heading', { level: 2, name: rows[0]!.description })).toBeFocused();
+    await pane().getByRole('link', { name: 'Fechar' }).click();
+    await expect(pane()).toHaveCount(0);
+    await page.goBack();
+    await page.waitForTimeout(500);
+    await expect(page).not.toHaveURL(/detalhe=/);
+    await expect(pane()).toHaveCount(0);
+  });
+
+  test('o anel de foco (2px, a 2px do elemento) cabe no painel, que corta o que passa dele', async () => {
+    await page.goto(`/lancamentos?detalhe=${rows[0]!.id}`);
+    await expect(pane().getByRole('button', { name: 'Confirmar pagamento' })).toBeVisible();
+    const cut = await pane().evaluate((aside) => {
+      const a = aside.getBoundingClientRect();
+      return [...aside.querySelectorAll<HTMLElement>('a[href], button, h2')]
+        .map((el) => ({ el, b: el.getBoundingClientRect() }))
+        .filter(({ b }) => b.width > 0)
+        .filter(({ b }) => b.left - 4 < a.left || b.right + 4 > a.right || b.top - 4 < a.top)
+        .map(({ el }) => el.getAttribute('aria-label') ?? el.textContent);
+    });
+    expect(cut).toEqual([]);
+  });
+
+  test('falha ao carregar o detalhe fica no painel; "Tentar de novo" abre no 1º clique', async () => {
+    try {
+      await breakDetail(true);
+      await page.goto(`/lancamentos?detalhe=${rows[0]!.id}`);
+      await expect(pane().getByRole('alert')).toContainText('Não deu para abrir este lançamento agora.');
+      await expect(row(rows[0]!)).toBeVisible(); // a lista continua de pé
+    } finally {
+      await breakDetail(false);
+    }
+    await pane().getByRole('button', { name: 'Tentar de novo' }).click();
+    await expect(pane().getByRole('heading', { level: 2, name: rows[0]!.description })).toBeVisible();
+    await expect(pane().getByRole('alert')).toHaveCount(0);
   });
 
   test('lançamento que não existe fica no painel, sem derrubar a lista', async () => {

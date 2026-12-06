@@ -230,11 +230,12 @@ export default async function EntriesPage({ searchParams }: PageProps<'/lancamen
           </EntrySplitList>
         </div>
         {detailId && (
-          // não é diálogo: os atalhos N, /, [ e ] seguem valendo com o painel aberto; rolagem própria abaixo do topo
+          // não é diálogo: os atalhos N, /, [ e ] seguem valendo com o painel aberto; rolagem própria abaixo do topo;
+          // a folga de 4px (-m-1 p-1) é para o `overflow` não cortar o anel de foco
           <aside
             aria-label="Detalhe do lançamento"
             data-testid="entry-detail-pane"
-            className="min-w-0 lg:sticky lg:top-[calc(3.5rem+1rem+env(safe-area-inset-top))] lg:max-h-[calc(100dvh-4.5rem-env(safe-area-inset-top))] lg:overflow-y-auto lg:overscroll-contain"
+            className="min-w-0 lg:sticky lg:top-[calc(3.5rem+1rem+env(safe-area-inset-top))] lg:-m-1 lg:max-h-[calc(100dvh-4.5rem-env(safe-area-inset-top))] lg:overflow-y-auto lg:overscroll-contain lg:p-1"
           >
             <DetailErrorBoundary key={detailId} closeHref={listHref}>
               <Suspense key={detailId} fallback={<EntryDetailSkeleton />}>
