@@ -122,12 +122,12 @@ test('segundo lote em garrafas PET; a baixa automática sai do que vence primeir
   await expect(use).toBeHidden();
   await expect(page.getByTestId('product-total')).toHaveText('26,2 kg');
   const history = page.getByTestId('product-history').getByRole('listitem');
-  await expect(history.first()).toContainText('Usei · ARR-02');
+  await expect(history.first()).toContainText('Usei ARR-02');
 
   await history.first().getByRole('button', { name: 'Desfazer' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Desfazer' }).click();
   await expect(page.getByTestId('product-total')).toHaveText('29,8 kg');
-  await expect(history.first()).toContainText('desfeito');
+  await expect(history.first()).toContainText('Desfeito');
 });
 
 test('busca pelo nome, sem acento, e pelo código do lote; o que não tem oferece cadastrar', async () => {
@@ -287,7 +287,7 @@ test('remédio: princípio ativo, dosagem, forma e para quem; escolher Remédios
 
   await expect(page).toHaveURL(/\/casa\/produtos\/[0-9a-f-]{36}$/);
   await expect(page.getByTestId('product-total')).toHaveText('20 un');
-  await expect(page.getByTestId('product-medicine')).toHaveText('dipirona · 500 mg · Comprimido');
+  await expect(page.getByTestId('product-medicine')).toHaveText('dipirona, 500 mg, Comprimido');
   await expect(page.getByTestId('product-people')).toHaveText('Para Liz');
 });
 

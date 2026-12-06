@@ -4,7 +4,7 @@ import { PageHeader } from '@/components/layout/page-header';
 import { ProductList } from '@/components/stock/product-list';
 import { StockSearchForm } from '@/components/stock/search-form';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
+import { EmptyState } from '@/components/ui/states';
 import { getDb } from '@/db/client';
 import { listLots, stockOverview } from '@/db/queries/stock';
 import { today } from '@/domain/dates';
@@ -50,25 +50,28 @@ export default async function StockSearchPage({ searchParams }: PageProps<'/casa
       <StockSearchForm defaultValue={query} autoFocus={!query} />
       {query &&
         (found.length === 0 ? (
-          <Card>
-            <CardContent className="space-y-3 py-2 text-center text-sm text-muted-foreground">
-              <p>Nada no estoque com &ldquo;{query}&rdquo;.</p>
-              <Button asChild variant="outline">
-                <Link href={`/casa/produtos/novo?nome=${encodeURIComponent(query)}`}>
-                  Cadastrar &ldquo;{query}&rdquo;
-                </Link>
-              </Button>
-            </CardContent>
-          </Card>
+          <div className="rounded-lg border bg-card">
+            <EmptyState
+              action={
+                <Button asChild variant="outline">
+                  <Link href={`/casa/produtos/novo?nome=${encodeURIComponent(query)}`}>
+                    Cadastrar &ldquo;{query}&rdquo;
+                  </Link>
+                </Button>
+              }
+            >
+              Nada no estoque com &ldquo;{query}&rdquo;.
+            </EmptyState>
+          </div>
         ) : (
-          <Card className="gap-0 py-0">
-            <CardContent className="px-0">
-              <p className="px-4 py-3 text-sm text-muted-foreground sm:px-6">
+          <section aria-label="Resultados" className="overflow-hidden rounded-lg border bg-card">
+            <header className="flex min-h-12 items-center border-b px-4">
+              <h2 className="text-sm text-muted-foreground" aria-live="polite">
                 {found.length} {found.length === 1 ? 'produto' : 'produtos'}
-              </p>
-              <ProductList products={found} showCategory className="border-t" />
-            </CardContent>
-          </Card>
+              </h2>
+            </header>
+            <ProductList products={found} showCategory />
+          </section>
         ))}
     </div>
   );

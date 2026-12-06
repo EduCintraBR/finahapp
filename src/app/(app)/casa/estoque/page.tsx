@@ -5,16 +5,13 @@ import { PageHeader } from '@/components/layout/page-header';
 import { ProductList } from '@/components/stock/product-list';
 import { StockSearchForm } from '@/components/stock/search-form';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { chipVariants } from '@/components/ui/chip';
+import { EmptyState } from '@/components/ui/states';
 import { getDb } from '@/db/client';
 import { listStockCategories, stockOverview, type ProductSummary } from '@/db/queries/stock';
 import { today } from '@/domain/dates';
-import { cn } from '@/lib/utils';
 
 export const metadata: Metadata = { title: 'Estoque' };
-
-const CHIP =
-  'inline-flex h-8 shrink-0 items-center rounded-full border px-3 text-sm whitespace-nowrap transition-colors';
 
 /**
  * Estoque por categoria (D81): chips das categorias no topo; a lista agrupa pela categoria (ou, dentro de uma
@@ -44,7 +41,7 @@ export default async function StockPage({ searchParams }: PageProps<'/casa/estoq
   const newHref = selected ? `/casa/produtos/novo?categoria=${selected.id}` : '/casa/produtos/novo';
 
   return (
-    <div className="mx-auto max-w-2xl space-y-4">
+    <div className="mx-auto max-w-2xl space-y-5">
       <PageHeader
         title={selected?.name ?? 'Estoque'}
         description={`${shown.length} ${shown.length === 1 ? 'produto' : 'produtos'}`}
@@ -58,16 +55,12 @@ export default async function StockPage({ searchParams }: PageProps<'/casa/estoq
       />
       <StockSearchForm />
       {tops.length > 0 && (
-        <nav aria-label="Categorias" className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1">
+        // a fileira rola de lado: py-1 para o alvo de 44px dos chips não ser cortado
+        <nav aria-label="Categorias" className="-mx-4 flex gap-2 overflow-x-auto px-4 py-1">
           <Link
             href="/casa/estoque"
             aria-current={!selected ? 'page' : undefined}
-            className={cn(
-              CHIP,
-              !selected
-                ? 'border-primary/60 bg-primary/10 font-medium text-primary'
-                : 'text-muted-foreground hover:bg-accent',
-            )}
+            className={chipVariants({ active: !selected })}
           >
             Todas
           </Link>
@@ -76,12 +69,7 @@ export default async function StockPage({ searchParams }: PageProps<'/casa/estoq
               key={t.id}
               href={`/casa/estoque?categoria=${t.id}`}
               aria-current={selected?.id === t.id ? 'page' : undefined}
-              className={cn(
-                CHIP,
-                selected?.id === t.id
-                  ? 'border-primary/60 bg-primary/10 font-medium text-primary'
-                  : 'text-muted-foreground hover:bg-accent',
-              )}
+              className={chipVariants({ active: selected?.id === t.id })}
             >
               {t.name}
             </Link>
@@ -90,28 +78,27 @@ export default async function StockPage({ searchParams }: PageProps<'/casa/estoq
       )}
 
       {shown.length === 0 ? (
-        <Card>
-          <CardContent className="space-y-3 py-2 text-center text-sm text-muted-foreground">
-            <p>
-              {selected ? `Nenhum produto em ${selected.name} ainda.` : 'Nenhum produto cadastrado ainda.'}
-            </p>
-            <Button asChild variant="outline">
-              <Link href={tops.length === 0 ? '/casa' : newHref}>
-                {tops.length === 0 ? 'Começar pelas categorias' : 'Cadastrar produto'}
-              </Link>
-            </Button>
-          </CardContent>
-        </Card>
+        <div className="rounded-lg border bg-card">
+          <EmptyState
+            action={
+              <Button asChild variant="outline">
+                <Link href={tops.length === 0 ? '/casa' : newHref}>
+                  {tops.length === 0 ? 'Começar pelas categorias' : 'Cadastrar produto'}
+                </Link>
+              </Button>
+            }
+          >
+            {selected ? `Nenhum produto em ${selected.name} ainda.` : 'Nenhum produto cadastrado ainda.'}
+          </EmptyState>
+        </div>
       ) : (
         ordered.map(([name, items]) => (
-          <Card key={name} className="gap-0 py-0">
-            <CardHeader className="py-3">
-              <CardTitle className="text-sm font-semibold">{name}</CardTitle>
-            </CardHeader>
-            <CardContent className="border-t px-0">
-              <ProductList products={items} />
-            </CardContent>
-          </Card>
+          <section key={name} aria-label={name} className="overflow-hidden rounded-lg border bg-card">
+            <header className="flex min-h-12 items-center border-b px-4">
+              <h2 className="text-[1.1875rem] font-semibold tracking-[-0.01em]">{name}</h2>
+            </header>
+            <ProductList products={items} />
+          </section>
         ))
       )}
     </div>

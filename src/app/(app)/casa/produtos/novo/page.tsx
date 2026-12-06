@@ -4,7 +4,7 @@ import { FormCard } from '@/components/forms/form-card';
 import { PageHeader } from '@/components/layout/page-header';
 import { ProductForm } from '@/components/stock/stock-forms';
 import { Button } from '@/components/ui/button';
-import { CardContent, CardDescription, CardHeader } from '@/components/ui/card';
+import { CardContent } from '@/components/ui/card';
 import { getDb } from '@/db/client';
 import { listStockCategories, listStockLocations, listStockPeople } from '@/db/queries/stock';
 import { medicineCategoryIds } from '@/domain/stock/catalog';
@@ -23,17 +23,15 @@ export default async function NewProductPage({ searchParams }: PageProps<'/casa/
 
   return (
     <div className="mx-auto max-w-lg space-y-4">
-      <PageHeader title="Novo produto" back={{ href: '/casa/estoque', label: 'Estoque' }} />
+      <PageHeader
+        title="Novo produto"
+        description="O produto é o item do catálogo (Arroz branco, Água mineral). O que entra em casa fica nos lotes, cada um com a sua validade."
+        back={{ href: '/casa/estoque', label: 'Estoque' }}
+      />
       <FormCard>
-        <CardHeader>
-          <CardDescription>
-            O produto é o item do catálogo (Arroz branco, Água mineral). O que entra em casa fica nos lotes,
-            cada um com a sua validade.
-          </CardDescription>
-        </CardHeader>
         <CardContent>
           {categories.length === 0 ? (
-            <div className="space-y-3 text-sm text-muted-foreground">
+            <div className="flex flex-col items-start gap-3 text-base text-muted-foreground">
               <p>Antes, crie as categorias da Casa.</p>
               <Button asChild>
                 <Link href="/casa">Começar pelas categorias</Link>
