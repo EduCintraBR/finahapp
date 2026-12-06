@@ -25,8 +25,9 @@ const RANK: Record<RulerMark, number> = { late: 3, pay: 2, receive: 1 };
 
 /**
  * Régua do mês da Início (D-UI-4): um quadrado por dia e uma marca por dia com pendência. Só apresentação, a partir
- * dos pendentes que a tela já carrega (`listPending`): nenhuma conta de dinheiro. "Atrasado" é vencimento antes de
- * hoje, para conta ou receita (como no resto do app). Em mês passado ou futuro não há "hoje".
+ * dos pendentes (`listPending`) e das faturas a pagar (`listInvoicesDue`) carregados pela tela: nenhuma conta de
+ * dinheiro. "Atrasada" é vencimento antes de hoje, para conta, fatura ou receita (como no resto do app). Em mês
+ * passado ou futuro não há "hoje".
  */
 export function buildRuler(month: ISODate, today: ISODate, pending: RulerItem[]): Ruler {
   const first = monthStart(month);

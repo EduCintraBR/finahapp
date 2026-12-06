@@ -10,13 +10,13 @@ const MARK: Record<RulerMark, string> = {
   late: 'bg-destructive',
 };
 
-/** a régua conta só lançamentos pendentes (listPending): as faturas de cartão ficam em Cartões */
-const EMPTY = 'Nenhuma conta pendente no mês. Faturas em Cartões.';
+/** a régua soma contas pendentes (`listPending`) e faturas a vencer/atrasadas (`listInvoicesDue`) */
+const EMPTY = 'Nada pendente no mês.';
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const LEGEND: Record<RulerMark, (n: number) => string> = {
-  pay: (n) => plural(n, 'conta a pagar', 'contas a pagar'),
-  late: (n) => plural(n, 'conta atrasada', 'contas atrasadas'),
+  pay: (n) => `${n} a pagar`,
+  late: (n) => plural(n, 'atrasada', 'atrasadas'),
   receive: (n) => `${n} a receber`,
 };
 

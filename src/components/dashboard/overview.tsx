@@ -98,7 +98,7 @@ export function HomeSummary({
   accountName: string;
   balanceCents: number;
   summary: CashSummary;
-  /** pendentes a pagar já vencidos (a nota sob "A pagar") */
+  /** contas e faturas a pagar já vencidas (a nota sob "A pagar") */
   overdueCount: number;
   suffix?: string;
 }) {
@@ -192,7 +192,7 @@ export function HomeSummary({
           hint={
             overdueCount > 0 ? (
               <span className="font-medium text-destructive">
-                {overdueCount === 1 ? '1 conta atrasada' : `${overdueCount} contas atrasadas`}
+                {overdueCount === 1 ? '1 atrasada' : `${overdueCount} atrasadas`}
               </span>
             ) : undefined
           }
