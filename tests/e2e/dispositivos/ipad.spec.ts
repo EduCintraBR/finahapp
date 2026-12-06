@@ -7,6 +7,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { e2eEnv } from '../env';
 import { login } from '../login';
+import { createSplitEntries, removeSplitEntries, type SplitEntry } from './split-data';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -124,4 +125,49 @@ test('(+) abre o painel como janela central, com o foco na 1ª opção; Esc fech
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
   await expect(plus).toBeFocused();
+});
+
+test.describe('D-UI-8: lista e detalhe lado a lado só na paisagem', () => {
+  let rows: SplitEntry[] = [];
+  const pane = () => page.getByRole('complementary', { name: 'Detalhe do lançamento' });
+  const row = (e: SplitEntry) => page.locator(`main a[data-entry-id="${e.id}"]`);
+
+  test.beforeAll(async () => {
+    rows = await createSplitEntries('ipad');
+  });
+  test.afterAll(async () => removeSplitEntries(rows));
+
+  test('retrato 820×1180: tocar na linha abre a tela inteira, sem painel', async () => {
+    await page.setViewportSize({ width: 820, height: 1180 });
+    await page.goto('/lancamentos');
+    await row(rows[0]!).click();
+    await expect(page).toHaveURL(new RegExp(`/lancamentos/${rows[0]!.id}\\?voltar=`));
+    await expect(page.getByRole('heading', { level: 1, name: rows[0]!.description })).toBeVisible();
+    await expect(pane()).toHaveCount(0);
+    await noHorizontalScroll('/lancamentos/[id]');
+  });
+
+  test('paisagem 1180×820: painel ao lado; F5 e giro mantêm o lançamento legível', async () => {
+    await page.setViewportSize({ width: 1180, height: 820 });
+    await page.goto('/lancamentos');
+    await expect(page.locator('html[data-shortcuts="on"]')).toHaveCount(1); // hidratou: o toque abre o painel
+    await row(rows[0]!).click();
+    await expect(page).toHaveURL(new RegExp(`[?&]detalhe=${rows[0]!.id}`));
+    await expect(pane().getByRole('heading', { level: 2, name: rows[0]!.description })).toBeVisible();
+    await expect(row(rows[0]!)).toHaveAttribute('aria-current', 'true');
+    await noHorizontalScroll('/lancamentos?detalhe');
+
+    await page.reload();
+    await expect(pane()).toBeVisible();
+    await expect(row(rows[0]!)).toBeVisible();
+
+    // girou para o retrato: o detalhe ocupa a tela, sem rolagem lateral; de volta à paisagem, os dois lados
+    await page.setViewportSize({ width: 820, height: 1180 });
+    await expect(pane().getByRole('heading', { level: 2 })).toBeVisible();
+    await expect(row(rows[0]!)).toBeHidden();
+    await noHorizontalScroll('/lancamentos?detalhe (retrato)');
+    await page.setViewportSize({ width: 1180, height: 820 });
+    await expect(row(rows[0]!)).toBeVisible();
+    await expect(pane()).toBeVisible();
+  });
 });
