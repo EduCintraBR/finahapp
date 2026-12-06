@@ -1,7 +1,8 @@
 import { addDays, compareDates, monthEnd, monthStart, parseISODate, type ISODate } from '@/domain/dates';
 
-/** Marca sob o dia: conta atrasada, conta a pagar ou valor a receber (uma por dia, nessa prioridade). */
-export type RulerMark = 'late' | 'pay' | 'receive';
+/** Marca sob o dia: conta atrasada, receita atrasada, conta a pagar ou valor a receber (uma por dia, nessa
+ * prioridade). */
+export type RulerMark = 'late' | 'lateReceive' | 'pay' | 'receive';
 
 export type RulerDay = {
   date: ISODate;
@@ -32,7 +33,7 @@ export type Ruler = {
 /** O que a régua precisa de um pendente: o vencimento e se é entrada. */
 export type RulerItem = { dueDate: ISODate | null; income: boolean };
 
-const RANK: Record<RulerMark, number> = { late: 3, pay: 2, receive: 1 };
+const RANK: Record<RulerMark, number> = { late: 4, lateReceive: 3, pay: 2, receive: 1 };
 
 /**
  * Régua do mês da Início (D-UI-4): um quadrado por dia e uma marca por dia com pendência. Só apresentação, a partir
@@ -50,11 +51,10 @@ export function buildRuler(month: ISODate, today: ISODate, pending: RulerItem[])
   for (const p of pending) {
     if (!p.dueDate) continue;
     const isLate = compareDates(p.dueDate, today) < 0;
-    const mark: RulerMark = isLate ? 'late' : p.income ? 'receive' : 'pay';
-    if (isLate) counts[p.income ? 'lateReceive' : 'late'] += 1;
-    else counts[mark] += 1;
+    const mark: RulerMark = isLate ? (p.income ? 'lateReceive' : 'late') : p.income ? 'receive' : 'pay';
+    counts[mark] += 1;
     if (compareDates(p.dueDate, first) < 0) {
-      if (mark === 'late') earlierLate += 1;
+      if (isLate) earlierLate += 1;
       continue;
     }
     if (compareDates(p.dueDate, last) > 0) continue;

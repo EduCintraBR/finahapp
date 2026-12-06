@@ -43,6 +43,8 @@ test('Lançar: baixar o valor depois do aviso de saldo recalcula o aporte, sem m
   const alert = page.locator('main').getByRole('alert');
   await expect(fields.getByLabel('Valor do aporte')).toHaveValue('500,00');
   await expect(alert).toContainText('500,00');
+  await expect(alert).toHaveCount(1); // a falta aparece uma vez só: no bloco do aporte, sem o aviso vermelho repetido
+  await expect(fields.getByRole('alert')).toHaveCount(1);
   await fields.getByLabel('De onde veio').fill('Poupança');
 
   // baixa o valor: agora faltam R$ 100,00; o bloco do aporte e o aviso antigo de saldo somem juntos

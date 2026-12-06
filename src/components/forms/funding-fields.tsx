@@ -24,10 +24,13 @@ export function FundingFields({
   shortCents,
   idPrefix,
   stale = false,
+  announce = false,
 }: {
   shortCents: number;
   idPrefix: string;
   stale?: boolean;
+  /** o formulário não mostra o `<FormError>` da mesma falta: o título do bloco é o alerta lido pelo leitor de tela */
+  announce?: boolean;
 }) {
   return (
     <fieldset
@@ -36,9 +39,11 @@ export function FundingFields({
       disabled={stale}
       aria-label="Aporte"
       data-testid="funding-fields"
-      className="min-w-0 space-y-3 rounded-lg border border-warning bg-warning/10 p-3"
+      className="min-w-0 space-y-3 rounded-lg border border-warning bg-warning/10 p-3 focus-within:border-foreground"
     >
-      <p className="text-sm font-medium">Saldo insuficiente: faltam {formatBRL(shortCents)} na conta.</p>
+      <p role={announce ? 'alert' : undefined} className="text-sm font-medium">
+        Saldo insuficiente: faltam {formatBRL(shortCents)} na conta.
+      </p>
       <p className="text-xs text-muted-foreground">
         Registre de onde veio o dinheiro que cobre a diferença. Ele entra no saldo como um aporte (fora das
         receitas do mês), com a sua observação.

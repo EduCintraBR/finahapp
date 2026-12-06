@@ -94,15 +94,12 @@ export default async function TemplatesPage() {
                           `dia ${t.dayOfMonth}`,
                           t.categoryName,
                           PAYMENT_METHOD_LABEL[t.paymentMethod],
-                          t.type === 'RECURRING_VARIABLE' && (
-                            <Tag key="var" tone="open">
-                              estimado
-                            </Tag>
-                          ),
-                          st.label && (
-                            <Tag key="st" tone="neutral">
-                              {st.label}
-                            </Tag>
+                          // as Tags vão juntas num fato só: a vírgula do ListRow fica só entre textos
+                          (t.type === 'RECURRING_VARIABLE' || st.label) && (
+                            <span key="tags" className="inline-flex flex-wrap items-center gap-1">
+                              {t.type === 'RECURRING_VARIABLE' && <Tag tone="open">Estimado</Tag>}
+                              {st.label && <Tag tone="neutral">{st.label}</Tag>}
+                            </span>
                           ),
                         ]}
                         value={

@@ -8,12 +8,15 @@ const MARK: Record<RulerMark, string> = {
   pay: 'border border-foreground',
   receive: 'rounded-full bg-income',
   late: 'bg-destructive',
+  /** receita atrasada: a forma de "a receber" (círculo) com a cor de atrasado, distinta da conta atrasada */
+  lateReceive: 'rounded-full bg-destructive',
 };
 
 /** a régua soma contas pendentes (`listPending`) e faturas a vencer/atrasadas (`listInvoicesDue`) */
 const EMPTY = 'Nada pendente no mês.';
 /** em mês futuro os fixos previstos entram em "A pagar", mas ainda não viraram lançamentos na régua */
-const EMPTY_FUTURE = 'Nada lançado ainda. Os fixos previstos estão em A pagar.';
+// espaço não separável: "A" não fica sozinho no fim da linha em 375px
+const EMPTY_FUTURE = 'Nada lançado ainda. O que os fixos preveem fica em A\u00a0pagar e A\u00a0receber.';
 const FUTURE_NOTE = 'fixos fora da régua';
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -21,7 +24,7 @@ type LegendKey = keyof RulerCounts;
 const LEGEND: Record<LegendKey, { mark: RulerMark; text: (n: number) => string }> = {
   pay: { mark: 'pay', text: (n) => `${n} a pagar` },
   late: { mark: 'late', text: (n) => plural(n, 'atrasada', 'atrasadas') },
-  lateReceive: { mark: 'late', text: (n) => plural(n, 'a receber atrasado', 'a receber atrasados') },
+  lateReceive: { mark: 'lateReceive', text: (n) => plural(n, 'a receber atrasado', 'a receber atrasados') },
   receive: { mark: 'receive', text: (n) => `${n} a receber` },
 };
 
@@ -31,7 +34,7 @@ function Mark({ kind, className }: { kind: RulerMark; className?: string }) {
 
 /**
  * Régua do mês (D-UI-4, DESIGN.md §8): um quadrado por dia (passado cheio em tinta 2, hoje amarelo, futuro em
- * contorno) e, embaixo, uma marca por dia com pendência (a pagar, a receber, atrasada); os atrasados de meses
+ * contorno) e, embaixo, uma marca por dia com pendência (a pagar, a receber, atrasada, a receber atrasado); os atrasados de meses
  * anteriores ficam num marcador antes do dia 1. A régua inteira é um link para o previsto do mês. O desenho é
  * `aria-hidden`: o nome do link diz o mesmo em texto, e a legenda mostra as contagens.
  */

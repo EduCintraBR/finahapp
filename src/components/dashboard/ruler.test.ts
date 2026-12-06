@@ -44,6 +44,19 @@ describe('buildRuler', () => {
     expect(r.days[24]!.mark).toBe('pay');
   });
 
+  it('receita atrasada tem marca própria; no mesmo dia a conta atrasada prevalece', () => {
+    const r = buildRuler('2026-12-01', '2026-12-10', [
+      { dueDate: '2026-12-02', income: true }, // a receber atrasado
+      { dueDate: '2026-12-04', income: true },
+      { dueDate: '2026-12-04', income: false }, // atrasada vence a receita atrasada
+      { dueDate: '2026-12-06', income: true },
+      { dueDate: '2026-12-06', income: false }, // atrasada
+    ]);
+    expect(r.days[1]!.mark).toBe('lateReceive');
+    expect(r.days[3]!.mark).toBe('late');
+    expect(r.counts).toEqual({ late: 2, lateReceive: 3, pay: 0, receive: 0 });
+  });
+
   it('atrasados de meses anteriores ficam no marcador antes do dia 1 e separam receita atrasada', () => {
     const r = buildRuler('2026-12-01', '2026-12-05', [
       { dueDate: '2026-11-28', income: false },
