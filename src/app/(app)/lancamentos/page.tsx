@@ -2,12 +2,11 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { Search } from 'lucide-react';
 import { auth } from '@/auth';
-import { MonthKpis } from '@/components/dashboard/overview';
+import { EntriesSummary } from '@/components/entries/entries-summary';
 import { EntryList } from '@/components/entries/entry-list';
+import { MoreFilters } from '@/components/entries/more-filters';
 import { monthSuffix } from '@/components/layout/month-link';
 import { PageHeader } from '@/components/layout/page-header';
-import { Amount } from '@/components/money/amount';
-import { Card } from '@/components/ui/card';
 import { FilterChip } from '@/components/ui/filter-chip';
 import { Input } from '@/components/ui/input';
 import { getDb } from '@/db/client';
@@ -73,7 +72,9 @@ export default async function EntriesPage({ searchParams }: PageProps<'/lancamen
       ...choices.map(([v, label]) => ({ label, href: hrefWith(key, v), active: v === current })),
     ],
   });
-  const chips = [
+
+  // UX-5: os 3 filtros mais usados à vista; Meio, De quem é e Quem lançou reunidos em "Mais filtros"
+  const primaryChips = [
     {
       label: 'Tipo',
       ...chip('tipo', filters.kind, 'Receitas e despesas', [
@@ -83,9 +84,9 @@ export default async function EntriesPage({ searchParams }: PageProps<'/lancamen
     },
     {
       label: 'Situação',
-      ...chip('status', filters.status, 'Pagos e pendentes', [
+      ...chip('status', filters.status, 'Pagos e a pagar', [
         ['POSTED', 'Pagos'],
-        ['PENDING', 'Pendentes'],
+        ['PENDING', 'A pagar ou receber'],
       ]),
     },
     {
@@ -94,8 +95,6 @@ export default async function EntriesPage({ searchParams }: PageProps<'/lancamen
         'categoria',
         filters.categoryId,
         'Todas as categorias',
-        // mesmo nome em despesa e receita (ex.: Empréstimo): a de receita ganha o sufixo
-        // mãe e filhas juntas: "Mercado", "Mercado › Hortifruti" (filtrar pela mãe inclui as filhas)
         categories
           .map((c) => ({
             c,
@@ -110,6 +109,8 @@ export default async function EntriesPage({ searchParams }: PageProps<'/lancamen
           ]),
       ),
     },
+  ];
+  const secondaryGroups = [
     {
       label: 'Meio',
       ...chip(
@@ -139,30 +140,16 @@ export default async function EntriesPage({ searchParams }: PageProps<'/lancamen
 
   const activeFilters = Object.entries(filters).filter(([k, v]) => k !== 'month' && v !== undefined).length;
   const mesParam = toMonthParam(month);
+  const clearHref = `/lancamentos?mes=${mesParam}`;
   const returnTo = `/lancamentos?${new URLSearchParams(params)}`;
 
   return (
-    <div className="space-y-4">
-      {/* Fixos, Empréstimos, Importar e Conferir ficam no "Mais" (celular) e na sidebar (desktop) */}
+    <div className="space-y-5">
       <PageHeader title="Lançamentos" />
 
-      {summary && (
-        <Card className="gap-0 py-0" aria-label="Resumo do mês">
-          <MonthKpis summary={summary} suffix={suffix} wide />
-          <div
-            className="flex items-baseline justify-between gap-3 border-t px-4 py-3 text-sm sm:px-6"
-            data-testid="kpi-saidas"
-          >
-            <span>
-              <span className="font-medium">Saídas do mês</span>
-              <span className="block text-xs text-muted-foreground">já saiu + a pagar, com atrasados</span>
-            </span>
-            <Amount cents={summary.outTotalCents} className="text-lg font-semibold whitespace-nowrap" />
-          </div>
-        </Card>
-      )}
+      {summary && <EntriesSummary summary={summary} suffix={suffix} />}
 
-      <div className="space-y-2">
+      <div className="space-y-2.5">
         <form method="get" role="search" className="relative">
           {Object.entries(params)
             .filter(([k]) => k !== 'q')
@@ -182,24 +169,22 @@ export default async function EntriesPage({ searchParams }: PageProps<'/lancamen
             className="pl-9"
           />
         </form>
-        <div
-          className="-mx-4 flex [scrollbar-width:none] gap-2 overflow-x-auto px-4 py-1"
-          aria-label="Filtros"
-        >
-          {chips.map((c) => (
+        <div className="flex flex-wrap items-center gap-2" aria-label="Filtros">
+          {primaryChips.map((c) => (
             <FilterChip key={c.label} label={c.label} value={c.value} options={c.options} />
           ))}
+          <MoreFilters groups={secondaryGroups} />
           {activeFilters > 0 && (
             <Link
-              href={`/lancamentos?mes=${mesParam}`}
-              className="inline-flex h-8 shrink-0 items-center px-2 text-sm font-medium whitespace-nowrap text-primary"
+              href={clearHref}
+              className="inline-flex min-h-11 shrink-0 items-center rounded-md px-2 text-sm font-semibold underline decoration-rule-strong underline-offset-4 transition-[background-color] duration-120 ease-concreto hover:bg-accent"
             >
               Limpar filtros
             </Link>
           )}
         </div>
         {activeFilters > 0 && (
-          <p className="text-xs text-muted-foreground">
+          <p className="text-meta text-muted-foreground">
             O resumo acima é do mês inteiro; a lista segue os filtros.
           </p>
         )}
@@ -212,6 +197,8 @@ export default async function EntriesPage({ searchParams }: PageProps<'/lancamen
         month={month}
         viewerId={session?.user?.id}
         table
+        hasFilters={activeFilters > 0}
+        clearHref={clearHref}
       />
     </div>
   );

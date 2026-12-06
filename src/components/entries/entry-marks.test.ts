@@ -25,13 +25,13 @@ describe('entryMarks', () => {
     expect(text({ ...base, postedDate: '2026-12-28' })).toEqual(['Agendado para 28/12']);
   });
 
-  it('de quem é, fixo e antecipado', () => {
+  it('de quem é, fixo e paga antes do vencimento (UX-8)', () => {
     expect(
       text({ ...base, beneficiaryName: 'Viviane', recurringTemplateId: 't1', anticipatesId: 'x1' }),
-    ).toEqual(['de Viviane', 'fixo', 'Antecipado']);
+    ).toEqual(['de Viviane', 'fixo', 'Paga antes do vencimento']);
   });
 
-  it('agendado não diz "Antecipado" ao mesmo tempo', () => {
+  it('agendado não diz "Paga antes do vencimento" ao mesmo tempo', () => {
     expect(text({ ...base, postedDate: '2026-12-28', anticipatesId: 'x1' })).toEqual(['Agendado para 28/12']);
   });
 });

@@ -6,7 +6,8 @@ import { formatDateBR, type ISODate } from '@/domain/dates';
 /**
  * O que a linha de um lançamento diz além da data e da categoria (o mesmo do `EntryList`): de quem é o gasto, se
  * veio de um fixo, "Agendado para dd/mm" (marcado como pago com data depois de hoje: o dinheiro ainda não saiu) e
- * "Antecipado" (conta paga antes do vencimento). Vai no `detail` da `ListRow`; itens falsos são ignorados.
+ * "Paga antes do vencimento" (UX-8: conta paga antes do vencimento; parcelas seguem com "Antecipar"). Vai no
+ * `detail` da `ListRow`; itens falsos são ignorados.
  */
 export function entryMarks(
   e: Pick<EntryRow, 'status' | 'postedDate' | 'beneficiaryName' | 'recurringTemplateId' | 'anticipatesId'>,
@@ -23,7 +24,7 @@ export function entryMarks(
     ),
     e.anticipatesId && !scheduled && (
       <Tag key="anticipated" tone="paid">
-        Antecipado
+        Paga antes do vencimento
       </Tag>
     ),
   ];

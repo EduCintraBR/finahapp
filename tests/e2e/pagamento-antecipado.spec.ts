@@ -79,17 +79,17 @@ test('paga hoje, com desconto, uma conta que vence no mês que vem', async () =>
 test('o pagamento fica neste mês, com o desconto, ligado à conta original', async () => {
   await page.goto('/lancamentos');
   const row = page.getByRole('link', { name: /Parcela antecipada/ });
-  await expect(row).toContainText('Antecipado');
+  await expect(row).toContainText('Paga antes do vencimento');
   await expect(row).toContainText('215,93');
   await row.click();
 
-  await expect(page.getByText('Pago antecipado').first()).toBeVisible();
+  await expect(page.getByText('Paga antes do vencimento').first()).toBeVisible();
   await expect(page.getByTestId('entry-discount')).toContainText('1,87');
   await expect(page.getByText('Previsto')).toBeVisible();
   await noHorizontalScroll();
 
   await page.getByTestId('anticipation-link').click(); // → conta original
-  await expect(page.getByText('Pago antes').first()).toBeVisible();
+  await expect(page.getByText(/Substituída pelo pagamento de/).first()).toBeVisible();
   await expect(page.getByText(/não entra nas somas de/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Confirmar pagamento' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Excluir' })).toHaveCount(0);
@@ -102,8 +102,7 @@ test('o pagamento fica neste mês, com o desconto, ligado à conta original', as
 test('no mês do vencimento a conta original aparece marcada, sem somar', async () => {
   await page.goto(`/lancamentos?mes=${nextParam}`);
   const row = page.getByRole('link', { name: /Parcela antecipada/ });
-  await expect(row).toContainText('Pago antes');
-  await expect(row).toContainText('fora das somas');
+  await expect(row).toContainText('Substituída por pagamento anterior');
   await noHorizontalScroll();
 });
 
@@ -115,12 +114,12 @@ test('estornar o pagamento devolve a conta para "a pagar" e o dinheiro ao saldo'
   await page.getByRole('link', { name: /Parcela antecipada/ }).click();
   await page.getByRole('button', { name: 'Estornar pagamento' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Estornar' }).click();
-  await expect(page.getByText('Pendente').first())
+  await expect(page.getByText('A pagar').first())
     .toBeVisible({ timeout: 15_000 })
     .catch(() => undefined);
 
   expect(await balance()).toBe(balanceAfterPay + 21_593);
   expect(await nextMonthPayable()).toBe(payableAfterPay + 21_780);
   await page.goto(`/lancamentos?mes=${nextParam}`);
-  await expect(page.getByRole('link', { name: /Parcela antecipada/ })).toContainText('Pendente');
+  await expect(page.getByRole('link', { name: /Parcela antecipada/ })).toContainText('A pagar');
 });

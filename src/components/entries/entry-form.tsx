@@ -245,10 +245,9 @@ export function EntryForm({
               aria-checked={mode === m}
               onClick={() => pick(m)}
               className={cn(
-                'h-9 rounded-md text-sm font-medium transition-colors',
-                mode === m ? 'bg-background shadow-sm' : 'text-muted-foreground',
-                mode === m &&
-                  (m === 'INCOME' ? 'text-income' : m === 'EXPENSE' ? 'text-expense' : 'text-primary'),
+                'min-h-11 rounded-md text-sm font-medium transition-[background-color,color] duration-120 ease-concreto',
+                mode === m ? 'bg-card font-semibold text-foreground' : 'text-muted-foreground',
+                mode === m && m === 'INCOME' && 'text-income',
               )}
             >
               {m === 'EXPENSE'
@@ -289,7 +288,7 @@ export function EntryForm({
           onChange={(e) => setAmountText(e.target.value)}
           className={cn(
             'h-14 pl-12 text-3xl font-semibold tracking-tight md:text-3xl',
-            mode === 'INCOME' ? 'text-income' : mode === 'EXPENSE' ? 'text-expense' : undefined,
+            mode === 'INCOME' ? 'text-income' : 'text-foreground',
           )}
           prefixClassName="text-lg"
         />

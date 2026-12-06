@@ -55,8 +55,7 @@ test('despesa lançada sem "Já paguei" fica a pagar (vencida se a data passou) 
   const opening = monthStart(today()); // primeiro dia do controle: a data mais antiga permitida
   await newExpense('Cemig vencida', 31_000, { paid: false, date: opening });
   const row = page.getByRole('link', { name: /Cemig vencida/ });
-  await expect(row).toContainText('Pendente');
-  if (opening !== today()) await expect(row).toContainText('Atrasada desde');
+  await expect(row).toContainText(opening !== today() ? 'Atrasada desde' : 'Vence hoje');
   expect(await balance()).toBe(before); // continua tudo na conta
 
   // aparece em "Pendentes" na Home, pronta para a baixa
@@ -96,8 +95,7 @@ test('receita sem "Recebi" fica a receber e atrasada, e só entra no saldo na ba
   await expect(page).toHaveURL(/\/lancamentos(\?|$)/);
 
   const row = page.getByRole('link', { name: /Freela a receber/ });
-  await expect(row).toContainText('Pendente');
-  if (opening !== today()) await expect(row).toContainText('Atrasada desde');
+  await expect(row).toContainText(opening !== today() ? 'Atrasada desde' : 'Vence hoje');
   expect(await balance()).toBe(before); // não entrou sozinha, mesmo com a data já vencida
 
   await row.click();
@@ -112,11 +110,11 @@ test('despesa que nasceu paga pode voltar a "a pagar"', async () => {
   await newExpense('Paga sem querer', 1_000, { paid: true, date: today() });
   const row = page.getByRole('link', { name: /Paga sem querer/ });
   await expect(row).toBeVisible();
-  await expect(row).not.toContainText('Pendente'); // pago é o caso normal: sem selo
+  await expect(row).not.toContainText(/A pagar|Vence hoje|Atrasada/); // pago é o caso normal: sem selo
   await row.click();
   await moreAction(page, 'Marcar como a pagar');
   await page.getByRole('alertdialog').getByRole('button', { name: 'Marcar como a pagar' }).click();
-  await expect(page.getByText('Pendente').first()).toBeVisible();
+  await expect(page.getByText('A pagar', { exact: true }).first()).toBeVisible();
   await expect(page.getByRole('button', { name: 'Marcar como a pagar' })).toHaveCount(0);
 });
 
@@ -136,7 +134,7 @@ test('despesa paga: na edição, desmarcar "Já paguei" e salvar a devolve para 
   await form.getByRole('button', { name: 'Salvar alterações' }).click();
 
   await expect(page).toHaveURL(/\/lancamentos/);
-  await expect(page.getByRole('link', { name: /Cemig Outubro/ })).toContainText('Pendente');
+  await expect(page.getByRole('link', { name: /Cemig Outubro/ })).toContainText('Vence hoje');
   expect(await balance()).toBe(before + 5_000); // o valor voltou para o saldo
 });
 
@@ -164,7 +162,7 @@ test('receita recebida: na edição, desmarcar "Recebi" e salvar a devolve para 
   await form.getByRole('button', { name: 'Salvar alterações' }).click();
 
   await expect(page).toHaveURL(/\/lancamentos/);
-  await expect(page.getByRole('link', { name: /Venda recebida/ })).toContainText('Pendente');
+  await expect(page.getByRole('link', { name: /Venda recebida/ })).toContainText('Vence hoje');
   expect(await balance()).toBe(before - 8_000); // saiu do saldo até a baixa
 });
 

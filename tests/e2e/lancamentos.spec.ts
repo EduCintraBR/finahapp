@@ -21,15 +21,23 @@ test.beforeEach(async ({ page }) => {
 });
 
 test('resumo do mês: Saídas = Saiu + A pagar, e os números são os mesmos da Início', async ({ page }) => {
+  // UX-5: no celular os 4 números começam recolhidos atrás de "Ver resumo do mês"
+  const toggle = page.getByRole('button', { name: 'Ver resumo do mês' });
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(async () => {
+    if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+    await expect(page.getByTestId('kpi-saiu')).toBeVisible({ timeout: 1_000 });
+  }).toPass();
+
   const [saiu, aPagar, saidas, entrou] = [
-    await kpi(page, 'saiu'),
-    await kpi(page, 'a-pagar'),
-    await kpi(page, 'saidas'),
+    Math.abs(await kpi(page, 'saiu')),
+    Math.abs(await kpi(page, 'a-pagar')),
+    Math.abs(await kpi(page, 'saidas')),
     await kpi(page, 'entrou'),
   ];
   expect(saidas).toBe(saiu + aPagar);
   await page.goto('/');
-  // na Início, as saídas vêm com o sinal "−" (DESIGN.md §4): compara o valor
+  // na Início e em Lançamentos, as saídas vêm com o sinal "−" (DESIGN.md §4): compara o valor
   expect(Math.abs(await kpi(page, 'saiu'))).toBe(saiu);
   expect(Math.abs(await kpi(page, 'a-pagar'))).toBe(aPagar);
   expect(await kpi(page, 'entrou')).toBe(entrou);
@@ -55,8 +63,20 @@ test('filtros em botões: escolher no painel muda a URL e a lista; "Limpar filtr
     .allInnerTexts())
     expect(amount).not.toMatch(/−/);
 
-  await page.getByRole('link', { name: 'Limpar filtros' }).click();
+  await page.getByLabel('Filtros').getByRole('link', { name: 'Limpar filtros' }).click();
   await expect(page).not.toHaveURL(/tipo=/);
   await expect(page.getByRole('button', { name: 'Tipo', exact: true })).toBeVisible();
+
+  // UX-5: "Mais filtros" reúne Meio, De quem é e Quem lançou direto no painel
+  const more = page.getByRole('button', { name: 'Mais filtros' });
+  await expect(async () => {
+    if (!(await page.getByRole('dialog', { name: 'Mais filtros' }).isVisible())) await more.click();
+    await expect(page.getByRole('dialog', { name: 'Mais filtros' })).toBeVisible({ timeout: 1_000 });
+  }).toPass();
+  await page.getByRole('dialog', { name: 'Mais filtros' }).getByRole('link', { name: 'Pix' }).click();
+  await expect(page).toHaveURL(/meio=PIX/);
+  await expect(page.getByRole('button', { name: 'Mais filtros (1)' })).toBeVisible();
+  await page.getByLabel('Filtros').getByRole('link', { name: 'Limpar filtros' }).click();
+  await expect(page).not.toHaveURL(/meio=/);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
 });

@@ -5,24 +5,24 @@ import { Ellipsis, Pencil, Repeat } from 'lucide-react';
 import { deleteBenefitSpendAction } from '@/app/(app)/beneficios/actions';
 import { ConfirmPaymentDialog } from '@/components/entries/confirm-payment-dialog';
 import { EntryForm } from '@/components/entries/entry-form';
-import { HighlightBadge } from '@/components/entries/entry-list';
+import { DueTag } from '@/components/entries/pending-list';
 import { ActionButton } from '@/components/forms/action-button';
-import { Amount, directionOf } from '@/components/money/amount';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 import { PageHeader } from '@/components/layout/page-header';
-import { Card, CardContent } from '@/components/ui/card';
+import { Amount, directionOf } from '@/components/money/amount';
+import { Button } from '@/components/ui/button';
 import { SheetAction } from '@/components/ui/sheet-action';
+import { Tag } from '@/components/ui/tag';
 import { getDb } from '@/db/client';
 import { listBenefitCards, payableWallets } from '@/db/queries/benefits';
 import { getAnticipationLink, getEntry, planIdOfTransaction } from '@/db/queries/entries';
-import { paymentAdjustment } from '@/domain/account/early-payment';
-import { isPlainBenefitSpend } from '@/domain/benefits/spend';
-import { isScheduled } from '@/domain/account/rules';
 import { listCategories, listUsers } from '@/db/queries/lookups';
+import { paymentAdjustment } from '@/domain/account/early-payment';
+import { isScheduled } from '@/domain/account/rules';
+import { isPlainBenefitSpend } from '@/domain/benefits/spend';
 import { formatDateBR, monthStart, today } from '@/domain/dates';
 import { formatBRL, formatDecimalBR } from '@/domain/money';
-import { KIND_LABEL, PAYMENT_METHOD_LABEL, STATUS_LABEL } from '@/lib/labels';
+import { KIND_LABEL, PAYMENT_METHOD_LABEL } from '@/lib/labels';
+import { cn } from '@/lib/utils';
 import { removeEntryAction, revertPaymentAction } from '../actions';
 
 export const metadata: Metadata = { title: 'Lançamento' };
@@ -76,7 +76,7 @@ export default async function EntryPage({ params, searchParams }: PageProps<'/la
   const walletOptions = plainWalletSpend
     ? (benefitCard?.wallets ?? []).map((w) => ({
         id: w.id,
-        label: `${w.name} · saldo ${formatBRL(w.balanceCents)}`,
+        label: `${w.name}, saldo ${formatBRL(w.balanceCents)}`,
       }))
     : [];
   // pagamento antecipado (D70): o vínculo entre a conta original (vencimento) e o pagamento (mês em que saiu o dinheiro)
@@ -87,8 +87,10 @@ export default async function EntryPage({ params, searchParams }: PageProps<'/la
       ? paymentAdjustment(entry.estimatedAmountCents, entry.amountCents)
       : null;
   const pending = entry.status === 'PENDING';
+  const inactive = entry.status === 'CANCELLED' || entry.status === 'ANTICIPATED';
   const isOccurrence = entry.recurringTemplateId !== null;
   const income = entry.kind === 'INCOME';
+  const scheduled = isScheduled(entry, hoje);
   const fields = { id: entry.id, version: entry.version, returnTo: back };
   // despesa pendente pode ser paga com uma carteira do cartão de benefícios (D69)
   const wallets =
@@ -127,8 +129,26 @@ export default async function EntryPage({ params, searchParams }: PageProps<'/la
   // ações raras ficam no menu "⋯"; a principal (dar baixa, estornar) fica à vista
   const hasMore = canReopen || canRemove;
 
+  const statusTag = scheduled ? (
+    <Tag tone="open">Agendado para {formatDateBR(entry.postedDate!).slice(0, 5)}</Tag>
+  ) : isPayment ? (
+    <Tag tone="paid">Paga antes do vencimento</Tag>
+  ) : entry.status === 'ANTICIPATED' ? (
+    <Tag tone="neutral">
+      {link?.role === 'original' && link.other.postedDate
+        ? `Substituída pelo pagamento de ${formatDateBR(link.other.postedDate).slice(0, 5)}`
+        : 'Substituída por pagamento anterior'}
+    </Tag>
+  ) : entry.status === 'CANCELLED' ? (
+    <Tag tone="neutral">Cancelado</Tag>
+  ) : pending ? (
+    <Tag tone="open">{income ? 'A receber' : 'A pagar'}</Tag>
+  ) : (
+    <Tag tone="paid">{income ? 'Recebido' : 'Pago'}</Tag>
+  );
+
   return (
-    <div className="mx-auto max-w-2xl space-y-4">
+    <div className="mx-auto max-w-2xl space-y-5">
       <PageHeader
         title={entry.description}
         back={{ href: back, label: 'Voltar' }}
@@ -150,8 +170,8 @@ export default async function EntryPage({ params, searchParams }: PageProps<'/la
                     confirm={{
                       title: income ? 'Marcar como a receber?' : 'Marcar como a pagar?',
                       description: income
-                        ? 'O lançamento volta a ficar pendente, previsto para a data em que foi lançado, e sai do saldo até você dar baixa em "Recebi".'
-                        : 'O lançamento volta a ficar pendente, vencendo na data em que foi lançado, e sai do saldo até você dar baixa em "Paguei".',
+                        ? 'O lançamento volta a ficar a receber, previsto para a data em que foi lançado, e sai do saldo até você dar baixa em "Recebi".'
+                        : 'O lançamento volta a ficar a pagar, vencendo na data em que foi lançado, e sai do saldo até você dar baixa em "Paguei".',
                       confirmLabel: income ? 'Marcar como a receber' : 'Marcar como a pagar',
                     }}
                   />
@@ -172,131 +192,131 @@ export default async function EntryPage({ params, searchParams }: PageProps<'/la
         }
       />
 
-      <Card className="gap-3 py-4">
-        <CardContent className="space-y-2 px-4 sm:px-6">
+      <section aria-label="Resumo do lançamento" className="space-y-4 rounded-lg border bg-card p-4 sm:p-5">
+        <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-2">
-            <Badge variant={pending ? 'outline' : entry.status === 'CANCELLED' ? 'destructive' : 'secondary'}>
-              {isScheduled(entry, hoje)
-                ? 'Agendado'
-                : isPayment
-                  ? 'Pago antecipado'
-                  : STATUS_LABEL[entry.status]}
-            </Badge>
-            {pending && <HighlightBadge dueDate={entry.dueDate} today={hoje} />}
+            {statusTag}
+            {pending && entry.dueDate && <DueTag dueDate={entry.dueDate} today={hoje} />}
             {isOccurrence && (
               <Link
                 href={`/fixos/${entry.recurringTemplateId}`}
-                className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
+                className="inline-flex min-h-9 items-center gap-1 rounded-sm px-1 text-meta font-semibold underline decoration-rule-strong underline-offset-4 transition-[background-color] duration-120 ease-concreto hover:bg-accent"
               >
-                <Repeat className="size-3" aria-hidden /> ver fixo
+                <Repeat className="size-3.5" aria-hidden /> ver fixo
               </Link>
             )}
           </div>
           <Amount
             cents={entry.amountCents}
             direction={directionOf(entry.kind)}
-            className="block text-3xl font-semibold tracking-tight"
+            pending={pending}
+            className={cn(
+              'block text-figure-l font-[650] tracking-[-0.025em] [font-stretch:112%] sm:text-figure-xl',
+              inactive && 'text-muted-foreground line-through',
+            )}
           />
-          <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 pt-1 text-sm sm:grid-cols-[auto_1fr_auto_1fr] sm:gap-x-4">
-            <dt className="text-muted-foreground">Tipo</dt>
-            <dd>
-              {entry.categoryName
-                ? `${KIND_LABEL[entry.kind]} · ${entry.categoryName}`
-                : KIND_LABEL[entry.kind]}
-            </dd>
-            <dt className="text-muted-foreground">Meio</dt>
-            <dd>
-              {PAYMENT_METHOD_LABEL[entry.paymentMethod]}
-              {benefitCard && wallet && (
-                <>
-                  {' · '}
-                  <Link href={`/beneficios/${benefitCard.id}`} className="text-primary hover:underline">
-                    {benefitCard.name} · {wallet.name}
-                  </Link>
-                </>
-              )}
-            </dd>
-            {entry.dueDate && (
+        </div>
+
+        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 border-t pt-4 text-sm sm:grid-cols-[auto_1fr_auto_1fr]">
+          <dt className="text-muted-foreground">Tipo</dt>
+          <dd>
+            {entry.categoryName ? `${KIND_LABEL[entry.kind]}, ${entry.categoryName}` : KIND_LABEL[entry.kind]}
+          </dd>
+          <dt className="text-muted-foreground">Meio</dt>
+          <dd>
+            {PAYMENT_METHOD_LABEL[entry.paymentMethod]}
+            {benefitCard && wallet && (
               <>
-                <dt className="text-muted-foreground">Vencimento</dt>
-                <dd>{formatDateBR(entry.dueDate)}</dd>
+                {', '}
+                <Link
+                  href={`/beneficios/${benefitCard.id}`}
+                  className="font-medium underline decoration-rule-strong underline-offset-4"
+                >
+                  {benefitCard.name}, {wallet.name}
+                </Link>
               </>
             )}
-            {entry.postedDate && (
-              <>
-                <dt className="text-muted-foreground">{income ? 'Recebido em' : 'Pago em'}</dt>
-                <dd>{formatDateBR(entry.postedDate)}</dd>
-              </>
-            )}
-            {entry.estimatedAmountCents !== null && entry.estimatedAmountCents !== entry.amountCents && (
-              <>
-                <dt className="text-muted-foreground">{isPayment ? 'Previsto' : 'Estimado'}</dt>
-                <dd>{formatBRL(entry.estimatedAmountCents)}</dd>
-              </>
-            )}
-            {adjustment && adjustment.discountCents > 0 && (
-              <>
-                <dt className="text-muted-foreground">Desconto</dt>
-                <dd data-testid="entry-discount" className="text-income">
-                  {formatBRL(adjustment.discountCents)}
-                </dd>
-              </>
-            )}
-            {adjustment && adjustment.surchargeCents > 0 && (
-              <>
-                <dt className="text-muted-foreground">Acréscimo</dt>
-                <dd data-testid="entry-surcharge">{formatBRL(adjustment.surchargeCents)}</dd>
-              </>
-            )}
-            {link?.role === 'payment' && (
-              <>
-                <dt className="text-muted-foreground">Conta paga</dt>
-                <dd>
-                  <Link
-                    href={`/lancamentos/${link.other.id}`}
-                    data-testid="anticipation-link"
-                    className="text-primary hover:underline"
-                  >
-                    vencia em {link.other.dueDate ? formatDateBR(link.other.dueDate) : '—'} · ver conta
-                    original
-                  </Link>
-                </dd>
-              </>
-            )}
-            {link?.role === 'original' && (
-              <>
-                <dt className="text-muted-foreground">Paga antes</dt>
-                <dd>
-                  <Link
-                    href={`/lancamentos/${link.other.id}`}
-                    data-testid="anticipation-link"
-                    className="text-primary hover:underline"
-                  >
-                    {link.other.postedDate ? formatDateBR(link.other.postedDate) : ''} ·{' '}
-                    {formatBRL(link.other.amountCents)} · ver pagamento
-                  </Link>
-                  <span className="block text-xs text-muted-foreground">
-                    Fica de registro: não entra nas somas de{' '}
-                    {entry.dueDate ? formatDateBR(entry.dueDate) : 'seu mês'}.
-                  </span>
-                </dd>
-              </>
-            )}
-            <dt className="text-muted-foreground">Lançado</dt>
-            <dd>
-              por {entry.createdByName} {SOURCE_LABEL[entry.source] ?? ''}
-            </dd>
-            <dt className="text-muted-foreground">De quem é</dt>
-            <dd>{entry.beneficiaryName ?? 'Casal'}</dd>
-            {entry.notes && (
-              <>
-                <dt className="text-muted-foreground">Observações</dt>
-                <dd className="whitespace-pre-line">{entry.notes}</dd>
-              </>
-            )}
-          </dl>
-        </CardContent>
-      </Card>
+          </dd>
+          {entry.dueDate && (
+            <>
+              <dt className="text-muted-foreground">Vencimento</dt>
+              <dd>{formatDateBR(entry.dueDate)}</dd>
+            </>
+          )}
+          {entry.postedDate && (
+            <>
+              <dt className="text-muted-foreground">{income ? 'Recebido em' : 'Pago em'}</dt>
+              <dd>{formatDateBR(entry.postedDate)}</dd>
+            </>
+          )}
+          {entry.estimatedAmountCents !== null && entry.estimatedAmountCents !== entry.amountCents && (
+            <>
+              <dt className="text-muted-foreground">{isPayment ? 'Previsto' : 'Estimado'}</dt>
+              <dd>{formatBRL(entry.estimatedAmountCents)}</dd>
+            </>
+          )}
+          {adjustment && adjustment.discountCents > 0 && (
+            <>
+              <dt className="text-muted-foreground">Desconto</dt>
+              <dd data-testid="entry-discount" className="font-medium text-income">
+                {formatBRL(adjustment.discountCents)}
+              </dd>
+            </>
+          )}
+          {adjustment && adjustment.surchargeCents > 0 && (
+            <>
+              <dt className="text-muted-foreground">Acréscimo</dt>
+              <dd data-testid="entry-surcharge">{formatBRL(adjustment.surchargeCents)}</dd>
+            </>
+          )}
+          {link?.role === 'payment' && (
+            <>
+              <dt className="text-muted-foreground">Conta paga</dt>
+              <dd>
+                <Link
+                  href={`/lancamentos/${link.other.id}`}
+                  data-testid="anticipation-link"
+                  className="font-medium underline decoration-rule-strong underline-offset-4"
+                >
+                  vencia em {link.other.dueDate ? formatDateBR(link.other.dueDate) : 'sem data'}, ver conta
+                  original
+                </Link>
+              </dd>
+            </>
+          )}
+          {link?.role === 'original' && (
+            <>
+              <dt className="text-muted-foreground">Pagamento</dt>
+              <dd>
+                <Link
+                  href={`/lancamentos/${link.other.id}`}
+                  data-testid="anticipation-link"
+                  className="font-medium underline decoration-rule-strong underline-offset-4"
+                >
+                  {link.other.postedDate ? formatDateBR(link.other.postedDate) : ''},{' '}
+                  {formatBRL(link.other.amountCents)}, ver pagamento
+                </Link>
+                <span className="mt-0.5 block text-meta text-muted-foreground">
+                  Fica de registro: não entra nas somas de{' '}
+                  {entry.dueDate ? formatDateBR(entry.dueDate) : 'seu mês'}.
+                </span>
+              </dd>
+            </>
+          )}
+          <dt className="text-muted-foreground">Lançado</dt>
+          <dd>
+            por {entry.createdByName} {SOURCE_LABEL[entry.source] ?? ''}
+          </dd>
+          <dt className="text-muted-foreground">De quem é</dt>
+          <dd>{entry.beneficiaryName ?? 'Casal'}</dd>
+          {entry.notes && (
+            <>
+              <dt className="text-muted-foreground">Observações</dt>
+              <dd className="whitespace-pre-line">{entry.notes}</dd>
+            </>
+          )}
+        </dl>
+      </section>
 
       {/* a ação principal à vista; editar abre o formulário num painel (o detalhe é só leitura) */}
       <div className="grid gap-2 sm:flex sm:flex-wrap">
@@ -323,7 +343,7 @@ export default async function EntryPage({ params, searchParams }: PageProps<'/la
             label="Estornar baixa"
             confirm={{
               title: 'Estornar a baixa?',
-              description: `O lançamento volta a ficar pendente${
+              description: `O lançamento volta a ficar ${income ? 'a receber' : 'a pagar'}${
                 entry.estimatedAmountCents !== null
                   ? ` com o valor estimado (${formatBRL(entry.estimatedAmountCents)})`
                   : ''
@@ -338,7 +358,7 @@ export default async function EntryPage({ params, searchParams }: PageProps<'/la
             fields={fields}
             label="Estornar pagamento"
             confirm={{
-              title: 'Estornar o pagamento antecipado?',
+              title: 'Estornar este pagamento?',
               description: `O pagamento sai do saldo e a conta original volta para "a pagar"${
                 link?.role === 'payment' && link.other.dueDate
                   ? `, vencendo em ${formatDateBR(link.other.dueDate)}`
