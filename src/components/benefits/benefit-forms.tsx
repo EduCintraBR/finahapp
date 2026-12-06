@@ -56,7 +56,7 @@ function CreditRuleFields({
         </Field>
       )}
       {rule === 'LAST_BUSINESS_DAY' && (
-        <p className="text-xs text-muted-foreground">
+        <p className="text-meta text-muted-foreground">
           Último dia útil = último dia de segunda a sexta (o app não conhece feriados).
         </p>
       )}
@@ -102,8 +102,8 @@ export function BenefitCardForm({ defaultStartMonth }: { defaultStartMonth: stri
 
       <div className="space-y-3">
         <div>
-          <div className="text-sm font-medium">Carteiras</div>
-          <p className="text-xs text-muted-foreground">
+          <div className="text-sm font-semibold">Carteiras</div>
+          <p className="text-meta text-muted-foreground">
             Cada carteira tem o próprio saldo e o próprio crédito mensal (ex.: R$ 1.500,00 multibenefícios e
             R$ 704,00 refeição). O crédito entra como receita; o saldo de hoje é o que você já tem no cartão
             agora.
@@ -194,16 +194,16 @@ export function BenefitEditForm({
       {wallets.map((w) => (
         <div key={w.id}>
           <input type="hidden" name="walletId" value={w.id} />
-          <Field label={`Crédito mensal · ${w.name}`} htmlFor={`e-${w.id}`}>
+          <Field label={`Crédito mensal, ${w.name}`} htmlFor={`e-${w.id}`}>
             <MoneyInput id={`e-${w.id}`} name="walletCredit" required defaultValue={w.creditText} />
           </Field>
         </div>
       ))}
-      <p className="text-xs text-muted-foreground">
+      <p className="text-meta text-muted-foreground">
         Vale para os próximos créditos. Os que já caíram não mudam.
       </p>
       <FormError message={state && !state.ok ? state.error : null} />
-      <Button type="submit" variant="outline" disabled={pending} className="w-full sm:w-auto">
+      <Button type="submit" variant="outline" disabled={pending} className="h-11 w-full sm:w-auto">
         {pending ? 'Salvando…' : 'Salvar'}
       </Button>
     </form>
@@ -231,7 +231,7 @@ export function EndBenefitForm({ id, defaultMonth }: { id: string; defaultMonth:
         />
       </Field>
       <FormError message={state && !state.ok ? state.error : null} />
-      <Button type="submit" variant="destructive" disabled={pending} className="w-full sm:w-auto">
+      <Button type="submit" variant="destructive" disabled={pending} className="h-11 w-full sm:w-auto">
         {pending ? 'Encerrando…' : 'Encerrar cartão'}
       </Button>
     </form>
