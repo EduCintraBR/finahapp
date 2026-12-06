@@ -69,13 +69,14 @@ export default async function BenefitCardPage({ params, searchParams }: PageProp
   const lastMonthSuggestion =
     creditThisMonth <= 0 ? toMonthParam(current) : toMonthParam(addMonths(current, -1));
 
-  const subtitle = [
+  const rawSubtitle = [
     card.issuer,
     card.last4 && `final ${card.last4}`,
     `crédito ${card.creditRule === 'DAY_OF_MONTH' ? `todo dia ${card.creditDay}` : RULE_LABEL[card.creditRule]}`,
   ]
     .filter(Boolean)
     .join(', ');
+  const subtitle = rawSubtitle.charAt(0).toUpperCase() + rawSubtitle.slice(1);
 
   return (
     <div className="mx-auto max-w-2xl space-y-5 lg:max-w-5xl">

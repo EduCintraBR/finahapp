@@ -97,7 +97,7 @@ export function CheckpointForm({ today }: { today: string }) {
               name="applyAdjustment"
               value="true"
               disabled={pending}
-              className="h-11 flex-1"
+              className="h-11 sm:flex-1"
             >
               Registrar e ajustar se precisar
             </Button>
@@ -107,7 +107,7 @@ export function CheckpointForm({ today }: { today: string }) {
               value="false"
               variant="outline"
               disabled={pending}
-              className="h-11 flex-1"
+              className="h-11 sm:flex-1"
             >
               Só registrar
             </Button>

@@ -35,10 +35,10 @@ export default async function CheckpointPage() {
             const diff = h.statementCents - h.computedCents;
             const result =
               diff === 0
-                ? 'bateu'
+                ? 'Bateu'
                 : h.adjustmentTransactionId
-                  ? `ajuste de ${formatBRL(diff)}`
-                  : `diferença de ${formatBRL(diff)} sem ajuste`;
+                  ? `Ajuste de ${formatBRL(diff)}`
+                  : `Diferença de ${formatBRL(diff)} sem ajuste`;
             return (
               <ListRow
                 key={h.id}
