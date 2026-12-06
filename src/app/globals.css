@@ -246,6 +246,12 @@
     /* nada de negrito ou itálico falso: a Archivo variável tem os pesos de verdade */
     font-synthesis: none;
     scrollbar-color: var(--input) var(--background);
+    /* o foco do Tab não para atrás do topo (3.5rem) + cabeçalho do dia colantes nem do menu de baixo (WCAG 2.4.11) */
+    scroll-padding-top: calc(6rem + env(safe-area-inset-top));
+    scroll-padding-bottom: calc(4rem + env(safe-area-inset-bottom));
+    @media (min-width: 48rem) {
+      scroll-padding-bottom: 0;
+    }
   }
   /* foco visível em tudo que não desenha o próprio anel (links de lista, linhas clicáveis): 2px, na hora */
   :focus-visible {

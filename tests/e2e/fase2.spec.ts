@@ -90,7 +90,7 @@ test('cadastrar um fixo gera a conta do mês como pendente', async () => {
   await page.getByRole('button', { name: 'Cadastrar' }).click();
 
   await expect(page.getByText('Histórico', { exact: true })).toBeVisible();
-  await expect(page.getByRole('link', { name: /Internet/ })).toContainText('Pendente');
+  await expect(page.getByRole('link', { name: /Internet/ })).toContainText('Vence hoje');
 });
 
 test('baixa em 2 toques a partir da Home, com valor real', async () => {
@@ -117,7 +117,7 @@ test('estornar a baixa volta a pendente com o valor estimado', async () => {
   await expect(page.getByText('Estimado')).toBeVisible();
   await page.getByRole('button', { name: 'Estornar baixa' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Estornar' }).click();
-  await expect(page.getByText('Pendente', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText('A pagar', { exact: true }).first()).toBeVisible();
 
   await page.goto('/');
   await expect(balanceCard(page)).toContainText(brl('876,55'));
@@ -150,7 +150,9 @@ test('a Viviane vê os lançamentos do Eduardo, com quem lançou', async ({ brow
   await login(p2, viviane);
   await expect(balanceCard(p2)).toContainText(brl('870,00'));
   await p2.goto('/lancamentos');
-  // quem lançou aparece em texto só quando foi a outra pessoa
-  await expect(p2.getByRole('link', { name: /Padaria/ })).toContainText('lançado por Eduardo');
+  // quem lançou aparece no quadrado da inicial (DESIGN.md §8) só quando foi a outra pessoa
+  await expect(
+    p2.getByRole('link', { name: /Padaria/ }).getByRole('img', { name: 'Lançado por Eduardo' }),
+  ).toBeVisible();
   await ctx.close();
 });

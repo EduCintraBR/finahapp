@@ -50,16 +50,18 @@ export function Figure({
   );
 }
 
-/** Grade de números separados por fio de 1px (2 colunas no celular, 4 a partir de 768px). */
+/** Grade de números separados por fio de 1px (2 colunas no estreito, 4 quando o próprio contêiner chega a 40rem). */
 export function FigureGrid({ className, ...props }: React.ComponentProps<'div'>) {
   return (
-    <div
-      data-slot="figure-grid"
-      className={cn(
-        'grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border md:grid-cols-4',
-        className,
-      )}
-      {...props}
-    />
+    <div className="@container">
+      <div
+        data-slot="figure-grid"
+        className={cn(
+          'grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border @[40rem]:grid-cols-4',
+          className,
+        )}
+        {...props}
+      />
+    </div>
   );
 }
