@@ -146,15 +146,21 @@ test.describe('D-UI-8: lista e detalhe lado a lado', () => {
     await page.goto('/lancamentos');
     await expect(page.locator('html[data-shortcuts="on"]')).toHaveCount(1); // hidratou: o clique abre o painel
     await expect(pane()).toHaveCount(0); // começa fechado, a tabela na largura toda
-    await page.evaluate(() => window.scrollTo(0, 120));
+    // `locator.click()` rola a linha até a tela ANTES de clicar, e numa lista longa isso parecia rolagem do app. Aqui a
+    // linha já está à vista e o clique é do mouse, na coordenada: qualquer rolagem daqui em diante é do app.
+    await page.setViewportSize({ width: 1440, height: 600 }); // baixa: a página rola mesmo com poucos lançamentos
+    await row(rows[0]!).evaluate((el) => el.scrollIntoView({ block: 'center' }));
     const y = await page.evaluate(() => window.scrollY);
-    await row(rows[0]!).click();
+    expect(y).toBeGreaterThan(0); // no topo, o teste não pegaria um "voltar ao topo"
+    const box = (await row(rows[0]!).boundingBox())!;
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
     await expect(page).toHaveURL(new RegExp(`[?&]detalhe=${rows[0]!.id}`));
     await expect(pane().getByRole('heading', { level: 2, name: rows[0]!.description })).toBeFocused();
     await expect(row(rows[0]!)).toHaveAttribute('aria-current', 'true');
     await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
     await expect(page.getByRole('link', { name: 'Próximo mês' })).toBeVisible(); // seletor de mês segue no topo
     expect(await page.evaluate(() => window.scrollY)).toBe(y);
+    await page.setViewportSize({ width: 1440, height: 900 });
     const close = (await pane().getByRole('link', { name: 'Fechar' }).boundingBox())!;
     expect(close.width).toBeGreaterThanOrEqual(44);
     expect(close.height).toBeGreaterThanOrEqual(44);
