@@ -38,7 +38,11 @@ export function PendingList({
   limit?: number;
 }) {
   if (entries.length === 0) {
-    return <p className="px-4 py-6 text-center text-sm text-muted-foreground">Nada pendente no mês.</p>;
+    return (
+      <p className="px-4 py-6 text-center text-sm text-muted-foreground">
+        Nenhuma conta pendente no mês. Faturas em Cartões.
+      </p>
+    );
   }
   const items = entries.map((e) => (
     <ListRow

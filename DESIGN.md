@@ -141,13 +141,13 @@ Prioridade: celular 1, iPad 2, desktop 3.
 
 ### Início
 
-Ordem por faixa (U3 preservado; "Gastos do mês" volta para perto do topo a pedido do usuário, v1.2). **Decidido pelo usuário:** abaixo de 768px o painel vem logo depois dos Pendentes; não há alternativa em aberto.
+Ordem por faixa (U3 preservado; "Gastos do mês" volta para perto do topo a pedido do usuário, v1.2). **Decidido pelo usuário:** abaixo de 768px o painel vem logo depois dos Pendentes; não há alternativa em aberto. O HTML segue sempre a ordem do celular (leitura e Tab, WCAG 2.4.3); as colunas vêm da posição na grade, nunca de `order-*`.
 
-| Faixa                   | Ordem                                                                                                                                                                |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| < 768 (375 / 390 / 430) | Saldo → Previsto → 4 números → régua → Pendentes (3, com "Paguei") → **Gastos do mês** → Cartões → Orçamentos → Últimos lançamentos                                  |
-| 820 (iPad retrato)      | Saldo e régua na largura toda; abaixo, **Pendentes e Gastos lado a lado** (Cartões e Orçamentos sob os Pendentes); Últimos lançamentos no fim, na largura toda       |
-| 1180 e 1440             | Coluna principal: Saldo → 4 números → régua → **Gastos do mês**. Coluna lateral: Pendentes → Cartões → Orçamentos → Últimos lançamentos (colunas de altura parecida) |
+| Faixa                   | Ordem                                                                                                                                                              |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| < 768 (375 / 390 / 430) | Saldo → Previsto → 4 números → régua → Pendentes (3, com "Paguei") → **Gastos do mês** → Cartões → Orçamentos → Últimos lançamentos                                |
+| 820 (iPad retrato)      | Saldo e régua na largura toda; abaixo, **Pendentes e Gastos lado a lado** (Cartões e Orçamentos sob os Pendentes); Últimos lançamentos no fim, na largura toda     |
+| 1180 e 1440             | Coluna principal: Saldo → 4 números → régua → **Gastos do mês** → Últimos lançamentos. Coluna lateral: Pendentes → Cartões → Orçamentos → Benefícios → Empréstimos |
 
 ### Painel "Gastos do mês"
 

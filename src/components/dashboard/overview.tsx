@@ -110,7 +110,7 @@ export function HomeSummary({
     <section aria-label="Saldo" className="flex flex-col gap-4">
       <div className="flex flex-col gap-1">
         <div className="flex items-center justify-between gap-3">
-          <p className="min-w-0 truncate text-sm text-muted-foreground">
+          <p className="min-w-0 text-sm text-muted-foreground">
             {isCurrentMonth ? 'Saldo atual' : `Saldo no fim de ${formatMonthLabel(month)}`}, {accountName}
           </p>
           <Link
@@ -192,7 +192,7 @@ export function HomeSummary({
           hint={
             overdueCount > 0 ? (
               <span className="font-medium text-destructive">
-                {overdueCount === 1 ? '1 atrasada' : `${overdueCount} atrasadas`}
+                {overdueCount === 1 ? '1 conta atrasada' : `${overdueCount} contas atrasadas`}
               </span>
             ) : undefined
           }

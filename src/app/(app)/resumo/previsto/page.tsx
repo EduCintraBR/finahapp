@@ -74,11 +74,14 @@ function Line({
   cents,
   total,
   hint,
+  pending = false,
 }: {
   label: string;
   cents: Cents;
   total?: boolean;
   hint?: string;
+  /** ainda não aconteceu (D-UI-5): tinta 2, tracejado */
+  pending?: boolean;
 }) {
   return (
     <div
@@ -92,9 +95,9 @@ function Line({
         {hint && <span className="block text-meta font-normal text-muted-foreground">{hint}</span>}
       </span>
       {total ? (
-        <Amount cents={cents} balance />
+        <Amount cents={cents} balance pending={pending} />
       ) : (
-        <Amount cents={Math.abs(cents)} direction={cents >= 0 ? 'in' : 'out'} />
+        <Amount cents={Math.abs(cents)} direction={cents >= 0 ? 'in' : 'out'} pending={pending} />
       )}
     </div>
   );
@@ -104,7 +107,7 @@ function Parts({ parts }: { parts: Partial<Record<BreakdownKey, Cents>> }) {
   return (
     <>
       {ORDER.filter((k) => (parts[k] ?? 0) !== 0).map((k) => (
-        <Line key={k} label={LABEL[k]} cents={parts[k]!} />
+        <Line key={k} label={LABEL[k]} cents={parts[k]!} pending />
       ))}
     </>
   );
@@ -208,6 +211,7 @@ export default async function ForecastPage({ searchParams }: PageProps<'/resumo/
             label={`Estimado no fim de ${formatMonthLabel(addMonths(month, -1))}`}
             cents={view.openingCents}
             total
+            pending
           />
         )}
         {!isPast && <Parts parts={ahead} />}
@@ -215,6 +219,7 @@ export default async function ForecastPage({ searchParams }: PageProps<'/resumo/
           label={`${title.replace(' no fim do mês', '')} em ${formatDateBR(endDate)}`}
           cents={view.closingCents}
           total
+          pending={!isPast}
         />
       </section>
 

@@ -1,7 +1,8 @@
 import Link from 'next/link';
-import { CreditCard, Landmark, ShoppingBag, Utensils } from 'lucide-react';
+import { ChevronRight, CreditCard, Landmark, ShoppingBag, Utensils } from 'lucide-react';
 import { LEVEL_LABEL } from '@/components/budgets/budget-bar';
 import { CategoryIcon } from '@/components/categories/category-icon';
+import { entryMarks } from '@/components/entries/entry-marks';
 import { Amount, directionOf } from '@/components/money/amount';
 import { ListRow } from '@/components/ui/list-row';
 import { Meter } from '@/components/ui/meter';
@@ -12,7 +13,7 @@ import type { CardMonthView } from '@/db/queries/cards';
 import type { EntryRow } from '@/db/queries/entries';
 import type { LoanView } from '@/db/queries/loans';
 import { INVOICE_STATE_LABEL } from '@/domain/card/invoices';
-import { formatDateBR, formatMonthShort } from '@/domain/dates';
+import { formatDateBR, formatMonthShort, type ISODate } from '@/domain/dates';
 import { formatBRL } from '@/domain/money';
 import { cn } from '@/lib/utils';
 
@@ -61,8 +62,18 @@ export function Sheet({ className, ...props }: React.ComponentProps<'div'>) {
 /**
  * Um cartão de crédito na Início (UX-2): a linha abre direto a fatura que importa (a atual no mês atual, a do mês
  * escolhido em outro mês; sem fatura, a tela do cartão). Mostra o total dessa fatura, o vencimento e o limite livre.
+ * Uma fatura fechada ainda por pagar ganha uma linha própria logo abaixo, que abre essa fatura: Tag curta com a
+ * situação ("dez/26 fechada", "dez/26 atrasada") e, fora dela, "falta pagar R$ X, vence dd/mm".
  */
-export function CardRow({ s, fallbackHref }: { s: CardMonthView; fallbackHref: string }) {
+export function CardRow({
+  s,
+  fallbackHref,
+  today,
+}: {
+  s: CardMonthView;
+  fallbackHref: string;
+  today: ISODate;
+}) {
   const store = s.card.kind === 'STORE_CREDIT';
   // crediário sem ciclo ativo (D73): ainda não há fatura
   const idle = store && s.isCurrentMonth && !s.currentInvoice.id;
@@ -70,43 +81,63 @@ export function CardRow({ s, fallbackHref }: { s: CardMonthView; fallbackHref: s
   const unpaid = s.isCurrentMonth ? s.unpaidClosed[0] : undefined;
   const Icon = store ? ShoppingBag : CreditCard;
   return (
-    <ListRow
-      href={shown?.id ? `/cartoes/faturas/${shown.id}` : fallbackHref}
-      icon={<Icon />}
-      title={s.card.name}
-      detail={[
-        s.card.isAdditional && 'adicional',
-        store && 'crediário',
-        shown
-          ? `fatura de ${formatMonthShort(shown.referenceMonth)} ${INVOICE_STATE_LABEL[shown.state].toLowerCase()}, vence ${formatDateBR(shown.dueDate).slice(0, 5)}`
-          : idle
-            ? 'nenhuma fatura em aberto'
-            : `sem fatura em ${formatMonthShort(s.viewMonth)}`,
-        unpaid && (
-          <Tag key="unpaid" tone={unpaid.state === 'OVERDUE' ? 'late' : 'neutral'}>
-            Fatura {formatMonthShort(unpaid.referenceMonth)}{' '}
-            {unpaid.state === 'OVERDUE' ? 'atrasada' : 'fechada'}: falta {formatBRL(unpaid.remainingCents)}
-          </Tag>
-        ),
-        s.availableCents !== null && (
-          <span key="limit" className="whitespace-nowrap">
-            disponível {formatBRL(s.availableCents)}
-          </span>
-        ),
-      ]}
-      value={
-        <Amount
-          cents={shown?.totalCents ?? 0}
-          className={cn('font-semibold', !shown && 'text-muted-foreground')}
-        />
-      }
-    />
+    <>
+      <ListRow
+        href={shown?.id ? `/cartoes/faturas/${shown.id}` : fallbackHref}
+        icon={<Icon />}
+        title={s.card.name}
+        // a linha da fatura fechada é a continuação deste cartão: sem fio entre as duas
+        className={cn(unpaid?.id && 'border-b-0')}
+        detail={[
+          s.card.isAdditional && 'adicional',
+          store && 'crediário',
+          shown
+            ? `fatura de ${formatMonthShort(shown.referenceMonth)} ${INVOICE_STATE_LABEL[shown.state].toLowerCase()}, vence ${formatDateBR(shown.dueDate).slice(0, 5)}`
+            : idle
+              ? 'nenhuma fatura em aberto'
+              : `sem fatura em ${formatMonthShort(s.viewMonth)}`,
+          s.availableCents !== null && (
+            <span key="limit" className="whitespace-nowrap">
+              disponível {formatBRL(s.availableCents)}
+            </span>
+          ),
+        ]}
+        value={
+          <Amount
+            cents={shown?.totalCents ?? 0}
+            className={cn('font-semibold', !shown && 'text-muted-foreground')}
+          />
+        }
+      />
+      {unpaid?.id && (
+        <li className="flex">
+          <Link
+            href={`/cartoes/faturas/${unpaid.id}`}
+            data-testid="card-unpaid-invoice"
+            className="flex min-h-11 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1 py-2 pr-4 pl-15 text-meta text-muted-foreground transition-[background-color] duration-120 ease-concreto hover:bg-accent focus-visible:outline-offset-[-2px]"
+          >
+            <Tag tone={unpaid.state === 'OVERDUE' ? 'late' : 'neutral'}>
+              {formatMonthShort(unpaid.referenceMonth)} {unpaid.state === 'OVERDUE' ? 'atrasada' : 'fechada'}
+            </Tag>
+            <span className="whitespace-nowrap">falta pagar {formatBRL(unpaid.remainingCents)},</span>
+            {unpaid.dueDate === today ? (
+              <Tag tone="today">Vence hoje</Tag>
+            ) : (
+              <span className="whitespace-nowrap">
+                {unpaid.state === 'OVERDUE' ? 'venceu' : 'vence'} {formatDateBR(unpaid.dueDate).slice(0, 5)}
+              </span>
+            )}
+            <ChevronRight className="ml-auto size-4 shrink-0" aria-hidden />
+          </Link>
+        </li>
+      )}
+    </>
   );
 }
 
 /**
  * Um orçamento na Início (D79): nome, a situação em `Tag` quando foge do normal ("Perto do limite" sem amarelo; o
- * "Passou" fica no fio, e a barra é que vai para o perigo), o gasto e o limite com centavos e o `Meter` quadrado.
+ * "Passou" em vermelho, como a barra), o gasto e o limite com centavos e o `Meter` quadrado.
  */
 export function BudgetRow({ line, href }: { line: BudgetLine; href: string }) {
   const over = line.level === 'over';
@@ -119,7 +150,7 @@ export function BudgetRow({ line, href }: { line: BudgetLine; href: string }) {
         <span className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
           <span className="flex min-w-0 items-center gap-2">
             <span className="truncate font-[550]">{line.name}</span>
-            {line.level !== 'ok' && <Tag tone="neutral">{LEVEL_LABEL[line.level]}</Tag>}
+            {line.level !== 'ok' && <Tag tone={over ? 'late' : 'neutral'}>{LEVEL_LABEL[line.level]}</Tag>}
           </span>
           <span className="text-meta text-muted-foreground">
             <Amount cents={line.spentCents} className="text-foreground" /> de{' '}
@@ -183,7 +214,17 @@ export function LoanRow({ l, href }: { l: LoanView; href: string }) {
 }
 
 /** Últimos lançamentos (já pagos): a descrição, o dia e a categoria; o valor com sinal à direita. */
-export function RecentRow({ e, href, viewerId }: { e: EntryRow; href: string; viewerId?: string }) {
+export function RecentRow({
+  e,
+  href,
+  today,
+  viewerId,
+}: {
+  e: EntryRow;
+  href: string;
+  today: ISODate;
+  viewerId?: string;
+}) {
   const by =
     viewerId && e.createdById !== viewerId && e.createdByName
       ? { initial: e.createdByName.slice(0, 1).toUpperCase(), name: e.createdByName }
@@ -194,7 +235,7 @@ export function RecentRow({ e, href, viewerId }: { e: EntryRow; href: string; vi
       icon={<CategoryIcon name={e.categoryIcon} />}
       by={by}
       title={e.description}
-      detail={[formatDateBR(e.date).slice(0, 5), e.categoryName]}
+      detail={[formatDateBR(e.date).slice(0, 5), e.categoryName, ...entryMarks(e, today)]}
       value={<Amount cents={e.amountCents} direction={directionOf(e.kind)} />}
     />
   );

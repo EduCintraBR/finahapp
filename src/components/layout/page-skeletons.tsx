@@ -1,3 +1,4 @@
+import { HOME_AREA, HOME_GRID } from '@/components/dashboard/home-grid';
 import { Card } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ListRowsSkeleton } from '@/components/ui/states';
@@ -100,8 +101,8 @@ export function DetailPageSkeleton({ className = 'max-w-3xl' }: { className?: st
 }
 
 /**
- * Início: a mesma grade da tela (`(inicio)/page.tsx`): no celular, saldo, os 4 números e a régua, depois Pendentes e
- * Gastos; no iPad retrato, Pendentes e Gastos lado a lado; a partir de 1024px, as duas colunas.
+ * Início: a mesma grade da tela (`HOME_GRID`/`HOME_AREA`, na mesma ordem de HTML): saldo, os 4 números e a régua,
+ * depois Pendentes e Gastos; no iPad retrato, lado a lado; a partir de 1024px, as duas colunas.
  */
 export function HomeSkeleton() {
   const section = (rows: number) => (
@@ -113,30 +114,24 @@ export function HomeSkeleton() {
     </>
   );
   return (
-    <LoadingRegion className="flex flex-col gap-8 md:grid md:grid-cols-2 md:items-start md:gap-x-6 lg:grid-cols-[minmax(0,1fr)_22rem] xl:grid-cols-[minmax(0,1fr)_24rem]">
-      <div className="contents lg:col-start-1 lg:row-start-1 lg:flex lg:flex-col lg:gap-8">
-        {/* saldo, previsto, os 4 números e a régua */}
-        <div className="order-1 flex flex-col gap-4 md:col-span-2">
-          <Skeleton className="h-4 w-48" />
-          <Skeleton className="h-11 w-52" />
-          <Skeleton className="h-11 w-40" />
-          <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border md:grid-cols-4">
-            {[0, 1, 2, 3].map((i) => (
-              <div key={i} className="flex flex-col gap-2 bg-card p-4">
-                <Skeleton className="h-4 w-16" />
-                <Skeleton className="h-6 w-28" />
-              </div>
-            ))}
-          </div>
-          <Skeleton className="h-6 w-full" />
+    <LoadingRegion className={HOME_GRID}>
+      {/* saldo, previsto, os 4 números e a régua */}
+      <div className={cn('flex flex-col gap-4', HOME_AREA.top)}>
+        <Skeleton className="h-4 w-48" />
+        <Skeleton className="h-11 w-52" />
+        <Skeleton className="h-11 w-40" />
+        <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border md:grid-cols-4">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="flex flex-col gap-2 bg-card p-4">
+              <Skeleton className="h-4 w-16" />
+              <Skeleton className="h-6 w-28" />
+            </div>
+          ))}
         </div>
-        {/* gastos do mês */}
-        <div className="order-3 flex flex-col gap-3 md:col-start-2 md:row-start-2">{section(5)}</div>
+        <Skeleton className="h-6 w-full" />
       </div>
-      {/* pendentes (coluna lateral a partir de 1024px) */}
-      <div className="contents lg:col-start-2 lg:row-start-1 lg:flex lg:flex-col lg:gap-8">
-        <div className="order-2 flex flex-col gap-3 md:col-start-1 md:row-start-2">{section(3)}</div>
-      </div>
+      <div className={cn('flex flex-col gap-3', HOME_AREA.pending)}>{section(3)}</div>
+      <div className={cn('flex flex-col gap-3', HOME_AREA.spend)}>{section(5)}</div>
     </LoadingRegion>
   );
 }

@@ -24,7 +24,7 @@ export type PayWithWallet = { id: string; label: string };
  * "Confirmar pagamento" (baixa): data e valor reais, pré-preenchidos com hoje e o estimado. Despesa pode ser paga
  * com uma carteira do cartão de benefícios (D69); sem saldo na conta, vira um 2º passo, "Falta saldo na conta", que
  * pede o aporte (de onde veio o que faltou). Os campos do 1º passo continuam no formulário (escondidos), com o que
- * foi digitado; "Voltar" mostra de novo.
+ * foi digitado; "Voltar" mostra de novo e desliga o aporte até o servidor pedir outra vez.
  */
 export function ConfirmPaymentDialog({
   id,
@@ -136,8 +136,14 @@ export function ConfirmPaymentDialog({
               </Field>
             )}
           </div>
-          {short !== undefined && <FundingFields shortCents={short} idPrefix={`pay-${id}`} />}
-          <FormError message={state && !state.ok ? state.error : null} />
+          {/* "Voltar" sai do aporte de verdade: desabilitado, o bloco não é validado nem enviado (o que foi digitado
+              fica); se ainda faltar saldo, o servidor pede de novo, com a falta nova */}
+          {short !== undefined && (
+            <fieldset hidden={!funding} disabled={!funding} className="min-w-0">
+              <FundingFields shortCents={short} idPrefix={`pay-${id}`} />
+            </fieldset>
+          )}
+          <FormError message={state && !state.ok && !editing ? state.error : null} />
           <DialogFooter className="gap-2">
             {funding && (
               <Button

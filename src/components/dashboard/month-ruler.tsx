@@ -10,10 +10,13 @@ const MARK: Record<RulerMark, string> = {
   late: 'bg-destructive',
 };
 
+/** a régua conta só lançamentos pendentes (listPending): as faturas de cartão ficam em Cartões */
+const EMPTY = 'Nenhuma conta pendente no mês. Faturas em Cartões.';
+
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const LEGEND: Record<RulerMark, (n: number) => string> = {
-  pay: (n) => `${n} a pagar`,
-  late: (n) => plural(n, 'atrasada', 'atrasadas'),
+  pay: (n) => plural(n, 'conta a pagar', 'contas a pagar'),
+  late: (n) => plural(n, 'conta atrasada', 'contas atrasadas'),
   receive: (n) => `${n} a receber`,
 };
 
@@ -45,7 +48,7 @@ export function MonthRuler({
   const label = [
     `Régua de ${formatMonthLabel(month)}`,
     todayDay ? `hoje é dia ${todayDay} de ${days.length}` : null,
-    said || 'nada pendente',
+    said || EMPTY.slice(0, -1), // sem o ponto final: o join põe
     'Abrir o previsto do mês',
   ]
     .filter(Boolean)
@@ -88,7 +91,7 @@ export function MonthRuler({
             </span>
           ))
         ) : (
-          <span>Nada pendente no mês</span>
+          <span>{EMPTY}</span>
         )}
         <ChevronRight className="ml-auto size-4 shrink-0" />
       </span>

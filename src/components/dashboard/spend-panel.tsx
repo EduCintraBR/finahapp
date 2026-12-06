@@ -69,9 +69,12 @@ export function SpendPanel({
 
   return (
     <section aria-labelledby={titleId} className="flex min-w-0 flex-col gap-3">
-      <h2 id={titleId} className="text-[1.1875rem] font-semibold tracking-[-0.01em]">
-        Gastos do mês
-      </h2>
+      {/* mesma caixa de título das outras seções (HomeSection): os painéis lado a lado começam alinhados */}
+      <div className="flex min-h-11 items-center">
+        <h2 id={titleId} className="text-[1.1875rem] font-semibold tracking-[-0.01em]">
+          Gastos do mês
+        </h2>
+      </div>
       {empty ? (
         <div className="flex flex-col items-start gap-3 rounded-lg border bg-card p-4">
           <p className="text-sm text-muted-foreground">Nenhum gasto lançado em {monthName}.</p>

@@ -25,6 +25,7 @@ import type { NameType, ValueType } from 'recharts/types/component/DefaultToolti
 import { dayLabel } from '@/components/dates/day-label';
 import { MoneyInput, NativeSelect } from '@/components/forms/fields';
 import { Amount } from '@/components/money/amount';
+import { Chip } from '@/components/ui/chip';
 import { Label } from '@/components/ui/label';
 import { Tag, type TagTone } from '@/components/ui/tag';
 import {
@@ -65,7 +66,9 @@ const shortDate = (d: ISODate) => formatDateBR(d).slice(0, 5);
 
 // ─────────── gráfico ───────────
 
-type ChartRow = { date: ISODate; label: string; base: number; sim?: number };
+/** `past`/`future` repetem `base` até hoje e de hoje em diante (as duas se encontram em hoje): passado contínuo, futuro
+ * tracejado (cheio = aconteceu) */
+type ChartRow = { date: ISODate; label: string; base: number; past?: number; future?: number; sim?: number };
 
 const compact = new Intl.NumberFormat('pt-BR', {
   style: 'currency',
@@ -82,13 +85,13 @@ function ChartTooltip({ active, payload }: TooltipContentProps<ValueType, NameTy
     <div className="rounded-md border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md">
       <div className="mb-1 font-medium">{dayLabel(row.date)}</div>
       <div className="flex items-center gap-2">
-        <span className="h-0.5 w-3 rounded-full bg-series-1" aria-hidden />
+        <span className="h-0.5 w-3 bg-foreground" aria-hidden />
         <span className="text-muted-foreground">Saldo</span>
         <span className="ml-auto font-medium tabular-nums">{formatBRL(row.base)}</span>
       </div>
       {row.sim !== undefined && (
         <div className="flex items-center gap-2">
-          <span className="h-0.5 w-3 rounded-full bg-series-2" aria-hidden />
+          <span className="w-3 border-t-2 border-dotted border-series-2" aria-hidden />
           <span className="text-muted-foreground">Com a simulação</span>
           <span className="ml-auto font-medium tabular-nums">{formatBRL(row.sim)}</span>
         </div>
@@ -114,11 +117,11 @@ function BalanceChart({
       {simulated && (
         <div className="flex gap-4 text-xs text-muted-foreground" aria-hidden>
           <span className="flex items-center gap-1.5">
-            <span className="h-0.5 w-4 bg-series-1" />
+            <span className="w-4 border-t-2 border-dashed border-foreground" />
             Saldo previsto
           </span>
           <span className="flex items-center gap-1.5">
-            <span className="w-4 border-t-2 border-dashed border-series-2" />
+            <span className="w-4 border-t-2 border-dotted border-series-2" />
             Com a simulação
           </span>
         </div>
@@ -164,14 +167,26 @@ function BalanceChart({
               content={ChartTooltip}
               cursor={{ stroke: 'var(--muted-foreground)', strokeWidth: 1, strokeDasharray: '3 3' }}
             />
+            {/* em tinta (o amarelo é só do +, da seleção e do "agora"): o que aconteceu contínuo, o previsto tracejado */}
             <Line
               type="stepAfter"
-              dataKey="base"
-              name="Saldo previsto"
-              stroke="var(--series-1)"
+              dataKey="past"
+              name="Saldo"
+              stroke="var(--foreground)"
               strokeWidth={2}
               dot={false}
-              activeDot={{ r: 5, fill: 'var(--series-1)', stroke: 'var(--card)', strokeWidth: 2 }}
+              activeDot={{ r: 5, fill: 'var(--foreground)', stroke: 'var(--card)', strokeWidth: 2 }}
+              isAnimationActive={false}
+            />
+            <Line
+              type="stepAfter"
+              dataKey="future"
+              name="Saldo previsto"
+              stroke="var(--foreground)"
+              strokeWidth={2}
+              strokeDasharray="6 4"
+              dot={false}
+              activeDot={{ r: 5, fill: 'var(--foreground)', stroke: 'var(--card)', strokeWidth: 2 }}
               isAnimationActive={false}
             />
             {simulated && (
@@ -181,7 +196,7 @@ function BalanceChart({
                 name="Com a simulação"
                 stroke="var(--series-2)"
                 strokeWidth={2}
-                strokeDasharray="5 4"
+                strokeDasharray="2 3"
                 dot={false}
                 activeDot={{ r: 5, fill: 'var(--series-2)', stroke: 'var(--card)', strokeWidth: 2 }}
                 isAnimationActive={false}
@@ -235,7 +250,8 @@ function FlowRow({ f }: { f: CashFlow }) {
       <Amount
         cents={Math.abs(f.amountCents)}
         direction={f.amountCents >= 0 ? 'in' : 'out'}
-        className={cn('shrink-0 text-sm', f.source === 'REALIZED' && 'opacity-80')}
+        pending={f.source !== 'REALIZED'}
+        className="shrink-0 text-sm"
       />
     </>
   );
@@ -538,6 +554,8 @@ export function CashForecastExplorer({
     date: d.date,
     label: d.date.slice(8),
     base: d.closingCents,
+    past: compareDates(d.date, today) <= 0 ? d.closingCents : undefined,
+    future: compareDates(d.date, today) >= 0 ? d.closingCents : undefined,
     ...(sim ? { sim: days[i]!.closingCents } : {}),
   }));
 
@@ -590,7 +608,12 @@ export function CashForecastExplorer({
         {sim && (
           <p className="text-sm text-muted-foreground">
             Com a simulação, o mês termina em{' '}
-            <Amount cents={end.closingCents} balance className="font-medium text-foreground" />.
+            <Amount
+              cents={end.closingCents}
+              balance
+              className={cn('font-medium', end.closingCents >= 0 && 'text-foreground')}
+            />
+            .
           </p>
         )}
       </div>
@@ -609,20 +632,9 @@ export function CashForecastExplorer({
             </p>
             <div className="flex flex-wrap gap-2 pt-1" role="group" aria-label="Até quando olhar">
               {HORIZONS.map((h) => (
-                <button
-                  key={h}
-                  type="button"
-                  onClick={() => setHorizon(h)}
-                  aria-pressed={horizon === h}
-                  className={cn(
-                    'relative h-9 rounded-md border px-3 text-sm transition-[border-color,color] duration-120 ease-concreto after:absolute after:inset-x-0 after:-inset-y-1',
-                    horizon === h
-                      ? 'border-foreground font-semibold text-foreground'
-                      : 'border-rule-strong text-muted-foreground hover:text-foreground',
-                  )}
-                >
+                <Chip key={h} active={horizon === h} onClick={() => setHorizon(h)}>
                   {h} meses
-                </button>
+                </Chip>
               ))}
             </div>
           </div>

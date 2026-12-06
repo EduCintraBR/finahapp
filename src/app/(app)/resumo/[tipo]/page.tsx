@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation';
 import { CreditCard, Repeat } from 'lucide-react';
 import { CategoryIcon } from '@/components/categories/category-icon';
 import { dayLabel } from '@/components/dates/day-label';
+import { entryMarks } from '@/components/entries/entry-marks';
 import { DueTag } from '@/components/entries/pending-list';
 import { monthSuffix } from '@/components/layout/month-link';
 import { PageHeader } from '@/components/layout/page-header';
@@ -14,7 +15,6 @@ import { Tag } from '@/components/ui/tag';
 import { getDb } from '@/db/client';
 import type { EntryRow } from '@/db/queries/entries';
 import { SUMMARY_KINDS, summaryDetail, type SummaryKind } from '@/db/queries/summary-detail';
-import { isScheduled } from '@/domain/account/rules';
 import {
   formatDateBR,
   formatMonthLabel,
@@ -69,37 +69,34 @@ function EntriesByDay({
   const qs = `?voltar=${encodeURIComponent(returnTo)}`;
   return (
     <div className="flex flex-col gap-4">
-      {[...groups].map(([date, items]) => (
-        <section key={date} aria-label={dayLabel(date)} className="flex flex-col gap-2">
-          <h3 className="px-1 text-sm font-medium text-muted-foreground">
-            {dayLabel(date, { withYear: parseISODate(date).year !== year })}
-          </h3>
-          <ListGroup>
-            {items.map((e) => {
-              const pending = e.status === 'PENDING';
-              return (
-                <ListRow
-                  key={e.id}
-                  href={`/lancamentos/${e.id}${qs}`}
-                  icon={<CategoryIcon name={e.categoryIcon} />}
-                  title={e.description}
-                  detail={[
-                    e.categoryName ?? KIND_LABEL[e.kind],
-                    PAYMENT_METHOD_LABEL[e.paymentMethod],
-                    pending && e.dueDate && <DueTag key="due" dueDate={e.dueDate} today={today} />,
-                    isScheduled(e, today) && (
-                      <Tag key="sched" tone="open">
-                        Agendado para {formatDateBR(e.postedDate!).slice(0, 5)}
-                      </Tag>
-                    ),
-                  ]}
-                  value={<Amount cents={e.amountCents} direction={directionOf(e.kind)} pending={pending} />}
-                />
-              );
-            })}
-          </ListGroup>
-        </section>
-      ))}
+      {[...groups].map(([date, items]) => {
+        const label = dayLabel(date, { withYear: parseISODate(date).year !== year });
+        return (
+          <section key={date} aria-label={label} className="flex flex-col gap-2">
+            <h3 className="px-1 text-sm font-medium text-muted-foreground">{label}</h3>
+            <ListGroup>
+              {items.map((e) => {
+                const pending = e.status === 'PENDING';
+                return (
+                  <ListRow
+                    key={e.id}
+                    href={`/lancamentos/${e.id}${qs}`}
+                    icon={<CategoryIcon name={e.categoryIcon} />}
+                    title={e.description}
+                    detail={[
+                      e.categoryName ?? KIND_LABEL[e.kind],
+                      PAYMENT_METHOD_LABEL[e.paymentMethod],
+                      pending && e.dueDate && <DueTag key="due" dueDate={e.dueDate} today={today} />,
+                      ...entryMarks(e, today),
+                    ]}
+                    value={<Amount cents={e.amountCents} direction={directionOf(e.kind)} pending={pending} />}
+                  />
+                );
+              })}
+            </ListGroup>
+          </section>
+        );
+      })}
     </div>
   );
 }

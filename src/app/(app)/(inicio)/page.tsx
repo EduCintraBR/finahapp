@@ -10,6 +10,7 @@ import {
   RecentRow,
   Sheet,
 } from '@/components/dashboard/home-panels';
+import { HOME_AREA as AREA, HOME_GRID as GRID } from '@/components/dashboard/home-grid';
 import { MonthRuler } from '@/components/dashboard/month-ruler';
 import { HomeSummary } from '@/components/dashboard/overview';
 import { buildSlices } from '@/components/dashboard/slices';
@@ -50,29 +51,6 @@ import { pendingPayableCents } from '@/domain/pending-total';
 import { resolveMonth } from '@/lib/month';
 import { cn } from '@/lib/utils';
 import { ensureOccurrences } from '@/server/ensure-occurrences';
-
-/**
- * Início (U3, DESIGN.md §6 "Início"). A ordem muda por faixa, com o mesmo conteúdo:
- * - < 768px: Saldo → Previsto → 4 números → régua → Pendentes (3, com "Paguei", na 1ª tela) → Gastos do mês →
- *   Cartões → Orçamentos → Benefícios → Empréstimos → Últimos lançamentos (`order-*` numa coluna só);
- * - 768–1023px (iPad retrato): Saldo e régua na largura toda; Pendentes (com Cartões, Orçamentos…) e Gastos lado a
- *   lado; Últimos lançamentos no fim, na largura toda;
- * - ≥ 1024px: coluna principal (Saldo, 4 números, régua, Gastos) e coluna lateral (Pendentes, Cartões, Orçamentos,
- *   Benefícios, Empréstimos, Últimos lançamentos).
- * As colunas são `contents` abaixo de 1024px para que a ordem valha entre elas. O DOM segue as colunas do desktop.
- */
-const ORDER = {
-  summary: 'order-1',
-  ruler: 'order-2',
-  pending: 'order-3',
-  spend: 'order-4',
-  cards: 'order-5',
-  budgets: 'order-6',
-  benefits: 'order-7',
-  loans: 'order-8',
-  recent: 'order-9',
-} as const;
-const COLUMN = 'lg:flex lg:min-w-0 lg:flex-col lg:gap-8';
 
 export default async function HomePage({ searchParams }: PageProps<'/'>) {
   await ensureOccurrences();
@@ -193,164 +171,160 @@ export default async function HomePage({ searchParams }: PageProps<'/'>) {
   const returnTo = `?voltar=${encodeURIComponent(`/${suffix}`)}`;
 
   return (
-    <div className="flex flex-col gap-8 md:grid md:grid-cols-2 md:items-start md:gap-x-6 lg:grid-cols-[minmax(0,1fr)_22rem] xl:grid-cols-[minmax(0,1fr)_24rem]">
+    <div className={GRID}>
       {/* D-UI-1: sem "Olá" nem mês repetido; o título fica para leitor de tela */}
       <h1 className="sr-only">Início</h1>
 
-      {/* coluna principal (≥ 1024px): o mês */}
-      <div className={`contents ${COLUMN} lg:col-start-1 lg:row-start-1`}>
-        <div className={cn(ORDER.summary, 'md:col-span-2 md:row-start-1')}>
-          <HomeSummary
-            month={month}
-            isCurrentMonth={isCurrentMonth}
-            accountName={account.name}
-            balanceCents={balance}
-            summary={summary}
-            overdueCount={overdueCount}
-            suffix={suffix}
-          />
-        </div>
-        <div className={cn(ORDER.ruler, '-mt-5 md:col-span-2 md:row-start-2 lg:-mt-6')}>
-          <MonthRuler
-            month={month}
-            today={hoje}
-            href={`/resumo/previsto${suffix}`}
-            pending={pending.map((e) => ({ dueDate: e.dueDate, income: directionOf(e.kind) === 'in' }))}
-          />
-        </div>
-        <div className={cn(ORDER.spend, 'md:col-start-2 md:row-start-3')}>
-          <SpendPanel
-            monthly={spendView(monthlyTotals, 'mensal')}
-            gross={spendView(gross, 'bruto')}
-            bars={columns}
-            averageCents={average}
-            savingsCents={savings}
-            monthName={monthLabel.split(' ')[0]!}
-          />
-        </div>
+      <div className={cn('flex min-w-0 flex-col gap-3 lg:gap-2', AREA.top)}>
+        <HomeSummary
+          month={month}
+          isCurrentMonth={isCurrentMonth}
+          accountName={account.name}
+          balanceCents={balance}
+          summary={summary}
+          overdueCount={overdueCount}
+          suffix={suffix}
+        />
+        <MonthRuler
+          month={month}
+          today={hoje}
+          href={`/resumo/previsto${suffix}`}
+          pending={pending.map((e) => ({ dueDate: e.dueDate, income: directionOf(e.kind) === 'in' }))}
+        />
       </div>
 
-      {/* coluna lateral (≥ 1024px): os compromissos; no iPad retrato, ao lado dos Gastos */}
-      <div className={`contents ${COLUMN} lg:col-start-2 lg:row-start-1`}>
-        <div className="contents md:col-start-1 md:row-start-3 md:flex md:flex-col md:gap-8">
-          <HomeSection
-            title="Pendentes"
-            className={ORDER.pending}
-            aside={
-              pendingPayable > 0 ? (
-                <Amount
-                  cents={pendingPayable}
-                  direction="out"
-                  className="text-sm font-medium"
-                  data-testid="pending-total"
-                />
-              ) : undefined
-            }
-          >
-            <Sheet>
-              <PendingList entries={pending} today={hoje} wallets={payableWallets(benefitCards)} limit={3} />
-            </Sheet>
-          </HomeSection>
+      <HomeSection
+        title="Pendentes"
+        className={AREA.pending}
+        aside={
+          pendingPayable > 0 ? (
+            <Amount
+              cents={pendingPayable}
+              direction="out"
+              className="text-sm font-medium"
+              data-testid="pending-total"
+            />
+          ) : undefined
+        }
+      >
+        <Sheet>
+          <PendingList entries={pending} today={hoje} wallets={payableWallets(benefitCards)} limit={3} />
+        </Sheet>
+      </HomeSection>
 
-          <HomeSection
-            title="Cartões"
-            className={ORDER.cards}
-            action={{ href: `/cartoes${suffix}`, label: cards.length > 0 ? 'Ver todos' : 'Cadastrar' }}
-          >
-            <Sheet>
-              {cards.length > 0 ? (
-                <ul className="divide-y">
-                  {cards.map((c) => (
-                    <CardRow key={c.card.id} s={c} fallbackHref={`/cartoes/${c.card.id}${suffix}`} />
-                  ))}
-                </ul>
-              ) : (
-                <p className="px-4 py-6 text-center text-sm text-muted-foreground">
-                  Nenhum cartão cadastrado ainda.
-                </p>
-              )}
-            </Sheet>
-          </HomeSection>
+      <div className={cn('min-w-0', AREA.spend)}>
+        <SpendPanel
+          monthly={spendView(monthlyTotals, 'mensal')}
+          gross={spendView(gross, 'bruto')}
+          bars={columns}
+          averageCents={average}
+          savingsCents={savings}
+          monthName={monthLabel.split(' ')[0]!}
+        />
+      </div>
 
-          {budgetLines.length > 0 && (
-            <HomeSection
-              title="Orçamentos"
-              className={ORDER.budgets}
-              action={{ href: `/orcamentos?mes=${mes}`, label: 'Ver todos' }}
-            >
-              <Sheet>
-                <ul className="divide-y" data-testid="home-budgets">
-                  {budgetLines.map((l) => (
-                    <BudgetRow key={l.id} line={l} href={`/orcamentos/${l.id}?mes=${mes}`} />
-                  ))}
-                </ul>
-              </Sheet>
-            </HomeSection>
-          )}
-
-          {benefitCards.length > 0 && (
-            <HomeSection
-              title="Benefícios"
-              className={ORDER.benefits}
-              action={{ href: `/cartoes${suffix}#beneficios`, label: 'Ver todos' }}
-            >
-              <Sheet>
-                {benefitCredited > 0 && (
-                  <p className="border-b px-4 py-2 text-meta text-muted-foreground">
-                    Creditado em {monthLabel}: <Amount cents={benefitCredited} direction="in" />
-                  </p>
-                )}
-                <ul className="divide-y">
-                  {benefitCards.map((c) => (
-                    <BenefitRow key={c.id} c={c} href={`/beneficios/${c.id}${suffix}`} />
-                  ))}
-                </ul>
-              </Sheet>
-            </HomeSection>
-          )}
-
-          {activeLoans.length > 0 && (
-            <HomeSection
-              title="Empréstimos"
-              className={ORDER.loans}
-              action={{ href: '/emprestimos', label: 'Ver todos' }}
-            >
-              <Sheet>
-                <ul className="divide-y">
-                  {activeLoans.map((l) => (
-                    <LoanRow key={l.id} l={l} href={`/emprestimos/${l.id}`} />
-                  ))}
-                </ul>
-              </Sheet>
-            </HomeSection>
-          )}
-        </div>
-
+      <div className={cn('flex min-w-0 flex-col gap-8', AREA.rest)}>
         <HomeSection
-          title="Últimos lançamentos"
-          className={cn(ORDER.recent, 'md:col-span-2 md:row-start-4')}
-          action={{ href: `/lancamentos?mes=${mes}`, label: 'Ver todos' }}
+          title="Cartões"
+          action={{ href: `/cartoes${suffix}`, label: cards.length > 0 ? 'Ver todos' : 'Cadastrar' }}
         >
           <Sheet>
-            {recent.length > 0 ? (
+            {cards.length > 0 ? (
               <ul className="divide-y">
-                {recent.map((e) => (
-                  <RecentRow
-                    key={e.id}
-                    e={e}
-                    href={`/lancamentos/${e.id}${returnTo}`}
-                    viewerId={session?.user?.id}
+                {cards.map((c) => (
+                  <CardRow
+                    key={c.card.id}
+                    s={c}
+                    today={hoje}
+                    fallbackHref={`/cartoes/${c.card.id}${suffix}`}
                   />
                 ))}
               </ul>
             ) : (
               <p className="px-4 py-6 text-center text-sm text-muted-foreground">
-                Nenhum lançamento pago em {monthLabel}.
+                Nenhum cartão cadastrado ainda.
               </p>
             )}
           </Sheet>
         </HomeSection>
+
+        {(budgetView.cap || budgetView.lines.length > 0) && (
+          <HomeSection title="Orçamentos" action={{ href: `/orcamentos?mes=${mes}`, label: 'Ver todos' }}>
+            <Sheet>
+              {budgetLines.length > 0 ? (
+                <ul className="divide-y" data-testid="home-budgets">
+                  {budgetLines.map((l) => (
+                    <BudgetRow key={l.id} line={l} href={`/orcamentos/${l.id}?mes=${mes}`} />
+                  ))}
+                </ul>
+              ) : (
+                // só alertas na Início (D79): sem nenhum, a seção diz que está tudo bem
+                <p className="px-4 py-4 text-sm text-muted-foreground" data-testid="home-budgets">
+                  Tudo no controle no mês.
+                </p>
+              )}
+            </Sheet>
+          </HomeSection>
+        )}
+
+        {benefitCards.length > 0 && (
+          <HomeSection
+            title="Benefícios"
+            action={{ href: `/cartoes${suffix}#beneficios`, label: 'Ver todos' }}
+          >
+            <Sheet>
+              {benefitCredited > 0 && (
+                <p className="border-b px-4 py-2 text-meta text-muted-foreground">
+                  Creditado em {monthLabel}: <Amount cents={benefitCredited} direction="in" />
+                </p>
+              )}
+              <ul className="divide-y">
+                {benefitCards.map((c) => (
+                  <BenefitRow key={c.id} c={c} href={`/beneficios/${c.id}${suffix}`} />
+                ))}
+              </ul>
+            </Sheet>
+          </HomeSection>
+        )}
+
+        {activeLoans.length > 0 && (
+          <HomeSection title="Empréstimos" action={{ href: '/emprestimos', label: 'Ver todos' }}>
+            <Sheet>
+              <ul className="divide-y">
+                {activeLoans.map((l) => (
+                  <LoanRow key={l.id} l={l} href={`/emprestimos/${l.id}`} />
+                ))}
+              </ul>
+            </Sheet>
+          </HomeSection>
+        )}
       </div>
+
+      <HomeSection
+        title="Últimos lançamentos"
+        className={AREA.recent}
+        action={{ href: `/lancamentos?mes=${mes}`, label: 'Ver todos' }}
+      >
+        <Sheet>
+          {recent.length > 0 ? (
+            <ul className="divide-y">
+              {recent.map((e) => (
+                <RecentRow
+                  key={e.id}
+                  e={e}
+                  href={`/lancamentos/${e.id}${returnTo}`}
+                  today={hoje}
+                  viewerId={session?.user?.id}
+                />
+              ))}
+            </ul>
+          ) : (
+            <p className="px-4 py-6 text-center text-sm text-muted-foreground">
+              Nenhum lançamento pago em {monthLabel}.
+            </p>
+          )}
+        </Sheet>
+      </HomeSection>
     </div>
   );
 }

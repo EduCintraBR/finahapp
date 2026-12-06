@@ -168,6 +168,26 @@ test('receita recebida: na edição, desmarcar "Recebi" e salvar a devolve para 
   expect(await balance()).toBe(before - 8_000); // saiu do saldo até a baixa
 });
 
+test('"Voltar" no passo do aporte: corrige o valor e confirma sem aporte', async () => {
+  const bal = await balance();
+  expect(bal, 'precisa de saldo positivo para pagar sem aporte').toBeGreaterThan(0);
+  await newExpense('Conta digitada errada', bal + 50_000, { paid: false, date: today() });
+  await page.goto('/');
+  const dialog = await openPayment(page, await homePending(page, 'Conta digitada errada'));
+  await dialog.getByRole('button', { name: 'Confirmar' }).click();
+  await expect(dialog.getByRole('heading', { name: 'Falta saldo na conta' })).toBeVisible();
+
+  // volta, baixa o valor para caber no saldo e confirma sem preencher "De onde veio": o aporte fica desligado
+  await dialog.getByRole('button', { name: 'Voltar' }).click();
+  await expect(dialog.getByTestId('funding-fields')).toBeHidden();
+  await expect(dialog.getByRole('alert')).toHaveCount(0); // o erro de saldo antigo sai junto
+  const pay = Math.min(bal, 1_000);
+  await dialog.getByLabel('Valor pago').fill(String(pay));
+  await dialog.getByRole('button', { name: 'Confirmar' }).click();
+  await expect(dialog).toBeHidden();
+  expect(await balance()).toBe(bal - pay); // nenhum aporte entrou
+});
+
 test('dar baixa sem saldo pede o aporte, com observação; o aporte entra no saldo e fica fora de "Entrou"', async () => {
   const bal = await balance();
   const entrouBefore = await (async () => {
