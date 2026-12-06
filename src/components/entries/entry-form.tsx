@@ -215,6 +215,10 @@ export function EntryForm({
     !isCard && !isBenefit && !income && paid && state && !state.ok
       ? state.details?.fundingShortCents
       : undefined;
+  // 1º pedido de aporte: o bloco já diz a falta (e vira o alerta); o aviso vermelho só fica para os outros erros
+  // ("O aporte precisa cobrir…", "Explique de onde veio…"), que o bloco não diz
+  const shortageError =
+    fundingShort !== undefined && !!state && !state.ok && state.error.startsWith('Saldo insuficiente');
 
   return (
     <form onSubmit={submit} onChange={onEntryFormChange} className="space-y-4">
@@ -267,7 +271,7 @@ export function EntryForm({
           data-testid="invoice-target"
           className="rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-sm font-medium text-primary"
         >
-          <span className="first-letter:uppercase">
+          <span>
             Cai na fatura de {formatMonthLabel(target.referenceMonth)} · fecha{' '}
             {formatDateBR(target.closingDate).slice(0, 5)}
           </span>
@@ -542,17 +546,22 @@ export function EntryForm({
         <button
           type="button"
           onClick={() => setNotesOpen(true)}
-          className="text-sm font-medium text-primary underline-offset-4 hover:underline"
+          className="text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:underline"
         >
           + Adicionar observação
         </button>
       )}
 
       {fundingShort !== undefined && (
-        <FundingFields shortCents={fundingShort} idPrefix="entry" stale={entryStale} />
+        <FundingFields
+          shortCents={fundingShort}
+          idPrefix="entry"
+          stale={entryStale}
+          announce={shortageError}
+        />
       )}
 
-      <FormError message={!hideError && state && !state.ok ? state.error : null} />
+      <FormError message={!hideError && !shortageError && state && !state.ok ? state.error : null} />
 
       {defaults ? (
         <Button type="submit" className="h-11 w-full" disabled={pending}>

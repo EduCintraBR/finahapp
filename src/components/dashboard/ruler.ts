@@ -1,7 +1,8 @@
 import { addDays, compareDates, monthEnd, monthStart, parseISODate, type ISODate } from '@/domain/dates';
 
-/** Marca sob o dia: conta atrasada, conta a pagar ou valor a receber (uma por dia, nessa prioridade). */
-export type RulerMark = 'late' | 'pay' | 'receive';
+/** Marca sob o dia: conta atrasada, receita atrasada, conta a pagar ou valor a receber (uma por dia, nessa
+ * prioridade). */
+export type RulerMark = 'late' | 'lateReceive' | 'pay' | 'receive';
 
 export type RulerDay = {
   date: ISODate;
@@ -24,21 +25,23 @@ export type RulerCounts = {
 
 export type Ruler = {
   days: RulerDay[];
-  /** atrasados de meses anteriores ainda sem baixa: marcador antes do dia 1 */
+  /** atrasados de meses anteriores ainda sem baixa: quantidade */
   earlierLate: number;
+  /** marcador antes do dia 1: conta atrasada vence receita atrasada (mesmo RANK dos dias) */
+  earlierMark: 'late' | 'lateReceive' | null;
   counts: RulerCounts;
 };
 
 /** O que a régua precisa de um pendente: o vencimento e se é entrada. */
 export type RulerItem = { dueDate: ISODate | null; income: boolean };
 
-const RANK: Record<RulerMark, number> = { late: 3, pay: 2, receive: 1 };
+const RANK: Record<RulerMark, number> = { late: 4, lateReceive: 3, pay: 2, receive: 1 };
 
 /**
  * Régua do mês da Início (D-UI-4): um quadrado por dia e uma marca por dia com pendência. Só apresentação, a partir
  * dos pendentes (`listPending`) e das faturas a pagar (`listInvoicesDue`) carregados pela tela: nenhuma conta de
- * dinheiro. "Atrasada" é vencimento antes de hoje, para conta, fatura ou receita (como no resto do app). Em mês
- * passado ou futuro não há "hoje".
+ * dinheiro. Conta ou fatura vencida antes de hoje vira "atrasada" (quadrado); receita vencida usa marca própria
+ * ("a receber atrasado", círculo), inclusive no marcador antes do dia 1. Em mês passado ou futuro não há "hoje".
  */
 export function buildRuler(month: ISODate, today: ISODate, pending: RulerItem[]): Ruler {
   const first = monthStart(month);
@@ -46,15 +49,19 @@ export function buildRuler(month: ISODate, today: ISODate, pending: RulerItem[])
   const counts: RulerCounts = { late: 0, lateReceive: 0, pay: 0, receive: 0 };
   const marks = new Map<ISODate, RulerMark>();
   let earlierLate = 0;
+  let earlierMark: 'late' | 'lateReceive' | null = null;
 
   for (const p of pending) {
     if (!p.dueDate) continue;
     const isLate = compareDates(p.dueDate, today) < 0;
-    const mark: RulerMark = isLate ? 'late' : p.income ? 'receive' : 'pay';
-    if (isLate) counts[p.income ? 'lateReceive' : 'late'] += 1;
-    else counts[mark] += 1;
+    const mark: RulerMark = isLate ? (p.income ? 'lateReceive' : 'late') : p.income ? 'receive' : 'pay';
+    counts[mark] += 1;
     if (compareDates(p.dueDate, first) < 0) {
-      if (mark === 'late') earlierLate += 1;
+      if (isLate) {
+        earlierLate += 1;
+        const m: 'late' | 'lateReceive' = p.income ? 'lateReceive' : 'late';
+        if (!earlierMark || RANK[m] > RANK[earlierMark]) earlierMark = m;
+      }
       continue;
     }
     if (compareDates(p.dueDate, last) > 0) continue;
@@ -72,5 +79,5 @@ export function buildRuler(month: ISODate, today: ISODate, pending: RulerItem[])
       mark: marks.get(d) ?? null,
     });
   }
-  return { days, earlierLate, counts };
+  return { days, earlierLate, earlierMark, counts };
 }

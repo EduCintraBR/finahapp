@@ -18,8 +18,6 @@ import { ensureOccurrences } from '@/server/ensure-occurrences';
 
 export const metadata: Metadata = { title: 'Orçamento' };
 
-const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-
 /** Um orçamento (D79): situação no mês, gasto × orçamento nos últimos 6 meses e os valores ao longo do tempo. */
 export default async function BudgetPage({ params, searchParams }: PageProps<'/orcamentos/[id]'>) {
   await ensureOccurrences();
@@ -128,7 +126,7 @@ export default async function BudgetPage({ params, searchParams }: PageProps<'/o
               key={a.startMonth}
               className="flex min-h-12 items-center justify-between gap-3 px-4 py-3 text-sm sm:px-5"
             >
-              <span>A partir de {capitalize(formatMonthLabel(a.startMonth))}</span>
+              <span>A partir de {formatMonthLabel(a.startMonth)}</span>
               {a.amountCents === null ? (
                 <span className="text-muted-foreground">parou de acompanhar</span>
               ) : (

@@ -46,7 +46,7 @@ import { confirmPayment, createEntry } from '../src/server/entries';
 import { invoiceTotals, payInvoice } from '../src/server/invoice-ops';
 import { importCardStatement } from '../src/server/imports';
 import { createLoan } from '../src/server/loans';
-import { createTemplate, generateOccurrences } from '../src/server/recurring';
+import { createTemplate, endTemplate, generateOccurrences } from '../src/server/recurring';
 import * as S from '../src/server/schemas';
 import {
   addStockLot,
@@ -177,6 +177,35 @@ async function populate(db: AnyDB, hoje: ISODate) {
   await bill('RECURRING_VARIABLE', 'Água e esgoto', 'Contas da casa', '95,00', '15', 'BOLETO');
   await bill('FIXED', 'Escola das crianças', 'Filhos', '1.450,00', '5', 'BOLETO');
   await bill('FIXED', 'Academia', 'Cuidados pessoais', '119,90', '12', 'DEBIT', 'v');
+  // os três estados raros da lista de Fixos (Tags "Encerrado em", "Começa em" e "Desativado") aparecem nas capturas
+  await tpl({
+    type: 'FIXED',
+    direction: 'EXPENSE',
+    description: 'Curso de inglês',
+    categoryId: cat('Filhos'),
+    amount: '320,00',
+    dayOfMonth: '20',
+    endMonth: month(-1),
+  });
+  await tpl({
+    type: 'RECURRING_VARIABLE',
+    direction: 'EXPENSE',
+    description: 'Seguro do carro',
+    categoryId: cat('Contas da casa'),
+    amount: '180,00',
+    dayOfMonth: '25',
+    paymentMethod: 'BOLETO',
+    startMonth: month(1),
+  });
+  const parado = await tpl({
+    type: 'FIXED',
+    direction: 'EXPENSE',
+    description: 'Revista digital',
+    categoryId: cat('Assinaturas'),
+    amount: '19,90',
+    dayOfMonth: '3',
+  });
+  await endTemplate(ctx(start), parado.id, addMonths(m0, -3)); // antes do 1º mês: fica Desativado
 
   const card = async (o: Record<string, string>) =>
     (await createCard(ctx(start), S.cardInput.parse({ ...o }))).id;
@@ -995,6 +1024,7 @@ async function main() {
     ['inicio-pendentes-abertos', '/'],
     // fora do mês atual: o seletor de mês mostra "voltar para <mês>"
     ['inicio-mes-anterior', `/?mes=${toMonthParam(addMonths(monthStart(hoje), -1))}`],
+    ['inicio-mes-futuro', `/?mes=${toMonthParam(addMonths(monthStart(hoje), 1))}`],
     ['lancamentos', '/lancamentos'],
     ['lancamento-novo', '/lancamentos/novo'],
     ['lancamento-detalhe', `/lancamentos/${ids.entry}`],
