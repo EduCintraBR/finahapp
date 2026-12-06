@@ -235,7 +235,7 @@ export default async function EntriesPage({ searchParams }: PageProps<'/lancamen
           <aside
             aria-label="Detalhe do lançamento"
             data-testid="entry-detail-pane"
-            className="min-w-0 lg:sticky lg:top-[calc(3.5rem+1rem+env(safe-area-inset-top))] lg:-m-1 lg:max-h-[calc(100dvh-4.5rem-env(safe-area-inset-top))] lg:overflow-y-auto lg:overscroll-contain lg:p-1"
+            className="min-w-0 lg:sticky lg:top-[calc(3.5rem+1rem+env(safe-area-inset-top))] lg:-m-1 lg:max-h-[calc(100dvh-5.5rem-env(safe-area-inset-top))] lg:overflow-y-auto lg:overscroll-contain lg:p-1"
           >
             <DetailErrorBoundary key={detailId} closeHref={listHref}>
               <Suspense key={detailId} fallback={<EntryDetailSkeleton />}>

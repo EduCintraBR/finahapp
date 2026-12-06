@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { Ellipsis, MapPin, Trash2 } from 'lucide-react';
+import { MapPin, Pencil, Trash2 } from 'lucide-react';
 import { ActionButton } from '@/components/forms/action-button';
 import { PageHeader } from '@/components/layout/page-header';
 import { NewStockLocationForm, RenameForm } from '@/components/stock/catalog-forms';
@@ -44,7 +44,7 @@ export default async function StockLocationsPage() {
                   label={`Renomear ${l.name}`}
                   title="Renomear"
                   iconOnly
-                  icon={<Ellipsis aria-hidden />}
+                  icon={<Pencil aria-hidden />}
                   variant="ghost"
                 >
                   <RenameForm kind="location" id={l.id} name={l.name} />

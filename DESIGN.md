@@ -97,11 +97,11 @@ Semântica do dinheiro:
 - `text-expense` / `bg-expense` ainda marcam perigo em cerca de 30 lugares (atraso, orçamento estourado, saldo negativo). Por isso `--expense` segue igual ao perigo até cada tela trocar para `--destructive`; a despesa em tinta vem só do `<Amount>`.
 - Receita no claro (`#1a6c3e`): 5.4 no chão, 6.1 na folha, 4.9 na superfície de realce `#e0e0da`.
 
-Gráficos: no Início **não há cor por categoria** (seção 6, Início): barras em tinta 2, "Outras" em mudo, mês escolhido em tinta. As séries `--color-series-1…5` + `--color-series-other` (os `--chart-*` apontam para elas) ficam para os gráficos do Relatórios (R4) que comparam categorias; antes do R4 a série 1 deixa de repetir o amarelo de destaque (revisão no R4, com CVD e 3:1 nos dois temas). O previsto é contorno ou tracejado, nunca degradê.
+Gráficos: no Início **não há cor por categoria** (seção 6, Início): barras em tinta 2, "Outras" em mudo, mês escolhido em tinta. As séries `--color-series-1…5` + `--color-series-other` (os `--chart-*` apontam para elas) ficam para os gráficos do Relatórios (R4) que comparam categorias; a série 1 usa ocre quente (`#d49b38` no escuro, `#9c7300` no claro) para não repetir o amarelo de destaque `#f2c230`, com CVD e ≥ 3:1 nos dois temas. O previsto é contorno ou tracejado, nunca degradê.
 
 | Série  | Escuro    | Claro     |
 | ------ | --------- | --------- |
-| 1      | `#f2c230` | `#9c7300` |
+| 1      | `#d49b38` | `#9c7300` |
 | 2      | `#6aa6e8` | `#2f6fb8` |
 | 3      | `#e0785a` | `#c2502c` |
 | 4      | `#8fcf9f` | `#2f8a52` |

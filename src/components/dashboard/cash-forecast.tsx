@@ -83,7 +83,7 @@ function ChartTooltip({ active, payload }: TooltipContentProps<ValueType, NameTy
   if (!active || !payload?.length) return null;
   const row = payload[0]!.payload as ChartRow;
   return (
-    <div className="rounded-md border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md">
+    <div className="rounded-md border bg-popover px-3 py-2 text-meta text-popover-foreground shadow-overlay">
       <div className="mb-1 font-medium">{dayLabel(row.date)}</div>
       <div className="flex items-center gap-2">
         <span className="h-0.5 w-3 bg-foreground" aria-hidden />

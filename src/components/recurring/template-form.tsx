@@ -68,7 +68,7 @@ export function TemplateForm({
           <div
             role="radiogroup"
             aria-label="Direção"
-            className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1"
+            className="grid grid-cols-2 gap-1 rounded-md border bg-muted p-1"
           >
             {(['EXPENSE', 'INCOME'] as const).map((d) => (
               <button
@@ -82,8 +82,10 @@ export function TemplateForm({
                   if (!categories.some((c) => c.id === categoryId && c.kind === d)) setCategoryId('');
                 }}
                 className={cn(
-                  'h-9 rounded-md text-sm font-medium',
-                  direction === d ? 'bg-background shadow-sm' : 'text-muted-foreground',
+                  'min-h-11 rounded-sm px-2 text-sm font-medium transition-[background-color,color] duration-120 ease-concreto',
+                  direction === d
+                    ? 'bg-card font-semibold text-foreground'
+                    : 'text-muted-foreground hover:text-foreground',
                 )}
               >
                 {d === 'EXPENSE' ? 'Conta a pagar' : 'Receita prevista'}

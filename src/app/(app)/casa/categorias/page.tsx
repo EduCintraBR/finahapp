@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { Ellipsis, Plus, Trash2 } from 'lucide-react';
+import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { ActionButton } from '@/components/forms/action-button';
 import { PageHeader } from '@/components/layout/page-header';
 import { NewStockCategoryForm, RenameForm } from '@/components/stock/catalog-forms';
@@ -18,7 +18,7 @@ function Row({ c, sub = false }: { c: StockCategoryRow; sub?: boolean }) {
     <li
       className={
         sub
-          ? 'flex min-h-14 items-center gap-2 py-2 pr-4 pl-14 pointer-fine:min-h-11'
+          ? 'flex min-h-14 items-center gap-3 py-2 pr-4 pl-15 pointer-fine:min-h-11'
           : 'flex min-h-16 items-center gap-3 px-4 py-2 pointer-fine:min-h-13'
       }
     >
@@ -36,7 +36,7 @@ function Row({ c, sub = false }: { c: StockCategoryRow; sub?: boolean }) {
         label={`Renomear ${c.name}`}
         title="Renomear"
         iconOnly
-        icon={<Ellipsis aria-hidden />}
+        icon={<Pencil aria-hidden />}
         variant="ghost"
       >
         <RenameForm kind="category" id={c.id} name={c.name} />

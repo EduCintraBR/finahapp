@@ -56,7 +56,7 @@ export function LoginForm({ callbackUrl }: { callbackUrl: string }) {
       </div>
 
       {flow?.step === 'enroll' && (
-        <div className="space-y-3 rounded-lg border p-3 text-sm">
+        <div className="space-y-3 border-t pt-4 text-sm">
           <p className="font-semibold">Ative a verificação em duas etapas</p>
           <p className="text-muted-foreground">
             1. No celular, abra um app autenticador (Google Authenticator, 1Password, Authy…) e leia o QR
@@ -72,7 +72,7 @@ export function LoginForm({ callbackUrl }: { callbackUrl: string }) {
           />
           <p className="text-muted-foreground">
             Sem câmera? Digite a chave:{' '}
-            <code data-testid="totp-secret" className="font-mono text-xs break-all text-foreground">
+            <code data-testid="totp-secret" className="font-mono text-meta break-all text-foreground">
               {flow.secret}
             </code>
           </p>

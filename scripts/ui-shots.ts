@@ -1060,6 +1060,7 @@ async function main() {
     ['resumo-a-pagar', '/resumo/a-pagar'],
     ['resumo-previsto', '/resumo/previsto'],
     ['ajustes', '/ajustes'],
+    ['nao-encontrada', '/lancamentos/00000000-0000-0000-0000-000000000000'],
     ['categorias', '/categorias'],
     ['subcategorias', '/categorias/subcategorias'],
     ['categoria', `/categorias/${ids.category}`],

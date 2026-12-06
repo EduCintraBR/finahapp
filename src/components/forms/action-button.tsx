@@ -99,7 +99,9 @@ export function ActionButton({
             size="icon"
             aria-label={label}
             className={cn(
-              variant === 'destructive' && 'text-destructive hover:bg-destructive/10 hover:text-destructive',
+              // numa lista a lixeira se repete em toda linha: em tinta 2, e o vermelho só ao apontar ou focar
+              variant === 'destructive' &&
+                'text-muted-foreground hover:bg-destructive/10 hover:text-destructive focus-visible:text-destructive',
             )}
           >
             {icon}

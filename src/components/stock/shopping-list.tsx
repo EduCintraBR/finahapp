@@ -5,7 +5,6 @@ import { formatAmount, formatPackages } from '@/domain/stock/measure';
 import { Button } from '@/components/ui/button';
 import { ListRow } from '@/components/ui/list-row';
 import { cn } from '@/lib/utils';
-import { lowTag } from './stock-icons';
 
 /** "6 pacotes de 5 kg" / "4 un": as embalagens que cobrem a falta, pelo conteúdo de costume do produto. */
 function suggestionText(item: ShoppingItem): string | null {
@@ -23,7 +22,7 @@ export function boughtHref(item: ShoppingItem): string {
 
 /**
  * Lista de compras (D86, `ListRow`): o nome; no detalhe, quanto falta, o que comprar, quanto tem e a meta (ou o
- * mínimo); "Comprei" fica fora do link e abre a entrada já preenchida.
+ * mínimo), sem a Tag "Acabando", que é o título do grupo; "Comprei" fica fora do link e abre a entrada já preenchida.
  */
 export function ShoppingList({ items, className }: { items: ShoppingItem[]; className?: string }) {
   return (
@@ -44,7 +43,6 @@ export function ShoppingList({ items, className }: { items: ShoppingItem[]; clas
               item.targetQuantity !== null
                 ? `meta ${formatAmount(item.measure, item.targetQuantity)}`
                 : `mínimo ${formatAmount(item.measure, item.need.reference)}`,
-              item.need.belowMin && lowTag(),
             ]}
             action={
               <Button asChild variant="outline" size="sm">

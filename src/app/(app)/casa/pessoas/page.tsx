@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { Ellipsis, Trash2, User } from 'lucide-react';
+import { Pencil, Trash2, User } from 'lucide-react';
 import { ActionButton } from '@/components/forms/action-button';
 import { PageHeader } from '@/components/layout/page-header';
 import { NewStockPersonForm, RenameForm } from '@/components/stock/catalog-forms';
@@ -71,7 +71,7 @@ export default async function StockPeoplePage() {
                   label={`Renomear ${p.name}`}
                   title="Renomear"
                   iconOnly
-                  icon={<Ellipsis aria-hidden />}
+                  icon={<Pencil aria-hidden />}
                   variant="ghost"
                 >
                   <RenameForm kind="person" id={p.id} name={p.name} />

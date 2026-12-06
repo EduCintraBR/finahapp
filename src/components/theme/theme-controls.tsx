@@ -86,7 +86,11 @@ export function ThemeQuickToggle({ className }: { className?: string }) {
 export function ThemeSwitch() {
   const { pref, choose } = useThemePreference();
   return (
-    <div role="radiogroup" aria-label="Tema" className="grid grid-cols-3 gap-1 rounded-lg bg-muted p-1">
+    <div
+      role="radiogroup"
+      aria-label="Tema"
+      className="grid grid-cols-3 gap-1 rounded-md border bg-muted p-1"
+    >
       {(['dark', 'light', 'system'] as const).map((t) => {
         const Icon = ICON[t];
         const active = pref === t;
@@ -98,9 +102,9 @@ export function ThemeSwitch() {
             aria-checked={active}
             onClick={() => choose(t)}
             className={cn(
-              'flex items-center justify-center gap-2 rounded-md px-3 py-2 text-sm font-medium transition-colors',
+              'flex min-h-11 items-center justify-center gap-2 rounded-sm px-3 text-sm font-medium transition-[background-color,color] duration-120 ease-concreto',
               active
-                ? 'bg-background text-foreground shadow-sm'
+                ? 'bg-card font-semibold text-foreground'
                 : 'text-muted-foreground hover:text-foreground',
             )}
           >

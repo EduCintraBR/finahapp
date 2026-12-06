@@ -65,26 +65,26 @@ export function CategoryDonut({
           </PieChart>
         </ResponsiveContainer>
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
-          <span className="text-[11px] text-muted-foreground">{centerLabel}</span>
+          <span className="text-xs text-muted-foreground">{centerLabel}</span>
           <span className="text-sm font-semibold tabular-nums">{formatBRL(totalCents)}</span>
         </div>
       </div>
       {legend && (
-        <ul className="w-full min-w-0 flex-1 space-y-2.5" aria-label="Legenda das categorias">
+        <ul className="w-full min-w-0 flex-1 space-y-1" aria-label="Legenda das categorias">
           {slices.map((s) => (
-            <li key={s.key} className="flex items-center gap-2 text-sm">
-              <span className="size-2.5 shrink-0 rounded-full" style={{ background: s.color }} aria-hidden />
+            <li key={s.key} className="flex min-h-11 items-center gap-2 text-sm">
+              <span className="size-2.5 shrink-0 rounded-xs" style={{ background: s.color }} aria-hidden />
               {s.href ? (
                 <Link
                   href={s.href}
-                  className="min-w-0 flex-1 truncate underline-offset-4 outline-none hover:underline focus-visible:underline"
+                  className="inline-flex min-h-11 min-w-0 flex-1 items-center truncate underline-offset-4 hover:underline focus-visible:underline"
                 >
-                  {s.name}
+                  <span className="truncate">{s.name}</span>
                 </Link>
               ) : (
                 <span className="min-w-0 flex-1 truncate">{s.name}</span>
               )}
-              <span className="w-9 text-right text-xs text-muted-foreground tabular-nums">
+              <span className="w-9 text-right text-meta text-muted-foreground tabular-nums">
                 {pct(s.cents, totalCents)}%
               </span>
               <span className="w-24 text-right font-medium tabular-nums">{formatBRL(s.cents)}</span>
@@ -105,10 +105,10 @@ function DonutTooltip({
   const p = payload[0]!;
   const cents = Number(p.value ?? 0);
   return (
-    <div className="rounded-md border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md">
+    <div className="rounded-md border bg-popover px-3 py-2 text-meta text-popover-foreground shadow-overlay">
       <div className="font-medium">{String(p.name)}</div>
       <div className="tabular-nums">
-        {formatBRL(cents)} · {pct(cents, total)}%
+        {formatBRL(cents)}, {pct(cents, total)}%
       </div>
     </div>
   );
