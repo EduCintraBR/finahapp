@@ -679,3 +679,40 @@ describe('getInvoiceDetail: previousClosingDate (régua do ciclo)', () => {
     expect((await getInvoiceDetail(db, scInv2, TODAY))!.previousClosingDate).toBe(editedClosing);
   });
 });
+
+describe('D98/D99: isCurrentOpenInvoice em listCardSummaries (tela do cartão)', () => {
+  it('true só na fatura atual em aberto que já existe; false sem compras e no dia do fechamento', async () => {
+    const { id: cardId } = await createStandardCard();
+    const summary = async (day: ISODate) => (await listCardSummaries(db, day, { cardId }))[0]!;
+
+    // cartão sem compras: a fatura atual é só a janela calculada, ainda não existe no banco
+    const empty = await summary(TODAY);
+    expect(empty.currentInvoice.id).toBeNull();
+    expect(empty.isCurrentOpenInvoice).toBe(false);
+
+    const { invoiceId } = await createCardPurchase(ctx, {
+      cardId,
+      date: TODAY,
+      amount: 10_000,
+      installments: 1,
+      description: 'Compra à vista',
+      categoryId: mercado,
+      beneficiaryUserId: null,
+      notes: null,
+    });
+    // em aberto até a véspera do fechamento, igual ao detalhe da fatura
+    const { closingDate } = (await summary(TODAY)).currentInvoice;
+    for (const day of [TODAY, addDays(closingDate, -1)]) {
+      const open = await summary(day);
+      expect(open.currentInvoice.id).toBe(invoiceId);
+      expect(open.isCurrentOpenInvoice).toBe(true);
+      expect((await getInvoiceDetail(db, invoiceId, day))!.isCurrentOpenInvoice).toBe(true);
+    }
+
+    // no dia do fechamento a atual passa a ser a próxima, que ainda não existe
+    const closed = await summary(closingDate);
+    expect(closed.currentInvoice.id).toBeNull();
+    expect(closed.isCurrentOpenInvoice).toBe(false);
+    expect((await getInvoiceDetail(db, invoiceId, closingDate))!.isCurrentOpenInvoice).toBe(false);
+  });
+});

@@ -249,7 +249,10 @@ export default async function PlanPage({ params }: PageProps<'/cartoes/compras/[
                           : i.description}
                       </div>
                       <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-meta text-muted-foreground">
-                        <span>fatura de {formatMonthLabel(i.referenceMonth)}</span>
+                        <span>
+                          fatura de {formatMonthLabel(i.referenceMonth)}
+                          {st.label && ','}
+                        </span>
                         {st.label && (
                           <span
                             className={cn(
@@ -257,7 +260,7 @@ export default async function PlanPage({ params }: PageProps<'/cartoes/compras/[
                               st.tone === 'late' && 'font-semibold text-destructive',
                             )}
                           >
-                            , {st.label}
+                            {st.label}
                           </span>
                         )}
                       </div>

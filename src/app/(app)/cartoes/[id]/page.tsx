@@ -362,7 +362,7 @@ export default async function CardPage({ params, searchParams }: PageProps<'/car
           <h2 className="text-[1.1875rem] font-semibold tracking-[-0.01em]">Parcelamentos ativos</h2>
           <div className="overflow-hidden rounded-lg border bg-card">
             {activePlans.length === 0 ? (
-              <EmptyState>Nenhum parcelamento em andamento.</EmptyState>
+              <EmptyState>Nenhum parcelamento ativo.</EmptyState>
             ) : (
               <ul className="divide-y">
                 {activePlans.map((p) => (
