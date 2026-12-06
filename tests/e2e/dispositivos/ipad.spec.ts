@@ -93,16 +93,17 @@ test('campos com 16px no toque (pointer-fine desligado): sem zoom do Safari', as
   for (const path of ['/lancamentos/novo', '/lancamentos']) {
     await page.goto(path);
     await expect(page.getByRole('main')).toBeVisible();
-    const sizes = await page
-      .locator('main input:visible, main select:visible, main textarea:visible')
-      .evaluateAll((els) =>
-        els
-          .filter((el) => !['hidden', 'checkbox', 'radio'].includes((el as HTMLInputElement).type))
-          .map(
-            (el) =>
-              [el.getAttribute('name') ?? el.id, Number.parseInt(getComputedStyle(el).fontSize, 10)] as const,
-          ),
-      );
+    const fields = page.locator('main input:visible, main select:visible, main textarea:visible');
+    // o main já aparece com o esqueleto do loading.tsx, que não tem campos: espera a tela de verdade
+    await expect(fields.first(), `${path}: algum campo`).toBeVisible();
+    const sizes = await fields.evaluateAll((els) =>
+      els
+        .filter((el) => !['hidden', 'checkbox', 'radio'].includes((el as HTMLInputElement).type))
+        .map(
+          (el) =>
+            [el.getAttribute('name') ?? el.id, Number.parseInt(getComputedStyle(el).fontSize, 10)] as const,
+        ),
+    );
     expect(sizes.length, `${path}: algum campo`).toBeGreaterThan(0);
     for (const [name, px] of sizes) expect(px, `${path} ${name}`).toBeGreaterThanOrEqual(16);
   }
