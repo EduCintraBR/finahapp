@@ -205,7 +205,7 @@ async function populate(db: AnyDB, hoje: ISODate) {
     amount: '19,90',
     dayOfMonth: '3',
   });
-  await endTemplate(ctx(start), parado.id, month(-3)); // antes do 1º mês: fica Desativado
+  await endTemplate(ctx(start), parado.id, addMonths(m0, -3)); // antes do 1º mês: fica Desativado
 
   const card = async (o: Record<string, string>) =>
     (await createCard(ctx(start), S.cardInput.parse({ ...o }))).id;

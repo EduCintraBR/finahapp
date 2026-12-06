@@ -57,14 +57,34 @@ describe('buildRuler', () => {
     expect(r.counts).toEqual({ late: 2, lateReceive: 3, pay: 0, receive: 0 });
   });
 
-  it('atrasados de meses anteriores ficam no marcador antes do dia 1 e separam receita atrasada', () => {
-    const r = buildRuler('2026-12-01', '2026-12-05', [
+  it('atrasados de meses anteriores ficam no marcador antes do dia 1 com a mesma prioridade dos dias', () => {
+    expect(buildRuler('2026-12-01', '2026-12-05', []).earlierMark).toBeNull();
+
+    const onlyIncome = buildRuler('2026-12-01', '2026-12-05', [{ dueDate: '2026-11-28', income: true }]);
+    expect(onlyIncome.earlierLate).toBe(1);
+    expect(onlyIncome.earlierMark).toBe('lateReceive');
+    expect(onlyIncome.counts).toEqual({ late: 0, lateReceive: 1, pay: 0, receive: 0 });
+    expect(onlyIncome.days.some((d) => d.mark)).toBe(false);
+
+    const onlyExpense = buildRuler('2026-12-01', '2026-12-05', [{ dueDate: '2026-11-28', income: false }]);
+    expect(onlyExpense.earlierLate).toBe(1);
+    expect(onlyExpense.earlierMark).toBe('late');
+
+    // misto nas duas ordens (false → true e true → false): conta atrasada sempre prevalece
+    const expThenInc = buildRuler('2026-12-01', '2026-12-05', [
       { dueDate: '2026-11-28', income: false },
       { dueDate: '2026-10-10', income: true },
     ]);
-    expect(r.earlierLate).toBe(2);
-    expect(r.counts.late).toBe(1);
-    expect(r.counts.lateReceive).toBe(1);
-    expect(r.days.some((d) => d.mark)).toBe(false);
+    expect(expThenInc.earlierLate).toBe(2);
+    expect(expThenInc.earlierMark).toBe('late');
+    expect(expThenInc.counts.late).toBe(1);
+    expect(expThenInc.counts.lateReceive).toBe(1);
+
+    const incThenExp = buildRuler('2026-12-01', '2026-12-05', [
+      { dueDate: '2026-10-10', income: true },
+      { dueDate: '2026-11-28', income: false },
+    ]);
+    expect(incThenExp.earlierLate).toBe(2);
+    expect(incThenExp.earlierMark).toBe('late');
   });
 });

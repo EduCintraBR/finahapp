@@ -12,9 +12,9 @@ const MARK: Record<RulerMark, string> = {
   lateReceive: 'rounded-full bg-destructive',
 };
 
-/** a régua soma contas pendentes (`listPending`) e faturas a vencer/atrasadas (`listInvoicesDue`) */
+/** a régua soma pendências da conta (`listPending`) e faturas a vencer/atrasadas (`listInvoicesDue`) */
 const EMPTY = 'Nada pendente no mês.';
-/** em mês futuro os fixos previstos entram em "A pagar", mas ainda não viraram lançamentos na régua */
+/** em mês futuro os fixos previstos entram em "A pagar" e "A receber", mas ainda não viraram lançamentos na régua */
 // espaço não separável: "A" não fica sozinho no fim da linha em 375px
 const EMPTY_FUTURE = 'Nada lançado ainda. O que os fixos preveem fica em A\u00a0pagar e A\u00a0receber.';
 const FUTURE_NOTE = 'fixos fora da régua';
@@ -49,7 +49,7 @@ export function MonthRuler({
   pending: RulerItem[];
   href: string;
 }) {
-  const { days, earlierLate, counts } = buildRuler(month, today, pending);
+  const { days, earlierMark, counts } = buildRuler(month, today, pending);
   const futureMonth = compareDates(monthStart(month), monthStart(today)) > 0;
   const emptyText = futureMonth ? EMPTY_FUTURE : EMPTY;
   const todayDay = days.find((d) => d.state === 'today')?.day;
@@ -66,7 +66,7 @@ export function MonthRuler({
   ]
     .filter(Boolean)
     .join('. ');
-  const cols = `${earlierLate > 0 ? '0.5rem ' : ''}repeat(${days.length}, minmax(0, 1fr))`;
+  const cols = `${earlierMark ? '0.5rem ' : ''}repeat(${days.length}, minmax(0, 1fr))`;
 
   return (
     <Link
@@ -76,7 +76,7 @@ export function MonthRuler({
       className="group -mx-2 flex flex-col gap-2 rounded-md px-2 py-2 transition-[background-color] duration-120 ease-concreto hover:bg-accent focus-visible:outline-offset-[-2px]"
     >
       <span aria-hidden className="grid gap-x-0.5 gap-y-1" style={{ gridTemplateColumns: cols }}>
-        {earlierLate > 0 && <span />}
+        {earlierMark && <span />}
         {days.map((d) => (
           <span
             key={d.date}
@@ -88,7 +88,7 @@ export function MonthRuler({
             )}
           />
         ))}
-        {earlierLate > 0 && <Mark kind="late" />}
+        {earlierMark && <Mark kind={earlierMark} />}
         {days.map((d) => (
           <span key={d.date} className="flex h-2 justify-center">
             {d.mark && <Mark kind={d.mark} />}
