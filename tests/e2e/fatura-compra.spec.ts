@@ -41,7 +41,7 @@ test.beforeAll(async ({ browser }) => {
 });
 test.afterAll(async () => page.close());
 
-test('fatura atual em aberto: mostra "Lançar compra" abaixo de "Adiantar fatura"', async () => {
+test('fatura atual em aberto: mostra "Adiantar fatura" e "Lançar compra" lado a lado (UX-4)', async () => {
   await page.goto('/cartoes/novo');
   await page.getByLabel('Nome').fill(CARD);
   await page.getByLabel('Dia do vencimento').fill(String(rule.dueDay));
@@ -66,19 +66,22 @@ test('fatura atual em aberto: mostra "Lançar compra" abaixo de "Adiantar fatura
 
   await expect(page.getByRole('button', { name: 'Adiantar fatura' })).toBeVisible(); // D98, na fatura atual
   await expect(launch()).toBeVisible();
-  // 375px: um embaixo do outro, os dois na largura toda
+  // UX-4: em 375px, lado a lado na mesma linha com ≥ 44px sem estourar a tela
   const pay = (await page.getByRole('button', { name: 'Adiantar fatura' }).boundingBox())!;
   const add = (await launch().boundingBox())!;
-  expect(add.y).toBeGreaterThan(pay.y);
+  expect(Math.abs(add.y - pay.y)).toBeLessThanOrEqual(2);
+  expect(pay.height).toBeGreaterThanOrEqual(44);
+  expect(add.height).toBeGreaterThanOrEqual(44);
+  expect(add.x + add.width).toBeLessThanOrEqual(375);
   await noHorizontalScroll();
-  // fora de 375px (sm:flex-row): os dois botões precisam caber dentro do card, sem estourar para fora
+  // fora de 375px: os dois botões precisam caber dentro do resumo da fatura, sem estourar para fora
   for (const width of [820, 1180]) {
     await page.setViewportSize({ width, height: 900 });
-    const cardBox = (await page.locator('[data-slot="card"]').first().boundingBox())!;
+    const summaryBox = (await page.getByRole('region', { name: 'Resumo da fatura' }).boundingBox())!;
     const payWide = (await page.getByRole('button', { name: 'Adiantar fatura' }).boundingBox())!;
     const addWide = (await launch().boundingBox())!;
-    expect(payWide.x + payWide.width).toBeLessThanOrEqual(cardBox.x + cardBox.width + 1);
-    expect(addWide.x + addWide.width).toBeLessThanOrEqual(cardBox.x + cardBox.width + 1);
+    expect(payWide.x + payWide.width).toBeLessThanOrEqual(summaryBox.x + summaryBox.width + 1);
+    expect(addWide.x + addWide.width).toBeLessThanOrEqual(summaryBox.x + summaryBox.width + 1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   }
   await page.setViewportSize({ width: 375, height: 812 });
