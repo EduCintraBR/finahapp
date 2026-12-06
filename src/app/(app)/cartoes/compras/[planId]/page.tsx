@@ -1,14 +1,13 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { DetailColumns } from '@/components/layout/detail-columns';
 import { AnticipationForm, PurchaseEditForm, RefundForm } from '@/components/cards/plan-forms';
 import { ActionButton } from '@/components/forms/action-button';
+import { DetailColumns } from '@/components/layout/detail-columns';
 import { PageHeader } from '@/components/layout/page-header';
 import { Amount } from '@/components/money/amount';
-import { Badge } from '@/components/ui/badge';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { SheetAction } from '@/components/ui/sheet-action';
+import { Tag, type TagTone } from '@/components/ui/tag';
 import { getDb } from '@/db/client';
 import { getPlanDetail } from '@/db/queries/cards';
 import { listCategories, listUsers } from '@/db/queries/lookups';
@@ -21,11 +20,11 @@ import { deletePurchaseAction } from '../../actions';
 
 export const metadata: Metadata = { title: 'Compra' };
 
-const PLAN_STATUS: Record<string, string> = {
-  ACTIVE: 'Ativa',
-  FINISHED: 'Quitada',
-  CANCELLED: 'Cancelada',
-  FULLY_ANTICIPATED: 'Antecipada',
+const PLAN_STATUS: Record<string, { label: string; tone: TagTone }> = {
+  ACTIVE: { label: 'Ativa', tone: 'open' },
+  FINISHED: { label: 'Quitada', tone: 'paid' },
+  CANCELLED: { label: 'Cancelada', tone: 'neutral' },
+  FULLY_ANTICIPATED: { label: 'Antecipada', tone: 'paid' },
 };
 const ITEM_STATUS: Record<string, string> = { ANTICIPATED: 'antecipada', CANCELLED: 'cancelada' };
 
@@ -61,7 +60,7 @@ export default async function PlanPage({ params }: PageProps<'/cartoes/compras/[
     d.refunds.length === 0 &&
     d.items.every((i) => i.kind === 'INSTALLMENT' && i.status === 'ACTIVE' && !i.invoiceClosed);
 
-  // linha do tempo: a fatura de cada parcela já paga, fechada (a pagar), a atual (aberta) ou uma futura
+  // linha do tempo: cada parcela com marca Concreto (cheio = aconteceu, amarelo = atual, contorno = futura, vermelho = atrasada)
   const stateOf = new Map(d.invoices.filter((i) => i.id).map((i) => [i.id!, i.state]));
   const currentInvoiceId = invoiceOptions.find((i) => i.open)?.id;
   const step = (i: (typeof d.items)[number]) => {
@@ -73,67 +72,64 @@ export default async function PlanPage({ params }: PageProps<'/cartoes/compras/[
     if (i.invoiceId === currentInvoiceId) return { tone: 'now', label: 'fatura atual' } as const;
     return { tone: 'next', label: 'futura' } as const;
   };
-  const DOT = {
-    done: 'border-income bg-income',
-    late: 'border-expense bg-expense',
-    due: 'border-warning bg-warning',
-    now: 'border-primary bg-background ring-4 ring-primary/20',
-    next: 'border-muted-foreground/40 bg-background',
-    muted: 'border-muted-foreground/30 bg-muted',
+  const MARK = {
+    done: 'bg-foreground border-foreground',
+    late: 'bg-destructive border-destructive',
+    due: 'bg-card border-foreground',
+    now: 'bg-accent-fill border-foreground',
+    next: 'bg-card border-input',
+    muted: 'bg-muted border-rule-strong',
   } as const;
-  const actionClass = 'h-auto min-h-10 px-2 py-2 text-xs leading-tight whitespace-normal';
+  const statusInfo = PLAN_STATUS[plan.status] ?? { label: plan.status, tone: 'neutral' as TagTone };
+  const actionClass = 'h-auto min-h-11 px-3 py-2 text-sm leading-snug whitespace-normal';
 
   return (
-    <div className="mx-auto max-w-2xl space-y-4 lg:max-w-5xl">
+    <div className="mx-auto max-w-2xl space-y-5 lg:max-w-5xl">
       <PageHeader title={purchase.description} back={{ href: `/cartoes/${card.id}`, label: card.name }} />
 
       <DetailColumns
         aside={
           <>
-            <Card className="gap-3 py-4">
-              <CardContent className="space-y-2 px-4 sm:px-6">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge variant={active ? 'secondary' : 'outline'}>{PLAN_STATUS[plan.status]}</Badge>
-                  {purchase.source === 'ONBOARDING' && (
-                    <Badge variant="outline">em andamento (cadastro inicial)</Badge>
+            <section aria-label="Resumo da compra" className="space-y-4 rounded-lg border bg-card p-4 sm:p-5">
+              <div className="flex flex-wrap items-center gap-2">
+                <Tag tone={statusInfo.tone}>{statusInfo.label}</Tag>
+                {purchase.source === 'ONBOARDING' && <Tag tone="neutral">parcelamento antigo</Tag>}
+                {purchase.source === 'RECURRING' && <Tag tone="neutral">assinatura</Tag>}
+                {purchase.source === 'BOT' && <Tag tone="neutral">pelo bot (antigo)</Tag>}
+              </div>
+              <Amount
+                cents={plan.totalAmountCents}
+                className="block text-figure-l font-[650] tracking-[-0.025em] [font-stretch:112%] sm:text-figure-xl"
+              />
+              <p className="text-sm text-muted-foreground">
+                {plan.installmentCount === 1 ? 'À vista' : `${plan.installmentCount}x`}, comprado em{' '}
+                {formatDateBR(plan.purchaseDate)}, {d.categoryName}, por {d.createdByName}
+              </p>
+              {d.interest && plan.originalAmountCents !== null && (
+                <dl
+                  data-testid="purchase-interest"
+                  className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1.5 border-t pt-3 text-sm"
+                >
+                  <dt className="text-muted-foreground">Valor da compra</dt>
+                  <dd className="text-right tabular-nums">{formatBRL(plan.originalAmountCents)}</dd>
+                  <dt className="text-muted-foreground">Acréscimo (juros)</dt>
+                  <dd className="text-right tabular-nums">
+                    {formatBRL(d.interest.extraCents)}, {formatPercent(d.interest.percent)}
+                  </dd>
+                  {d.interest.monthlyRate !== null && (
+                    <>
+                      <dt className="text-muted-foreground">Taxa equivalente</dt>
+                      <dd className="text-right tabular-nums">
+                        ~{formatPercent(d.interest.monthlyRate)} ao mês
+                      </dd>
+                    </>
                   )}
-                  {purchase.source === 'RECURRING' && <Badge variant="outline">assinatura</Badge>}
-                  {purchase.source === 'BOT' && <Badge variant="outline">pelo bot (antigo)</Badge>}
-                </div>
-                <Amount
-                  cents={plan.totalAmountCents}
-                  className="block text-3xl font-semibold tracking-tight"
-                />
-                <p className="text-sm text-muted-foreground">
-                  {plan.installmentCount === 1 ? 'À vista' : `${plan.installmentCount}x`} · comprado em{' '}
-                  {formatDateBR(plan.purchaseDate)} · {d.categoryName} · por {d.createdByName}
-                </p>
-                {d.interest && plan.originalAmountCents !== null && (
-                  <dl
-                    data-testid="purchase-interest"
-                    className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 border-t pt-2 text-sm"
-                  >
-                    <dt className="text-muted-foreground">Valor da compra</dt>
-                    <dd className="text-right tabular-nums">{formatBRL(plan.originalAmountCents)}</dd>
-                    <dt className="text-muted-foreground">Acréscimo (juros)</dt>
-                    <dd className="text-right tabular-nums">
-                      {formatBRL(d.interest.extraCents)} · {formatPercent(d.interest.percent)}
-                    </dd>
-                    {d.interest.monthlyRate !== null && (
-                      <>
-                        <dt className="text-muted-foreground">Taxa equivalente</dt>
-                        <dd className="text-right tabular-nums">
-                          ~{formatPercent(d.interest.monthlyRate)} ao mês
-                        </dd>
-                      </>
-                    )}
-                  </dl>
-                )}
-              </CardContent>
-            </Card>
+                </dl>
+              )}
+            </section>
 
-            {/* ações em botões que abrem painel (antes eram blocos <details>) */}
-            <div className="grid grid-cols-3 gap-2">
+            {/* ações em botões de ≥ 44px que abrem painel */}
+            <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-1">
               {active && plan.installmentCount > 1 && (
                 <SheetAction label="Antecipar parcelas" className={actionClass}>
                   <AnticipationForm
@@ -180,7 +176,7 @@ export default async function PlanPage({ params }: PageProps<'/cartoes/compras/[
                       }}
                     />
                   ) : (
-                    <p className="text-xs text-muted-foreground">
+                    <p className="text-meta text-muted-foreground">
                       Valor e parcelas não mudam depois de cobrados: para desfazer, use Estorno.
                     </p>
                   )}
@@ -189,90 +185,97 @@ export default async function PlanPage({ params }: PageProps<'/cartoes/compras/[
             </div>
 
             {(d.anticipations.length > 0 || d.refunds.length > 0) && (
-              <Card>
-                <CardHeader>
-                  <CardTitle>Histórico</CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-1 text-sm">
+              <section aria-label="Histórico" className="space-y-2 rounded-lg border bg-card p-4">
+                <h2 className="text-[1.1875rem] font-semibold tracking-[-0.01em]">Histórico</h2>
+                <div className="space-y-2 text-sm">
                   {d.anticipations.map((a) => (
                     <p key={a.id}>
-                      {formatDateBR(a.anticipationDate)} · antecipou {a.installmentsCount} parcela(s): bruto{' '}
+                      {formatDateBR(a.anticipationDate)}, antecipou {a.installmentsCount} parcela(s): bruto{' '}
                       {formatBRL(a.grossAmountCents)}, pago {formatBRL(a.paidAmountCents)} (
-                      {a.settlement === 'ON_INVOICE' ? 'na fatura' : 'avulso'}) · economia{' '}
-                      <span className="text-income">{formatBRL(a.discountCents)}</span>
+                      {a.settlement === 'ON_INVOICE' ? 'na fatura' : 'avulso'}), economia{' '}
+                      <span className="font-medium text-income">{formatBRL(a.discountCents)}</span>
                     </p>
                   ))}
                   {d.refunds.map((r) => (
                     <p key={r.id}>
-                      {formatDateBR(r.refundDate)} ·{' '}
+                      {formatDateBR(r.refundDate)},{' '}
                       {r.mode === 'CANCEL_PURCHASE' ? 'compra cancelada' : 'estorno'} de{' '}
                       {formatBRL(r.amountCents)}
-                      {r.reason && ` · ${r.reason}`}
+                      {r.reason && `, ${r.reason}`}
                     </p>
                   ))}
-                </CardContent>
-              </Card>
+                </div>
+              </section>
             )}
           </>
         }
       >
-        <Card className="gap-0 pb-0">
-          <CardHeader className="pb-3">
-            <CardTitle>{plan.installmentCount === 1 ? 'Fatura' : 'Parcelas'}</CardTitle>
-          </CardHeader>
-          <CardContent className="border-t px-0">
-            <ol aria-label={plan.installmentCount === 1 ? 'Fatura' : 'Parcelas'}>
-              {[...installments, ...others].map((i, idx, all) => {
-                const st = step(i);
-                return (
-                  <li key={i.id} className="relative">
-                    {/* trilho da linha do tempo */}
-                    {idx < all.length - 1 && (
-                      <span aria-hidden className="absolute top-8 bottom-0 left-[1.35rem] w-px bg-border" />
-                    )}
-                    <Link
-                      href={`/cartoes/faturas/${i.invoiceId}`}
-                      className="relative flex items-center gap-3 px-4 py-3 text-sm hover:bg-muted/50"
-                    >
-                      <span
-                        aria-hidden
-                        className={cn('size-3 shrink-0 rounded-full border-2', DOT[st.tone])}
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div
-                          className={cn('font-medium', i.status !== 'ACTIVE' && 'line-through opacity-60')}
-                        >
-                          {i.kind === 'INSTALLMENT'
-                            ? `${i.installmentNumber}/${plan.installmentCount}`
-                            : i.description}
-                        </div>
-                        <div className="text-xs text-muted-foreground first-letter:uppercase">
-                          fatura de {formatMonthLabel(i.referenceMonth)}
-                          {st.label && (
-                            <span
-                              className={cn(
-                                st.tone === 'now' && 'font-medium text-primary',
-                                st.tone === 'late' && 'font-medium text-expense',
-                              )}
-                            >
-                              {' '}
-                              · {st.label}
-                            </span>
-                          )}
-                        </div>
+        <section
+          aria-label={plan.installmentCount === 1 ? 'Fatura' : 'Parcelas'}
+          className="overflow-hidden rounded-lg border bg-card"
+        >
+          <header className="flex min-h-12 items-center border-b px-4">
+            <h2 className="text-[1.1875rem] font-semibold tracking-[-0.01em]">
+              {plan.installmentCount === 1 ? 'Fatura' : 'Parcelas'}
+            </h2>
+          </header>
+          <ol aria-label={plan.installmentCount === 1 ? 'Fatura' : 'Parcelas'} className="divide-y">
+            {[...installments, ...others].map((i, idx, all) => {
+              const st = step(i);
+              const inactive = i.status !== 'ACTIVE';
+              return (
+                <li key={i.id} className="relative">
+                  {/* trilho da linha do tempo */}
+                  {idx < all.length - 1 && (
+                    <span aria-hidden className="absolute top-9 bottom-0 left-[1.35rem] w-px bg-border" />
+                  )}
+                  <Link
+                    href={`/cartoes/faturas/${i.invoiceId}`}
+                    className="relative flex min-h-16 items-center gap-3 px-4 py-2.5 text-sm transition-[background-color] duration-120 ease-concreto hover:bg-accent focus-visible:outline-offset-[-2px] active:bg-accent/60 pointer-fine:min-h-13"
+                  >
+                    <span
+                      aria-hidden
+                      className={cn('size-3 shrink-0 rounded-[2px] border-2', MARK[st.tone])}
+                    />
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div
+                        className={cn(
+                          'text-base font-[550]',
+                          inactive && 'text-muted-foreground line-through',
+                        )}
+                      >
+                        {i.kind === 'INSTALLMENT'
+                          ? `${i.installmentNumber}/${plan.installmentCount}`
+                          : i.description}
                       </div>
-                      <Amount
-                        cents={Math.abs(i.amountCents)}
-                        direction={i.amountCents < 0 ? 'in' : undefined}
-                        className={cn('font-medium', i.status !== 'ACTIVE' && 'line-through opacity-50')}
-                      />
-                    </Link>
-                  </li>
-                );
-              })}
-            </ol>
-          </CardContent>
-        </Card>
+                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-meta text-muted-foreground">
+                        <span>fatura de {formatMonthLabel(i.referenceMonth)}</span>
+                        {st.label && (
+                          <span
+                            className={cn(
+                              st.tone === 'now' && 'font-semibold text-foreground',
+                              st.tone === 'late' && 'font-semibold text-destructive',
+                            )}
+                          >
+                            , {st.label}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <Amount
+                      cents={Math.abs(i.amountCents)}
+                      direction={i.amountCents < 0 ? 'in' : undefined}
+                      className={cn(
+                        'shrink-0 text-base font-medium',
+                        inactive && 'text-muted-foreground line-through',
+                      )}
+                    />
+                  </Link>
+                </li>
+              );
+            })}
+          </ol>
+        </section>
       </DetailColumns>
     </div>
   );

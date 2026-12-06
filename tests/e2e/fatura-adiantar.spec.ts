@@ -162,7 +162,7 @@ test('Desfazer um adiantamento devolve saldo, limite e o que falta pagar', async
   await page.goto(invoiceUrl);
   // a linha do adiantamento de 40,00 (cada linha tem a data, o selo, o valor e o Desfazer)
   const row = page
-    .locator('div.flex.items-center.gap-3')
+    .getByRole('listitem')
     .filter({ hasText: /R\$\s40,00/ })
     .filter({ has: page.getByRole('button', { name: 'Desfazer', exact: true }) });
   await expect(row).toHaveCount(1);

@@ -243,7 +243,7 @@ describe('D99: bordas exatas da janela de datas [prevClosingDate, closingDate)',
         notes: null,
         expectedInvoiceId: invoiceId,
       }),
-    ).rejects.toThrow('Parcelamento em andamento');
+    ).rejects.toThrow('Registrar parcelamento antigo');
   });
 });
 

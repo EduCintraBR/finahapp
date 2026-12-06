@@ -1,7 +1,7 @@
 /**
  * Ajustes de usabilidade (21/10/2026), no navegador (375px): tema claro/escuro, cartão pré-selecionado em
  * "Nova compra", volta para a lista do mês depois de lançar e seletor de mês nas telas de cartão.
- * Roda depois dos testes de importação (precisa de cartões e faturas já criados) e cria o que mais precisar.
+ * Cria o que precisa: roda também sozinho, sem depender dos dados de outros arquivos.
  */
 import { expect, test, type Page } from '@playwright/test';
 import {
@@ -68,29 +68,33 @@ test('Nova compra dentro de um cartão já vem com esse cartão selecionado (nã
   await page.getByRole('link', { name: 'Lançar compra' }).click();
   await expect(page).toHaveURL(new RegExp(`tipo=cartao&cartao=${secondId}`));
   await expect(page.getByLabel('Cartão', { exact: true })).toHaveValue(secondId);
-  // sem vir de um cartão, continua sendo o primeiro da lista
+  // sem vir de um cartão, continua sendo o primeiro da lista (rodando sozinho, pode ser o único)
   await page.goto('/lancamentos/novo?tipo=cartao');
-  await expect(page.getByLabel('Cartão', { exact: true })).not.toHaveValue(secondId);
+  const select = page.getByLabel('Cartão', { exact: true });
+  const first = await select.locator('option:not([value=""])').first().getAttribute('value');
+  await expect(select).toHaveValue(first!);
 });
 
 test('depois de lançar na conta, volta para a lista do mês da data (não para os detalhes)', async ({
   page,
 }) => {
-  const lastDayOfLastMonth = addDays(monthStart(today()), -1);
+  // o mês que vem (agendado): o mês passado pode ser antes do saldo inicial do banco do E2E (1º dia do mês)
+  const firstOfNextMonth = addMonths(monthStart(today()), 1);
   await page.goto('/lancamentos/novo');
   await waitHydrated(page.getByLabel('Valor'));
   await page.getByLabel('Valor').fill('15,00');
-  await page.getByLabel('Descrição').fill('Lançado no mês passado');
+  await page.getByLabel('Descrição').fill('Lançado no mês que vem');
   await pickCategory(page, 'Mercado');
-  await page.locator('#date').fill(lastDayOfLastMonth);
+  await page.locator('#date').fill(firstOfNextMonth);
   await page.getByRole('button', { name: 'Lançar' }).click();
 
-  const month = toMonthParam(monthStart(lastDayOfLastMonth));
+  const month = toMonthParam(firstOfNextMonth);
   await expect(page).toHaveURL(new RegExp(`/lancamentos\\?mes=${month}$`));
-  await expect(page.getByRole('link', { name: /Lançado no mês passado/ })).toBeVisible();
+  await expect(page.getByRole('link', { name: /Lançado no mês que vem/ })).toBeVisible();
 
   // no mês atual, a lista fica sem parâmetro
   await page.goto('/lancamentos/novo');
+  await waitHydrated(page.getByLabel('Valor'));
   await page.getByLabel('Valor').fill('7,00');
   await page.getByLabel('Descrição').fill('Lançado hoje');
   await pickCategory(page, 'Mercado');
