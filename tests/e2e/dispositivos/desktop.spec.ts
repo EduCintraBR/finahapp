@@ -6,7 +6,9 @@
 import { expect, test, type Page } from '@playwright/test';
 import { addMonths, monthStart, toMonthParam, today } from '../../../src/domain/dates';
 import { e2eEnv } from '../env';
+import { moreAction } from '../forms';
 import { login } from '../login';
+import { createSplitEntries, removeSplitEntries, type SplitEntry } from './split-data';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -124,4 +126,120 @@ test('atalhos: [ e ] trocam o mês; / vai à busca de Lançamentos; dentro do ca
   await page.keyboard.type('n[');
   await expect(search).toHaveValue('n[');
   await expect(panel()).toHaveCount(0);
+});
+
+test.describe('D-UI-8: lista e detalhe lado a lado', () => {
+  let rows: SplitEntry[] = [];
+  const pane = () => page.getByRole('complementary', { name: 'Detalhe do lançamento' });
+  const row = (e: SplitEntry) => page.locator(`main a[data-entry-id="${e.id}"]`);
+  const noSideScroll = async () =>
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+    ).toBeLessThanOrEqual(0);
+
+  test.beforeAll(async () => {
+    rows = await createSplitEntries('desktop');
+  });
+  test.afterAll(async () => removeSplitEntries(rows));
+
+  test('clicar abre o painel ao lado, com foco nele; trocar de linha não empilha histórico', async () => {
+    await page.goto('/lancamentos');
+    await expect(page.locator('html[data-shortcuts="on"]')).toHaveCount(1); // hidratou: o clique abre o painel
+    await expect(pane()).toHaveCount(0); // começa fechado, a tabela na largura toda
+    // `locator.click()` rola a linha até a tela ANTES de clicar, e numa lista longa isso parecia rolagem do app. Aqui a
+    // linha já está à vista e o clique é do mouse, na coordenada: qualquer rolagem daqui em diante é do app.
+    await page.setViewportSize({ width: 1440, height: 600 }); // baixa: a página rola mesmo com poucos lançamentos
+    await row(rows[0]!).evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    const y = await page.evaluate(() => window.scrollY);
+    expect(y).toBeGreaterThan(0); // no topo, o teste não pegaria um "voltar ao topo"
+    const box = (await row(rows[0]!).boundingBox())!;
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(page).toHaveURL(new RegExp(`[?&]detalhe=${rows[0]!.id}`));
+    await expect(pane().getByRole('heading', { level: 2, name: rows[0]!.description })).toBeFocused();
+    await expect(row(rows[0]!)).toHaveAttribute('aria-current', 'true');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
+    await expect(page.getByRole('link', { name: 'Próximo mês' })).toBeVisible(); // seletor de mês segue no topo
+    expect(await page.evaluate(() => window.scrollY)).toBe(y);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const close = (await pane().getByRole('link', { name: 'Fechar' }).boundingBox())!;
+    expect(close.width).toBeGreaterThanOrEqual(44);
+    expect(close.height).toBeGreaterThanOrEqual(44);
+    await noSideScroll();
+
+    await row(rows[1]!).click();
+    await expect(page).toHaveURL(new RegExp(`[?&]detalhe=${rows[1]!.id}`));
+    await expect(pane().getByRole('heading', { level: 2 })).toHaveText(rows[1]!.description);
+    await expect(pane()).toContainText('56,78');
+    await expect(pane()).not.toContainText('12,34');
+    await page.goBack();
+    await expect(page).not.toHaveURL(/detalhe=/);
+    await expect(pane()).toHaveCount(0);
+  });
+
+  test('com o painel aberto: / vai à busca, ] troca o mês e fecha, N abre o (+) e o Esc fecha em dois níveis', async () => {
+    await page.goto(`/lancamentos?detalhe=${rows[0]!.id}`);
+    await expect(pane()).toBeVisible(); // F5 / link direto mantém o painel
+    await expect(page.locator('html[data-shortcuts="on"]')).toHaveCount(1);
+    await page.keyboard.press('/');
+    await expect(page.getByRole('searchbox', { name: 'Buscar descrição' })).toBeFocused();
+    await expect(pane()).toBeVisible();
+
+    await pane().getByRole('heading', { level: 2 }).click();
+    await page.keyboard.press(']');
+    await expect(page).toHaveURL(/[?&]mes=/);
+    await expect(page).not.toHaveURL(/detalhe=/);
+
+    await page.goto(`/lancamentos?detalhe=${rows[0]!.id}`);
+    await expect(page.locator('html[data-shortcuts="on"]')).toHaveCount(1);
+    await pane().getByRole('heading', { level: 2 }).click();
+    await page.keyboard.press('n');
+    await expect(panel()).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(panel()).toBeHidden();
+    await expect(pane()).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(pane()).toHaveCount(0);
+    await expect(page).not.toHaveURL(/detalhe=/);
+    await expect(row(rows[0]!)).toBeFocused();
+  });
+
+  test('lançamento que não existe fica no painel, sem derrubar a lista', async () => {
+    await page.goto('/lancamentos?detalhe=00000000-0000-0000-0000-000000000000');
+    await expect(pane()).toContainText('Lançamento não encontrado');
+    await expect(row(rows[0]!)).toBeVisible();
+    await noSideScroll();
+  });
+
+  test('em 1280px com a sidebar, sem rolagem lateral; baixa e exclusão no painel', async () => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`/lancamentos?detalhe=${rows[1]!.id}`);
+    await expect(pane()).toBeVisible();
+    await noSideScroll();
+
+    // dar baixa atualiza o painel e a lista no lugar
+    await pane().getByRole('button', { name: 'Confirmar pagamento' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Confirmar pagamento' });
+    await dialog.getByRole('button', { name: 'Confirmar', exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await expect(pane().getByText('Pago', { exact: true })).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`[?&]detalhe=${rows[1]!.id}`));
+
+    // editar salva, fecha o modal e mantém o painel atualizado
+    await pane().getByRole('button', { name: 'Editar' }).click();
+    const editSheet = page.getByRole('dialog', { name: 'Editar lançamento' });
+    await editSheet.getByLabel('Descrição').fill(`${rows[1]!.description} (editado)`);
+    await editSheet.getByRole('button', { name: 'Salvar alterações' }).click();
+    await expect(editSheet).toBeHidden();
+    await expect(pane().getByRole('heading', { level: 2 })).toHaveText(`${rows[1]!.description} (editado)`);
+    await expect(page).toHaveURL(new RegExp(`[?&]detalhe=${rows[1]!.id}`));
+
+    // excluir fecha o painel e fica na lista
+    await moreAction(page, 'Excluir');
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Excluir' }).click();
+    await expect(page).not.toHaveURL(/detalhe=/);
+    await expect(page).toHaveURL(/\/lancamentos/);
+    await expect(pane()).toHaveCount(0);
+    await expect(row(rows[1]!)).toHaveCount(0);
+    await page.setViewportSize({ width: 1440, height: 900 });
+  });
 });
