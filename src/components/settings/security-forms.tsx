@@ -36,10 +36,10 @@ export function ChangePasswordForm() {
         <PasswordInput id="pw-confirm" name="confirm" autoComplete="new-password" minLength={MIN} required />
       </Field>
       <FormError message={state && !state.ok ? state.error : null} />
-      <p className="text-xs text-muted-foreground">
+      <p className="text-meta text-muted-foreground">
         Ao trocar, todos os aparelhos saem e você entra de novo.
       </p>
-      <Button type="submit" variant="outline" disabled={pending} className="w-full sm:w-auto">
+      <Button type="submit" variant="outline" disabled={pending} className="h-11 w-full sm:w-auto">
         {pending ? 'Trocando…' : 'Trocar senha'}
       </Button>
     </form>
@@ -79,7 +79,7 @@ export function RecoveryCodesForm() {
   if (state?.ok) {
     return (
       <div className="space-y-2 text-sm">
-        <p className="font-medium">
+        <p className="font-semibold">
           Novos códigos (os antigos não valem mais). Guarde agora: eles não aparecem de novo.
         </p>
         <RecoveryCodesList codes={state.data} />
@@ -90,7 +90,7 @@ export function RecoveryCodesForm() {
     <form action={action} className="space-y-3">
       <CodeInput id="rc-code" label="Código do autenticador" hint="Para confirmar que é você." />
       <FormError message={state && !state.ok ? state.error : null} />
-      <Button type="submit" variant="outline" disabled={pending} className="w-full sm:w-auto">
+      <Button type="submit" variant="outline" disabled={pending} className="h-11 w-full sm:w-auto">
         {pending ? 'Gerando…' : 'Gerar novos códigos'}
       </Button>
     </form>
@@ -142,7 +142,7 @@ export function ChangeAuthenticatorForm() {
         />
       )}
       <FormError message={state && !state.ok ? state.error : null} />
-      <Button type="submit" variant="outline" disabled={pending} className="w-full sm:w-auto">
+      <Button type="submit" variant="outline" disabled={pending} className="h-11 w-full sm:w-auto">
         {pending ? 'Aguarde…' : pendingChange ? 'Confirmar troca' : 'Trocar de autenticador'}
       </Button>
     </form>

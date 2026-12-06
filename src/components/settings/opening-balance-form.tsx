@@ -17,14 +17,14 @@ export function OpeningBalanceForm({ amountCents, date }: { amountCents: number;
       <Field label="Em" htmlFor="ob-date">
         <Input id="ob-date" name="date" type="date" required defaultValue={date} />
       </Field>
-      <p className="col-span-2 text-xs text-muted-foreground">
+      <p className="col-span-2 text-meta text-muted-foreground">
         Saldo da conta no começo do dia, antes de qualquer lançamento. Mudar aqui recalcula o saldo de todo o
         histórico e fica registrado.
       </p>
       <div className="col-span-2 space-y-2">
         <FormError message={state && !state.ok ? state.error : null} />
         {state?.ok && <p className="text-sm text-income">Saldo inicial atualizado.</p>}
-        <Button type="submit" variant="outline" disabled={pending}>
+        <Button type="submit" variant="outline" className="h-11" disabled={pending}>
           {pending ? 'Salvando…' : 'Salvar saldo inicial'}
         </Button>
       </div>

@@ -1,11 +1,12 @@
 import type { Metadata } from 'next';
+import { Fragment } from 'react';
 import { LogOut } from 'lucide-react';
 import { eq } from 'drizzle-orm';
 import { auth, signOut } from '@/auth';
 import { Button } from '@/components/ui/button';
 import { OpeningBalanceForm } from '@/components/settings/opening-balance-form';
 import { ThemeSwitch } from '@/components/theme/theme-controls';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { PageHeader } from '@/components/layout/page-header';
 import { SheetAction } from '@/components/ui/sheet-action';
 import { getDb } from '@/db/client';
 import { bankAccounts, users } from '@/db/schema';
@@ -15,6 +16,7 @@ import {
   LogoutEverywhereButton,
   RecoveryCodesForm,
 } from '@/components/settings/security-forms';
+import { cn } from '@/lib/utils';
 
 export const metadata: Metadata = { title: 'Ajustes' };
 
@@ -37,33 +39,27 @@ export default async function SettingsPage() {
     await signOut({ redirectTo: '/login' });
   }
 
+  const codes = mfa?.codes.length ?? 0;
   return (
-    <div className="mx-auto max-w-3xl space-y-4">
-      <h1 className="text-2xl font-semibold tracking-tight">Ajustes</h1>
-      <Card>
-        <CardHeader>
-          <CardTitle>{session?.user?.name}</CardTitle>
-          <CardDescription>{session?.user?.email}</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form action={logout}>
-            <Button type="submit" variant="outline" className="w-full sm:w-auto">
-              <LogOut aria-hidden /> Sair
-            </Button>
-          </form>
-        </CardContent>
-      </Card>
-      <Card>
-        <CardHeader>
-          <CardTitle>Segurança</CardTitle>
-          <CardDescription>
-            Verificação em duas etapas ativa
-            {mfa?.enabledAt ? ` desde ${formatDateTimeBR(mfa.enabledAt)}` : ''} · {mfa?.codes.length ?? 0}{' '}
-            código(s) de recuperação sobrando.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="grid gap-3">
-          {/* cada ação abre um painel (antes: blocos <details> com triângulo) */}
+    <div className="mx-auto max-w-3xl space-y-5">
+      <PageHeader title="Ajustes" />
+
+      <Section title={session?.user?.name ?? 'Você'} description={session?.user?.email ?? undefined}>
+        <form action={logout}>
+          <Button type="submit" variant="outline" className="h-11 w-full sm:w-auto">
+            <LogOut aria-hidden /> Sair
+          </Button>
+        </form>
+      </Section>
+
+      <Section
+        title="Segurança"
+        description={`Verificação em duas etapas ativa${
+          mfa?.enabledAt ? ` desde ${formatDateTimeBR(mfa.enabledAt)}` : ''
+        }, ${codes === 1 ? '1 código' : `${codes} códigos`} de recuperação sobrando.`}
+      >
+        {/* cada ação abre um painel (antes: blocos <details> com triângulo) */}
+        <div className="grid gap-3">
           <SheetAction label="Trocar senha" className="sm:w-full">
             <ChangePasswordForm />
           </SheetAction>
@@ -74,28 +70,73 @@ export default async function SettingsPage() {
             <ChangeAuthenticatorForm />
           </SheetAction>
           <LogoutEverywhereButton />
-        </CardContent>
-      </Card>
-      <Card>
-        <CardHeader>
-          <CardTitle>Aparência</CardTitle>
-          <CardDescription>Vale só para este aparelho. O padrão é o tema escuro.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <ThemeSwitch />
-        </CardContent>
-      </Card>
+        </div>
+      </Section>
+
+      <Section title="Aparência" description="Vale só para este aparelho. O padrão é o tema escuro.">
+        <ThemeSwitch />
+      </Section>
+
       {account && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Conta principal</CardTitle>
-            <CardDescription>{account.name}</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <OpeningBalanceForm amountCents={account.openingBalanceCents} date={account.openingBalanceDate} />
-          </CardContent>
-        </Card>
+        <Section title="Conta principal" description={account.name}>
+          <OpeningBalanceForm amountCents={account.openingBalanceCents} date={account.openingBalanceDate} />
+        </Section>
       )}
+
+      {/* atalhos do teclado (DESIGN.md §10): só fazem sentido com teclado físico, então somem no celular */}
+      <Section
+        title="Atalhos de teclado"
+        description="Com teclado físico (computador ou iPad). Não valem dentro de um campo de texto."
+        className="hidden md:block"
+      >
+        <dl className="grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-2.5 text-sm">
+          {SHORTCUTS.map(([keys, what]) => (
+            <Fragment key={what}>
+              <dt className="flex gap-1">
+                {keys.map((k) => (
+                  <kbd
+                    key={k}
+                    className="inline-flex h-6 min-w-6 items-center justify-center rounded-sm border border-rule-strong px-1.5 font-mono text-meta"
+                  >
+                    {k}
+                  </kbd>
+                ))}
+              </dt>
+              <dd className="text-muted-foreground">{what}</dd>
+            </Fragment>
+          ))}
+        </dl>
+      </Section>
     </div>
+  );
+}
+
+const SHORTCUTS: [string[], string][] = [
+  [['N'], 'Novo lançamento (na Casa, entrada de estoque)'],
+  [['/'], 'Buscar em Lançamentos'],
+  [['[', ']'], 'Mês anterior e próximo mês'],
+  [['Esc'], 'Fecha o painel ou a janela aberta'],
+];
+
+/** Folha de uma seção dos Ajustes: título em frase, descrição curta e o conteúdo (sem sombra, fio de 1px). */
+function Section({
+  title,
+  description,
+  className,
+  children,
+}: {
+  title: string;
+  description?: string;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section aria-label={title} className={cn('space-y-4 rounded-lg border bg-card p-4 sm:p-5', className)}>
+      <div className="space-y-1">
+        <h2 className="text-[1.1875rem] font-semibold tracking-[-0.01em] break-words">{title}</h2>
+        {description && <p className="text-sm break-words text-muted-foreground">{description}</p>}
+      </div>
+      {children}
+    </section>
   );
 }
