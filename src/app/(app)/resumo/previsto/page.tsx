@@ -1,12 +1,17 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight, CreditCard } from 'lucide-react';
+import { CategoryIcon } from '@/components/categories/category-icon';
 import { CashForecastExplorer } from '@/components/dashboard/cash-forecast';
+import { DueTag } from '@/components/entries/pending-list';
 import { monthSuffix } from '@/components/layout/month-link';
 import { PageHeader } from '@/components/layout/page-header';
-import { Amount } from '@/components/money/amount';
+import { Amount, directionOf } from '@/components/money/amount';
+import { ListGroup, ListRow } from '@/components/ui/list-row';
 import { getDb } from '@/db/client';
 import { cashForecast, forecastRange } from '@/db/queries/cash-forecast';
+import { listPending } from '@/db/queries/entries';
+import { listInvoicesDue } from '@/db/queries/reports';
 import {
   addDays,
   addMonths,
@@ -120,7 +125,13 @@ export default async function ForecastPage({ searchParams }: PageProps<'/resumo/
   const month = await resolveMonth(searchParams);
   const suffix = monthSuffix(month, current);
   const range = forecastRange(month, hoje, AHEAD);
-  const data = await cashForecast(getDb(), hoje, range.from, range.to);
+  const isPast = compareDates(month, current) < 0;
+  const db = getDb();
+  const [data, pastPending, pastInvoices] = await Promise.all([
+    cashForecast(db, hoje, range.from, range.to),
+    isPast ? listPending(db, month, hoje) : Promise.resolve([]),
+    isPast ? listInvoicesDue(db, month, hoje) : Promise.resolve([]),
+  ]);
 
   const back = { href: `/${suffix}`, label: 'Início' };
   if (!data) {
@@ -134,7 +145,6 @@ export default async function ForecastPage({ searchParams }: PageProps<'/resumo/
 
   const months = groupByMonth(data.days);
   const view = months.find((m) => m.month === month)!;
-  const isPast = compareDates(month, current) < 0;
   const isCurrent = month === current;
   const label = formatMonthLabel(month);
   const endDate = view.days.at(-1)!.date;
@@ -222,6 +232,51 @@ export default async function ForecastPage({ searchParams }: PageProps<'/resumo/
           pending={!isPast}
         />
       </section>
+
+      {isPast && (pastPending.length > 0 || pastInvoices.length > 0) && (
+        <section
+          aria-label="Ainda em aberto deste mês"
+          data-testid="forecast-past-open"
+          className="flex flex-col gap-2"
+        >
+          <h2 className="text-[1.1875rem] font-semibold tracking-[-0.01em]">Ainda em aberto deste mês</h2>
+          <p className="max-w-[65ch] text-meta text-muted-foreground">
+            Contas, receitas e faturas vencidas até {label} ainda sem baixa. Elas contam no saldo previsto de
+            hoje, não no saldo do fim de {label}.
+          </p>
+          <ListGroup>
+            {pastPending.map((e) => (
+              <ListRow
+                key={e.id}
+                href={`/lancamentos/${e.id}?voltar=${encodeURIComponent(`/resumo/previsto${suffix}`)}`}
+                icon={<CategoryIcon name={e.categoryIcon} />}
+                title={e.description}
+                detail={[
+                  e.dueDate && (
+                    <DueTag
+                      key="due"
+                      dueDate={e.dueDate}
+                      today={hoje}
+                      income={directionOf(e.kind) === 'in'}
+                    />
+                  ),
+                ]}
+                value={<Amount cents={e.amountCents} direction={directionOf(e.kind)} pending />}
+              />
+            ))}
+            {pastInvoices.map((i) => (
+              <ListRow
+                key={i.id}
+                href={`/cartoes/faturas/${i.id}`}
+                icon={<CreditCard />}
+                title={`Fatura ${i.cardName}`}
+                detail={[<DueTag key="due" dueDate={i.dueDate} today={hoje} />, 'falta pagar']}
+                value={<Amount cents={i.remainingCents} direction="out" pending />}
+              />
+            ))}
+          </ListGroup>
+        </section>
+      )}
 
       <CashForecastExplorer
         month={month}

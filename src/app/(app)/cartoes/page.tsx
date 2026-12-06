@@ -3,12 +3,14 @@ import Link from 'next/link';
 import { CreditCard, Plus, Utensils } from 'lucide-react';
 import { BenefitSummaryCard } from '@/components/benefits/benefit-summary';
 import { CardSummaryCard } from '@/components/cards/card-summary';
+import { monthSuffix } from '@/components/layout/month-link';
+import { PageHeader } from '@/components/layout/page-header';
+import { ScrollToHash } from '@/components/layout/scroll-to-hash';
 import { Button } from '@/components/ui/button';
+import { EmptyState } from '@/components/ui/states';
 import { getDb } from '@/db/client';
 import { listBenefitCards } from '@/db/queries/benefits';
 import { listCardMonthViews } from '@/db/queries/cards';
-import { monthSuffix } from '@/components/layout/month-link';
-import { ScrollToHash } from '@/components/layout/scroll-to-hash';
 import { monthStart, today } from '@/domain/dates';
 import { resolveMonth } from '@/lib/month';
 import { ensureOccurrences } from '@/server/ensure-occurrences';
@@ -26,76 +28,84 @@ export default async function CardsPage({ searchParams }: PageProps<'/cartoes'>)
   const suffix = monthSuffix(month, monthStart(hoje));
   const cards = summaries.filter((s) => s.card.kind === 'CARD');
   const stores = summaries.filter((s) => s.card.kind === 'STORE_CREDIT');
+
   return (
-    <div className="space-y-4">
+    <div className="mx-auto max-w-4xl space-y-6">
       {/* o Mais leva a /cartoes#beneficios: rola até lá depois do esqueleto do loading.tsx */}
       <ScrollToHash />
-      <div className="flex items-center justify-between gap-2">
-        <h1 className="text-2xl font-semibold tracking-tight">Cartões</h1>
-        <div className="flex gap-1">
-          {summaries.length > 0 && (
-            <Button asChild size="sm" variant="ghost">
-              <Link href="/lancamentos/novo?tipo=cartao">
-                <CreditCard aria-hidden /> Compra
+      <PageHeader
+        title="Cartões"
+        actions={
+          <>
+            {summaries.length > 0 && (
+              <Button asChild size="sm" variant="outline" className="focus-visible:outline-offset-2">
+                <Link href="/lancamentos/novo?tipo=cartao">
+                  <CreditCard aria-hidden /> Compra
+                </Link>
+              </Button>
+            )}
+            <Button asChild size="sm" className="focus-visible:outline-offset-2">
+              <Link href="/cartoes/novo">
+                <Plus aria-hidden /> Cartão
               </Link>
             </Button>
-          )}
-          <Button asChild size="sm">
-            <Link href="/cartoes/novo">
-              <Plus aria-hidden /> Cartão
-            </Link>
-          </Button>
-        </div>
-      </div>
+          </>
+        }
+      />
+
       {cards.length === 0 && benefits.length === 0 && stores.length === 0 ? (
-        <div className="rounded-xl border bg-card px-4 py-10 text-center text-sm text-muted-foreground">
-          Nenhum cartão cadastrado. Cadastre o primeiro com os dias de fechamento e vencimento da fatura.
+        <div className="rounded-lg border bg-card">
+          <EmptyState>
+            Nenhum cartão cadastrado. Cadastre o primeiro com os dias de fechamento e vencimento da fatura.
+          </EmptyState>
         </div>
       ) : cards.length === 0 ? null : (
         <div className="grid gap-4 sm:grid-cols-2">
           {cards.map((s) => (
-            <CardSummaryCard key={s.card.id} s={s} href={`/cartoes/${s.card.id}${suffix}`} />
+            <CardSummaryCard key={s.card.id} s={s} today={hoje} href={`/cartoes/${s.card.id}${suffix}`} />
           ))}
         </div>
       )}
 
       {/* #crediarios: crédito de loja (D73) */}
-      <section id="crediarios" aria-label="Crediários" className="scroll-mt-20 space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="min-w-0 text-lg font-semibold tracking-tight">Crediários</h2>
-          <Button asChild size="sm" variant="outline">
+      <section id="crediarios" aria-label="Crediários" className="scroll-mt-20 space-y-3">
+        <div className="flex min-h-11 flex-wrap items-center justify-between gap-2">
+          <h2 className="min-w-0 text-[1.1875rem] font-semibold tracking-[-0.01em]">Crediários</h2>
+          <Button asChild size="sm" variant="outline" className="focus-visible:outline-offset-2">
             <Link href="/cartoes/novo?tipo=crediario">
               <Plus aria-hidden /> Crediário
             </Link>
           </Button>
         </div>
         {stores.length === 0 ? (
-          <p className="rounded-xl border border-dashed bg-card px-4 py-6 text-center text-sm text-muted-foreground">
-            Shopee Parcelado, carnê Magalu… Cadastre o crédito da loja: o app monta as faturas, acompanha o
-            limite e mostra os juros de cada compra.
-          </p>
+          <div className="rounded-lg border bg-card">
+            <EmptyState>
+              Shopee Parcelado, carnê Magalu… Cadastre o crédito da loja: o app monta as faturas, acompanha o
+              limite e mostra os juros de cada compra.
+            </EmptyState>
+          </div>
         ) : (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             {stores.map((s) => (
-              <CardSummaryCard key={s.card.id} s={s} href={`/cartoes/${s.card.id}${suffix}`} />
+              <CardSummaryCard key={s.card.id} s={s} today={hoje} href={`/cartoes/${s.card.id}${suffix}`} />
             ))}
           </div>
         )}
       </section>
 
       {/* #beneficios: destino do item "Benefícios" do Mais e da sidebar */}
-      <section id="beneficios" aria-label="Cartões de benefícios" className="scroll-mt-20 space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="min-w-0 text-lg font-semibold tracking-tight">Cartões de benefícios</h2>
-          <div className="flex gap-1">
+      <section id="beneficios" aria-label="Cartões de benefícios" className="scroll-mt-20 space-y-3">
+        <div className="flex min-h-11 flex-wrap items-center justify-between gap-2">
+          <h2 className="min-w-0 text-[1.1875rem] font-semibold tracking-[-0.01em]">Cartões de benefícios</h2>
+          <div className="flex gap-2">
             {benefits.length > 0 && (
-              <Button asChild size="sm" variant="ghost">
+              <Button asChild size="sm" variant="outline" className="focus-visible:outline-offset-2">
                 <Link href="/lancamentos/novo?tipo=beneficio">
                   <Utensils aria-hidden /> Gasto
                 </Link>
               </Button>
             )}
-            <Button asChild size="sm" variant="outline">
+            <Button asChild size="sm" variant="outline" className="focus-visible:outline-offset-2">
               <Link href="/beneficios/novo">
                 <Plus aria-hidden /> Benefício
               </Link>
@@ -103,10 +113,12 @@ export default async function CardsPage({ searchParams }: PageProps<'/cartoes'>)
           </div>
         </div>
         {benefits.length === 0 ? (
-          <p className="rounded-xl border border-dashed bg-card px-4 py-6 text-center text-sm text-muted-foreground">
-            Vale-refeição, multibenefícios… Cadastre o cartão pré-pago da empresa: o app credita todo mês e
-            acompanha o saldo de cada carteira.
-          </p>
+          <div className="rounded-lg border bg-card">
+            <EmptyState>
+              Vale-refeição, multibenefícios… Cadastre o cartão pré-pago da empresa: o app credita todo mês e
+              acompanha o saldo de cada carteira.
+            </EmptyState>
+          </div>
         ) : (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             {benefits.map((c) => (

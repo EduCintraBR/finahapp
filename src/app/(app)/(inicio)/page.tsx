@@ -1,3 +1,5 @@
+import Link from 'next/link';
+import { ChevronRight } from 'lucide-react';
 import { auth } from '@/auth';
 import { compactBRL } from '@/components/charts/compact';
 import type { ColumnBar } from '@/components/charts/column-chart';
@@ -48,6 +50,7 @@ import {
   today,
   toMonthParam,
 } from '@/domain/dates';
+import { formatBRL } from '@/domain/money';
 import { pendingPayableCents } from '@/domain/pending-total';
 import { resolveMonth } from '@/lib/month';
 import { cn } from '@/lib/utils';
@@ -164,6 +167,7 @@ export default async function HomePage({ searchParams }: PageProps<'/'>) {
   const monthLabel = formatMonthLabel(month);
   const activeLoans = loans.filter((l) => !l.summary.settled);
   const pendingPayable = pendingPayableCents(pending);
+  const invoicesDueTotal = invoicesDue.reduce((sum, i) => sum + i.remainingCents, 0);
   const overdueCount =
     pending.filter(
       (e) => directionOf(e.kind) === 'out' && e.dueDate !== null && compareDates(e.dueDate, hoje) < 0,
@@ -216,6 +220,20 @@ export default async function HomePage({ searchParams }: PageProps<'/'>) {
       >
         <Sheet>
           <PendingList entries={pending} today={hoje} wallets={payableWallets(benefitCards)} limit={3} />
+          {invoicesDue.length > 0 && (
+            <Link
+              href={`/cartoes${suffix}`}
+              data-testid="pending-invoices-note"
+              className="flex min-h-11 items-center justify-between gap-2 border-t px-4 py-2.5 text-meta text-muted-foreground transition-[background-color] duration-120 ease-concreto hover:bg-accent focus-visible:outline-offset-[-2px]"
+            >
+              <span>
+                Mais {invoicesDue.length} {invoicesDue.length === 1 ? 'fatura' : 'faturas'},{' '}
+                <strong className="font-semibold text-foreground">{formatBRL(invoicesDueTotal)}</strong>, em
+                Cartões
+              </span>
+              <ChevronRight className="size-4 shrink-0" aria-hidden />
+            </Link>
+          )}
         </Sheet>
       </HomeSection>
 

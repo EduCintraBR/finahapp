@@ -32,6 +32,7 @@ export function PayInvoiceDialog({
   today,
   additionalHolder,
   advance,
+  triggerClassName = 'h-11 w-full sm:w-auto',
 }: {
   invoiceId: string;
   label: string;
@@ -39,6 +40,7 @@ export function PayInvoiceDialog({
   today: string;
   additionalHolder: string | null;
   advance?: { remainingCents: number; closingDate: string; openingBalanceDate: string };
+  triggerClassName?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [clientError, setClientError] = useState<string | null>(null);
@@ -77,7 +79,7 @@ export function PayInvoiceDialog({
   return (
     <Dialog open={open} onOpenChange={openChange}>
       <DialogTrigger asChild>
-        <Button className="w-full sm:w-auto">{title}</Button>
+        <Button className={triggerClassName}>{title}</Button>
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>

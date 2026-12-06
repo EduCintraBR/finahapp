@@ -65,7 +65,7 @@ test('Nova compra dentro de um cartão já vem com esse cartão selecionado (nã
   await expect(page).toHaveURL(/\/cartoes\/[0-9a-f-]{36}$/);
   const secondId = page.url().split('/').pop()!;
 
-  await page.getByRole('link', { name: 'Nova compra' }).click();
+  await page.getByRole('link', { name: 'Lançar compra' }).click();
   await expect(page).toHaveURL(new RegExp(`tipo=cartao&cartao=${secondId}`));
   await expect(page.getByLabel('Cartão', { exact: true })).toHaveValue(secondId);
   // sem vir de um cartão, continua sendo o primeiro da lista

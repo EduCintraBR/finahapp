@@ -3,7 +3,7 @@
  * Desfazer, e o efeito em saldo, limite e "A pagar" sem contar duas vezes. Fatura futura não oferece adiantar;
  * fatura fechada continua com "Pagar fatura". Nenhuma data ou mês fixo: tudo sai de hoje e da regra do cartão.
  */
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { resolveInvoice } from '../../src/domain/card/invoices';
 import { addMonths, monthStart, toMonthParam, today } from '../../src/domain/dates';
 import { tryParseBRL } from '../../src/domain/money';
@@ -220,5 +220,38 @@ test('fatura fechada continua com "Pagar fatura", sem o selo de adiantado', asyn
   await expect(page.getByText('Paga', { exact: true }).first()).toBeVisible();
   await expect(page.getByText('Pagamentos', { exact: true })).toBeVisible();
   await expect(page.getByText('Adiantado', { exact: true })).toHaveCount(0);
+  await noHorizontalScroll();
+});
+
+test('tela do cartão (UX-11): adianta a fatura atual direto do bloco do topo', async () => {
+  // o teste anterior pôs a 3ª parcela do sofá (R$ 10,00) na fatura atual: os valores vêm da tela, não fixos
+  const cents = async (l: Locator) => {
+    const m = (await l.textContent())!.match(/([\d.]+,\d{2})/)!;
+    return Number(m[1]!.replace(/\./g, '').replace(',', ''));
+  };
+  const asBrl = (c: number) =>
+    brl(`${Math.floor(c / 100).toLocaleString('pt-BR')},${String(c % 100).padStart(2, '0')}`);
+  await page.goto(cardUrl);
+  const remainingCard = page.getByTestId('card-invoice-remaining');
+  const paidCard = page.getByTestId('card-invoice-paid');
+  await expect(remainingCard).toContainText(brl('75,00')); // 65,00 + 10,00 do sofá
+  const due = await cents(remainingCard);
+  const paid = await cents(paidCard);
+  const free = await cents(available());
+  await expect(advanceBtn()).toBeVisible();
+  // UX-12: "Lançar compra" do bloco "Fatura atual" leva o mesmo &fatura= da tela da fatura
+  await expect(page.getByRole('link', { name: 'Lançar compra' })).toHaveAttribute(
+    'href',
+    new RegExp(
+      `^/lancamentos/novo\\?tipo=cartao&cartao=${cardUrl.split('/').pop()}&fatura=${invoiceUrl.split('/').pop()}$`,
+    ),
+  );
+  await noHorizontalScroll();
+
+  await advance(); // sugestão = o que falta
+  await expect(remainingCard).toContainText(brl('0,00'));
+  await expect(paidCard).toContainText(asBrl(paid + due));
+  await expect(advanceBtn()).toHaveCount(0);
+  await expect(available()).toContainText(asBrl(free + due));
   await noHorizontalScroll();
 });
