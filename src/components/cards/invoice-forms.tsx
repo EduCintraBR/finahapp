@@ -3,7 +3,7 @@
 import { type FormEvent, startTransition, useActionState, useState } from 'react';
 import { invoiceDatesAction, payInvoiceAction } from '@/app/(app)/cartoes/actions';
 import { Field, FormError, MoneyInput, NativeSelect } from '@/components/forms/fields';
-import { FundingFields } from '@/components/forms/funding-fields';
+import { FundingFields, useFundingRequest } from '@/components/forms/funding-fields';
 import { Button } from '@/components/ui/button';
 import { useActionDone } from '@/components/ui/sheet-action';
 import {
@@ -64,9 +64,18 @@ export function PayInvoiceDialog({
     startTransition(() => action(fd));
   };
   const title = advance ? 'Adiantar fatura' : 'Pagar fatura';
-  const fundingShort = state && !state.ok ? state.details?.fundingShortCents : undefined;
+  // fechar o painel esquece a resposta: ao reabrir, valor e data voltam ao padrão e a falta antiga não vale (D69)
+  const { shown, stale, forget, onFormChange } = useFundingRequest(state);
+  const fundingShort = shown && !shown.ok ? shown.details?.fundingShortCents : undefined;
+  const openChange = (next: boolean) => {
+    setOpen(next);
+    if (!next) {
+      forget();
+      setClientError(null);
+    }
+  };
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={openChange}>
       <DialogTrigger asChild>
         <Button className="w-full sm:w-auto">{title}</Button>
       </DialogTrigger>
@@ -78,7 +87,7 @@ export function PayInvoiceDialog({
             {additionalHolder && ` · Pix para ${additionalHolder}`} · sai da conta principal
           </DialogDescription>
         </DialogHeader>
-        <form onSubmit={submit} className="space-y-4">
+        <form onSubmit={submit} onChange={onFormChange} className="space-y-4">
           <input type="hidden" name="id" value={invoiceId} />
           {advance && (
             <p
@@ -124,9 +133,9 @@ export function PayInvoiceDialog({
             </Field>
           </div>
           {fundingShort !== undefined && (
-            <FundingFields shortCents={fundingShort} idPrefix={`inv-${invoiceId}`} />
+            <FundingFields shortCents={fundingShort} idPrefix={`inv-${invoiceId}`} stale={stale} />
           )}
-          <FormError message={clientError ?? (state && !state.ok ? state.error : null)} />
+          <FormError message={clientError ?? (!stale && shown && !shown.ok ? shown.error : null)} />
           <DialogFooter>
             <Button type="submit" className="h-11 w-full sm:w-auto" disabled={pending}>
               {advance
