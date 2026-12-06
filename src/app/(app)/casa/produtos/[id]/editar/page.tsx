@@ -26,8 +26,12 @@ export default async function EditProductPage({ params }: PageProps<'/casa/produ
   const { product, lots } = detail;
 
   return (
-    <div className="mx-auto max-w-lg space-y-4">
-      <PageHeader title="Editar produto" back={{ href: `/casa/produtos/${id}`, label: product.name }} />
+    <div className="mx-auto max-w-lg space-y-5">
+      <PageHeader
+        title="Editar produto"
+        description={product.categoryLabel}
+        back={{ href: `/casa/produtos/${id}`, label: product.name }}
+      />
       <FormCard>
         <CardContent>
           <ProductForm

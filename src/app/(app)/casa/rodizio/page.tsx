@@ -1,12 +1,14 @@
 import type { Metadata } from 'next';
 import { PageHeader } from '@/components/layout/page-header';
 import { RotationList } from '@/components/stock/rotation-list';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { EmptyState } from '@/components/ui/states';
 import { getDb } from '@/db/client';
 import { rotationLots, type RotationLot } from '@/db/queries/stock';
 import { today } from '@/domain/dates';
 
 export const metadata: Metadata = { title: 'Rodízio' };
+
+const H2 = 'text-[1.1875rem] font-semibold tracking-[-0.01em]';
 
 function Section({
   title,
@@ -21,17 +23,15 @@ function Section({
 }) {
   if (lots.length === 0) return null;
   return (
-    <Card className="gap-0 pb-0">
-      <CardHeader className="pb-3">
-        <CardTitle>
-          {title} <span className="text-muted-foreground">({lots.length})</span>
-        </CardTitle>
-        <CardDescription>{description}</CardDescription>
-      </CardHeader>
-      <CardContent className="border-t px-0">
-        <RotationList lots={lots} today={hoje} />
-      </CardContent>
-    </Card>
+    <section aria-label={title} className="overflow-hidden rounded-lg border bg-card">
+      <header className="space-y-1 border-b px-4 py-3">
+        <h2 className={H2}>
+          {title} <span className="font-normal text-muted-foreground">({lots.length})</span>
+        </h2>
+        <p className="text-meta text-muted-foreground">{description}</p>
+      </header>
+      <RotationList lots={lots} today={hoje} />
+    </section>
   );
 }
 
@@ -46,17 +46,15 @@ export default async function RotationPage() {
   const rest = lots.filter((l) => !attention.includes(l));
 
   return (
-    <div className="mx-auto max-w-2xl space-y-4">
+    <div className="mx-auto max-w-2xl space-y-5">
       <PageHeader
         title="Rodízio"
         description="O que vence primeiro vem antes. Use, troque ou confira o que está marcado."
       />
       {lots.length === 0 ? (
-        <Card>
-          <CardContent className="py-2 text-center text-sm text-muted-foreground">
-            Nenhum lote com estoque ainda.
-          </CardContent>
-        </Card>
+        <div className="rounded-lg border bg-card">
+          <EmptyState>Nenhum lote com estoque ainda.</EmptyState>
+        </div>
       ) : (
         <>
           <Section
