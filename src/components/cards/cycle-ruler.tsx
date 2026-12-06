@@ -20,13 +20,13 @@ function MarkGlyph({ kind }: { kind: CycleMarkKind }) {
 /**
  * Régua do ciclo da fatura (assinatura do produto, DIRECAO-REDESIGN §5): barra quadrada de 12px com o que já passou do
  * ciclo em tinta 2, "hoje" num traço amarelo e o fechamento num traço em tinta. Os rótulos vêm embaixo em ordem de
- * data, cada um com o traço da sua marca, e quebram de linha sem se sobrepor em 375px. O desenho é `aria-hidden`; o
- * grupo diz o ciclo em texto (`aria-label`).
+ * data, cada um com o traço da sua marca, e quebram de linha sem se sobrepor em 375px. O desenho e os
+ * rótulos são `aria-hidden`; para o leitor de tela é uma imagem com o ciclo em texto (`aria-label`).
  */
 export function CycleRuler({ cycle, className }: { cycle: Cycle; className?: string }) {
   return (
     <div
-      role="group"
+      role="img"
       aria-label={cycle.aria}
       className={cn('space-y-2', className)}
       data-testid="invoice-cycle"

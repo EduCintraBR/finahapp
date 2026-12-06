@@ -299,15 +299,15 @@ export default async function InvoicePage({ params }: PageProps<'/cartoes/fatura
                                 )}
                               >
                                 {i.description}
-                                {/* a parcela sempre à vista, presa ao fim do título */}
-                                {parcel && (
-                                  <span className="ml-1.5 inline-block rounded-sm border border-rule-strong px-1 text-meta font-medium tabular-nums no-underline">
-                                    {parcel}
-                                  </span>
-                                )}
                               </span>
-                              {(facts.length > 0 || ITEM_KIND_LABEL[i.kind] || inactive) && (
+                              {(parcel || facts.length > 0 || ITEM_KIND_LABEL[i.kind] || inactive) && (
                                 <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-meta text-muted-foreground">
+                                  {/* fora do título, que corta em 2 linhas: a parcela fica sempre à vista */}
+                                  {parcel && (
+                                    <span className="rounded-sm border border-rule-strong px-1 font-medium text-foreground tabular-nums">
+                                      {parcel}
+                                    </span>
+                                  )}
                                   {facts.length > 0 && <span>{facts.join(', ')}</span>}
                                   {ITEM_KIND_LABEL[i.kind] && (
                                     <Tag tone="neutral">{ITEM_KIND_LABEL[i.kind]}</Tag>
