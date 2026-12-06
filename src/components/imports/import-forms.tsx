@@ -201,7 +201,7 @@ export function PendingLineActions({
               )}
               {line.kind === 'INSTALLMENT' && !firstOfMany && (
                 <p className="col-span-2 text-xs text-muted-foreground">
-                  Vira um parcelamento em andamento a partir da parcela {line.installment!.k} de{' '}
+                  Vira um parcelamento antigo a partir da parcela {line.installment!.k} de{' '}
                   {line.installment!.n}.
                 </p>
               )}

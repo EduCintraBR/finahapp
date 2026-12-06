@@ -67,8 +67,8 @@ export default async function CardPage({ params, searchParams }: PageProps<'/car
   const currentRef = cur.referenceMonth;
   const focusRef = viewing && monthInvoice ? month : currentRef;
   const idle = store && !cur.id;
-  // D98 + UX-11: adiantar só na fatura atual em aberto, com saldo a pagar > 0 e fatura materializada
-  const canAdvance = Boolean(cur.id) && cur.state === 'OPEN' && cur.remainingCents > 0 && Boolean(account);
+  // D98 + UX-11: mesma fonte única de getInvoiceDetail e do servidor (isCurrentOpenInvoice)
+  const canAdvance = s.isCurrentOpenInvoice && cur.remainingCents > 0 && Boolean(account);
   const overpaid = cur.paidCents > cur.totalCents && cur.totalCents >= 0;
   const unpaidClosed = s.unpaidClosed.filter((u) => Boolean(u.id));
   const subtitle = store
@@ -165,7 +165,7 @@ export default async function CardPage({ params, searchParams }: PageProps<'/car
                   className="h-auto min-h-11 w-full py-2 text-center leading-snug whitespace-normal"
                 >
                   <Link
-                    href={`/lancamentos/novo?tipo=cartao&cartao=${c.id}${cur.id && cur.state === 'OPEN' ? `&fatura=${cur.id}` : ''}`}
+                    href={`/lancamentos/novo?tipo=cartao&cartao=${c.id}${s.isCurrentOpenInvoice && cur.id ? `&fatura=${cur.id}` : ''}`}
                   >
                     <Plus aria-hidden /> Lançar compra
                   </Link>
@@ -362,7 +362,7 @@ export default async function CardPage({ params, searchParams }: PageProps<'/car
           <h2 className="text-[1.1875rem] font-semibold tracking-[-0.01em]">Parcelamentos ativos</h2>
           <div className="overflow-hidden rounded-lg border bg-card">
             {activePlans.length === 0 ? (
-              <EmptyState>Nenhum parcelamento em andamento.</EmptyState>
+              <EmptyState>Nenhum parcelamento ativo.</EmptyState>
             ) : (
               <ul className="divide-y">
                 {activePlans.map((p) => (

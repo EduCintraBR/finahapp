@@ -172,6 +172,10 @@ export default async function HomePage({ searchParams }: PageProps<'/'>) {
     pending.filter(
       (e) => directionOf(e.kind) === 'out' && e.dueDate !== null && compareDates(e.dueDate, hoje) < 0,
     ).length + invoicesDue.filter((i) => compareDates(i.dueDate, hoje) < 0).length;
+  // a régua conta a receita atrasada à parte; "A receber" repete o aviso, como "A pagar" (nota da UI no #118)
+  const overdueReceiveCount = pending.filter(
+    (e) => directionOf(e.kind) === 'in' && e.dueDate !== null && compareDates(e.dueDate, hoje) < 0,
+  ).length;
   const budgetLines = [
     ...(budgetView.cap ? [budgetView.cap] : []),
     ...budgetView.lines.filter((l) => l.level !== 'ok').slice(0, 3),
@@ -191,6 +195,7 @@ export default async function HomePage({ searchParams }: PageProps<'/'>) {
           balanceCents={balance}
           summary={summary}
           overdueCount={overdueCount}
+          overdueReceiveCount={overdueReceiveCount}
           suffix={suffix}
         />
         <MonthRuler

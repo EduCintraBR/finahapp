@@ -30,6 +30,7 @@ export function HomeSummary({
   balanceCents,
   summary,
   overdueCount,
+  overdueReceiveCount = 0,
   suffix = '',
 }: {
   month: ISODate;
@@ -39,6 +40,8 @@ export function HomeSummary({
   summary: CashSummary;
   /** contas e faturas a pagar já vencidas (a nota sob "A pagar") */
   overdueCount: number;
+  /** receitas a receber já vencidas (a nota sob "A receber"; a régua conta à parte) */
+  overdueReceiveCount?: number;
   suffix?: string;
 }) {
   const main = isCurrentMonth ? balanceCents : summary.endOfMonthCents;
@@ -117,7 +120,18 @@ export function HomeSummary({
         <Figure label="Saiu" href={`/resumo/saiu${suffix}`} data-testid="kpi-saiu">
           <Amount cents={summary.outPaidCents} direction={summary.outPaidCents > 0 ? 'out' : undefined} />
         </Figure>
-        <Figure label="A receber" href={`/resumo/a-receber${suffix}`} data-testid="kpi-a-receber">
+        <Figure
+          label="A receber"
+          href={`/resumo/a-receber${suffix}`}
+          data-testid="kpi-a-receber"
+          hint={
+            overdueReceiveCount > 0 ? (
+              <span className="font-medium text-destructive">
+                {overdueReceiveCount === 1 ? '1 atrasado' : `${overdueReceiveCount} atrasados`}
+              </span>
+            ) : undefined
+          }
+        >
           <Amount
             cents={summary.incomePendingCents}
             direction={summary.incomePendingCents > 0 ? 'in' : undefined}

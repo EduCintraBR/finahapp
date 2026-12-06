@@ -21,6 +21,7 @@ import { pickCategory } from './forms';
 test.describe.configure({ mode: 'serial' });
 
 const CARD = 'Cartão Fatura D99';
+const LONG = 'Tênis D99 de corrida para treino longo na esteira e na rua, com entrega expressa';
 const rule = { closingDay: 13, dueDay: 20 }; // vencimento 20 → fechamento sugerido 13
 const brl = (s: string) => new RegExp(`R\\$\\s${s.replace(/\./g, '\\.')}`);
 
@@ -41,7 +42,7 @@ test.beforeAll(async ({ browser }) => {
 });
 test.afterAll(async () => page.close());
 
-test('fatura atual em aberto: mostra "Lançar compra" abaixo de "Adiantar fatura"', async () => {
+test('fatura atual em aberto: mostra "Adiantar fatura" e "Lançar compra" lado a lado (UX-4)', async () => {
   await page.goto('/cartoes/novo');
   await page.getByLabel('Nome').fill(CARD);
   await page.getByLabel('Dia do vencimento').fill(String(rule.dueDay));
@@ -66,19 +67,22 @@ test('fatura atual em aberto: mostra "Lançar compra" abaixo de "Adiantar fatura
 
   await expect(page.getByRole('button', { name: 'Adiantar fatura' })).toBeVisible(); // D98, na fatura atual
   await expect(launch()).toBeVisible();
-  // 375px: um embaixo do outro, os dois na largura toda
+  // UX-4: em 375px, lado a lado na mesma linha com ≥ 44px sem estourar a tela
   const pay = (await page.getByRole('button', { name: 'Adiantar fatura' }).boundingBox())!;
   const add = (await launch().boundingBox())!;
-  expect(add.y).toBeGreaterThan(pay.y);
+  expect(Math.abs(add.y - pay.y)).toBeLessThanOrEqual(2);
+  expect(pay.height).toBeGreaterThanOrEqual(44);
+  expect(add.height).toBeGreaterThanOrEqual(44);
+  expect(add.x + add.width).toBeLessThanOrEqual(375);
   await noHorizontalScroll();
-  // fora de 375px (sm:flex-row): os dois botões precisam caber dentro do card, sem estourar para fora
+  // fora de 375px: os dois botões precisam caber dentro do resumo da fatura, sem estourar para fora
   for (const width of [820, 1180]) {
     await page.setViewportSize({ width, height: 900 });
-    const cardBox = (await page.locator('[data-slot="card"]').first().boundingBox())!;
+    const summaryBox = (await page.getByRole('region', { name: 'Resumo da fatura' }).boundingBox())!;
     const payWide = (await page.getByRole('button', { name: 'Adiantar fatura' }).boundingBox())!;
     const addWide = (await launch().boundingBox())!;
-    expect(payWide.x + payWide.width).toBeLessThanOrEqual(cardBox.x + cardBox.width + 1);
-    expect(addWide.x + addWide.width).toBeLessThanOrEqual(cardBox.x + cardBox.width + 1);
+    expect(payWide.x + payWide.width).toBeLessThanOrEqual(summaryBox.x + summaryBox.width + 1);
+    expect(addWide.x + addWide.width).toBeLessThanOrEqual(summaryBox.x + summaryBox.width + 1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   }
   await page.setViewportSize({ width: 375, height: 812 });
@@ -137,7 +141,7 @@ test('compra parcelada lançada da fatura: a 1ª parcela cai nela, as outras nas
   await pickCategory(page, 'Compras');
   await page.getByLabel('Valor total da compra').fill('40,00');
   await page.getByLabel('Parcelas').fill('2');
-  await page.getByLabel('Descrição').fill('Tênis D99');
+  await page.getByLabel('Descrição').fill(LONG); // longa: passa de 2 linhas em 375px (caso seguinte)
   await page.getByRole('button', { name: 'Lançar' }).click();
   await expect(page).toHaveURL(invoiceUrl);
   await expect(page.getByTestId('invoice-remaining')).toContainText(brl('100,00')); // 80,00 + 20,00
@@ -150,6 +154,33 @@ test('compra parcelada lançada da fatura: a 1ª parcela cai nela, as outras nas
     formatMonthLabel(current.referenceMonth),
   );
   await expect(page.getByRole('link', { name: /^2\/2/ })).toContainText(next);
+});
+
+test('descrição longa em 375px: o título corta em 2 linhas e a etiqueta da parcela continua à vista', async () => {
+  await page.goto(invoiceUrl);
+  const item = page.getByRole('link', { name: /Tênis D99/ });
+  const title = item.getByText(LONG);
+  // a descrição passa mesmo do corte; senão o teste não provaria nada
+  expect(await title.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0);
+  // `toBeVisible` não vê corte: a etiqueta precisa caber em todo ancestral que esconde o que passa dele
+  const clippedBy = await item.getByText('1/2', { exact: true }).evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    const out: string[] = [];
+    for (let p = el.parentElement; p; p = p.parentElement) {
+      if (getComputedStyle(p).overflowY === 'visible') continue;
+      const b = p.getBoundingClientRect();
+      if (
+        box.top < b.top - 1 ||
+        box.bottom > b.bottom + 1 ||
+        box.left < b.left - 1 ||
+        box.right > b.right + 1
+      )
+        out.push(p.className);
+    }
+    return out;
+  });
+  expect(clippedBy).toEqual([]);
+  await noHorizontalScroll();
 });
 
 test('fatura atual 100% adiantada (D98): "Adiantar fatura" some, "Lançar compra" continua', async () => {

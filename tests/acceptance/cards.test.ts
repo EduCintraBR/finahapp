@@ -170,7 +170,7 @@ describe('compra no cartão (invariante 4 e 5)', () => {
 
   it('validações em pt-BR', async () => {
     await expect(createCardPurchase(ctx, purchase({ date: '2026-09-30' }))).rejects.toThrow(
-      'Parcelamento em andamento',
+      'Registrar parcelamento antigo',
     );
     await expect(createCardPurchase(ctx, purchase({ amount: 2, installments: 3 }))).rejects.toThrow(
       'R$ 0,01',

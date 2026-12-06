@@ -3,22 +3,25 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Plus, Undo2 } from 'lucide-react';
 import { auth } from '@/auth';
-import { DetailColumns } from '@/components/layout/detail-columns';
 import { InvoiceStateBadge } from '@/components/cards/card-summary';
+import { buildCycle } from '@/components/cards/cycle';
+import { CycleRuler } from '@/components/cards/cycle-ruler';
 import { InvoiceDatesForm, PayInvoiceDialog } from '@/components/cards/invoice-forms';
 import { CategoryIcon } from '@/components/categories/category-icon';
+import { dayLabel } from '@/components/dates/day-label';
 import { ActionButton } from '@/components/forms/action-button';
+import { DetailColumns } from '@/components/layout/detail-columns';
 import { PageHeader } from '@/components/layout/page-header';
 import { Amount } from '@/components/money/amount';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { SheetAction } from '@/components/ui/sheet-action';
+import { EmptyState } from '@/components/ui/states';
+import { Tag } from '@/components/ui/tag';
 import { getDb } from '@/db/client';
 import { getPrimaryAccount } from '@/db/queries/accounts';
 import { getInvoiceDetail } from '@/db/queries/cards';
-import { compareDates, formatDateBR, formatDayLabel, formatMonthLabel, today } from '@/domain/dates';
-import { formatBRL, formatDecimalBR } from '@/domain/money';
+import { compareDates, formatDateBR, formatMonthLabel, parseISODate, today } from '@/domain/dates';
+import { formatDecimalBR } from '@/domain/money';
 import { PAYMENT_METHOD_LABEL } from '@/lib/labels';
 import { cn } from '@/lib/utils';
 import { removePaymentAction } from '../../actions';
@@ -49,7 +52,7 @@ export default async function InvoicePage({ params }: PageProps<'/cartoes/fatura
   const canPay = inv.state !== 'OPEN' && inv.remainingCents > 0;
   const anyAdvance = payments.some((p) => p.isAdvance);
   const viewerId = session?.user?.id;
-  const label = `${card.name} · ${formatMonthLabel(inv.referenceMonth)}`;
+  const label = `${card.name}, ${formatMonthLabel(inv.referenceMonth)}`;
   // do dia mais novo para o mais antigo, como a tela de lançamentos
   const byDay = new Map<string, typeof items>();
   for (const i of items) byDay.set(i.postingDate, [...(byDay.get(i.postingDate) ?? []), i]);
@@ -61,11 +64,25 @@ export default async function InvoicePage({ params }: PageProps<'/cartoes/fatura
       ? { closeBeforeDays: card.closeBeforeDays }
       : undefined;
 
+  const cycle = buildCycle({
+    state: inv.state,
+    previousClosingDate: d.previousClosingDate,
+    closingDate: inv.closingDate,
+    dueDate: inv.dueDate,
+    today: hoje,
+  });
+  const overpaid = inv.paidCents > inv.totalCents && inv.totalCents >= 0;
+  const withYear = (date: string) => parseISODate(date).year !== parseISODate(hoje).year;
+  const payAction = canAdvance || canPay;
+
   return (
-    <div className="mx-auto max-w-2xl space-y-4 lg:max-w-5xl">
+    <div className="mx-auto max-w-2xl space-y-5 lg:max-w-5xl">
       <PageHeader
         title={
-          <span className="first-letter:uppercase">Fatura de {formatMonthLabel(inv.referenceMonth)}</span>
+          <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span>Fatura de {formatMonthLabel(inv.referenceMonth)}</span>
+            <InvoiceStateBadge state={inv.state} />
+          </span>
         }
         back={{ href: `/cartoes/${card.id}`, label: card.name }}
       />
@@ -73,57 +90,56 @@ export default async function InvoicePage({ params }: PageProps<'/cartoes/fatura
       <DetailColumns
         aside={
           <>
-            <Card className="gap-0 py-0">
-              <CardContent className="space-y-1 px-4 pt-4 pb-3 sm:px-6">
-                <div className="flex items-center justify-between gap-2 text-sm text-muted-foreground">
-                  <span>
-                    fecha {formatDateBR(inv.closingDate)} · vence {formatDateBR(inv.dueDate)}
-                  </span>
-                  <InvoiceStateBadge state={inv.state} />
-                </div>
-                <Amount cents={inv.totalCents} className="block text-3xl font-semibold tracking-tight" />
+            <section aria-label="Resumo da fatura" className="space-y-5">
+              <div className="space-y-1">
+                <p className="text-sm text-muted-foreground">{current ? 'Total até agora' : 'Total'}</p>
+                <Amount
+                  cents={inv.totalCents}
+                  className="block text-figure-l font-[650] tracking-[-0.025em] [font-stretch:112%] sm:text-figure-xl"
+                />
                 {inv.totalCents < 0 && (
                   <p className="text-sm text-muted-foreground">Fatura credora: nada a pagar.</p>
                 )}
-              </CardContent>
-              {/* total, pago e quanto falta lado a lado */}
-              <div className="grid grid-cols-2 gap-4 border-t px-4 py-3 text-sm sm:px-6">
-                <div>
-                  <div className="text-xs text-muted-foreground">{current ? 'Adiantado' : 'Pago'}</div>
-                  <Amount cents={inv.paidCents} className="font-semibold" data-testid="invoice-paid" />
-                </div>
-                <div>
-                  <div className="text-xs text-muted-foreground">
-                    {inv.paidCents > inv.totalCents && inv.totalCents >= 0
-                      ? 'Pago a mais'
-                      : current
-                        ? 'Falta pagar (até agora)'
-                        : 'Falta pagar'}
-                  </div>
+              </div>
+
+              <CycleRuler cycle={cycle} />
+
+              {/* pago (ou adiantado) e quanto falta lado a lado, separados por fio */}
+              <div className="grid grid-cols-2 divide-x border-y">
+                <div className="space-y-1 py-3 pr-4">
+                  <p className="text-sm text-muted-foreground">{current ? 'Adiantado' : 'Pago'}</p>
                   <Amount
-                    cents={
-                      inv.paidCents > inv.totalCents && inv.totalCents >= 0
-                        ? inv.paidCents - inv.totalCents
-                        : inv.remainingCents
-                    }
+                    cents={inv.paidCents}
+                    className="text-lg font-semibold"
+                    data-testid="invoice-paid"
+                  />
+                </div>
+                <div className="space-y-1 py-3 pl-4">
+                  <p className="text-sm text-muted-foreground">
+                    {overpaid ? 'Pago a mais' : current ? 'Falta pagar (até agora)' : 'Falta pagar'}
+                  </p>
+                  <Amount
+                    cents={overpaid ? inv.paidCents - inv.totalCents : inv.remainingCents}
                     className={cn(
-                      'font-semibold',
-                      inv.remainingCents > 0 && inv.state === 'OVERDUE' && 'text-expense',
+                      'text-lg font-semibold',
+                      inv.remainingCents > 0 && inv.state === 'OVERDUE' && 'text-destructive',
                     )}
                     data-testid="invoice-remaining"
                   />
                 </div>
               </div>
-              {(canAdvance || canPay || current) && (
-                // 375px: um botão por linha (adiantar/pagar em cima, lançar compra embaixo); do sm para cima, lado a lado
-                <div className="flex flex-col gap-2 border-t px-4 py-3 sm:flex-row sm:px-6">
-                  {(canAdvance || canPay) && (
+
+              {(payAction || current) && (
+                // UX-4: lado a lado em 375px (cabem sem cortar, com 44px); no aside do desktop empilha
+                <div className={cn('grid gap-3', payAction && current && 'grid-cols-2 lg:grid-cols-1')}>
+                  {payAction && (
                     <PayInvoiceDialog
                       invoiceId={invoiceId}
                       label={label}
                       amountText={formatDecimalBR(inv.remainingCents)}
                       today={hoje}
                       additionalHolder={card.isAdditional ? card.holderName : null}
+                      triggerClassName="h-auto min-h-11 w-full py-2 text-center leading-snug whitespace-normal"
                       advance={
                         canAdvance && account
                           ? {
@@ -137,7 +153,11 @@ export default async function InvoicePage({ params }: PageProps<'/cartoes/fatura
                   )}
                   {/* D99: só na fatura atual em aberto (nunca em fechada, atrasada, paga ou futura) */}
                   {current && (
-                    <Button asChild variant="outline" className="w-full sm:w-auto">
+                    <Button
+                      asChild
+                      variant="outline"
+                      className="h-auto min-h-11 w-full py-2 text-center leading-snug whitespace-normal"
+                    >
                       <Link href={`/lancamentos/novo?tipo=cartao&cartao=${card.id}&fatura=${invoiceId}`}>
                         <Plus aria-hidden /> Lançar compra
                       </Link>
@@ -145,32 +165,35 @@ export default async function InvoicePage({ params }: PageProps<'/cartoes/fatura
                   )}
                 </div>
               )}
-            </Card>
+            </section>
 
             {payments.length > 0 && (
-              <Card className="gap-0 pb-0">
-                <CardHeader className="pb-3">
-                  <CardTitle>{anyAdvance ? 'Pagamentos e adiantamentos' : 'Pagamentos'}</CardTitle>
-                </CardHeader>
-                <CardContent className="divide-y border-t px-0">
+              <section aria-labelledby="pagamentos" className="space-y-3">
+                <h2 id="pagamentos" className="text-[1.1875rem] font-semibold tracking-[-0.01em]">
+                  {anyAdvance ? 'Pagamentos e adiantamentos' : 'Pagamentos'}
+                </h2>
+                <ul className="divide-y overflow-hidden rounded-lg border bg-card">
                   {payments.map((p) => (
-                    <div key={p.id} className="flex items-center gap-3 px-4 py-3 text-sm">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2 font-medium">
-                          {formatDateBR(p.date!)}
-                          {p.isAdvance && <Badge variant="outline">Adiantado</Badge>}
+                    <li key={p.id} className="flex min-h-16 items-center gap-3 py-2 pr-2 pl-4">
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-baseline gap-x-4 font-medium tabular-nums">
+                          <span>{formatDateBR(p.date!).slice(0, 5)}</span>
+                          <Amount cents={p.amountCents} />
                         </div>
-                        <div className="text-xs text-muted-foreground">
-                          {PAYMENT_METHOD_LABEL[p.paymentMethod]} · por {p.createdByName}
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-meta text-muted-foreground">
+                          <Tag tone="paid">{p.isAdvance ? 'Adiantado' : 'Pago'}</Tag>
+                          <span>
+                            {PAYMENT_METHOD_LABEL[p.paymentMethod]}, por {p.createdByName}
+                          </span>
                         </div>
                       </div>
-                      <Amount cents={p.amountCents} className="shrink-0 font-medium" />
-                      {/* botão só de ícone: o de texto ocupava 100% da linha e saía da tela (nome acessível: Desfazer) */}
+                      {/* UX-12: "Desfazer" com rótulo visível e alvo de 44px */}
                       <ActionButton
                         action={removePaymentAction}
                         fields={{ id: p.id }}
                         label="Desfazer"
                         icon={<Undo2 aria-hidden />}
+                        showLabel
                         confirm={
                           p.isAdvance
                             ? {
@@ -187,10 +210,10 @@ export default async function InvoicePage({ params }: PageProps<'/cartoes/fatura
                               }
                         }
                       />
-                    </div>
+                    </li>
                   ))}
-                </CardContent>
-              </Card>
+                </ul>
+              </section>
             )}
 
             <SheetAction
@@ -204,7 +227,7 @@ export default async function InvoicePage({ params }: PageProps<'/cartoes/fatura
                   : 'Mudar o fechamento realoca as compras afetadas.'
               }
               variant="ghost"
-              className="text-muted-foreground"
+              className="-ml-2 w-auto text-muted-foreground underline decoration-rule-strong underline-offset-4"
             >
               <InvoiceDatesForm
                 invoiceId={invoiceId}
@@ -217,35 +240,46 @@ export default async function InvoicePage({ params }: PageProps<'/cartoes/fatura
           </>
         }
       >
-        <Card className="gap-0 pb-0">
-          <CardHeader className="pb-3">
-            <CardTitle>Itens</CardTitle>
-          </CardHeader>
-          <CardContent className="border-t px-0">
-            {items.length === 0 ? (
-              <p className="px-4 py-6 text-center text-sm text-muted-foreground">Nenhum item nesta fatura.</p>
-            ) : (
-              groups.map(([date, dayItems]) => {
+        <section aria-labelledby="itens" className="space-y-3">
+          <div className="flex min-h-11 items-baseline justify-between gap-3">
+            <h2 id="itens" className="text-[1.1875rem] font-semibold tracking-[-0.01em]">
+              Itens
+            </h2>
+            {items.length > 0 && (
+              <span className="text-meta text-muted-foreground">
+                {items.length} {items.length === 1 ? 'item' : 'itens'}
+              </span>
+            )}
+          </div>
+          {items.length === 0 ? (
+            <div className="rounded-lg border bg-card">
+              <EmptyState>Nenhum item nesta fatura.</EmptyState>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {groups.map(([date, dayItems]) => {
                 const active = dayItems.filter((i) => i.status === 'ACTIVE');
+                const heading = dayLabel(date, { withYear: withYear(date) });
                 return (
-                  <section key={date} aria-label={formatDayLabel(date)}>
-                    {/* o total do dia só quando há mais de um item (com um só, repetiria o valor da linha) */}
-                    <div className="flex items-center justify-between border-b bg-muted/40 px-4 py-1.5 text-xs font-medium tracking-wide text-muted-foreground uppercase">
-                      <h3>{formatDayLabel(date)}</h3>
+                  <section key={date} aria-label={heading}>
+                    {/* o total do dia só com mais de um item (com um só, repetiria o valor da linha) */}
+                    <div className="flex items-baseline justify-between gap-3 py-2">
+                      <h3 className="text-sm font-semibold text-muted-foreground">{heading}</h3>
                       {dayItems.length > 1 && (
-                        <span className="tabular-nums">
-                          {formatBRL(active.reduce((sum, i) => sum + i.amountCents, 0))}
-                        </span>
+                        <Amount
+                          cents={active.reduce((sum, i) => sum + i.amountCents, 0)}
+                          className="shrink-0 text-meta font-medium text-muted-foreground"
+                        />
                       )}
                     </div>
-                    <div className="divide-y border-b last:border-b-0">
+                    <ul className="divide-y overflow-hidden rounded-lg border bg-card">
                       {dayItems.map((i) => {
                         const inactive = i.status !== 'ACTIVE';
                         const parcel =
                           i.installmentNumber && i.installmentCount && i.installmentCount > 1
                             ? `${i.installmentNumber}/${i.installmentCount}`
                             : null;
-                        const details = [
+                        const facts = [
                           i.categoryName,
                           viewerId &&
                             i.createdById &&
@@ -254,65 +288,70 @@ export default async function InvoicePage({ params }: PageProps<'/cartoes/fatura
                         ].filter(Boolean);
                         const row = (
                           <>
-                            <span className="grid size-9 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground">
-                              <CategoryIcon name={i.categoryIcon} className="size-4" />
+                            <span className="flex size-8 shrink-0 items-center justify-center rounded-sm border border-rule-strong text-muted-foreground [&_svg]:size-4">
+                              <CategoryIcon name={i.categoryIcon} />
                             </span>
-                            <div className="min-w-0 flex-1 space-y-0.5">
-                              <div className="flex items-center gap-2">
-                                <span
-                                  className={cn(
-                                    'truncate font-medium',
-                                    inactive && 'line-through opacity-60',
+                            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                              <span
+                                className={cn(
+                                  'line-clamp-2 text-base font-[550] break-words',
+                                  inactive && 'text-muted-foreground line-through',
+                                )}
+                              >
+                                {i.description}
+                              </span>
+                              {(parcel || facts.length > 0 || ITEM_KIND_LABEL[i.kind] || inactive) && (
+                                <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-meta text-muted-foreground">
+                                  {/* fora do título, que corta em 2 linhas: a parcela fica sempre à vista */}
+                                  {parcel && (
+                                    <span className="rounded-sm border border-rule-strong px-1 font-medium text-foreground tabular-nums">
+                                      {parcel}
+                                    </span>
                                   )}
-                                >
-                                  {i.description}
+                                  {facts.length > 0 && <span>{facts.join(', ')}</span>}
+                                  {ITEM_KIND_LABEL[i.kind] && (
+                                    <Tag tone="neutral">{ITEM_KIND_LABEL[i.kind]}</Tag>
+                                  )}
+                                  {inactive && <Tag tone="neutral">{ITEM_STATUS_LABEL[i.status]}</Tag>}
                                 </span>
-                                {/* a parcela sempre à vista, mesmo com a descrição cortada */}
-                                {parcel && (
-                                  <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs font-medium tabular-nums">
-                                    {parcel}
-                                  </span>
-                                )}
-                              </div>
-                              <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                                {details.length > 0 && <span>{details.join(' · ')}</span>}
-                                {ITEM_KIND_LABEL[i.kind] && (
-                                  <Badge variant="outline">{ITEM_KIND_LABEL[i.kind]}</Badge>
-                                )}
-                                {inactive && <Badge variant="secondary">{ITEM_STATUS_LABEL[i.status]}</Badge>}
-                              </div>
-                            </div>
+                              )}
+                            </span>
                             <Amount
                               cents={Math.abs(i.amountCents)}
                               direction={i.amountCents < 0 ? 'in' : undefined}
                               className={cn(
-                                'shrink-0 text-sm font-medium',
-                                inactive && 'line-through opacity-50',
+                                'shrink-0 text-base font-medium whitespace-nowrap',
+                                inactive && 'text-muted-foreground line-through',
                               )}
                             />
                           </>
                         );
-                        return i.planId ? (
-                          <Link
-                            key={i.id}
-                            href={`/cartoes/compras/${i.planId}`}
-                            className="flex items-center gap-3 px-4 py-3 hover:bg-muted/50"
-                          >
-                            {row}
-                          </Link>
-                        ) : (
-                          <div key={i.id} className="flex items-center gap-3 px-4 py-3">
-                            {row}
-                          </div>
+                        const rowClass = 'flex min-h-16 items-center gap-3 px-4 py-2.5';
+                        return (
+                          <li key={i.id}>
+                            {i.planId ? (
+                              <Link
+                                href={`/cartoes/compras/${i.planId}`}
+                                className={cn(
+                                  rowClass,
+                                  'transition-[background-color] duration-120 ease-concreto hover:bg-accent focus-visible:outline-offset-[-2px] active:bg-accent/60 pointer-fine:min-h-13',
+                                )}
+                              >
+                                {row}
+                              </Link>
+                            ) : (
+                              <div className={rowClass}>{row}</div>
+                            )}
+                          </li>
                         );
                       })}
-                    </div>
+                    </ul>
                   </section>
                 );
-              })
-            )}
-          </CardContent>
-        </Card>
+              })}
+            </div>
+          )}
+        </section>
       </DetailColumns>
     </div>
   );

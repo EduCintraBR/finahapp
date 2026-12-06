@@ -177,6 +177,8 @@ export async function listCardSummaries(db: AnyDB, today: ISODate, opts: { cardI
         current ?? { ...currentWindow, id: null, totalCents: 0, paidCents: 0 },
         today,
       ),
+      // fonte única (D98/D99): mesma regra de getInvoiceDetail e do servidor para adiantar e lançar na fatura atual
+      isCurrentOpenInvoice: Boolean(current && isCurrentOpenInvoice(c, current, mine, today)),
       unpaidClosed: toPay,
       activeInstallmentPlans: p?.active ?? 0,
       lastInstallmentMonth: p?.lastMonth ?? null,

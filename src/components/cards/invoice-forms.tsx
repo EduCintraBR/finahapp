@@ -86,7 +86,7 @@ export function PayInvoiceDialog({
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>
             {label}
-            {additionalHolder && ` · Pix para ${additionalHolder}`} · sai da conta principal
+            {additionalHolder && `, Pix para ${additionalHolder}`}. Sai da conta principal.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} onChange={onFormChange} className="space-y-4">
