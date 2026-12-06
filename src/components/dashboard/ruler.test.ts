@@ -24,7 +24,7 @@ describe('buildRuler', () => {
       { dueDate: '2026-12-20', income: true },
       { dueDate: null, income: false }, // sem vencimento: fora da régua
     ]);
-    expect(r.counts).toEqual({ late: 1, pay: 2, receive: 1 });
+    expect(r.counts).toEqual({ late: 1, lateReceive: 0, pay: 2, receive: 1 });
     expect(r.days.filter((d) => d.mark).map((d) => [d.day, d.mark])).toEqual([
       [3, 'late'],
       [5, 'pay'],
@@ -44,13 +44,14 @@ describe('buildRuler', () => {
     expect(r.days[24]!.mark).toBe('pay');
   });
 
-  it('atrasados de meses anteriores ficam no marcador antes do dia 1', () => {
+  it('atrasados de meses anteriores ficam no marcador antes do dia 1 e separam receita atrasada', () => {
     const r = buildRuler('2026-12-01', '2026-12-05', [
       { dueDate: '2026-11-28', income: false },
       { dueDate: '2026-10-10', income: true },
     ]);
     expect(r.earlierLate).toBe(2);
-    expect(r.counts.late).toBe(2);
+    expect(r.counts.late).toBe(1);
+    expect(r.counts.lateReceive).toBe(1);
     expect(r.days.some((d) => d.mark)).toBe(false);
   });
 });
