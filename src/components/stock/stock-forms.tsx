@@ -455,13 +455,13 @@ export function ProductForm({
       </Field>
       <fieldset className="space-y-3 rounded-lg border p-3">
         <legend className="px-1 text-sm font-medium">Remédio</legend>
-        <label className="flex items-center gap-2 text-sm">
+        <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-sm">
           <input
             type="checkbox"
             name="isMedicine"
             checked={isMedicine}
             onChange={(e) => setIsMedicine(e.target.checked)}
-            className="size-4 accent-primary"
+            className="size-5 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2"
           />
           É um remédio
         </label>
@@ -514,21 +514,24 @@ export function ProductForm({
         {people.length === 0 ? (
           <p className="text-sm text-muted-foreground">
             Cadastre as pessoas e os bichos da casa em{' '}
-            <Link href="/casa/pessoas" className="font-medium text-primary hover:underline">
+            <Link
+              href="/casa/pessoas"
+              className="font-medium text-foreground underline decoration-rule-strong underline-offset-4 hover:decoration-foreground"
+            >
               Pessoas
             </Link>
             .
           </p>
         ) : (
-          <div className="flex flex-wrap gap-x-4 gap-y-2">
+          <div className="flex flex-wrap gap-x-4 gap-y-1">
             {people.map((p) => (
-              <label key={p.id} className="flex items-center gap-2 text-sm">
+              <label key={p.id} className="flex min-h-11 cursor-pointer items-center gap-2.5 text-sm">
                 <input
                   type="checkbox"
                   name="person"
                   value={p.id}
                   defaultChecked={linked.has(p.id)}
-                  className="size-4 accent-primary"
+                  className="size-5 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2"
                 />
                 {p.name}
               </label>
@@ -721,7 +724,10 @@ export function LotForm({
           </Field>
           <p className="-mt-2 text-sm text-muted-foreground">
             Não está na lista?{' '}
-            <Link href="/casa/produtos/novo" className="font-medium text-primary hover:underline">
+            <Link
+              href="/casa/produtos/novo"
+              className="font-medium text-foreground underline decoration-rule-strong underline-offset-4 hover:decoration-foreground"
+            >
               Cadastrar produto
             </Link>
           </p>
