@@ -1,5 +1,4 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
 import { CircleCheck, Scale } from 'lucide-react';
 import { FormCard } from '@/components/forms/form-card';
 import { PageHeader } from '@/components/layout/page-header';
@@ -34,27 +33,24 @@ export default async function CheckpointPage() {
         <ListGroup title="Conferências anteriores">
           {history.map((h) => {
             const diff = h.statementCents - h.computedCents;
+            const result =
+              diff === 0
+                ? 'bateu'
+                : h.adjustmentTransactionId
+                  ? `ajuste de ${formatBRL(diff)}`
+                  : `diferença de ${formatBRL(diff)} sem ajuste`;
             return (
               <ListRow
                 key={h.id}
+                // com ajuste, a linha inteira abre o lançamento dele
+                href={
+                  h.adjustmentTransactionId
+                    ? `/lancamentos/${h.adjustmentTransactionId}?voltar=${encodeURIComponent('/conta/conferencia')}`
+                    : undefined
+                }
                 icon={diff === 0 ? <CircleCheck /> : <Scale />}
                 title={formatDateBR(h.date)}
-                detail={[
-                  `por ${h.createdByName}`,
-                  diff === 0 ? (
-                    'bateu'
-                  ) : h.adjustmentTransactionId ? (
-                    <Link
-                      key="adj"
-                      href={`/lancamentos/${h.adjustmentTransactionId}?voltar=${encodeURIComponent('/conta/conferencia')}`}
-                      className="inline-flex min-h-11 items-center font-medium text-foreground underline decoration-rule-strong underline-offset-4 focus-visible:outline-offset-2"
-                    >
-                      ajuste de {formatBRL(diff)}
-                    </Link>
-                  ) : (
-                    `diferença de ${formatBRL(diff)} sem ajuste`
-                  ),
-                ]}
+                detail={[`${result}, por ${h.createdByName}`]}
                 value={<Amount cents={h.statementCents} className="font-medium" />}
               />
             );
