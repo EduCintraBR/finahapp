@@ -162,7 +162,10 @@ export default async function ReportsPage({ searchParams }: PageProps<'/relatori
       />
 
       <div className="flex flex-wrap items-center gap-3">
-        <nav aria-label="Visão" className="-mx-4 flex gap-2 overflow-x-auto px-4 py-1 sm:mx-0 sm:px-0">
+        <nav
+          aria-label="Visão"
+          className="-mx-4 flex gap-2 overflow-x-auto px-4 py-1 sm:mx-0 sm:overflow-visible sm:px-0"
+        >
           {(
             [
               ['mensal', 'Mensal (caixa)'],
@@ -270,7 +273,11 @@ export default async function ReportsPage({ searchParams }: PageProps<'/relatori
             <Amount cents={sum} data-testid="report-total" />
           </Figure>
           <Figure label={`vs ${monthName(prev)}`} hint={prevHint}>
-            <Delta cents={sum - prevSum} />
+            {prevSum !== 0 || sum !== 0 ? (
+              <Delta cents={sum - prevSum} />
+            ) : (
+              <span className="text-sm font-normal text-muted-foreground [font-stretch:100%]">&mdash;</span>
+            )}
           </Figure>
           <Figure
             label={`Média${history.length > 0 ? ` de ${history.length} ${history.length > 1 ? 'meses' : 'mês'}` : ''}`}
@@ -283,7 +290,9 @@ export default async function ReportsPage({ searchParams }: PageProps<'/relatori
             {average !== null ? (
               <Amount cents={average} />
             ) : (
-              <span className="text-muted-foreground">sem histórico</span>
+              <span className="text-sm font-normal text-muted-foreground [font-stretch:100%]">
+                sem histórico
+              </span>
             )}
           </Figure>
         </FigureGrid>
@@ -295,7 +304,7 @@ export default async function ReportsPage({ searchParams }: PageProps<'/relatori
       </section>
 
       <div className="space-y-5">
-        <section aria-label="Por categoria" className="min-w-0 overflow-hidden rounded-lg border bg-card">
+        <section aria-label="Por categoria" className="min-w-0 overflow-clip rounded-lg border bg-card">
           <header className="space-y-1 border-b px-4 py-3">
             <h2 className="text-[1.1875rem] font-semibold tracking-[-0.01em]">Por categoria</h2>
             <p className="text-meta text-muted-foreground">
@@ -318,7 +327,7 @@ export default async function ReportsPage({ searchParams }: PageProps<'/relatori
               )}
               <ul className="space-y-4" aria-label="Gasto por categoria">
                 {rows.map((r, i) => (
-                  <li key={r.key} className="space-y-1.5">
+                  <li key={r.key} className="relative flex min-h-12 flex-col justify-center gap-1.5">
                     <div className="flex items-center gap-2 text-sm">
                       <span
                         className="size-2.5 shrink-0 rounded-[2px]"
@@ -327,9 +336,9 @@ export default async function ReportsPage({ searchParams }: PageProps<'/relatori
                       />
                       <Link
                         href={detailHref(r.key)}
-                        className="min-w-0 flex-1 truncate font-medium underline-offset-4 hover:underline focus-visible:outline-offset-[-2px]"
+                        className="min-w-0 flex-1 font-medium underline-offset-4 after:absolute after:inset-0 after:content-[''] hover:underline focus-visible:outline-offset-[-2px]"
                       >
-                        {r.name}
+                        <span className="block truncate">{r.name}</span>
                       </Link>
                       <Amount cents={r.cents} className="text-right font-semibold" />
                     </div>

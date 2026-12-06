@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { Tag } from 'lucide-react';
 import { setCategoryAction } from '@/app/(app)/relatorios/categoria/actions';
 import { CategoryPicker } from '@/components/categories/category-picker';
+import { dayLabel } from '@/components/dates/day-label';
 import { FormError } from '@/components/forms/fields';
 import { Amount } from '@/components/money/amount';
 import { Button } from '@/components/ui/button';
@@ -13,7 +14,7 @@ import { toast } from '@/components/ui/toaster';
 import type { CategoryLine } from '@/db/queries/category-detail';
 import type { CategoryOption } from '@/db/queries/lookups';
 import { categoryLabel } from '@/domain/categories';
-import { formatDateBR, formatDayLabel } from '@/domain/dates';
+import { formatDateBR, type ISODate } from '@/domain/dates';
 import { formatBRL } from '@/domain/money';
 
 /** Onde abrir o lançamento: a compra no cartão tem tela própria; os demais, o detalhe do lançamento. */
@@ -39,7 +40,7 @@ export function CategoryLines({
     return c ? categoryLabel(c.name, categories.find((p) => p.id === c.parentId)?.name ?? null) : null;
   };
 
-  const days: { date: string; items: CategoryLine[] }[] = [];
+  const days: { date: ISODate; items: CategoryLine[] }[] = [];
   for (const l of lines) {
     const last = days[days.length - 1];
     if (last && last.date === l.date) last.items.push(l);
@@ -51,9 +52,7 @@ export function CategoryLines({
       <div className="space-y-5">
         {days.map((d) => (
           <section key={d.date} aria-label={formatDateBR(d.date)}>
-            <h3 className="px-1 pb-1 text-meta font-medium text-muted-foreground first-letter:uppercase">
-              {formatDayLabel(d.date)}
-            </h3>
+            <h3 className="px-1 pb-1 text-meta font-medium text-muted-foreground">{dayLabel(d.date)}</h3>
             <ul className="divide-y overflow-hidden rounded-lg border bg-card">
               {d.items.map((l) => {
                 const href = lineHref(l);

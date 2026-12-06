@@ -96,29 +96,37 @@ export function AccountReview({
           <h2 className={H2}>A revisar</h2>
           <div className="space-y-3">
             {pending.map((l) => (
-              <article key={l.id} className="rounded-lg border bg-card p-4" data-testid="account-line">
-                <div className="flex gap-2">
-                  <LineCheckbox lineId={l.id} />
-                  <div className="min-w-0 flex-1 space-y-3">
+              <article
+                key={l.id}
+                className="space-y-3 rounded-lg border bg-card p-4"
+                data-testid="account-line"
+              >
+                <div className="flex items-start gap-2">
+                  {pending.length >= 2 && (
+                    <div className="-mt-1.5 -ml-2 shrink-0">
+                      <LineCheckbox lineId={l.id} />
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1">
                     <LineHeader l={l} />
-                    <AccountLineActions
-                      line={{
-                        id: l.id,
-                        direction: l.payload.direction,
-                        description: l.payload.description,
-                        suggestedKind: l.payload.suggestedKind,
-                        suggestedCategoryId: l.payload.suggestedCategoryId,
-                        suggestion: l.suggestion
-                          ? { label: l.suggestion.label, pending: l.suggestion.pending }
-                          : null,
-                        candidates: (candidates[l.id] ?? []).filter((c) => c.id !== l.suggestionId),
-                      }}
-                      categories={categories}
-                      users={users}
-                      invoices={r.invoiceOptions}
-                    />
                   </div>
                 </div>
+                <AccountLineActions
+                  line={{
+                    id: l.id,
+                    direction: l.payload.direction,
+                    description: l.payload.description,
+                    suggestedKind: l.payload.suggestedKind,
+                    suggestedCategoryId: l.payload.suggestedCategoryId,
+                    suggestion: l.suggestion
+                      ? { label: l.suggestion.label, pending: l.suggestion.pending }
+                      : null,
+                    candidates: (candidates[l.id] ?? []).filter((c) => c.id !== l.suggestionId),
+                  }}
+                  categories={categories}
+                  users={users}
+                  invoices={r.invoiceOptions}
+                />
               </article>
             ))}
           </div>
@@ -139,9 +147,9 @@ export function AccountReview({
                   {l.result && (
                     <Link
                       href={l.result.href}
-                      className="truncate text-foreground underline decoration-rule-strong underline-offset-4 hover:decoration-foreground"
+                      className="-my-2.5 inline-flex min-h-11 max-w-full items-center text-foreground underline decoration-rule-strong underline-offset-4 hover:decoration-foreground"
                     >
-                      {l.result.label}
+                      <span className="truncate">{l.result.label}</span>
                     </Link>
                   )}
                 </div>

@@ -111,42 +111,44 @@ export default async function ImportReviewPage({ params }: PageProps<'/importaco
           <h2 className={H2}>A revisar</h2>
           <div className="space-y-3">
             {pending.map((l) => (
-              <article key={l.id} className="rounded-lg border bg-card p-4">
-                <div className="flex gap-2">
-                  <LineCheckbox lineId={l.id} />
-                  <div className="min-w-0 flex-1 space-y-3">
+              <article key={l.id} className="space-y-3 rounded-lg border bg-card p-4">
+                <div className="flex items-start gap-2">
+                  {pending.length >= 2 && (
+                    <div className="-mt-1.5 -ml-2 shrink-0">
+                      <LineCheckbox lineId={l.id} />
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1">
                     <LineHeader l={l} />
-                    <PendingLineActions
-                      line={{
-                        id: l.id,
-                        kind: l.payload.kind,
-                        description: l.payload.description,
-                        amountCents: l.payload.amountCents,
-                        installment: l.payload.installment,
-                        suggestedCategoryId: l.payload.suggestedCategoryId,
-                        paysThisInvoice: l.payload.paysThisInvoice,
-                        suggestion: l.suggestion
-                          ? { label: l.suggestion.label, date: l.suggestion.date }
-                          : null,
-                        candidates: (candidates[l.id] ?? []).filter((c) => c.id !== l.suggestionId),
-                        blockedBefore:
-                          opening &&
-                          l.date < opening &&
-                          (l.payload.kind === 'PURCHASE' ||
-                            (l.payload.kind === 'INSTALLMENT' && l.payload.installment?.k === 1))
-                            ? opening
-                            : null,
-                      }}
-                      categories={categories}
-                      users={users}
-                      fallbackCategoryId={fallback.id}
-                      invoiceLabels={{
-                        this: `Fatura de ${monthLabel}`,
-                        previous: `Fatura de ${formatMonthLabel(addMonths(r.invoice.referenceMonth, -1))}`,
-                      }}
-                    />
                   </div>
                 </div>
+                <PendingLineActions
+                  line={{
+                    id: l.id,
+                    kind: l.payload.kind,
+                    description: l.payload.description,
+                    amountCents: l.payload.amountCents,
+                    installment: l.payload.installment,
+                    suggestedCategoryId: l.payload.suggestedCategoryId,
+                    paysThisInvoice: l.payload.paysThisInvoice,
+                    suggestion: l.suggestion ? { label: l.suggestion.label, date: l.suggestion.date } : null,
+                    candidates: (candidates[l.id] ?? []).filter((c) => c.id !== l.suggestionId),
+                    blockedBefore:
+                      opening &&
+                      l.date < opening &&
+                      (l.payload.kind === 'PURCHASE' ||
+                        (l.payload.kind === 'INSTALLMENT' && l.payload.installment?.k === 1))
+                        ? opening
+                        : null,
+                  }}
+                  categories={categories}
+                  users={users}
+                  fallbackCategoryId={fallback.id}
+                  invoiceLabels={{
+                    this: `Fatura de ${monthLabel}`,
+                    previous: `Fatura de ${formatMonthLabel(addMonths(r.invoice.referenceMonth, -1))}`,
+                  }}
+                />
               </article>
             ))}
           </div>
@@ -167,9 +169,9 @@ export default async function ImportReviewPage({ params }: PageProps<'/importaco
                   {l.result && (
                     <Link
                       href={l.result.href}
-                      className="truncate text-foreground underline decoration-rule-strong underline-offset-4 hover:decoration-foreground"
+                      className="-my-2.5 inline-flex min-h-11 max-w-full items-center text-foreground underline decoration-rule-strong underline-offset-4 hover:decoration-foreground"
                     >
-                      {l.result.label}
+                      <span className="truncate">{l.result.label}</span>
                     </Link>
                   )}
                 </div>

@@ -164,7 +164,7 @@ export default async function CategoryDetailPage({
       {chips.length > 0 && (
         <nav
           aria-label="Subcategorias"
-          className="-mx-4 flex gap-2 overflow-x-auto px-4 py-1 sm:mx-0 sm:flex-wrap sm:px-0"
+          className="-mx-4 flex gap-2 overflow-x-auto px-4 py-1 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0"
         >
           {[{ key: null, label: 'Todas', cents: totalCents }, ...chips].map((c) => (
             <Link

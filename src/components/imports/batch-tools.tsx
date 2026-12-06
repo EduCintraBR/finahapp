@@ -1,6 +1,7 @@
 'use client';
 
 import { useActionState } from 'react';
+import { ChevronRight } from 'lucide-react';
 import {
   acceptAccountLineAction,
   acceptLineAction,
@@ -126,12 +127,18 @@ export function CandidatePicker({
   const [state, action, busy] = useActionState(bank ? acceptAccountLineAction : acceptLineAction, null);
   if (candidates.length === 0) return null;
   return (
-    <details className="rounded-md border text-sm">
-      <summary className="flex min-h-11 cursor-pointer items-center px-3 py-2 text-muted-foreground">
-        {hasSuggestion
-          ? 'Não é esse? Trocar por outro lançamento'
-          : 'Conciliar com um lançamento que já existe'}{' '}
-        ({candidates.length})
+    <details className="group rounded-md border text-sm">
+      <summary className="flex min-h-11 cursor-pointer items-center gap-1.5 px-3 py-2 text-muted-foreground [&::-webkit-details-marker]:hidden">
+        <ChevronRight
+          className="size-4 shrink-0 group-open:rotate-90 motion-safe:transition-transform motion-safe:duration-120 motion-safe:ease-concreto"
+          aria-hidden
+        />
+        <span>
+          {hasSuggestion
+            ? 'Não é esse? Trocar por outro lançamento'
+            : 'Conciliar com um lançamento que já existe'}{' '}
+          ({candidates.length})
+        </span>
       </summary>
       <ul className="divide-y border-t">
         {candidates.map((c) => (
