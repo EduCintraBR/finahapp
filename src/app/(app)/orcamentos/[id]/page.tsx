@@ -7,8 +7,6 @@ import { BudgetChart } from '@/components/budgets/budget-chart';
 import { BudgetForm, StopBudgetForm } from '@/components/budgets/budget-forms';
 import { PageHeader } from '@/components/layout/page-header';
 import { Amount } from '@/components/money/amount';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { SheetAction } from '@/components/ui/sheet-action';
 import { getDb } from '@/db/client';
 import { budgetHistory, getBudgetRecord } from '@/db/queries/budgets';
@@ -43,38 +41,42 @@ export default async function BudgetPage({ params, searchParams }: PageProps<'/o
     : `/relatorios/categoria/${record.categoryId}?mes=${mes}&visao=mensal`;
 
   return (
-    <div className="mx-auto max-w-2xl space-y-4">
+    <div className="mx-auto max-w-2xl space-y-5">
       <PageHeader
         title={record.name}
         description={
           <span className="block first-letter:uppercase">
-            {monthLabel} · {isCap ? 'todos os gastos do mês' : 'categoria com as subcategorias'}
+            {monthLabel}, {isCap ? 'todos os gastos do mês' : 'categoria com as subcategorias'}
           </span>
         }
         back={{ href: `/orcamentos?mes=${mes}`, label: 'Orçamentos' }}
       />
 
-      <Card className="gap-3">
-        <CardHeader className="pb-0">
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <CardDescription>Gasto Mensal em {monthLabel}</CardDescription>
-              <Amount cents={current.spentCents} className="text-3xl font-semibold tracking-tight" />
-            </div>
-            {status && <LevelBadge level={status.level} />}
+      <section aria-label="Situação no mês" className="space-y-4 rounded-lg border bg-card p-4 sm:p-5">
+        <div className="flex items-start justify-between gap-3">
+          <div className="space-y-1">
+            <p className="text-sm text-muted-foreground">Gasto Mensal em {monthLabel}</p>
+            <Amount
+              cents={current.spentCents}
+              className="block text-figure-l font-[650] tracking-[-0.025em] [font-stretch:112%] sm:text-figure-xl"
+            />
           </div>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          {status && limit !== null ? (
-            <BudgetBar spentCents={current.spentCents} limitCents={limit} {...status} />
-          ) : (
-            <p className="text-sm text-muted-foreground">Sem orçamento em {monthLabel}.</p>
-          )}
-          <Button asChild variant="link" className="h-auto px-0">
-            <Link href={spendHref}>Ver os gastos do mês</Link>
-          </Button>
-        </CardContent>
-      </Card>
+          {status && <LevelBadge level={status.level} />}
+        </div>
+
+        {status && limit !== null ? (
+          <BudgetBar spentCents={current.spentCents} limitCents={limit} {...status} />
+        ) : (
+          <p className="text-sm text-muted-foreground">Sem orçamento em {monthLabel}.</p>
+        )}
+
+        <Link
+          href={spendHref}
+          className="-ml-2 inline-flex min-h-11 items-center rounded-md px-2 text-sm font-semibold underline decoration-rule-strong underline-offset-4 transition-[background-color] duration-120 ease-concreto hover:bg-accent"
+        >
+          Ver os gastos do mês
+        </Link>
+      </section>
 
       <div className="grid gap-2 sm:flex">
         <SheetAction
@@ -100,37 +102,42 @@ export default async function BudgetPage({ params, searchParams }: PageProps<'/o
         )}
       </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Últimos 6 meses</CardTitle>
-          <CardDescription>Gasto Mensal de cada mês e o orçamento que valia nele.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <BudgetChart
-            title={`Gasto Mensal × orçamento de ${record.name} nos últimos 6 meses`}
-            data={history.map((p) => ({ ...p, selected: p.month === month }))}
-          />
-        </CardContent>
-      </Card>
+      <section aria-label="Últimos 6 meses" className="space-y-3 rounded-lg border bg-card p-4 sm:p-5">
+        <div>
+          <h2 className="text-[1.1875rem] font-semibold tracking-[-0.01em]">Últimos 6 meses</h2>
+          <p className="text-meta text-muted-foreground">
+            Gasto Mensal de cada mês e o orçamento que valia nele.
+          </p>
+        </div>
+        <BudgetChart
+          title={`Gasto Mensal × orçamento de ${record.name} nos últimos 6 meses`}
+          data={history.map((p) => ({ ...p, selected: p.month === month }))}
+        />
+      </section>
 
-      <Card className="gap-0 pb-0">
-        <CardHeader className="pb-3">
-          <CardTitle>Valores</CardTitle>
-          <CardDescription>Cada valor vale do mês indicado até a próxima mudança.</CardDescription>
-        </CardHeader>
-        <CardContent className="divide-y border-t px-0">
+      <section aria-label="Valores" className="overflow-hidden rounded-lg border bg-card">
+        <header className="border-b px-4 py-3.5 sm:px-5">
+          <h2 className="text-[1.1875rem] font-semibold tracking-[-0.01em]">Valores</h2>
+          <p className="text-meta text-muted-foreground">
+            Cada valor vale do mês indicado até a próxima mudança.
+          </p>
+        </header>
+        <ul className="divide-y">
           {[...record.amounts].reverse().map((a) => (
-            <div key={a.startMonth} className="flex items-center justify-between gap-3 px-6 py-3 text-sm">
+            <li
+              key={a.startMonth}
+              className="flex min-h-12 items-center justify-between gap-3 px-4 py-3 text-sm sm:px-5"
+            >
               <span>A partir de {capitalize(formatMonthLabel(a.startMonth))}</span>
               {a.amountCents === null ? (
                 <span className="text-muted-foreground">parou de acompanhar</span>
               ) : (
                 <Amount cents={a.amountCents} className="font-medium" />
               )}
-            </div>
+            </li>
           ))}
-        </CardContent>
-      </Card>
+        </ul>
+      </section>
     </div>
   );
 }

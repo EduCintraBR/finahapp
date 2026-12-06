@@ -196,7 +196,9 @@ export default async function EntryPage({ params, searchParams }: PageProps<'/la
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-2">
             {statusTag}
-            {pending && entry.dueDate && <DueTag dueDate={entry.dueDate} today={hoje} />}
+            {pending && entry.dueDate && (
+              <DueTag dueDate={entry.dueDate} today={hoje} income={directionOf(entry.kind) === 'in'} />
+            )}
             {isOccurrence && (
               <Link
                 href={`/fixos/${entry.recurringTemplateId}`}

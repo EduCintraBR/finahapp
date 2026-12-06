@@ -13,10 +13,24 @@ import { ConfirmPaymentDialog, type PayWithWallet } from './confirm-payment-dial
  * Situação do vencimento na linha do pendente (DESIGN.md §8): atrasada em `Tag` vermelha cheia, "Vence hoje" em `Tag`
  * amarela cheia e o resto em texto ("Vence 10/12"). O texto diz a situação; a cor só reforça.
  */
-export function DueTag({ dueDate, today }: { dueDate: ISODate; today: ISODate }) {
+export function DueTag({
+  dueDate,
+  today,
+  income = false,
+}: {
+  dueDate: ISODate;
+  today: ISODate;
+  /** receita vencida é "Atrasado" (o salário); conta e fatura, "Atrasada" */
+  income?: boolean;
+}) {
   const h = dueHighlight(dueDate, today);
   const day = formatDateBR(dueDate).slice(0, 5);
-  if (h === 'OVERDUE') return <Tag tone="late">Atrasada desde {day}</Tag>;
+  if (h === 'OVERDUE')
+    return (
+      <Tag tone="late">
+        {income ? 'Atrasado' : 'Atrasada'} desde {day}
+      </Tag>
+    );
   if (h === 'TODAY') return <Tag tone="today">Vence hoje</Tag>;
   return <span className="whitespace-nowrap">Vence {day}</span>;
 }
@@ -51,7 +65,7 @@ export function PendingList({
       icon={<CategoryIcon name={e.categoryIcon} />}
       title={e.description}
       value={<Amount cents={e.amountCents} direction={directionOf(e.kind)} pending />}
-      detail={[<DueTag key="due" dueDate={e.dueDate!} today={today} />]}
+      detail={[<DueTag key="due" dueDate={e.dueDate!} today={today} income={directionOf(e.kind) === 'in'} />]}
       action={
         <ConfirmPaymentDialog
           id={e.id}
