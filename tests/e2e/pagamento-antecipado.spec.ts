@@ -14,9 +14,8 @@ import { visibleText } from './home';
 test.describe.configure({ mode: 'serial' });
 
 let page: Page;
-
-const nextMonth = addMonths(monthStart(today()), 1); // vencimento: dia 1 do mês que vem
-const nextParam = toMonthParam(nextMonth);
+let nextMonth = ''; // vencimento: dia 1 do mês que vem
+let nextParam = '';
 const noHorizontalScroll = async () =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
 const cents = (text: string) => {
@@ -35,6 +34,8 @@ const nextMonthPayable = async () => {
 };
 
 test.beforeAll(async ({ browser }) => {
+  nextMonth = addMonths(monthStart(today()), 1);
+  nextParam = toMonthParam(nextMonth);
   page = await browser.newPage();
   await login(page, e2eEnv.users.eduardo);
 });

@@ -22,10 +22,10 @@ test.describe.configure({ mode: 'serial' });
 
 const CARD = 'Cartão Fatura D99';
 const rule = { closingDay: 13, dueDay: 20 }; // vencimento 20 → fechamento sugerido 13
-const current = resolveInvoice(today(), [], rule); // a fatura que recebe uma compra feita hoje
 const brl = (s: string) => new RegExp(`R\\$\\s${s.replace(/\./g, '\\.')}`);
 
 let page: Page;
+let current: ReturnType<typeof resolveInvoice>; // a fatura que recebe uma compra feita hoje
 let cardUrl = '';
 let invoiceUrl = '';
 let planUrl = '';
@@ -35,6 +35,7 @@ const noHorizontalScroll = async () =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
 
 test.beforeAll(async ({ browser }) => {
+  current = resolveInvoice(today(), [], rule);
   page = await browser.newPage({ viewport: { width: 375, height: 812 } });
   await login(page, e2eEnv.users.eduardo);
 });

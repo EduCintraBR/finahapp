@@ -11,8 +11,6 @@ import { login } from './login';
 test.describe.configure({ mode: 'serial' });
 
 let page: Page;
-const hoje = today();
-const hojeMais60BR = formatDateBR(addDays(hoje, 60));
 
 const noHorizontalScroll = async () =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
@@ -90,7 +88,7 @@ test('cadastrar o arroz por peso e dar a 1ª entrada', async () => {
   await page.getByLabel('Embalagem', { exact: true }).fill('pacote');
   await page.getByLabel('Peso de cada embalagem', { exact: true }).fill('5');
   await expect(page.getByLabel('Local', { exact: true })).toHaveValue(/[0-9a-f-]{36}/); // o local de costume vem preenchido
-  await page.getByLabel('Validade (opcional)', { exact: true }).fill(addDays(hoje, 300));
+  await page.getByLabel('Validade (opcional)', { exact: true }).fill(addDays(today(), 300));
   await noHorizontalScroll();
   await page.getByRole('button', { name: 'Dar entrada' }).click();
 
@@ -109,7 +107,7 @@ test('segundo lote em garrafas PET; a baixa automática sai do que vence primeir
   await sheet.getByLabel('Quantas embalagens', { exact: true }).fill('11');
   await sheet.getByLabel('Embalagem', { exact: true }).fill('garrafa PET');
   await sheet.getByLabel('Peso de cada embalagem', { exact: true }).fill('1,8');
-  await sheet.getByLabel('Validade (opcional)', { exact: true }).fill(addDays(hoje, 20));
+  await sheet.getByLabel('Validade (opcional)', { exact: true }).fill(addDays(today(), 20));
   await sheet.getByRole('button', { name: 'Dar entrada' }).click();
   await expect(sheet).toBeHidden();
   await expect(page.getByTestId('product-total')).toHaveText('29,8 kg');
@@ -163,7 +161,7 @@ test('envasar um pacote em 2 garrafas PET: o lote novo nasce com código e o tot
   await sheet.getByLabel(/ARR-01/).fill('1');
   await sheet.getByLabel('Quantas embalagens saíram do envase', { exact: true }).fill('2');
   await sheet.getByLabel('Peso de cada embalagem', { exact: true }).fill('2,5');
-  await sheet.getByLabel('Validade (opcional)', { exact: true }).fill(addDays(hoje, 400));
+  await sheet.getByLabel('Validade (opcional)', { exact: true }).fill(addDays(today(), 400));
   await sheet.getByLabel('Observações (opcional)', { exact: true }).fill('com absorvedor');
   await sheet.getByRole('button', { name: 'Envasar', exact: true }).click();
   // envasar leva direto ao lote novo (o QR da etiqueta abre o mesmo lugar)
@@ -284,7 +282,7 @@ test('remédio: princípio ativo, dosagem, forma e para quem; escolher Remédios
 
   await expect(page).toHaveURL(/\/casa\/entrada\?produto=/);
   await page.getByLabel('Quantas embalagens', { exact: true }).fill('2');
-  await page.getByLabel('Validade (opcional)', { exact: true }).fill(addDays(hoje, 300));
+  await page.getByLabel('Validade (opcional)', { exact: true }).fill(addDays(today(), 300));
   await page.getByRole('button', { name: 'Dar entrada' }).click();
 
   await expect(page).toHaveURL(/\/casa\/produtos\/[0-9a-f-]{36}$/);
@@ -294,12 +292,17 @@ test('remédio: princípio ativo, dosagem, forma e para quem; escolher Remédios
 });
 
 test('Abri: a caixa vira comprimidos soltos, com validade depois de aberto, e o total não muda', async () => {
+  // calcula "hoje" (America/Sao_Paulo) na hora da ação e tolera a virada da meia-noite durante o clique
+  const before = today();
+  await page.reload();
   await page.getByRole('button', { name: 'Abri 1 caixa' }).click();
   await expect(page).toHaveURL(/\/casa\/lotes\/[0-9a-f-]{36}$/);
+  const after = today();
+  const validExpiry = [...new Set([formatDateBR(addDays(before, 60)), formatDateBR(addDays(after, 60))])];
   await expect(page.getByRole('heading', { name: 'DIP-02' })).toBeVisible();
   await expect(page.getByTestId('lot-quantity')).toContainText('10 comprimidos');
   await expect(page.getByText('Aberto de')).toBeVisible();
-  await expect(page.getByText(`Vence ${hojeMais60BR}`)).toBeVisible();
+  await expect(page.getByText(new RegExp(`^Vence (${validExpiry.join('|')})$`))).toBeVisible();
   await noHorizontalScroll();
 
   await page.getByRole('button', { name: 'Usei 1 comprimido' }).click();

@@ -16,7 +16,7 @@ let page: Page;
 const noHorizontalScroll = async () =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
 const kpi = (slug: string) => page.getByTestId(`kpi-${slug}`);
-const next = toMonthParam(addMonths(monthStart(today()), 1));
+const nextMonth = () => toMonthParam(addMonths(monthStart(today()), 1));
 
 test.beforeAll(async ({ browser }) => {
   page = await browser.newPage();
@@ -78,6 +78,7 @@ test('o detalhe do mês seguinte mostra o fixo mensal como despesa prevista, que
   await expect(page.getByText('Histórico', { exact: true })).toBeVisible();
 
   // mês seguinte na Home: o fixo conta em "A pagar" (antes ficava de fora)
+  const next = nextMonth();
   await page.goto(`/?mes=${next}`);
   const cardText = (await visibleText(kpi('a-pagar'))).replace(/\s+/g, ' ');
   expect(cardText).not.toContain('R$ 0,00');
@@ -112,7 +113,7 @@ test('a fatura que ainda falta pagar é uma linha só e leva para a fatura detal
 
   // a fatura vence neste mês ou no próximo, conforme o dia de hoje: procura nos dois
   let found = false;
-  for (const mes of ['', `?mes=${next}`]) {
+  for (const mes of ['', `?mes=${nextMonth()}`]) {
     await page.goto(`/resumo/a-pagar${mes}`);
     const line = page.getByTestId('invoice-line').filter({ hasText: 'Cartão Resumo' });
     if ((await line.count()) > 0) {

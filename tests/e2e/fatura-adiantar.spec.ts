@@ -16,13 +16,12 @@ test.describe.configure({ mode: 'serial' });
 
 const CARD = 'Cartão Adiantar D98';
 const rule = { closingDay: 13, dueDay: 20 }; // vencimento 20 → fechamento sugerido 13
-const current = resolveInvoice(today(), [], rule); // a fatura que recebe uma compra feita hoje
 const brl = (s: string) => new RegExp(`R\\$\\s${s.replace(/\./g, '\\.')}`);
-// "A pagar" do mês em que a fatura atual vence (sem ?mes= quando é o mês corrente)
-const dueQs =
-  monthStart(current.dueDate) === monthStart(today()) ? '' : `?mes=${toMonthParam(current.dueDate)}`;
 
 let page: Page;
+let current: ReturnType<typeof resolveInvoice>; // a fatura que recebe uma compra feita hoje
+// "A pagar" do mês em que a fatura atual vence (sem ?mes= quando é o mês corrente)
+let dueQs = '';
 let cardUrl = '';
 let invoiceUrl = '';
 let balanceBefore = 0;
@@ -60,6 +59,9 @@ async function advance(amount?: string) {
 }
 
 test.beforeAll(async ({ browser }) => {
+  const hoje = today();
+  current = resolveInvoice(hoje, [], rule);
+  dueQs = monthStart(current.dueDate) === monthStart(hoje) ? '' : `?mes=${toMonthParam(current.dueDate)}`;
   page = await browser.newPage({ viewport: { width: 375, height: 812 } });
   await login(page, e2eEnv.users.eduardo);
 });

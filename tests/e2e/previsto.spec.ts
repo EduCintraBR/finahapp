@@ -17,7 +17,6 @@ let page: Page;
 const noHorizontalScroll = async () =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
 const money = (text: string) => /−?R\$\s[\d.]+,\d{2}/.exec(text.replace(/\s+/g, ' '))![0];
-const next = toMonthParam(addMonths(monthStart(today()), 1));
 
 test.beforeAll(async ({ browser }) => {
   page = await browser.newPage();
@@ -59,6 +58,7 @@ test('o previsto da Início abre o detalhe com o mesmo número e a conta de hoje
 });
 
 test('o mês seguinte começa no previsto deste e bate com a Início daquele mês', async () => {
+  const next = toMonthParam(addMonths(monthStart(today()), 1));
   await page.goto(`/?mes=${next}`);
   const homeValue = money(await visibleText(page.getByTestId('balance-main')));
   await page.getByTestId('end-of-month').click();
