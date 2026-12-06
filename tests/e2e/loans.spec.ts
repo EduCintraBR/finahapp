@@ -76,7 +76,7 @@ test('cadastrar: o total com juros vira parcelas e o valor recebido entra no sal
   await expect(page.getByLabel('Total a pagar')).toHaveValue('12.000,00');
   await page.getByLabel('Parcelas').fill('12');
   await expect(
-    page.getByText(/12× de R\$\s1\.000,00 · juros embutidos R\$\s2\.000,00 \(20,00%/),
+    page.getByText(/12× de R\$\s1\.000,00, juros embutidos R\$\s2\.000,00 \(20,00%/),
   ).toBeVisible();
   await noHorizontalScroll();
   await page.getByRole('button', { name: 'Cadastrar empréstimo' }).click();

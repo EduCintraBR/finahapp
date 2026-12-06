@@ -5,9 +5,9 @@ import { DetailColumns } from '@/components/layout/detail-columns';
 import { ActionButton } from '@/components/forms/action-button';
 import { PageHeader } from '@/components/layout/page-header';
 import { LoanInstallments } from '@/components/loans/loan-forms';
+import { loanStatusTag } from '@/components/loans/loan-summary';
 import { Amount } from '@/components/money/amount';
-import { Badge } from '@/components/ui/badge';
-import { Card, CardContent } from '@/components/ui/card';
+import { Meter } from '@/components/ui/meter';
 import { SheetAction } from '@/components/ui/sheet-action';
 import { getDb } from '@/db/client';
 import { getLoan } from '@/db/queries/loans';
@@ -17,8 +17,6 @@ import { deleteLoanAction } from '../actions';
 export const metadata: Metadata = { title: 'Empréstimo' };
 export const dynamic = 'force-dynamic';
 
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-
 export default async function LoanPage({ params }: PageProps<'/emprestimos/[id]'>) {
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
@@ -27,11 +25,14 @@ export default async function LoanPage({ params }: PageProps<'/emprestimos/[id]'
   if (!loan) notFound();
   const s = loan.summary;
   const canDelete = s.paidCount === 0;
+  const status = loanStatusTag(s);
+  const progress = `${s.paidCount} de ${loan.installmentCount} parcelas pagas`;
 
   return (
-    <div className="mx-auto max-w-2xl space-y-4 lg:max-w-5xl">
+    <div className="mx-auto max-w-2xl space-y-5 lg:max-w-5xl">
       <PageHeader
         title={loan.name}
+        description={loan.lender ?? undefined}
         back={{ href: '/emprestimos', label: 'Empréstimos' }}
         actions={
           <SheetAction
@@ -69,51 +70,53 @@ export default async function LoanPage({ params }: PageProps<'/emprestimos/[id]'
 
       <DetailColumns
         aside={
-          <>
-            <Card className="gap-3 py-4">
-              <CardContent className="space-y-3 px-4 sm:px-6">
-                <div className="flex flex-wrap items-center gap-2">
-                  {s.settled ? (
-                    <Badge variant="outline">Quitado</Badge>
-                  ) : s.overdueCount > 0 ? (
-                    <Badge variant="destructive">
-                      {plural(s.overdueCount, 'parcela atrasada', 'parcelas atrasadas')}
-                    </Badge>
-                  ) : (
-                    <Badge variant="secondary">Em andamento</Badge>
-                  )}
-                  {loan.lender && <Badge variant="outline">{loan.lender}</Badge>}
-                </div>
-                <div>
-                  <div className="text-xs text-muted-foreground">Falta pagar</div>
-                  <Amount
-                    cents={s.remainingCents}
-                    className="block text-3xl font-semibold tracking-tight"
-                    data-testid="loan-remaining"
-                  />
-                  <p className="text-sm text-muted-foreground">
-                    {s.paidCount} de {loan.installmentCount} parcelas pagas
-                    {s.nextDueDate ? ` · próxima em ${formatDateBR(s.nextDueDate)}` : ''}
-                  </p>
-                </div>
-                <div className="grid grid-cols-2 gap-x-4 gap-y-2 border-t pt-3 text-sm">
-                  <Stat label="Recebido" cents={loan.principalCents} />
-                  <Stat label="Total a pagar" cents={loan.totalCents} />
-                  <Stat label="Juros embutidos" cents={loan.interestCents} />
-                  <Stat label="Já pago" cents={s.paidCents} testId="loan-paid" />
-                  <Stat
-                    label="Economia com desconto"
-                    cents={s.savingsCents}
-                    tone="in"
-                    testId="loan-savings"
-                  />
-                  {s.lateFeesCents > 0 && (
-                    <Stat label="Acréscimo por atraso" cents={s.lateFeesCents} tone="out" />
-                  )}
-                </div>
-              </CardContent>
-            </Card>
-          </>
+          <section
+            aria-label="Resumo do empréstimo"
+            className="space-y-4 rounded-lg border bg-card p-4 sm:p-5"
+          >
+            <div className="space-y-2">
+              {status}
+              <div>
+                <div className="text-sm text-muted-foreground">Falta pagar</div>
+                <Amount
+                  cents={s.remainingCents}
+                  className="block text-figure-l font-[650] tracking-[-0.025em] [font-stretch:112%] sm:text-figure-xl"
+                  data-testid="loan-remaining"
+                />
+              </div>
+              <Meter value={s.paidCount} max={loan.installmentCount} label={progress} />
+              <p className="text-sm text-muted-foreground">
+                {progress}
+                {s.nextDueDate && !s.settled ? `, próxima em ${formatDateBR(s.nextDueDate)}` : ''}
+              </p>
+            </div>
+            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 border-t pt-4 text-sm">
+              <Stat label="Recebido">
+                <Amount cents={loan.principalCents} />
+              </Stat>
+              <Stat label="Total a pagar">
+                <Amount cents={loan.totalCents} />
+              </Stat>
+              <Stat label="Juros embutidos">
+                <Amount cents={loan.interestCents} />
+              </Stat>
+              <Stat label="Já pago">
+                <Amount cents={s.paidCents} data-testid="loan-paid" />
+              </Stat>
+              <Stat label="Economia com desconto">
+                <Amount
+                  cents={s.savingsCents}
+                  direction={s.savingsCents > 0 ? 'in' : undefined}
+                  data-testid="loan-savings"
+                />
+              </Stat>
+              {s.lateFeesCents > 0 && (
+                <Stat label="Acréscimo por atraso">
+                  <Amount cents={s.lateFeesCents} className="text-destructive" />
+                </Stat>
+              )}
+            </dl>
+          </section>
         }
       >
         {/* uma lista só: as pagas e as pendentes, que você marca e paga com o botão que fica à vista */}
@@ -125,37 +128,22 @@ export default async function LoanPage({ params }: PageProps<'/emprestimos/[id]'
         />
 
         {loan.notes && (
-          <Card>
-            <CardContent className="text-sm whitespace-pre-line text-muted-foreground">
-              {loan.notes}
-            </CardContent>
-          </Card>
+          <section aria-label="Observações" className="space-y-2 rounded-lg border bg-card p-4">
+            <h2 className="text-[1.1875rem] font-semibold tracking-[-0.01em]">Observações</h2>
+            <p className="max-w-[65ch] text-sm whitespace-pre-line text-muted-foreground">{loan.notes}</p>
+          </section>
         )}
       </DetailColumns>
     </div>
   );
 }
 
-function Stat({
-  label,
-  cents,
-  tone,
-  testId,
-}: {
-  label: string;
-  cents: number;
-  tone?: 'in' | 'out';
-  testId?: string;
-}) {
+/** Um par rótulo e valor do resumo: rótulo em tinta 2 à esquerda, valor alinhado à direita. */
+function Stat({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="min-w-0">
-      <div className="text-xs text-muted-foreground">{label}</div>
-      <Amount
-        cents={cents}
-        direction={cents > 0 ? tone : undefined}
-        className="font-medium"
-        data-testid={testId}
-      />
-    </div>
+    <>
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="text-right font-medium">{children}</dd>
+    </>
   );
 }

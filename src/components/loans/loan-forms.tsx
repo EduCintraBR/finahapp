@@ -8,9 +8,9 @@ import { FundingFields, useFundingRequest } from '@/components/forms/funding-fie
 import { StickyActions } from '@/components/forms/sticky-actions';
 import { Amount } from '@/components/money/amount';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { Tag } from '@/components/ui/tag';
 import { Textarea } from '@/components/ui/textarea';
 import { toast } from '@/components/ui/toaster';
 import type { LoanInstallmentView } from '@/db/queries/loans';
@@ -41,7 +41,7 @@ function loanPreview(totalText: string, principalText: string, count: number): s
   if (!principal.ok || principal.value <= 0 || total.value < principal.value) return parcels;
   const interest = total.value - principal.value;
   const pct = ((interest * 10000) / principal.value / 100).toFixed(2).replace('.', ',');
-  return `${parcels} · juros embutidos ${formatBRL(interest)} (${pct}% sobre o recebido)`;
+  return `${parcels}, juros embutidos ${formatBRL(interest)} (${pct}% sobre o recebido)`;
 }
 
 export function LoanForm({ today, defaultFirstDue }: { today: string; defaultFirstDue: string }) {
@@ -103,7 +103,7 @@ export function LoanForm({ today, defaultFirstDue }: { today: string; defaultFir
       <Field label="Observações" htmlFor="l-notes">
         <Textarea id="l-notes" name="notes" rows={2} maxLength={2000} />
       </Field>
-      <p className="text-xs text-muted-foreground">
+      <p className="max-w-[65ch] text-meta text-muted-foreground">
         O valor recebido entra no saldo da conta (sem contar como receita). Cada parcela vira uma conta a
         pagar no dia do vencimento, e você dá baixa quando pagar. Para adiantar, use “Pagar parcelas” no
         empréstimo.
@@ -151,8 +151,8 @@ export function LoanInstallments({
         setPaidText(null);
         toast(
           `Pagamento registrado: ${formatBRL(r.data.paidCents)}${
-            r.data.savingsCents > 0 ? ` · economia de ${formatBRL(r.data.savingsCents)}` : ''
-          }${r.data.lateFeesCents > 0 ? ` · acréscimo de ${formatBRL(r.data.lateFeesCents)}` : ''}.`,
+            r.data.savingsCents > 0 ? `, economia de ${formatBRL(r.data.savingsCents)}` : ''
+          }${r.data.lateFeesCents > 0 ? `, acréscimo de ${formatBRL(r.data.lateFeesCents)}` : ''}.`,
         );
       }
       return r;
@@ -193,12 +193,12 @@ export function LoanInstallments({
 
   return (
     <>
-      <Card className="gap-0 pb-0">
-        <CardHeader className="pb-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <CardTitle>Parcelas</CardTitle>
+      <section aria-label="Parcelas" className="overflow-hidden rounded-lg border bg-card">
+        <header className="space-y-1 border-b px-4 py-3">
+          <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+            <h2 className="text-[1.1875rem] font-semibold tracking-[-0.01em]">Parcelas</h2>
             {pendingList.length > 0 && (
-              <span className="flex gap-1">
+              <span className="-mr-2 flex gap-1">
                 <Button
                   type="button"
                   variant="ghost"
@@ -213,81 +213,87 @@ export function LoanInstallments({
               </span>
             )}
           </div>
-          <CardDescription>
+          <p className="max-w-[65ch] text-meta text-muted-foreground">
             {pendingList.length > 0
               ? 'Marque as que você pagou. Cada parcela também aparece em Lançamentos e na Início quando chega o mês.'
               : 'Cada parcela também aparece em Lançamentos e na Início quando chega o mês.'}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="border-t px-0">
-          <ul className="divide-y" aria-label="Parcelas">
-            {installments.map((i) => {
-              const isPaid = i.paidCents !== null;
-              const diffPaid = isPaid ? i.scheduledCents - i.paidCents! : 0;
-              const body = (
-                <>
-                  <div className="min-w-0 flex-1">
-                    <div className="font-medium">
-                      {i.number}/{total}
-                      {isPaid ? (
-                        <span className="ml-2 text-xs font-normal text-income">paga</span>
-                      ) : (
-                        <> · vence {formatDateBR(i.dueDate)}</>
-                      )}
-                      {i.overdue && <span className="ml-2 text-xs text-destructive">atrasada</span>}
-                    </div>
-                    {isPaid && (
-                      <div className="text-xs text-muted-foreground">
-                        Pago em {formatDateBR(i.paidDate!)} · venc. {formatDateBR(i.dueDate)}
-                        {i.daysEarly !== null &&
-                          i.daysEarly > 0 &&
-                          ` · adiantou ${plural(i.daysEarly, 'dia', 'dias')}`}
-                        {i.daysEarly !== null &&
-                          i.daysEarly < 0 &&
-                          ` · atrasou ${plural(-i.daysEarly, 'dia', 'dias')}`}
-                      </div>
-                    )}
-                    {isPaid && diffPaid !== 0 && (
-                      <div className={cn('text-xs', diffPaid > 0 ? 'text-income' : 'text-expense')}>
-                        {diffPaid > 0
-                          ? `desconto de ${formatBRL(diffPaid)}`
-                          : `acréscimo de ${formatBRL(-diffPaid)}`}{' '}
-                        (programado {formatBRL(i.scheduledCents)})
-                      </div>
-                    )}
-                  </div>
-                  <Amount
-                    cents={isPaid ? i.paidCents! : i.scheduledCents}
-                    className={cn('shrink-0 font-medium', !isPaid && 'text-muted-foreground')}
-                  />
-                </>
-              );
-              return (
-                <li key={i.id} data-testid="loan-installment">
-                  {isPaid ? (
-                    <div className="flex items-center gap-3 px-4 py-3 text-sm">
-                      <span aria-hidden className="grid size-4 shrink-0 place-items-center text-income">
-                        <Check className="size-4" />
-                      </span>
-                      {body}
-                    </div>
-                  ) : (
-                    <label className="flex cursor-pointer items-center gap-3 px-4 py-3 text-sm hover:bg-muted/40">
-                      <input
-                        type="checkbox"
-                        checked={selected.includes(i.id)}
-                        onChange={() => toggle(i.id)}
-                        className="size-4 shrink-0 accent-primary"
-                      />
-                      {body}
-                    </label>
+          </p>
+        </header>
+        <ul className="divide-y">
+          {installments.map((i) => {
+            const isPaid = i.paidCents !== null;
+            const diffPaid = isPaid ? i.scheduledCents - i.paidCents! : 0;
+            const facts = isPaid
+              ? [
+                  <Tag key="paid" tone="paid">
+                    Paga em {formatDateBR(i.paidDate!)}
+                  </Tag>,
+                  `venceu ${formatDateBR(i.dueDate)}`,
+                  i.daysEarly !== null && i.daysEarly > 0 && `adiantou ${plural(i.daysEarly, 'dia', 'dias')}`,
+                  i.daysEarly !== null && i.daysEarly < 0 && `atrasou ${plural(-i.daysEarly, 'dia', 'dias')}`,
+                ]
+              : [
+                  `vence ${formatDateBR(i.dueDate)}`,
+                  i.overdue && (
+                    <Tag key="late" tone="late">
+                      Atrasada
+                    </Tag>
+                  ),
+                ];
+            const body = (
+              <>
+                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span className="text-base font-[550]">
+                    {i.number}/{total}
+                  </span>
+                  <Facts items={facts} />
+                  {isPaid && diffPaid !== 0 && (
+                    <span className={cn('text-meta', diffPaid > 0 ? 'text-income' : 'text-destructive')}>
+                      {diffPaid > 0
+                        ? `Desconto de ${formatBRL(diffPaid)}`
+                        : `Acréscimo de ${formatBRL(-diffPaid)}`}
+                      , programado {formatBRL(i.scheduledCents)}
+                    </span>
                   )}
-                </li>
-              );
-            })}
-          </ul>
-        </CardContent>
-      </Card>
+                </span>
+                <Amount
+                  cents={isPaid ? i.paidCents! : i.scheduledCents}
+                  pending={!isPaid}
+                  className="shrink-0 text-base font-medium"
+                />
+              </>
+            );
+            const row = 'flex min-h-16 items-center gap-3 px-4 py-2 pointer-fine:min-h-13';
+            return (
+              <li key={i.id} data-testid="loan-installment">
+                {isPaid ? (
+                  <div className={row}>
+                    <span aria-hidden className="grid size-5 shrink-0 place-items-center">
+                      <Check className="size-4" />
+                    </span>
+                    {body}
+                  </div>
+                ) : (
+                  <label
+                    className={cn(
+                      row,
+                      'cursor-pointer transition-[background-color] duration-120 ease-concreto hover:bg-accent active:bg-accent/60 has-checked:bg-accent/60',
+                    )}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={selected.includes(i.id)}
+                      onChange={() => toggle(i.id)}
+                      className="size-5 shrink-0 accent-primary"
+                    />
+                    {body}
+                  </label>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      </section>
 
       {pendingList.length > 0 && (
         <StickyActions>
@@ -299,7 +305,7 @@ export function LoanInstallments({
           >
             {selected.length === 0
               ? 'Escolha as parcelas que pagou'
-              : `Pagar ${plural(selected.length, 'parcela', 'parcelas')} · ${formatBRL(scheduledSum)}`}
+              : `Pagar ${plural(selected.length, 'parcela', 'parcelas')} (${formatBRL(scheduledSum)})`}
           </Button>
         </StickyActions>
       )}
@@ -309,11 +315,12 @@ export function LoanInstallments({
           <DialogHeader>
             <DialogTitle>Pagar parcelas</DialogTitle>
             <DialogDescription>
+              {selected.length === 1 ? 'Parcela ' : 'Parcelas '}
               {pendingList
                 .filter((p) => selected.includes(p.id))
                 .map((p) => `${p.number}/${total}`)
-                .join(', ')}{' '}
-              · programado {formatBRL(scheduledSum)}
+                .join(', ')}
+              . Programado {formatBRL(scheduledSum)}.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={submit} onChange={onFormChange} className="space-y-3">
@@ -339,10 +346,10 @@ export function LoanInstallments({
               {diff === null
                 ? `Parcelas escolhidas: ${formatBRL(scheduledSum)}`
                 : diff > 0
-                  ? `Programado ${formatBRL(scheduledSum)} · desconto de ${formatBRL(diff)}`
+                  ? `Programado ${formatBRL(scheduledSum)}, desconto de ${formatBRL(diff)}`
                   : diff < 0
-                    ? `Programado ${formatBRL(scheduledSum)} · acréscimo de ${formatBRL(-diff)}`
-                    : `Programado ${formatBRL(scheduledSum)} · sem desconto`}
+                    ? `Programado ${formatBRL(scheduledSum)}, acréscimo de ${formatBRL(-diff)}`
+                    : `Programado ${formatBRL(scheduledSum)}, sem desconto`}
             </p>
             {fundingShort !== undefined && (
               <FundingFields shortCents={fundingShort} idPrefix="loan" stale={stale} />
@@ -355,5 +362,21 @@ export function LoanInstallments({
         </DialogContent>
       </Dialog>
     </>
+  );
+}
+
+/** Fatos da linha unidos por vírgula (DESIGN.md: nunca " · "); os vazios somem, a Tag nunca é cortada. */
+function Facts({ items }: { items: React.ReactNode[] }) {
+  const facts = items.filter((f) => f !== null && f !== undefined && f !== false && f !== '');
+  if (facts.length === 0) return null;
+  return (
+    <span className="flex flex-wrap items-center gap-x-1 gap-y-1 text-meta text-muted-foreground">
+      {facts.map((f, i) => (
+        <span key={i} className="inline-flex items-center">
+          {f}
+          {i < facts.length - 1 && ','}
+        </span>
+      ))}
+    </span>
   );
 }
