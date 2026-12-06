@@ -63,3 +63,23 @@ test('pendentes: até 3 na tela; "Ver todos" abre o resto no lugar', async ({ pa
     await expect(items).toHaveCount(3);
   }
 });
+
+test('régua: a legenda quebra linha e a seta fica dentro da margem, mesmo com contagens grandes', async ({
+  page,
+}) => {
+  const ruler = page.getByTestId('month-ruler');
+  await expect(ruler).toBeVisible();
+  const arrowRight = async () => {
+    const b = (await ruler.locator('[data-slot=ruler-arrow]').boundingBox())!;
+    return b.x + b.width;
+  };
+  const margin = (await page.getByTestId('balance-main').boundingBox())!.x; // margem lateral da página
+  expect(await arrowRight()).toBeLessThanOrEqual(375 - margin + 1);
+  // o pior caso (muitas contas): o texto da legenda é só apresentação; troca para o mais longo e mede de novo
+  await ruler.locator('[data-slot=ruler-legend]').evaluate((el) => {
+    el.innerHTML = ['12 contas a pagar', '3 contas atrasadas', '4 a receber']
+      .map((t) => `<span class="flex items-center gap-1.5 whitespace-nowrap">${t}</span>`)
+      .join('');
+  });
+  expect(await arrowRight()).toBeLessThanOrEqual(375 - margin + 1);
+});

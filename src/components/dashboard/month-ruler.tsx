@@ -82,18 +82,21 @@ export function MonthRuler({
           </span>
         ))}
       </span>
-      <span aria-hidden className="flex items-center gap-4 text-meta text-muted-foreground">
-        {legend.length > 0 ? (
-          legend.map((k) => (
-            <span key={k} className="flex items-center gap-1.5 whitespace-nowrap">
-              <Mark kind={k} />
-              {LEGEND[k](counts[k])}
-            </span>
-          ))
-        ) : (
-          <span>{EMPTY}</span>
-        )}
-        <ChevronRight className="ml-auto size-4 shrink-0" />
+      <span aria-hidden className="flex items-start gap-2 text-meta text-muted-foreground">
+        {/* a legenda quebra linha quando não cabe; a seta fica fora dela, sempre dentro da margem */}
+        <span data-slot="ruler-legend" className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1">
+          {legend.length > 0 ? (
+            legend.map((k) => (
+              <span key={k} className="flex items-center gap-1.5 whitespace-nowrap">
+                <Mark kind={k} />
+                {LEGEND[k](counts[k])}
+              </span>
+            ))
+          ) : (
+            <span>{EMPTY}</span>
+          )}
+        </span>
+        <ChevronRight data-slot="ruler-arrow" className="size-4 shrink-0" />
       </span>
     </Link>
   );

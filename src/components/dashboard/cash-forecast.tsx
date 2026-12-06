@@ -29,6 +29,7 @@ import { Chip } from '@/components/ui/chip';
 import { Label } from '@/components/ui/label';
 import { Tag, type TagTone } from '@/components/ui/tag';
 import {
+  addDays,
   addMonths,
   compareDates,
   formatDateBR,
@@ -66,7 +67,7 @@ const shortDate = (d: ISODate) => formatDateBR(d).slice(0, 5);
 
 // ─────────── gráfico ───────────
 
-/** `past`/`future` repetem `base` até hoje e de hoje em diante (as duas se encontram em hoje): passado contínuo, futuro
+/** `past`/`future` repetem `base` até ontem e de ontem em diante (as duas se encontram em ontem): passado contínuo, futuro
  * tracejado (cheio = aconteceu) */
 type ChartRow = { date: ISODate; label: string; base: number; past?: number; future?: number; sim?: number };
 
@@ -554,8 +555,9 @@ export function CashForecastExplorer({
     date: d.date,
     label: d.date.slice(8),
     base: d.closingCents,
-    past: compareDates(d.date, today) <= 0 ? d.closingCents : undefined,
-    future: compareDates(d.date, today) >= 0 ? d.closingCents : undefined,
+    // o salto de hoje (o que ainda entra e sai hoje) já é previsto: o contínuo vai até ontem e o tracejado sai dele
+    past: compareDates(d.date, today) < 0 ? d.closingCents : undefined,
+    future: compareDates(d.date, addDays(today, -1)) >= 0 ? d.closingCents : undefined,
     ...(sim ? { sim: days[i]!.closingCents } : {}),
   }));
 

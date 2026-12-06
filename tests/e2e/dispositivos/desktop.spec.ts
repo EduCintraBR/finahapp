@@ -53,6 +53,25 @@ test('sidebar de 240px com grupos; conteúdo contido em 1216px; sem rolagem late
   );
 });
 
+test('Início: Pendentes e Gastos são colunas independentes; a lista longa não empurra os Gastos', async () => {
+  await page.goto('/');
+  const pending = page.getByRole('region', { name: 'Pendentes' });
+  const spend = page.getByRole('region', { name: 'Gastos do mês' });
+  await expect(spend).toBeVisible();
+  const top = async () => (await spend.boundingBox())!.y + (await page.evaluate(() => window.scrollY));
+  const before = await top();
+  const pendingBox = (await pending.boundingBox())!;
+  expect(pendingBox.x, 'Pendentes na coluna da direita').toBeGreaterThan((await spend.boundingBox())!.x);
+  // o banco do E2E pode ter poucos pendentes: alonga a lista como se "Ver todos" abrisse muitos
+  await pending.evaluate((el) => (el.style.minHeight = '1600px'));
+  expect(await top(), 'os Gastos não descem com a lista').toBe(before);
+  // e o que vem depois na coluna da direita (Cartões…) desce para baixo da lista, sem sobrepor
+  const cards = page.getByRole('region', { name: 'Cartões' });
+  const pendingBottom = (await pending.boundingBox())!.y + 1600;
+  expect((await cards.boundingBox())!.y).toBeGreaterThanOrEqual(pendingBottom);
+  await pending.evaluate((el) => (el.style.minHeight = ''));
+});
+
 test('recolhe para o trilho e expande de novo; a escolha fica no aparelho', async () => {
   await page.goto('/');
   await page.getByRole('button', { name: 'Recolher menu' }).click();

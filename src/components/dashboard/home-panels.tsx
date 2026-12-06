@@ -116,6 +116,8 @@ export function CardRow({
             data-testid="card-unpaid-invoice"
             className="flex min-h-11 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1 py-2 pr-4 pl-15 text-meta text-muted-foreground transition-[background-color] duration-120 ease-concreto hover:bg-accent focus-visible:outline-offset-[-2px]"
           >
+            {/* fora de ordem (lista de links do leitor de tela), o link diz de qual cartão é a fatura */}
+            <span className="sr-only">{s.card.name}, fatura </span>
             <Tag tone={unpaid.state === 'OVERDUE' ? 'late' : 'neutral'}>
               {formatMonthShort(unpaid.referenceMonth)} {unpaid.state === 'OVERDUE' ? 'atrasada' : 'fechada'}
             </Tag>

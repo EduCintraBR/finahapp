@@ -86,8 +86,9 @@ function EntriesByDay({
                     detail={[
                       e.categoryName ?? KIND_LABEL[e.kind],
                       PAYMENT_METHOD_LABEL[e.paymentMethod],
-                      pending && e.dueDate && <DueTag key="due" dueDate={e.dueDate} today={today} />,
+                      // os fatos em texto antes das Tags: sem vírgula logo depois de uma Tag ("[Vence hoje], fixo")
                       ...entryMarks(e, today),
+                      pending && e.dueDate && <DueTag key="due" dueDate={e.dueDate} today={today} />,
                     ]}
                     value={<Amount cents={e.amountCents} direction={directionOf(e.kind)} pending={pending} />}
                   />
