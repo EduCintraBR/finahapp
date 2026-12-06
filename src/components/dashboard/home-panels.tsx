@@ -62,7 +62,7 @@ export function Sheet({ className, ...props }: React.ComponentProps<'div'>) {
 /**
  * Um cartão de crédito na Início (UX-2): a linha abre direto a fatura que importa (a atual no mês atual, a do mês
  * escolhido em outro mês; sem fatura, a tela do cartão). Mostra o total dessa fatura, o vencimento e o limite livre.
- * Uma fatura fechada ainda por pagar ganha uma linha própria logo abaixo, que abre essa fatura: Tag curta com a
+ * Cada fatura fechada ainda por pagar ganha uma linha própria logo abaixo, que abre essa fatura: Tag curta com a
  * situação ("dez/26 fechada", "dez/26 atrasada") e, fora dela, "falta pagar R$ X, vence dd/mm".
  */
 export function CardRow({
@@ -78,7 +78,7 @@ export function CardRow({
   // crediário sem ciclo ativo (D73): ainda não há fatura
   const idle = store && s.isCurrentMonth && !s.currentInvoice.id;
   const shown = idle ? null : s.isCurrentMonth ? s.currentInvoice : s.monthInvoice;
-  const unpaid = s.isCurrentMonth ? s.unpaidClosed[0] : undefined;
+  const unpaidList = s.isCurrentMonth ? s.unpaidClosed.filter((u) => Boolean(u.id)) : [];
   const Icon = store ? ShoppingBag : CreditCard;
   return (
     <>
@@ -86,8 +86,8 @@ export function CardRow({
         href={shown?.id ? `/cartoes/faturas/${shown.id}` : fallbackHref}
         icon={<Icon />}
         title={s.card.name}
-        // a linha da fatura fechada é a continuação deste cartão: sem fio entre as duas
-        className={cn(unpaid?.id && 'border-b-0')}
+        // as linhas das faturas fechadas continuam este cartão: sem fio entre o cartão e a primeira
+        className={cn(unpaidList.length > 0 && 'border-b-0')}
         detail={[
           s.card.isAdditional && 'adicional',
           store && 'crediário',
@@ -109,8 +109,8 @@ export function CardRow({
           />
         }
       />
-      {unpaid?.id && (
-        <li className="flex">
+      {unpaidList.map((unpaid) => (
+        <li key={unpaid.id} className="flex">
           <Link
             href={`/cartoes/faturas/${unpaid.id}`}
             data-testid="card-unpaid-invoice"
@@ -132,7 +132,7 @@ export function CardRow({
             <ChevronRight className="ml-auto size-4 shrink-0" aria-hidden />
           </Link>
         </li>
-      )}
+      ))}
     </>
   );
 }

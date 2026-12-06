@@ -11,11 +11,22 @@ export type RulerDay = {
   mark: RulerMark | null;
 };
 
+export type RulerCounts = {
+  /** contas e faturas a pagar no prazo */
+  pay: number;
+  /** contas e faturas a pagar atrasadas (bate com a nota sob "A pagar") */
+  late: number;
+  /** receitas a receber com previsão vencida (separadas na legenda para não contradizer "A pagar") */
+  lateReceive: number;
+  /** receitas a receber no prazo */
+  receive: number;
+};
+
 export type Ruler = {
   days: RulerDay[];
   /** atrasados de meses anteriores ainda sem baixa: marcador antes do dia 1 */
   earlierLate: number;
-  counts: Record<RulerMark, number>;
+  counts: RulerCounts;
 };
 
 /** O que a régua precisa de um pendente: o vencimento e se é entrada. */
@@ -32,14 +43,16 @@ const RANK: Record<RulerMark, number> = { late: 3, pay: 2, receive: 1 };
 export function buildRuler(month: ISODate, today: ISODate, pending: RulerItem[]): Ruler {
   const first = monthStart(month);
   const last = monthEnd(month);
-  const counts: Record<RulerMark, number> = { late: 0, pay: 0, receive: 0 };
+  const counts: RulerCounts = { late: 0, lateReceive: 0, pay: 0, receive: 0 };
   const marks = new Map<ISODate, RulerMark>();
   let earlierLate = 0;
 
   for (const p of pending) {
     if (!p.dueDate) continue;
-    const mark: RulerMark = compareDates(p.dueDate, today) < 0 ? 'late' : p.income ? 'receive' : 'pay';
-    counts[mark] += 1;
+    const isLate = compareDates(p.dueDate, today) < 0;
+    const mark: RulerMark = isLate ? 'late' : p.income ? 'receive' : 'pay';
+    if (isLate) counts[p.income ? 'lateReceive' : 'late'] += 1;
+    else counts[mark] += 1;
     if (compareDates(p.dueDate, first) < 0) {
       if (mark === 'late') earlierLate += 1;
       continue;

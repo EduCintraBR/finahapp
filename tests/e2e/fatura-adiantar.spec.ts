@@ -26,6 +26,7 @@ let page: Page;
 let cardUrl = '';
 let invoiceUrl = '';
 let balanceBefore = 0;
+let rulerPayBefore = 0;
 
 const advanceBtn = () => page.getByRole('button', { name: 'Adiantar fatura' });
 const payBtn = () => page.getByRole('button', { name: 'Pagar fatura' });
@@ -33,6 +34,14 @@ const remaining = () => page.getByTestId('invoice-remaining');
 const available = () => page.getByText(/^Disponível/).first();
 const noHorizontalScroll = async () =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+
+/** Quantidade de itens "a pagar" na régua do mês do vencimento da fatura (0 quando não há). */
+async function rulerPayCount(): Promise<number> {
+  await page.goto(`/${dueQs}`);
+  const label = (await page.getByTestId('month-ruler').getAttribute('aria-label')) ?? '';
+  const m = /(\d+)\s+a pagar/.exec(label);
+  return m ? Number(m[1]) : 0;
+}
 
 /** Saldo da conta na Início, em centavos. */
 async function balance(): Promise<number> {
@@ -66,6 +75,7 @@ test.beforeAll(async ({ browser }) => {
 test.afterAll(async () => page.close());
 
 test('fatura atual em aberto mostra "Adiantar fatura" (não "Pagar fatura")', async () => {
+  rulerPayBefore = await rulerPayCount();
   await page.goto('/cartoes/novo');
   await page.getByLabel('Nome').fill(CARD);
   await page.getByLabel('Dia do vencimento').fill(String(rule.dueDay));
@@ -88,9 +98,8 @@ test('fatura atual em aberto mostra "Adiantar fatura" (não "Pagar fatura")', as
   await expect(payBtn()).toHaveCount(0);
   await expect(page.getByText('Falta pagar (até agora)')).toBeVisible();
   await noHorizontalScroll();
-  // a fatura com saldo entra na régua do mês do vencimento (listInvoicesDue)
-  await page.goto(`/${dueQs}`);
-  await expect(page.getByTestId('month-ruler')).toHaveAttribute('aria-label', /\d+ a pagar/);
+  // a fatura com saldo soma +1 na régua do mês do vencimento (listInvoicesDue)
+  expect(await rulerPayCount()).toBe(rulerPayBefore + 1);
   balanceBefore = await balance();
 });
 
@@ -129,6 +138,8 @@ test('adiantar o resto: falta R$ 0,00, a fatura segue Aberta e o botão some', a
   await expect(advanceBtn()).toHaveCount(0);
   expect(await balance()).toBe(balanceBefore - 10_000);
   await expect(await toPayLine()).toHaveCount(0);
+  // quitada: sai da régua do mês do vencimento
+  expect(await rulerPayCount()).toBe(rulerPayBefore);
 });
 
 test('compra nova depois de quitar volta a somar no que falta e o botão volta', async () => {
