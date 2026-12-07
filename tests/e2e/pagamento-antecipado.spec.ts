@@ -114,10 +114,12 @@ test('estornar o pagamento devolve a conta para "a pagar" e o dinheiro ao saldo'
   await page.goto('/lancamentos');
   await page.getByRole('link', { name: /Parcela antecipada/ }).click();
   await page.getByRole('button', { name: 'Estornar pagamento' }).click();
-  await page.getByRole('alertdialog').getByRole('button', { name: 'Estornar' }).click();
-  await expect(page.getByText('A pagar').first())
-    .toBeVisible({ timeout: 15_000 })
-    .catch(() => undefined);
+  const dialog = page.getByRole('alertdialog');
+  await dialog.getByRole('button', { name: 'Estornar' }).click();
+  // a confirmação só fecha quando o servidor conclui o estorno (com erro, fica aberta); sair antes cancela o pedido.
+  // não dá para esperar "a pagar": o próprio texto da confirmação já diz isso
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Estornar pagamento' })).toHaveCount(0);
 
   expect(await balance()).toBe(balanceAfterPay + 21_593);
   expect(await nextMonthPayable()).toBe(payableAfterPay + 21_780);
