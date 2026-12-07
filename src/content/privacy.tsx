@@ -9,15 +9,6 @@ export const PRIVACY_CONTACT = 'contato@finahapp.com';
 
 export const PRIVACY_UPDATED_AT: ISODate = '2026-12-07';
 
-/** Permissão do Google Drive: trocar `generic` por `appFilesOnly` só com o escopo `drive.file` confirmado em uso. */
-const DRIVE_PERMISSION = {
-  generic:
-    'o acesso ao Google Drive é usado para guardar as cópias cifradas do backup, na conta do responsável.',
-  appFilesOnly:
-    'o acesso ao Google Drive é usado para guardar as cópias cifradas do backup, na conta do responsável. A permissão usada, drive.file, alcança apenas os arquivos criados pelo próprio backup. O Finah não vê os outros arquivos do Drive.',
-};
-const PRIVACY_DRIVE_PERMISSION = DRIVE_PERMISSION.generic;
-
 export const PRIVACY_INTRO =
   'O Finah é um app de controle financeiro de uso privado, feito para um casal. Não tem cadastro aberto: só entra quem recebeu uma conta. Esta página explica, sem enrolação, quais dados o Finah guarda, onde ficam e quem pode ver. Quando falamos do "responsável", é a pessoa que cuida do Finah e do servidor onde ele roda.';
 
@@ -67,9 +58,9 @@ export const PRIVACY_SECTIONS: { id: string; title: string; body: ReactNode }[] 
             achar defeitos. Esses registros podem conter dados como o e-mail e, quando algo dá erro, trechos
             do que estava sendo feito. Quem os lê está explicado em{' '}
             <a href="#compartilhamento">&quot;Com quem compartilhamos&quot;</a>. Para limitar tentativas de
-            entrada, o app usa o endereço IP e o e-mail de quem tenta entrar. As tentativas que falham contam
-            por 15 minutos e não são gravadas no banco de dados. Os registros do servidor também podem conter
-            o endereço IP.
+            entrada, o app usa o endereço IP e o e-mail de quem tenta entrar. As tentativas que falham são
+            contadas por pouco tempo e não são gravadas no banco de dados. Os registros do servidor também
+            podem conter o endereço IP.
           </li>
         </ul>
       </>
@@ -80,8 +71,8 @@ export const PRIVACY_SECTIONS: { id: string; title: string; body: ReactNode }[] 
     title: 'Para que usamos',
     body: (
       <p>
-        Só para o Finah funcionar: mostrar o mês, o que vence, os cartões, os orçamentos e a casa, e manter o
-        histórico. Não usamos seus dados para publicidade e não os vendemos.
+        Só para o Finah funcionar: mostrar o mês, o que vence, os cartões, os orçamentos e a casa, manter o
+        histórico e achar defeitos. Não usamos seus dados para publicidade e não os vendemos.
       </p>
     ),
   },
@@ -92,6 +83,8 @@ export const PRIVACY_SECTIONS: { id: string; title: string; body: ReactNode }[] 
       <p>
         Em um servidor alugado de uma empresa de hospedagem. O banco de dados fica nesse servidor. A conexão
         entre o seu aparelho e o Finah usa HTTPS. Quem administra o servidor consegue acessar os dados.
+        Trechos dos registros técnicos podem ser processados fora dele, como explicado em{' '}
+        <a href="#compartilhamento">&quot;Com quem compartilhamos&quot;</a>.
       </p>
     ),
   },
@@ -110,13 +103,13 @@ export const PRIVACY_SECTIONS: { id: string; title: string; body: ReactNode }[] 
             <strong>Proteção do formulário:</strong> ajuda a impedir que outro site envie algo em seu nome.
           </li>
           <li>
-            <strong>Endereço de retorno:</strong> lembra para qual tela você ia quando o login foi pedido.
+            <strong>Endereço de retorno:</strong> ajuda o login a voltar para o Finah.
           </li>
         </ul>
         <p>Os dois últimos podem ser gravados mesmo antes de você entrar.</p>
         <p>
           Para entrar, além da senha, o Finah exige o código da verificação em duas etapas. Em Ajustes,
-          &quot;Sair de todos os aparelhos&quot; encerra todas as sessões abertas.
+          &quot;Sair de todos os aparelhos&quot; encerra as suas sessões abertas.
         </p>
         <p>
           Não há cookie de anúncio, de rastreamento nem de estatística. No seu aparelho ficam também o tema
@@ -143,7 +136,8 @@ export const PRIVACY_SECTIONS: { id: string; title: string; body: ReactNode }[] 
             arquivo com uma chave: sem a chave, ele não pode ser lido, nem pelo Google.
           </li>
           <li>
-            <strong>Permissão do Drive:</strong> {PRIVACY_DRIVE_PERMISSION}
+            <strong>Permissão do Drive:</strong> o acesso ao Google Drive é usado para guardar as cópias
+            cifradas do backup, na conta do responsável.
           </li>
           <li>O Finah só envia arquivos novos para o Drive. Ele não apaga nada lá.</li>
         </ul>
@@ -164,15 +158,18 @@ export const PRIVACY_SECTIONS: { id: string; title: string; body: ReactNode }[] 
           dados.
         </li>
         <li>
-          <strong>Fora do app:</strong> não vendemos seus dados. Hoje, o app não envia seus dados a serviços
-          de anúncio, de estatística, de e-mail ou de mensagens, e não carrega rastreadores de outros sites.
+          <strong>Fora do app:</strong> não vendemos seus dados. Hoje, o próprio app não envia seus dados a
+          serviços de anúncio, de estatística, de e-mail ou de mensagens, e não carrega rastreadores de outros
+          sites. Os registros técnicos são tratados no item seguinte.
         </li>
         <li>
           <strong>Para achar defeitos:</strong> a pessoa responsável e quem a ajuda a manter o app leem os
-          registros técnicos do servidor, com ajuda de ferramentas de inteligência artificial.
+          registros técnicos do servidor, com ajuda de ferramentas de inteligência artificial. Trechos desses
+          registros, que podem conter dados pessoais, podem ser processados por serviços externos de
+          inteligência artificial.
         </li>
         <li>
-          <strong>Duas empresas guardam seus dados, por necessidade:</strong> a de hospedagem, onde ficam o
+          <strong>Empresas que guardam seus dados, por necessidade:</strong> a de hospedagem, onde ficam o
           banco e as cópias do servidor, e o Google, que guarda a cópia cifrada do banco inteiro.
         </li>
       </ul>
@@ -200,8 +197,9 @@ export const PRIVACY_SECTIONS: { id: string; title: string; body: ReactNode }[] 
           apagar à mão. Por isso, um dado que saiu do banco ainda pode existir em cópias antigas.
         </li>
         <li>
-          <strong>Registros técnicos:</strong> ficam no próprio servidor e são apagados automaticamente em
-          rodízio, por tamanho ou por tempo, sem prazo fixo garantido.
+          <strong>Registros técnicos:</strong> o servidor os guarda e os apaga automaticamente em rodízio, por
+          tamanho ou por tempo, sem prazo fixo garantido. Também não prometemos prazo para os trechos
+          processados por serviços externos de inteligência artificial.
         </li>
       </ul>
     ),
@@ -219,8 +217,9 @@ export const PRIVACY_SECTIONS: { id: string; title: string; body: ReactNode }[] 
           e-mail que mantém esse endereço.
         </p>
         <p>
-          Uma exclusão no banco do servidor não apaga na hora as cópias de backup que já existem; elas saem
-          quando as cópias antigas do servidor são trocadas e quando o responsável apaga as do Drive.
+          Uma exclusão no banco do servidor não apaga na hora as cópias de backup que já existem nem os
+          registros técnicos. As cópias saem quando as antigas do servidor são trocadas e quando o responsável
+          apaga as do Drive.
         </p>
       </>
     ),
