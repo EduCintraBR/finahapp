@@ -1,6 +1,7 @@
 'use client';
 
 import { useActionState, useRef, useState } from 'react';
+import { CheckCircle2, TriangleAlert } from 'lucide-react';
 import {
   acceptAccountLineAction,
   acceptAllAccountAction,
@@ -85,7 +86,7 @@ function BackfillConfirm({
   const { plan } = preview;
   const c = plan.check;
   return (
-    <div className="space-y-3 rounded-md border border-warning/40 bg-warning/10 p-3 text-sm" role="alert">
+    <div className="space-y-3 rounded-md border p-3 text-sm" role="alert">
       <p className="font-medium">Este extrato é de antes do início do controle</p>
       <p>
         {plan.earlyLines} {plan.earlyLines === 1 ? 'lançamento é' : 'lançamentos são'} anteriores a{' '}
@@ -97,24 +98,33 @@ function BackfillConfirm({
           : ' (o saldo inicial atual menos o movimento do arquivo).'}
       </p>
       {c.status === 'OK' && (
-        <p className="text-income">
-          ✓ Confere: o saldo do arquivo na virada para {formatDateBR(preview.oldDate)} bate com o saldo
-          inicial atual.
+        <p className="flex items-start gap-2 text-income">
+          <CheckCircle2 className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <span>
+            Confere: o saldo do arquivo na virada para {formatDateBR(preview.oldDate)} bate com o saldo
+            inicial atual.
+          </span>
         </p>
       )}
       {c.status === 'GAP' && (
-        <p>
-          ⚠ O arquivo termina em {preview.fileEnd ? formatDateBR(preview.fileEnd) : '—'}: faltam os
-          lançamentos de {formatDateBR(c.from)} a {formatDateBR(c.to)}. O saldo do app só fecha depois de
-          importar esse período.
+        <p className="flex items-start gap-2">
+          <TriangleAlert className="mt-0.5 size-4 shrink-0 text-expense" aria-hidden />
+          <span>
+            O arquivo termina em {preview.fileEnd ? formatDateBR(preview.fileEnd) : '—'}: faltam os
+            lançamentos de {formatDateBR(c.from)} a {formatDateBR(c.to)}. O saldo do app só fecha depois de
+            importar esse período.
+          </span>
         </p>
       )}
       {c.status === 'UNVERIFIABLE' && (
-        <p>
-          ⚠ Este arquivo não traz o saldo do banco, então não dá para conferir. Confira o saldo na revisão.
+        <p className="flex items-start gap-2">
+          <TriangleAlert className="mt-0.5 size-4 shrink-0 text-expense" aria-hidden />
+          <span>
+            Este arquivo não traz o saldo do banco, então não dá para conferir. Confira o saldo na revisão.
+          </span>
         </p>
       )}
-      <p className="text-xs text-muted-foreground">
+      <p className="text-meta text-muted-foreground">
         A mudança fica registrada no histórico. Você pode ajustar o saldo inicial depois em Ajustes.
       </p>
       <div className="flex flex-col gap-2 sm:flex-row">
@@ -189,7 +199,7 @@ export function AccountLineActions({
   return (
     <div className="space-y-3">
       {line.suggestion && (
-        <div className="flex flex-wrap items-center gap-2 rounded-md bg-income/10 px-3 py-2 text-sm">
+        <div className="flex flex-wrap items-center gap-2 rounded-md border px-3 py-2 text-sm">
           <span className="min-w-0 flex-1">
             {line.suggestion.pending ? 'Conta pendente: ' : 'Já lançado: '}
             <span className="font-medium">{line.suggestion.label}</span>
@@ -212,7 +222,7 @@ export function AccountLineActions({
       <CandidatePicker lineId={line.id} candidates={line.candidates} bank hasSuggestion={!!line.suggestion} />
 
       {showCreate && (
-        <form action={create} className="grid grid-cols-2 gap-3 sm:rounded-md sm:border sm:p-3">
+        <form action={create} className="grid grid-cols-2 gap-3 border-t pt-3">
           <input type="hidden" name="id" value={line.id} />
           <Field label="Tipo" htmlFor={`kind-${line.id}`} className="col-span-2">
             <NativeSelect
@@ -269,7 +279,7 @@ export function AccountLineActions({
             </>
           )}
           {kind === 'TRANSFER' && (
-            <p className="col-span-2 text-xs text-muted-foreground">
+            <p className="col-span-2 text-meta text-muted-foreground">
               Mexe no saldo da conta, mas não conta como gasto nem como receita.
             </p>
           )}
@@ -290,8 +300,7 @@ export function AccountLineActions({
                 </option>
                 {invoices.map((i) => (
                   <option key={i.id} value={i.id}>
-                    {i.cardName} · {formatMonthLabel(i.referenceMonth)} · a pagar{' '}
-                    {formatBRL(i.remainingCents)}
+                    {i.cardName}, {formatMonthLabel(i.referenceMonth)}, a pagar {formatBRL(i.remainingCents)}
                   </option>
                 ))}
               </NativeSelect>
@@ -326,8 +335,8 @@ export function AccountBatchActions({
   const [accepted, acceptAll, acceptPending] = useActionState(acceptAllAccountAction, null);
   const [created, createAll, createPending] = useActionState(createAllAccountAction, null);
   return (
-    <div className="space-y-2">
-      <div className="flex flex-col gap-2 sm:flex-row">
+    <div className="space-y-2 has-[>:only-child:empty]:hidden">
+      <div className="flex flex-col gap-2 empty:hidden sm:flex-row">
         {suggested > 0 && (
           <form action={acceptAll} className="flex-1">
             <input type="hidden" name="batchId" value={batchId} />

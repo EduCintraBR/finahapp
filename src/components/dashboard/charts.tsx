@@ -2,24 +2,12 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import {
-  Bar,
-  BarChart,
-  Cell,
-  LabelList,
-  Pie,
-  PieChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  type TooltipContentProps,
-} from 'recharts';
+import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip, type TooltipContentProps } from 'recharts';
 import type { NameType, ValueType } from 'recharts/types/component/DefaultTooltipContent';
 import { formatBRL } from '@/domain/money';
 
 /** `href`: para onde ir ao tocar na fatia ou na legenda (detalhe da categoria, D75). */
 export type Slice = { key: string; name: string; cents: number; color: string; href?: string };
-export type MonthBar = { month: string; label: string; cents: number; selected: boolean };
 
 const pct = (part: number, whole: number) => (whole > 0 ? Math.round((part * 100) / whole) : 0);
 
@@ -77,26 +65,26 @@ export function CategoryDonut({
           </PieChart>
         </ResponsiveContainer>
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
-          <span className="text-[11px] text-muted-foreground">{centerLabel}</span>
+          <span className="text-xs text-muted-foreground">{centerLabel}</span>
           <span className="text-sm font-semibold tabular-nums">{formatBRL(totalCents)}</span>
         </div>
       </div>
       {legend && (
-        <ul className="w-full min-w-0 flex-1 space-y-2.5" aria-label="Legenda das categorias">
+        <ul className="w-full min-w-0 flex-1 space-y-1" aria-label="Legenda das categorias">
           {slices.map((s) => (
-            <li key={s.key} className="flex items-center gap-2 text-sm">
-              <span className="size-2.5 shrink-0 rounded-full" style={{ background: s.color }} aria-hidden />
+            <li key={s.key} className="flex min-h-11 items-center gap-2 text-sm">
+              <span className="size-2.5 shrink-0 rounded-xs" style={{ background: s.color }} aria-hidden />
               {s.href ? (
                 <Link
                   href={s.href}
-                  className="min-w-0 flex-1 truncate underline-offset-4 outline-none hover:underline focus-visible:underline"
+                  className="inline-flex min-h-11 min-w-0 flex-1 items-center truncate underline-offset-4 hover:underline focus-visible:underline"
                 >
-                  {s.name}
+                  <span className="truncate">{s.name}</span>
                 </Link>
               ) : (
                 <span className="min-w-0 flex-1 truncate">{s.name}</span>
               )}
-              <span className="w-9 text-right text-xs text-muted-foreground tabular-nums">
+              <span className="w-9 text-right text-meta text-muted-foreground tabular-nums">
                 {pct(s.cents, totalCents)}%
               </span>
               <span className="w-24 text-right font-medium tabular-nums">{formatBRL(s.cents)}</span>
@@ -108,10 +96,6 @@ export function CategoryDonut({
   );
 }
 
-/** Valor curto para rótulos de gráfico ("4,2 mil"); o valor exato fica no tooltip. */
-const compact = new Intl.NumberFormat('pt-BR', { notation: 'compact', maximumFractionDigits: 1 });
-const compactBRL = (cents: number) => compact.format(Math.trunc(cents / 100));
-
 function DonutTooltip({
   active,
   payload,
@@ -121,64 +105,11 @@ function DonutTooltip({
   const p = payload[0]!;
   const cents = Number(p.value ?? 0);
   return (
-    <div className="rounded-md border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md">
+    <div className="rounded-md border bg-popover px-3 py-2 text-meta text-popover-foreground shadow-overlay">
       <div className="font-medium">{String(p.name)}</div>
       <div className="tabular-nums">
-        {formatBRL(cents)} · {pct(cents, total)}%
+        {formatBRL(cents)}, {pct(cents, total)}%
       </div>
-    </div>
-  );
-}
-
-/** O que saiu da conta nos últimos meses (Mensal): uma série só; o mês escolhido em destaque. */
-export function MonthlyBars({ bars }: { bars: MonthBar[] }) {
-  const max = Math.max(...bars.map((b) => b.cents), 0);
-  if (max <= 0) {
-    return <p className="py-8 text-center text-sm text-muted-foreground">Sem saídas nestes meses.</p>;
-  }
-  return (
-    <div
-      className="h-44 w-full"
-      role="img"
-      aria-label={`Saídas por mês: ${bars.map((b) => `${b.label} ${formatBRL(b.cents)}`).join(', ')}`}
-    >
-      <ResponsiveContainer width="100%" height="100%">
-        <BarChart data={bars} margin={{ top: 20, right: 4, bottom: 0, left: 4 }}>
-          <XAxis
-            dataKey="label"
-            tickLine={false}
-            axisLine={false}
-            tick={{ fill: 'var(--muted-foreground)', fontSize: 11 }}
-          />
-          <Tooltip
-            cursor={{ fill: 'var(--muted)', opacity: 0.5 }}
-            content={(props) => <BarTooltip {...props} />}
-          />
-          <Bar dataKey="cents" radius={[4, 4, 0, 0]} maxBarSize={44} isAnimationActive={false}>
-            {bars.map((b) => (
-              <Cell key={b.month} fill="var(--series-1)" fillOpacity={b.selected ? 1 : 0.35} />
-            ))}
-            <LabelList
-              dataKey="cents"
-              position="top"
-              formatter={(v) => (Number(v) > 0 ? compactBRL(Number(v)) : '')}
-              fill="var(--muted-foreground)"
-              fontSize={10}
-            />
-          </Bar>
-        </BarChart>
-      </ResponsiveContainer>
-    </div>
-  );
-}
-
-function BarTooltip({ active, payload }: TooltipContentProps<ValueType, NameType>) {
-  const b = payload?.[0]?.payload as MonthBar | undefined;
-  if (!active || !b) return null;
-  return (
-    <div className="rounded-md border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md">
-      <div className="font-medium first-letter:uppercase">{b.label}</div>
-      <div className="tabular-nums">{formatBRL(b.cents)}</div>
     </div>
   );
 }

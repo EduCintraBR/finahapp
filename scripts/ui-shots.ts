@@ -1,6 +1,8 @@
 /**
- * Capturas de tela de todas as rotas, no celular (375×812) e no desktop (1280×800), para comparar antes e depois
- * de mudanças de UI. Uso: `pnpm ui:shots [nome] [filtro]` → tmp/ui-shots/<nome>/{m,d,i}/*.png
+ * Capturas de tela de todas as rotas no celular, no iPad e no desktop, para comparar antes e depois de mudanças de
+ * UI. Uso: `pnpm ui:shots [nome] [filtro]` → tmp/ui-shots/<nome>/<tamanho>/*.png e i/*.png (painéis, em 375px).
+ * Tamanhos em SIZES (m = 375×812 e d = 1280×800 mantêm as pastas de antes); `UI_SHOTS_SIZES=375,820,1180,1440`
+ * captura só esses (o mínimo de cada PR de tela do redesign).
  *
  * Cria do zero o banco SEPARADO `finah_shots` (no Postgres do .env) com dados fictícios de ~3 meses, relativos a hoje,
  * sobe `next dev` na porta 3200 (NEXT_DIST_DIR=.next-shots, ao lado do `pnpm dev`) e derruba no fim.
@@ -8,8 +10,8 @@
  */
 import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
-import { chromium, devices, type Browser, type Page } from '@playwright/test';
-import { eq } from 'drizzle-orm';
+import { chromium, devices, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { and, asc, eq, gt } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
 import { createDb, type AnyDB } from '../src/db/client';
@@ -44,7 +46,7 @@ import { confirmPayment, createEntry } from '../src/server/entries';
 import { invoiceTotals, payInvoice } from '../src/server/invoice-ops';
 import { importCardStatement } from '../src/server/imports';
 import { createLoan } from '../src/server/loans';
-import { createTemplate, generateOccurrences } from '../src/server/recurring';
+import { createTemplate, endTemplate, generateOccurrences } from '../src/server/recurring';
 import * as S from '../src/server/schemas';
 import {
   addStockLot,
@@ -175,6 +177,35 @@ async function populate(db: AnyDB, hoje: ISODate) {
   await bill('RECURRING_VARIABLE', 'Água e esgoto', 'Contas da casa', '95,00', '15', 'BOLETO');
   await bill('FIXED', 'Escola das crianças', 'Filhos', '1.450,00', '5', 'BOLETO');
   await bill('FIXED', 'Academia', 'Cuidados pessoais', '119,90', '12', 'DEBIT', 'v');
+  // os três estados raros da lista de Fixos (Tags "Encerrado em", "Começa em" e "Desativado") aparecem nas capturas
+  await tpl({
+    type: 'FIXED',
+    direction: 'EXPENSE',
+    description: 'Curso de inglês',
+    categoryId: cat('Filhos'),
+    amount: '320,00',
+    dayOfMonth: '20',
+    endMonth: month(-1),
+  });
+  await tpl({
+    type: 'RECURRING_VARIABLE',
+    direction: 'EXPENSE',
+    description: 'Seguro do carro',
+    categoryId: cat('Contas da casa'),
+    amount: '180,00',
+    dayOfMonth: '25',
+    paymentMethod: 'BOLETO',
+    startMonth: month(1),
+  });
+  const parado = await tpl({
+    type: 'FIXED',
+    direction: 'EXPENSE',
+    description: 'Revista digital',
+    categoryId: cat('Assinaturas'),
+    amount: '19,90',
+    dayOfMonth: '3',
+  });
+  await endTemplate(ctx(start), parado.id, addMonths(m0, -3)); // antes do 1º mês: fica Desativado
 
   const card = async (o: Record<string, string>) =>
     (await createCard(ctx(start), S.cardInput.parse({ ...o }))).id;
@@ -386,6 +417,37 @@ async function populate(db: AnyDB, hoje: ISODate) {
         S.invoicePaymentInput.parse({ amount: brl(due), date: inv.dueDate, paymentMethod: 'PIX' }),
       );
   }
+
+  // fatura atual em aberto do Nubank (D98/D99): uma compra de hoje (cai nela em qualquer dia do mês) e um adiantamento
+  // parcial, para a tela mostrar "Adiantado", "Falta pagar (até agora)", "Adiantar fatura" e "+ Lançar compra"
+  await createCardPurchase(
+    ctx(hoje, edu),
+    S.cardPurchaseInput.parse({
+      cardId: nubank,
+      amount: '84,90',
+      installments: '1',
+      description: 'Padaria Real',
+      categoryId: cat('Alimentação fora'),
+      date: hoje,
+      beneficiaryUserId: who(undefined),
+    }),
+  );
+  const [open] = await db
+    .select()
+    .from(invoices)
+    .where(and(eq(invoices.creditCardId, nubank), gt(invoices.closingDate, hoje)))
+    .orderBy(asc(invoices.closingDate))
+    .limit(1);
+  const openTotals = await db.transaction((tx) => invoiceTotals(tx, open!.id));
+  await payInvoice(
+    ctx(hoje),
+    open!.id,
+    S.invoicePaymentInput.parse({
+      amount: brl(Math.floor((openTotals.totalCents - openTotals.paidCents) * 0.4)),
+      date: hoje,
+      paymentMethod: 'PIX',
+    }),
+  );
 
   // um lote de importação da fatura do Nubank (a fixture do E2E, trazida para perto de hoje), para a tela de revisão;
   // 6 dias antes: o arquivo fecha no dia 9 e o Nubank daqui fecha no dia 3
@@ -708,6 +770,9 @@ async function detailIds() {
       card: await one(`select id from credit_cards where name like 'Nubank%'`),
       invoice: await one(`select i.id from invoices i join credit_cards c on c.id = i.credit_card_id
         where c.name like 'Nubank%' and i.due_date >= current_date order by i.due_date limit 1`),
+      // a fatura atual em aberto (D98/D99), com o adiantamento parcial do seed
+      openInvoice: await one(`select i.id from invoices i join credit_cards c on c.id = i.credit_card_id
+        where c.name like 'Nubank%' and i.closing_date > '${today()}' order by i.closing_date limit 1`),
       plan: await one(`select p.id from installment_plans p join transactions t on t.id = p.transaction_id
         where t.description like 'Notebook%'`),
       // do mês passado: existe em qualquer dia do mês (os do mês atual dependem de o dia já ter passado)
@@ -774,50 +839,104 @@ async function login(page: Page) {
   lastStep = totpStep(Date.now());
   await page.getByLabel('Código').fill(totpCode(TOTP, lastStep));
   await page.getByRole('button', { name: 'Entrar' }).click();
-  await page.getByRole('heading', { name: /Olá,/ }).waitFor({ timeout: 120_000 });
+  await page.getByRole('heading', { name: 'Início', exact: true }).waitFor({ timeout: 120_000 });
 }
 
 const MOBILE = { ...devices['iPhone 13'], viewport: { width: 375, height: 812 }, deviceScaleFactor: 1.6 };
-const DESKTOP = { viewport: { width: 1280, height: 800 } };
+
+/** celular (375, 390, 430), iPad retrato e paisagem (820×1180, 1180×820) e desktop (1280, 1440) */
+const SIZES = [
+  { tag: 'm', width: 375, height: 812, kind: 'phone' },
+  { tag: 'm390', width: 390, height: 844, kind: 'phone' },
+  { tag: 'm430', width: 430, height: 932, kind: 'phone' },
+  { tag: 't820', width: 820, height: 1180, kind: 'tablet' },
+  { tag: 't1180', width: 1180, height: 820, kind: 'tablet' },
+  { tag: 'd', width: 1280, height: 800, kind: 'desktop' },
+  { tag: 'd1440', width: 1440, height: 900, kind: 'desktop' },
+] as const;
+const ONLY = process.env.UI_SHOTS_SIZES?.split(',').map((w) => Number(w.trim()));
+if (ONLY?.some((w) => !SIZES.some((s) => s.width === w)))
+  throw new Error(`ui:shots: UI_SHOTS_SIZES aceita ${SIZES.map((s) => s.width).join(', ')}.`);
+
+function contextOptions(size: (typeof SIZES)[number]) {
+  const viewport = { width: size.width, height: size.height };
+  if (size.kind === 'phone') return { ...devices['iPhone 13'], viewport, deviceScaleFactor: 1.6 };
+  if (size.kind === 'tablet') return { ...devices['iPad Pro 11'], viewport, deviceScaleFactor: 1.25 };
+  return { viewport };
+}
 /** altura de cada fatia das capturas longas do celular (cabe legível numa imagem) */
 const SLICE = 1150;
 
+/**
+ * As capturas usam caret: 'initial': o padrão do Playwright põe caret-color nos campos e, se a foto sai antes da
+ * hidratação, o React acusa um "hydration mismatch" que não existe no app.
+ *
+ * O selo do modo dev do Next ("N Issues") não é da tela: some das capturas. Os avisos que ele contaria (erros do
+ * console e da página) vão para o log, ao lado da rota, para ninguém perdê-los.
+ */
+async function prepare(context: BrowserContext) {
+  await context.addInitScript(() => {
+    document.addEventListener('DOMContentLoaded', () => {
+      const style = document.createElement('style');
+      style.textContent = 'nextjs-portal{display:none!important}';
+      document.head.append(style);
+    });
+  });
+  if (THEME) await context.addInitScript((t) => localStorage.setItem('finah-theme', t), THEME);
+  const page = await context.newPage();
+  const issues: string[] = [];
+  page.on('console', (m) => {
+    if (m.type() === 'error') issues.push(m.text().split('\n')[0]!.slice(0, 200));
+  });
+  page.on('pageerror', (e) => issues.push(e.message.split('\n')[0]!.slice(0, 200)));
+  /** os avisos desde a última chamada, numa linha por aviso */
+  const flush = () => issues.splice(0).map((i) => `      aviso: ${i}`);
+  return { page, flush };
+}
+
 async function capture(browser: Browser, routes: [string, string][]) {
-  for (const [tag, options] of [
-    ['m', MOBILE],
-    ['d', DESKTOP],
-  ] as const) {
+  for (const size of SIZES) {
+    if (ONLY && !ONLY.includes(size.width)) continue;
+    const { tag } = size;
     mkdirSync(`${OUT}/${tag}`, { recursive: true });
     const context = await browser.newContext({
-      ...options,
+      ...contextOptions(size),
       locale: 'pt-BR',
       timezoneId: 'America/Sao_Paulo',
     });
-    if (THEME) await context.addInitScript((t) => localStorage.setItem('finah-theme', t), THEME);
-    const page = await context.newPage();
+    const { page, flush } = await prepare(context);
+    if (!filter || 'login'.includes(filter)) {
+      // espera a página hidratar antes da captura
+      await page.goto(`${BASE}/login`, { waitUntil: 'networkidle' });
+      await page.screenshot({ path: `${OUT}/${tag}/login.png`, caret: 'initial' });
+    }
     await login(page);
+    for (const line of flush()) console.log(`${tag.padEnd(5)} login${line}`);
     for (const [name, path] of routes) {
       if (filter && !name.includes(filter)) continue;
       const res = await page.goto(BASE + path, { waitUntil: 'networkidle', timeout: 120_000 });
+      await AFTER_LOAD[name]?.(page);
       await page.waitForTimeout(300);
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-      if (tag === 'd') {
-        await page.screenshot({ path: `${OUT}/d/${name}.png`, fullPage: true });
+      if (size.kind !== 'phone') {
+        await page.screenshot({ path: `${OUT}/${tag}/${name}.png`, fullPage: true, caret: 'initial' });
       } else {
         // a 1ª tela como o usuário vê (com a barra inferior); depois a página inteira em fatias, sem os fixos
-        await page.screenshot({ path: `${OUT}/m/${name}-0.png` });
+        await page.screenshot({ path: `${OUT}/${tag}/${name}-0.png`, caret: 'initial' });
         await page.addStyleTag({ content: '.fixed{display:none!important}' });
         const height = await page.evaluate(() => document.documentElement.scrollHeight);
         for (let y = 0, k = 1; y < height; y += SLICE, k++)
           await page.screenshot({
-            path: `${OUT}/m/${name}-${k}.png`,
+            path: `${OUT}/${tag}/${name}-${k}.png`,
             fullPage: true,
-            clip: { x: 0, y, width: 375, height: Math.min(SLICE, height - y) },
+            clip: { x: 0, y, width: size.width, height: Math.min(SLICE, height - y) },
+            caret: 'initial',
           });
       }
       console.log(
-        `${tag} ${name.padEnd(22)} ${res?.status()}${overflow > 0 ? `  ROLAGEM LATERAL ${overflow}px` : ''}`,
+        `${tag.padEnd(5)} ${name.padEnd(22)} ${res?.status()}${overflow > 0 ? `  ROLAGEM LATERAL ${overflow}px` : ''}`,
       );
+      for (const line of flush()) console.log(line);
     }
     await context.close();
   }
@@ -827,8 +946,7 @@ async function capture(browser: Browser, routes: [string, string][]) {
 async function captureInteractions(browser: Browser, ids: Awaited<ReturnType<typeof detailIds>>) {
   mkdirSync(`${OUT}/i`, { recursive: true });
   const context = await browser.newContext({ ...MOBILE, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo' });
-  if (THEME) await context.addInitScript((t) => localStorage.setItem('finah-theme', t), THEME);
-  const page = await context.newPage();
+  const { page, flush } = await prepare(context);
   await login(page);
   const open = async (path: string, click: () => Promise<void>) => {
     await page.goto(BASE + path, { waitUntil: 'networkidle', timeout: 120_000 });
@@ -877,11 +995,22 @@ async function captureInteractions(browser: Browser, ids: Awaited<ReturnType<typ
     if (filter && !name.includes(filter)) continue;
     await step();
     await page.waitForTimeout(400);
-    await page.screenshot({ path: `${OUT}/i/${name}.png` });
+    await page.screenshot({ path: `${OUT}/i/${name}.png`, caret: 'initial' });
     console.log(`i ${name}`);
+    for (const line of flush()) console.log(line);
   }
   await context.close();
 }
+
+/** telas que precisam de um toque antes da captura, em todos os tamanhos (pelo nome da rota) */
+const AFTER_LOAD: Record<string, (page: Page) => Promise<void>> = {
+  // a lista de pendentes aberta no lugar: a partir de 1024px, ela não pode empurrar os Gastos do mês
+  'inicio-pendentes-abertos': (page) =>
+    page
+      .getByRole('region', { name: 'Pendentes' })
+      .getByRole('button', { name: /^Ver todos os \d+ pendentes/ })
+      .click(),
+};
 
 async function main() {
   const hoje = today();
@@ -892,9 +1021,15 @@ async function main() {
 
   const routes: [string, string][] = [
     ['inicio', '/'],
+    ['inicio-pendentes-abertos', '/'],
+    // fora do mês atual: o seletor de mês mostra "voltar para <mês>"
+    ['inicio-mes-anterior', `/?mes=${toMonthParam(addMonths(monthStart(hoje), -1))}`],
+    ['inicio-mes-futuro', `/?mes=${toMonthParam(addMonths(monthStart(hoje), 1))}`],
     ['lancamentos', '/lancamentos'],
     ['lancamento-novo', '/lancamentos/novo'],
     ['lancamento-detalhe', `/lancamentos/${ids.entry}`],
+    // D-UI-8: lista e detalhe lado a lado (a partir de 1024px; abaixo, o detalhe no lugar da lista)
+    ['lancamentos-painel', `/lancamentos?detalhe=${ids.entry}`],
     ['lancamentos-importar', '/lancamentos/importar'],
     ['mais', '/mais'],
     ['cartoes', '/cartoes'],
@@ -904,6 +1039,7 @@ async function main() {
     ['cartao-importar', `/cartoes/${ids.card}/importar`],
     ['importacao-revisao', `/importacoes/${ids.batch}`],
     ['fatura', `/cartoes/faturas/${ids.invoice}`],
+    ['fatura-atual', `/cartoes/faturas/${ids.openInvoice}`],
     ['compra-parcelada', `/cartoes/compras/${ids.plan}`],
     ['fixos', '/fixos'],
     ['fixo-novo', '/fixos/novo'],
@@ -920,7 +1056,11 @@ async function main() {
     ['projecao', '/relatorios/projecao'],
     ['resumo-entrou', '/resumo/entrou'],
     ['resumo-saiu', '/resumo/saiu'],
+    ['resumo-a-receber', '/resumo/a-receber'],
+    ['resumo-a-pagar', '/resumo/a-pagar'],
+    ['resumo-previsto', '/resumo/previsto'],
     ['ajustes', '/ajustes'],
+    ['nao-encontrada', '/lancamentos/00000000-0000-0000-0000-000000000000'],
     ['categorias', '/categorias'],
     ['subcategorias', '/categorias/subcategorias'],
     ['categoria', `/categorias/${ids.category}`],
@@ -947,13 +1087,13 @@ async function main() {
   ];
 
   const server = startServer();
-  const browser = await chromium.launch();
+  // o navegador em pt-BR, para o campo de data sair dd/mm/aaaa: no Linux vale o LANG do processo (nem o locale do
+  // contexto nem o --lang mudam o formato)
+  const browser = await chromium.launch({
+    env: { ...process.env, LANG: 'pt_BR.UTF-8', LANGUAGE: 'pt_BR:pt' },
+  });
   try {
     await waitForServer();
-    const page = await browser.newPage();
-    await page.goto(`${BASE}/login`);
-    await page.screenshot({ path: (mkdirSync(`${OUT}/m`, { recursive: true }), `${OUT}/m/login.png`) });
-    await page.close();
     await capture(browser, routes);
     await captureInteractions(browser, ids);
   } finally {

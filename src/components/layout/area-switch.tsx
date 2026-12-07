@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Check, ChevronDown } from 'lucide-react';
+import { Check } from 'lucide-react';
 import {
   Dialog,
   DialogClose,
@@ -12,59 +12,26 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
-import { cn } from '@/lib/utils';
+import { BrandMark } from './logo';
 import { AREAS, areaOf, type Area } from './nav-items';
 
 const ORDER: Area[] = ['financas', 'casa'];
 
-/** Sidebar do desktop: as duas áreas lado a lado (D81). */
-export function AreaTabs() {
-  const current = areaOf(usePathname());
-  return (
-    <nav aria-label="Área do app" className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1">
-      {ORDER.map((a) => {
-        const { href, label, icon: Icon } = AREAS[a];
-        const active = a === current;
-        return (
-          <Link
-            key={a}
-            href={href}
-            aria-current={active ? 'page' : undefined}
-            className={cn(
-              'flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-sm font-medium transition-colors',
-              active
-                ? 'bg-background text-foreground shadow-sm'
-                : 'text-muted-foreground hover:text-foreground',
-            )}
-          >
-            <Icon className="size-4" aria-hidden />
-            {label}
-          </Link>
-        );
-      })}
-    </nav>
-  );
-}
-
 /**
- * Celular: o logo do cabeçalho abre a escolha da área (Finanças ou Casa). Ocupa o lugar do logo, para o cabeçalho
- * continuar cabendo o seletor de mês, o tema e o perfil em 375px.
+ * Celular (< 768px): a marca "f" no topo abre a escolha da área (Finanças ou Casa, D81). A partir de 768px a troca
+ * fica no pé do trilho e da sidebar (`AreaLink`).
  */
 export function AreaMenu() {
   const current = areaOf(usePathname());
-  const CurrentIcon = AREAS[current].icon;
   return (
     <Dialog>
       <DialogTrigger asChild>
         <button
           type="button"
           aria-label={`Área: ${AREAS[current].label}. Trocar de área`}
-          className="flex items-center gap-1 rounded-md py-1 pr-1 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          className="flex size-11 items-center justify-center rounded-md"
         >
-          {/* eslint-disable-next-line @next/next/no-img-element -- SVG estático pequeno */}
-          <img src="/icon.svg" alt="" width={28} height={28} className="rounded-md" />
-          <CurrentIcon className="size-4 text-muted-foreground" aria-hidden />
-          <ChevronDown className="size-3 text-muted-foreground" aria-hidden />
+          <BrandMark />
         </button>
       </DialogTrigger>
       <DialogContent>
@@ -72,7 +39,7 @@ export function AreaMenu() {
           <DialogTitle>Ir para</DialogTitle>
           <DialogDescription className="sr-only">Escolha a área do app.</DialogDescription>
         </DialogHeader>
-        <ul className="space-y-2">
+        <ul className="divide-y rounded-lg border bg-card">
           {ORDER.map((a) => {
             const { href, label, description, icon: Icon } = AREAS[a];
             const active = a === current;
@@ -82,19 +49,16 @@ export function AreaMenu() {
                   <Link
                     href={href}
                     aria-current={active ? 'page' : undefined}
-                    className={cn(
-                      'flex items-center gap-3 rounded-xl border px-4 py-3 transition-colors hover:bg-accent',
-                      active && 'border-primary/60 bg-primary/5',
-                    )}
+                    className="flex min-h-16 items-center gap-3 px-4 py-2 transition-[background-color] duration-120 ease-concreto hover:bg-accent focus-visible:outline-offset-[-2px] active:bg-accent/60"
                   >
-                    <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/12 text-primary">
-                      <Icon className="size-5" aria-hidden />
+                    <span className="flex size-8 shrink-0 items-center justify-center rounded-sm border border-rule-strong text-muted-foreground">
+                      <Icon className="size-4" aria-hidden />
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block font-medium">{label}</span>
-                      <span className="block text-sm text-muted-foreground">{description}</span>
+                      <span className="block font-[550]">{label}</span>
+                      <span className="block text-meta text-muted-foreground">{description}</span>
                     </span>
-                    {active && <Check className="size-4 shrink-0 text-primary" aria-hidden />}
+                    {active && <Check className="size-5 shrink-0" aria-label="Área atual" />}
                   </Link>
                 </DialogClose>
               </li>
@@ -103,5 +67,37 @@ export function AreaMenu() {
         </ul>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Trilho e sidebar (≥ 768px): link para a outra área, no pé da navegação. */
+export function AreaLink({ variant }: { variant: 'rail' | 'sidebar' }) {
+  const current = areaOf(usePathname());
+  const other = AREAS[current === 'casa' ? 'financas' : 'casa'];
+  const Icon = other.icon;
+  return (
+    <Link
+      href={other.href}
+      title={other.description}
+      className={
+        variant === 'rail'
+          ? 'flex min-h-14 flex-col items-center justify-center gap-1 px-1 text-xs font-medium text-muted-foreground [font-stretch:88%] focus-visible:outline-offset-[-2px] pointer-fine:hover:text-foreground'
+          : 'flex min-h-11 items-center gap-3 rounded-md px-2 text-sm text-muted-foreground pointer-fine:min-h-10 pointer-fine:hover:bg-accent pointer-fine:hover:text-foreground'
+      }
+    >
+      <span
+        className={
+          variant === 'rail'
+            ? 'flex h-7 w-12 items-center justify-center'
+            : 'flex h-7 w-8 items-center justify-center'
+        }
+      >
+        <Icon className={variant === 'rail' ? 'size-5' : 'size-[18px]'} aria-hidden />
+      </span>
+      <span>
+        <span className="sr-only">Ir para </span>
+        {other.label}
+      </span>
+    </Link>
   );
 }

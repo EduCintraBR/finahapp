@@ -5,7 +5,10 @@ import { buildSlices, TOP_SLICES } from '@/components/dashboard/slices';
 import { PageHeader } from '@/components/layout/page-header';
 import { Amount } from '@/components/money/amount';
 import { CategoryLines } from '@/components/reports/category-lines';
-import { Card } from '@/components/ui/card';
+import { chipVariants } from '@/components/ui/chip';
+import { Figure } from '@/components/ui/figure';
+import { ListGroup, ListRow } from '@/components/ui/list-row';
+import { EmptyState } from '@/components/ui/states';
 import { getDb } from '@/db/client';
 import { categoryLines } from '@/db/queries/category-detail';
 import { listCategories } from '@/db/queries/lookups';
@@ -15,7 +18,6 @@ import { formatMonthLabel, monthEnd, toMonthParam } from '@/domain/dates';
 import { formatBRL } from '@/domain/money';
 import { resolveMonth } from '@/lib/month';
 import { filterParams, parseReportFilters, str } from '@/lib/report-filters';
-import { cn } from '@/lib/utils';
 
 export const metadata: Metadata = { title: 'Gasto por categoria' };
 
@@ -81,30 +83,30 @@ export default async function CategoryDetailPage({
     const slice = buildSlices(ranked).find((s) => s.key === OTHERS_KEY);
     if (!slice) notFound();
     return (
-      <div className="mx-auto max-w-3xl space-y-4">
+      <div className="mx-auto max-w-3xl space-y-5">
         <PageHeader
           title="Outras categorias"
-          description={`${viewName} · ${formatMonthLabel(month)}`}
+          description={`${viewName}, ${formatMonthLabel(month)}`}
           back={back}
         />
-        <Card className="gap-1 px-5 py-4">
-          <div className="text-xs text-muted-foreground">As categorias fora das {TOP_SLICES} maiores</div>
-          <Amount
-            cents={slice.cents}
-            className="text-3xl font-semibold tracking-tight"
-            data-testid="category-total"
-          />
-        </Card>
-        <ul className="divide-y rounded-lg border bg-card" aria-label="Categorias de Outras">
+        <section
+          aria-label="Total de Outras categorias"
+          className="overflow-hidden rounded-lg border bg-card"
+        >
+          <Figure label={`As categorias fora das ${TOP_SLICES} maiores`}>
+            <Amount cents={slice.cents} data-testid="category-total" />
+          </Figure>
+        </section>
+        <ListGroup aria-label="Categorias de Outras">
           {rest.map((r) => (
-            <li key={r.key}>
-              <Link href={href(r.key)} className="flex items-center gap-3 px-4 py-3 text-sm">
-                <span className="min-w-0 flex-1 truncate font-medium">{r.name}</span>
-                <Amount cents={r.cents} className="font-semibold" />
-              </Link>
-            </li>
+            <ListRow
+              key={r.key}
+              href={href(r.key)}
+              title={r.name}
+              value={<Amount cents={r.cents} className="font-semibold" />}
+            />
           ))}
-        </ul>
+        </ListGroup>
       </div>
     );
   }
@@ -140,43 +142,38 @@ export default async function CategoryDetailPage({
   const parentName = self?.parentId ? named.find((c) => c.id === self.parentId)?.name : null;
 
   return (
-    <div className="mx-auto max-w-3xl space-y-4">
+    <div className="mx-auto max-w-3xl space-y-5">
       <PageHeader
         title={categoryLabel(name, parentName ?? null)}
-        description={`${viewName} · ${formatMonthLabel(month)}`}
+        description={`${viewName}, ${formatMonthLabel(month)}`}
         back={back}
       />
-      <Card className="gap-1 px-5 py-4">
-        <div className="text-xs text-muted-foreground">
-          Total da categoria no mês (igual à fatia do gráfico)
-        </div>
-        <Amount
-          cents={totalCents}
-          className="text-3xl font-semibold tracking-tight"
-          data-testid="category-total"
-        />
-        <p className="text-xs text-muted-foreground">
-          {view === 'bruto'
-            ? 'Bruto: a compra aparece inteira no mês em que foi feita; o estorno, como linha negativa no mês do estorno.'
-            : 'Mensal: o que sai da conta no mês; a compra parcelada aparece como a parcela da fatura que vence no mês.'}
-        </p>
-      </Card>
+      <section aria-label="Total da categoria" className="overflow-hidden rounded-lg border bg-card">
+        <Figure
+          label="Total da categoria no mês (igual à fatia do gráfico)"
+          hint={
+            view === 'bruto'
+              ? 'Bruto: a compra aparece inteira no mês em que foi feita; o estorno, como linha negativa no mês do estorno.'
+              : 'Mensal: o que sai da conta no mês; a compra parcelada aparece como a parcela da fatura que vence no mês.'
+          }
+        >
+          <Amount cents={totalCents} data-testid="category-total" />
+        </Figure>
+      </section>
 
       {chips.length > 0 && (
-        <nav aria-label="Subcategorias" className="flex flex-wrap gap-2">
+        <nav
+          aria-label="Subcategorias"
+          className="-mx-4 flex gap-2 overflow-x-auto px-4 py-1 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0"
+        >
           {[{ key: null, label: 'Todas', cents: totalCents }, ...chips].map((c) => (
             <Link
               key={c.key ?? 'todas'}
               href={c.key ? href(id, { sub: c.key }) : href(id)}
-              aria-current={active === c.key ? 'true' : undefined}
-              className={cn(
-                'rounded-full border px-3 py-1.5 text-sm transition-colors',
-                active === c.key
-                  ? 'border-primary bg-primary/10 font-medium text-primary'
-                  : 'hover:bg-accent',
-              )}
+              aria-current={active === c.key ? 'page' : undefined}
+              className={chipVariants({ active: active === c.key })}
             >
-              {c.label} <span className="text-muted-foreground tabular-nums">{formatBRL(c.cents)}</span>
+              {c.label} <span className="tabular-nums">{formatBRL(c.cents)}</span>
             </Link>
           ))}
         </nav>
@@ -190,7 +187,9 @@ export default async function CategoryDetailPage({
       )}
 
       {shown.length === 0 ? (
-        <p className="py-8 text-center text-sm text-muted-foreground">Nenhum lançamento neste mês.</p>
+        <div className="rounded-lg border bg-card">
+          <EmptyState>Nenhum lançamento neste mês.</EmptyState>
+        </div>
       ) : (
         <CategoryLines lines={shown} categories={categories} />
       )}

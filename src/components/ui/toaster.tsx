@@ -29,12 +29,12 @@ export function Toaster() {
   return (
     <div
       aria-live="polite"
-      className="pointer-events-none fixed inset-x-0 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-[60] flex flex-col items-center gap-2 px-4 md:bottom-6"
+      className="pointer-events-none fixed inset-x-0 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-[60] flex flex-col items-center gap-2 px-4 md:bottom-6 md:left-[calc(5rem+env(safe-area-inset-left))] nav-wide:left-60"
     >
       {items.map((t) => (
         <div
           key={t.id}
-          className="pointer-events-auto max-w-sm animate-in rounded-lg bg-foreground px-4 py-2.5 text-sm text-background shadow-lg fade-in-0 slide-in-from-bottom-2"
+          className="pointer-events-auto max-w-sm animate-in rounded-lg bg-foreground px-4 py-2.5 text-sm text-background shadow-overlay fade-in-0 slide-in-from-bottom-2"
         >
           {t.message}
         </div>

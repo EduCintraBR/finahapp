@@ -17,9 +17,9 @@ export function StickyActions({ children, className }: { children: React.ReactNo
       <div
         data-slot="sticky-actions"
         className={cn(
-          'fixed inset-x-0 z-30 border-t bg-background/95 px-4 py-3 backdrop-blur',
+          'fixed inset-x-0 z-30 border-t bg-background px-4 py-3',
           !kb && 'bottom-[calc(4rem+env(safe-area-inset-bottom))]',
-          'md:static md:z-auto md:border-0 md:bg-transparent md:p-0 md:backdrop-blur-none',
+          'md:static md:z-auto md:border-0 md:bg-transparent md:p-0',
           className,
         )}
         style={kb ? { bottom: kb } : undefined}

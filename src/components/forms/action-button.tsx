@@ -31,6 +31,7 @@ export function ActionButton({
   variant = 'outline',
   confirm,
   icon,
+  showLabel = false,
 }: {
   action: Action;
   fields: Record<string, string | number>;
@@ -40,6 +41,8 @@ export function ActionButton({
   confirm?: { title: string; description: string; confirmLabel: string };
   /** com confirmação: o gatilho vira um botão só de ícone (ex.: lixeira numa linha); o rótulo é o nome acessível */
   icon?: React.ReactNode;
+  /** com `icon`: mostra o rótulo ao lado do ícone (ex.: "Desfazer" numa linha, UX-12), com alvo de 44px */
+  showLabel?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [state, formAction, pending] = useActionState(
@@ -79,13 +82,26 @@ export function ActionButton({
     <AlertDialog open={open} onOpenChange={setOpen}>
       {/* o vermelho cheio fica só no botão de dentro da confirmação; fora dela, contorno com texto vermelho */}
       <AlertDialogTrigger asChild>
-        {icon ? (
+        {icon && showLabel ? (
+          <Button
+            variant="ghost"
+            className={cn(
+              'h-11 px-3 text-muted-foreground hover:text-foreground focus-visible:text-foreground',
+              variant === 'destructive' && 'text-destructive hover:bg-destructive/10 hover:text-destructive',
+            )}
+          >
+            {icon}
+            {label}
+          </Button>
+        ) : icon ? (
           <Button
             variant="ghost"
             size="icon"
             aria-label={label}
             className={cn(
-              variant === 'destructive' && 'text-destructive hover:bg-destructive/10 hover:text-destructive',
+              // numa lista a lixeira se repete em toda linha: em tinta 2, e o vermelho só ao apontar ou focar
+              variant === 'destructive' &&
+                'text-muted-foreground hover:bg-destructive/10 hover:text-destructive focus-visible:text-destructive',
             )}
           >
             {icon}

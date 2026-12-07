@@ -6,7 +6,7 @@ import { cardPurchaseAction } from '@/app/(app)/cartoes/actions';
 import { saveEntryAction } from '@/app/(app)/lancamentos/actions';
 import { CategoryPicker } from '@/components/categories/category-picker';
 import { Field, FormError, MoneyInput, NativeSelect } from '@/components/forms/fields';
-import { FundingFields } from '@/components/forms/funding-fields';
+import { FundingFields, useFundingRequest } from '@/components/forms/funding-fields';
 import { StickyActions } from '@/components/forms/sticky-actions';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -152,7 +152,16 @@ export function EntryForm({
   const card = cards.find((c) => c.id === cardId);
   const store = isCard && card?.kind === 'STORE_CREDIT';
   const kinds = new Set(cards.map((c) => c.kind));
-  const state = isCard ? cardState : isBenefit ? benefitState : entryState;
+  // o aporte só existe em despesa paga: trocar o tipo ou desmarcar "Já paguei" tira o bloco da tela e esquece a
+  // resposta que o pediu, senão ele volta com a falta antiga (D69)
+  const {
+    shown: shownEntry,
+    stale: entryStale,
+    forget: forgetEntry,
+    onFormChange: onEntryFormChange,
+  } = useFundingRequest(entryState);
+  const state = isCard ? cardState : isBenefit ? benefitState : shownEntry;
+  const hideError = !isCard && !isBenefit && entryStale;
   const pending = isCard ? cardPending : isBenefit ? benefitPending : entryPending;
   const modes: Mode[] = editMode
     ? [editMode]
@@ -167,6 +176,7 @@ export function EntryForm({
 
   const pick = (m: Mode) => {
     setMode(m);
+    forgetEntry();
     const kind = m === 'INCOME' ? 'INCOME' : 'EXPENSE';
     if (!categories.some((c) => c.id === categoryId && c.kind === kind)) setCategoryId('');
     setCategoryMissing(false);
@@ -205,9 +215,13 @@ export function EntryForm({
     !isCard && !isBenefit && !income && paid && state && !state.ok
       ? state.details?.fundingShortCents
       : undefined;
+  // 1º pedido de aporte: o bloco já diz a falta (e vira o alerta); o aviso vermelho só fica para os outros erros
+  // ("O aporte precisa cobrir…", "Explique de onde veio…"), que o bloco não diz
+  const shortageError =
+    fundingShort !== undefined && !!state && !state.ok && state.error.startsWith('Saldo insuficiente');
 
   return (
-    <form onSubmit={submit} className="space-y-4">
+    <form onSubmit={submit} onChange={onEntryFormChange} className="space-y-4">
       {defaults && (
         <>
           <input type="hidden" name="id" value={defaults.id} />
@@ -235,10 +249,9 @@ export function EntryForm({
               aria-checked={mode === m}
               onClick={() => pick(m)}
               className={cn(
-                'h-9 rounded-md text-sm font-medium transition-colors',
-                mode === m ? 'bg-background shadow-sm' : 'text-muted-foreground',
-                mode === m &&
-                  (m === 'INCOME' ? 'text-income' : m === 'EXPENSE' ? 'text-expense' : 'text-primary'),
+                'min-h-11 rounded-md text-sm font-medium transition-[background-color,color] duration-120 ease-concreto',
+                mode === m ? 'bg-card font-semibold text-foreground' : 'text-muted-foreground',
+                mode === m && m === 'INCOME' && 'text-income',
               )}
             >
               {m === 'EXPENSE'
@@ -258,7 +271,7 @@ export function EntryForm({
           data-testid="invoice-target"
           className="rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-sm font-medium text-primary"
         >
-          <span className="first-letter:uppercase">
+          <span>
             Cai na fatura de {formatMonthLabel(target.referenceMonth)} · fecha{' '}
             {formatDateBR(target.closingDate).slice(0, 5)}
           </span>
@@ -279,7 +292,7 @@ export function EntryForm({
           onChange={(e) => setAmountText(e.target.value)}
           className={cn(
             'h-14 pl-12 text-3xl font-semibold tracking-tight md:text-3xl',
-            mode === 'INCOME' ? 'text-income' : mode === 'EXPENSE' ? 'text-expense' : undefined,
+            mode === 'INCOME' ? 'text-income' : 'text-foreground',
           )}
           prefixClassName="text-lg"
         />
@@ -496,7 +509,10 @@ export function EntryForm({
               name="paid"
               value="true"
               checked={paid}
-              onChange={(e) => setPaid(e.target.checked)}
+              onChange={(e) => {
+                setPaid(e.target.checked);
+                forgetEntry();
+              }}
               className="mt-0.5 size-4 accent-primary"
             />
             <span>
@@ -530,15 +546,22 @@ export function EntryForm({
         <button
           type="button"
           onClick={() => setNotesOpen(true)}
-          className="text-sm font-medium text-primary underline-offset-4 hover:underline"
+          className="text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:underline"
         >
           + Adicionar observação
         </button>
       )}
 
-      {fundingShort !== undefined && <FundingFields shortCents={fundingShort} idPrefix="entry" />}
+      {fundingShort !== undefined && (
+        <FundingFields
+          shortCents={fundingShort}
+          idPrefix="entry"
+          stale={entryStale}
+          announce={shortageError}
+        />
+      )}
 
-      <FormError message={state && !state.ok ? state.error : null} />
+      <FormError message={!hideError && !shortageError && state && !state.ok ? state.error : null} />
 
       {defaults ? (
         <Button type="submit" className="h-11 w-full" disabled={pending}>

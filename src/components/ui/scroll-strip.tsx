@@ -18,7 +18,7 @@ export function ScrollStrip({ className, children, ...props }: React.ComponentPr
   return (
     <div
       ref={ref}
-      className={cn('relative flex snap-x [scrollbar-width:none] gap-3 overflow-x-auto', className)}
+      className={cn('relative flex snap-x [scrollbar-width:none] gap-3 overflow-x-auto py-1', className)}
       {...props}
     >
       {children}

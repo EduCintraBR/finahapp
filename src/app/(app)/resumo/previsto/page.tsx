@@ -1,13 +1,17 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { ArrowLeft, ChevronRight } from 'lucide-react';
+import { ChevronRight, CreditCard } from 'lucide-react';
+import { CategoryIcon } from '@/components/categories/category-icon';
 import { CashForecastExplorer } from '@/components/dashboard/cash-forecast';
+import { DueTag } from '@/components/entries/pending-list';
 import { monthSuffix } from '@/components/layout/month-link';
-import { Amount } from '@/components/money/amount';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
+import { PageHeader } from '@/components/layout/page-header';
+import { Amount, directionOf } from '@/components/money/amount';
+import { ListGroup, ListRow } from '@/components/ui/list-row';
 import { getDb } from '@/db/client';
 import { cashForecast, forecastRange } from '@/db/queries/cash-forecast';
+import { listPending } from '@/db/queries/entries';
+import { listInvoicesDue } from '@/db/queries/reports';
 import {
   addDays,
   addMonths,
@@ -75,11 +79,14 @@ function Line({
   cents,
   total,
   hint,
+  pending = false,
 }: {
   label: string;
   cents: Cents;
   total?: boolean;
   hint?: string;
+  /** ainda não aconteceu (D-UI-5): tinta 2, tracejado */
+  pending?: boolean;
 }) {
   return (
     <div
@@ -90,12 +97,12 @@ function Line({
     >
       <span className={cn(!total && 'text-muted-foreground')}>
         {label}
-        {hint && <span className="block text-xs font-normal text-muted-foreground">{hint}</span>}
+        {hint && <span className="block text-meta font-normal text-muted-foreground">{hint}</span>}
       </span>
       {total ? (
-        <Amount cents={cents} className={cn(cents < 0 && 'text-expense')} />
+        <Amount cents={cents} balance pending={pending} />
       ) : (
-        <Amount cents={Math.abs(cents)} direction={cents >= 0 ? 'in' : 'out'} />
+        <Amount cents={Math.abs(cents)} direction={cents >= 0 ? 'in' : 'out'} pending={pending} />
       )}
     </div>
   );
@@ -105,7 +112,7 @@ function Parts({ parts }: { parts: Partial<Record<BreakdownKey, Cents>> }) {
   return (
     <>
       {ORDER.filter((k) => (parts[k] ?? 0) !== 0).map((k) => (
-        <Line key={k} label={LABEL[k]} cents={parts[k]!} />
+        <Line key={k} label={LABEL[k]} cents={parts[k]!} pending />
       ))}
     </>
   );
@@ -118,19 +125,19 @@ export default async function ForecastPage({ searchParams }: PageProps<'/resumo/
   const month = await resolveMonth(searchParams);
   const suffix = monthSuffix(month, current);
   const range = forecastRange(month, hoje, AHEAD);
-  const data = await cashForecast(getDb(), hoje, range.from, range.to);
+  const isPast = compareDates(month, current) < 0;
+  const db = getDb();
+  const [data, pastPending, pastInvoices] = await Promise.all([
+    cashForecast(db, hoje, range.from, range.to),
+    isPast ? listPending(db, month, hoje) : Promise.resolve([]),
+    isPast ? listInvoicesDue(db, month, hoje) : Promise.resolve([]),
+  ]);
 
-  const back = (
-    <Button asChild variant="ghost" size="sm" className="-ml-2">
-      <Link href={`/${suffix}`}>
-        <ArrowLeft aria-hidden /> Início
-      </Link>
-    </Button>
-  );
+  const back = { href: `/${suffix}`, label: 'Início' };
   if (!data) {
     return (
-      <div className="mx-auto max-w-3xl space-y-4">
-        {back}
+      <div className="mx-auto flex max-w-3xl flex-col gap-4">
+        <PageHeader back={back} title="Previsto" />
         <p className="text-sm text-muted-foreground">A conta principal ainda não foi configurada.</p>
       </div>
     );
@@ -138,7 +145,6 @@ export default async function ForecastPage({ searchParams }: PageProps<'/resumo/
 
   const months = groupByMonth(data.days);
   const view = months.find((m) => m.month === month)!;
-  const isPast = compareDates(month, current) < 0;
   const isCurrent = month === current;
   const label = formatMonthLabel(month);
   const endDate = view.days.at(-1)!.date;
@@ -164,19 +170,21 @@ export default async function ForecastPage({ searchParams }: PageProps<'/resumo/
     : months.filter((m) => compareDates(m.month, current) >= 0).slice(0, 7);
 
   return (
-    <div className="mx-auto max-w-3xl space-y-4">
-      {back}
-
-      <div className="space-y-1">
-        <h1 className="text-2xl font-semibold tracking-tight">
-          {title} · <span className="first-letter:uppercase">{label}</span>
-        </h1>
+    <div className="mx-auto flex max-w-3xl flex-col gap-6">
+      <div className="flex flex-col gap-2">
+        <PageHeader
+          back={back}
+          title={title}
+          description={<span className="inline-block first-letter:uppercase">{label}</span>}
+        />
         <Amount
           cents={view.closingCents}
-          className={cn('text-3xl font-semibold', view.closingCents < 0 && 'text-expense')}
+          pending={!isPast}
+          balance
+          className="text-figure-l font-[650] tracking-[-0.025em] [font-stretch:112%]"
           data-testid="forecast-total"
         />
-        <p className="text-sm text-muted-foreground">
+        <p className="max-w-[65ch] text-sm text-muted-foreground">
           {isPast
             ? `O saldo real da ${data.accountName} em ${formatDateBR(endDate)}, dia a dia.`
             : isCurrent
@@ -185,41 +193,90 @@ export default async function ForecastPage({ searchParams }: PageProps<'/resumo/
         </p>
       </div>
 
-      <Card className="gap-0 py-3" data-testid="forecast-equation">
-        <CardContent className="px-4">
-          <h2 className="pb-1 text-sm font-semibold">Como chegamos nesse número</h2>
-          {isPast || isCurrent ? (
-            <>
-              <Line
-                label={`Saldo em ${formatDateBR(addDays(view.days[0]!.date, -1))}`}
-                cents={view.openingCents}
-                total
-              />
-              {realizedIn !== 0 && (
-                <Line label={LABEL.realizedIn} cents={realizedIn} hint="o que já foi recebido" />
-              )}
-              {realizedOut !== 0 && (
-                <Line label={LABEL.realizedOut} cents={realizedOut} hint="o que já foi pago" />
-              )}
-              {isCurrent && (
-                <Line label={`Saldo hoje (${formatDateBR(hoje).slice(0, 5)})`} cents={todayBalance} total />
-              )}
-            </>
-          ) : (
+      <section
+        aria-label="Como chegamos nesse número"
+        className="rounded-lg border bg-card px-4 py-3"
+        data-testid="forecast-equation"
+      >
+        <h2 className="pb-1 text-base font-semibold">Como chegamos nesse número</h2>
+        {isPast || isCurrent ? (
+          <>
             <Line
-              label={`Estimado no fim de ${formatMonthLabel(addMonths(month, -1))}`}
+              label={`Saldo em ${formatDateBR(addDays(view.days[0]!.date, -1))}`}
               cents={view.openingCents}
               total
             />
-          )}
-          {!isPast && <Parts parts={ahead} />}
+            {realizedIn !== 0 && (
+              <Line label={LABEL.realizedIn} cents={realizedIn} hint="o que já foi recebido" />
+            )}
+            {realizedOut !== 0 && (
+              <Line label={LABEL.realizedOut} cents={realizedOut} hint="o que já foi pago" />
+            )}
+            {isCurrent && (
+              <Line label={`Saldo hoje (${formatDateBR(hoje).slice(0, 5)})`} cents={todayBalance} total />
+            )}
+          </>
+        ) : (
           <Line
-            label={`${title.replace(' no fim do mês', '')} em ${formatDateBR(endDate)}`}
-            cents={view.closingCents}
+            label={`Estimado no fim de ${formatMonthLabel(addMonths(month, -1))}`}
+            cents={view.openingCents}
             total
+            pending
           />
-        </CardContent>
-      </Card>
+        )}
+        {!isPast && <Parts parts={ahead} />}
+        <Line
+          label={`${title.replace(' no fim do mês', '')} em ${formatDateBR(endDate)}`}
+          cents={view.closingCents}
+          total
+          pending={!isPast}
+        />
+      </section>
+
+      {isPast && (pastPending.length > 0 || pastInvoices.length > 0) && (
+        <section
+          aria-label="Ainda em aberto deste mês"
+          data-testid="forecast-past-open"
+          className="flex flex-col gap-2"
+        >
+          <h2 className="text-[1.1875rem] font-semibold tracking-[-0.01em]">Ainda em aberto deste mês</h2>
+          <p className="max-w-[65ch] text-meta text-muted-foreground">
+            Contas, receitas e faturas vencidas até {label} ainda sem baixa. Elas contam no saldo previsto de
+            hoje, não no saldo do fim de {label}.
+          </p>
+          <ListGroup>
+            {pastPending.map((e) => (
+              <ListRow
+                key={e.id}
+                href={`/lancamentos/${e.id}?voltar=${encodeURIComponent(`/resumo/previsto${suffix}`)}`}
+                icon={<CategoryIcon name={e.categoryIcon} />}
+                title={e.description}
+                detail={[
+                  e.dueDate && (
+                    <DueTag
+                      key="due"
+                      dueDate={e.dueDate}
+                      today={hoje}
+                      income={directionOf(e.kind) === 'in'}
+                    />
+                  ),
+                ]}
+                value={<Amount cents={e.amountCents} direction={directionOf(e.kind)} pending />}
+              />
+            ))}
+            {pastInvoices.map((i) => (
+              <ListRow
+                key={i.id}
+                href={`/cartoes/faturas/${i.id}`}
+                icon={<CreditCard />}
+                title={`Fatura ${i.cardName}`}
+                detail={[<DueTag key="due" dueDate={i.dueDate} today={hoje} />, 'falta pagar']}
+                value={<Amount cents={i.remainingCents} direction="out" pending />}
+              />
+            ))}
+          </ListGroup>
+        </section>
+      )}
 
       <CashForecastExplorer
         month={month}
@@ -230,9 +287,9 @@ export default async function ForecastPage({ searchParams }: PageProps<'/resumo/
       />
 
       {nextMonths.length > 1 && (
-        <section className="space-y-2" aria-label="Próximos meses">
-          <h2 className="font-semibold">Mês a mês</h2>
-          <p className="text-xs text-muted-foreground">
+        <section className="flex flex-col gap-2" aria-label="Próximos meses">
+          <h2 className="text-[1.1875rem] font-semibold tracking-[-0.01em]">Mês a mês</h2>
+          <p className="text-meta text-muted-foreground">
             Cada mês começa no saldo previsto do fim do anterior.
           </p>
           <ul className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -251,26 +308,28 @@ export default async function ForecastPage({ searchParams }: PageProps<'/resumo/
                     aria-current={m.month === month ? 'page' : undefined}
                     data-testid="forecast-month"
                     className={cn(
-                      'block rounded-xl border bg-card px-3 py-2 transition-colors hover:bg-muted/50',
-                      m.month === month && 'border-primary/50 bg-primary/5',
+                      'block min-h-12 rounded-lg border bg-card px-3 py-2 transition-[background-color] duration-120 ease-concreto hover:bg-accent focus-visible:outline-offset-[-2px]',
+                      m.month === month && 'border-foreground',
                     )}
                   >
-                    <span className="flex items-center justify-between text-xs text-muted-foreground">
+                    <span
+                      className={cn(
+                        'flex items-center justify-between text-sm text-muted-foreground',
+                        m.month === month && 'font-semibold text-foreground',
+                      )}
+                    >
                       {formatMonthShort(m.month)}
-                      <ChevronRight className="size-3" aria-hidden />
+                      <ChevronRight className="size-4" aria-hidden />
                     </span>
-                    <Amount
-                      cents={m.closingCents}
-                      className={cn('block text-sm font-semibold', m.closingCents < 0 && 'text-expense')}
-                    />
+                    <Amount cents={m.closingCents} balance className="block text-sm font-semibold" />
                     {low.date && (
                       <span
                         className={cn(
-                          'block text-[11px] text-muted-foreground',
-                          low.cents < 0 && 'text-expense',
+                          'block text-xs text-muted-foreground',
+                          low.cents < 0 && 'text-destructive',
                         )}
                       >
-                        menor: {formatDateBR(low.date).slice(0, 5)} · {formatBRLShort(low.cents)}
+                        menor em {formatDateBR(low.date).slice(0, 5)}: {formatBRLShort(low.cents)}
                       </span>
                     )}
                   </Link>
@@ -280,7 +339,7 @@ export default async function ForecastPage({ searchParams }: PageProps<'/resumo/
           </ul>
           <Link
             href={`/relatorios/projecao?ate=${toMonthParam(addMonths(current, 12))}`}
-            className="text-sm text-primary hover:underline"
+            className="inline-flex min-h-11 w-fit items-center text-sm font-semibold underline decoration-rule-strong underline-offset-4"
           >
             Ver a projeção completa
           </Link>

@@ -1,7 +1,10 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
+import { CircleCheck, Scale } from 'lucide-react';
+import { FormCard } from '@/components/forms/form-card';
+import { PageHeader } from '@/components/layout/page-header';
 import { Amount } from '@/components/money/amount';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { CardContent } from '@/components/ui/card';
+import { ListGroup, ListRow } from '@/components/ui/list-row';
 import { getDb } from '@/db/client';
 import { listCheckpoints } from '@/db/queries/entries';
 import { formatDateBR, today } from '@/domain/dates';
@@ -10,56 +13,49 @@ import { CheckpointForm } from './checkpoint-form';
 
 export const metadata: Metadata = { title: 'Conferir saldo' };
 
+/** Conferência do saldo com o banco (DESIGN.md §8): formulário numa folha e o histórico em linhas planas. */
 export default async function CheckpointPage() {
   const history = await listCheckpoints(getDb());
   return (
-    <div className="mx-auto max-w-lg space-y-4">
-      <h1 className="text-2xl font-semibold tracking-tight">Conferir saldo</h1>
-      <Card>
-        <CardHeader>
-          <CardDescription>
-            Abra o app do banco, veja o saldo e informe aqui. Se não bater, o Finah mostra a diferença.
-          </CardDescription>
-        </CardHeader>
+    <div className="mx-auto max-w-lg space-y-5">
+      <PageHeader
+        title="Conferir saldo"
+        description="Abra o app do banco, veja o saldo e informe aqui. Se não bater, o Finah mostra a diferença."
+        back={{ href: '/', label: 'Início' }}
+      />
+      <FormCard>
         <CardContent>
           <CheckpointForm today={today()} />
         </CardContent>
-      </Card>
+      </FormCard>
 
       {history.length > 0 && (
-        <Card className="gap-0 pb-0">
-          <CardHeader className="pb-3">
-            <CardTitle>Conferências anteriores</CardTitle>
-          </CardHeader>
-          <CardContent className="divide-y border-t px-0">
-            {history.map((h) => {
-              const diff = h.statementCents - h.computedCents;
-              return (
-                <div key={h.id} className="flex items-center gap-3 px-4 py-3 text-sm">
-                  <div className="min-w-0 flex-1">
-                    <div className="font-medium">{formatDateBR(h.date)}</div>
-                    <div className="text-xs text-muted-foreground">
-                      por {h.createdByName} ·{' '}
-                      {diff === 0 ? (
-                        'bateu'
-                      ) : h.adjustmentTransactionId ? (
-                        <Link
-                          href={`/lancamentos/${h.adjustmentTransactionId}`}
-                          className="text-primary hover:underline"
-                        >
-                          ajuste de {formatBRL(diff)}
-                        </Link>
-                      ) : (
-                        `diferença de ${formatBRL(diff)} sem ajuste`
-                      )}
-                    </div>
-                  </div>
-                  <Amount cents={h.statementCents} className="font-medium" />
-                </div>
-              );
-            })}
-          </CardContent>
-        </Card>
+        <ListGroup title="Conferências anteriores">
+          {history.map((h) => {
+            const diff = h.statementCents - h.computedCents;
+            const result =
+              diff === 0
+                ? 'Bateu'
+                : h.adjustmentTransactionId
+                  ? `Ajuste de ${formatBRL(diff)}`
+                  : `Diferença de ${formatBRL(diff)} sem ajuste`;
+            return (
+              <ListRow
+                key={h.id}
+                // com ajuste, a linha inteira abre o lançamento dele
+                href={
+                  h.adjustmentTransactionId
+                    ? `/lancamentos/${h.adjustmentTransactionId}?voltar=${encodeURIComponent('/conta/conferencia')}`
+                    : undefined
+                }
+                icon={diff === 0 ? <CircleCheck /> : <Scale />}
+                title={formatDateBR(h.date)}
+                detail={[`${result}, por ${h.createdByName}`]}
+                value={<Amount cents={h.statementCents} className="font-medium" />}
+              />
+            );
+          })}
+        </ListGroup>
       )}
     </div>
   );

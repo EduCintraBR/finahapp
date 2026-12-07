@@ -59,5 +59,5 @@ export async function login(
     await code.fill(nextRecoveryCode());
     await page.getByRole('button', { name: 'Entrar' }).click();
   }
-  await expect(page.getByRole('heading', { name: /Olá,/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Início', exact: true })).toBeVisible();
 }

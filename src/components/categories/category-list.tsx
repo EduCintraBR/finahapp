@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { ChevronRight } from 'lucide-react';
 import { CategoryIcon } from '@/components/categories/category-icon';
+import { EmptyState } from '@/components/ui/states';
 import type { ManagedCategory } from '@/db/queries/lookups';
 import { cn } from '@/lib/utils';
 
@@ -14,7 +15,7 @@ export function CategoryTabs({ active }: { active: 'categorias' | 'subcategorias
     <div
       role="tablist"
       aria-label="Cadastro"
-      className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1 text-sm"
+      className="grid grid-cols-2 gap-1 rounded-md border bg-muted p-1 text-sm"
     >
       {tabs.map((t) => (
         <Link
@@ -23,8 +24,10 @@ export function CategoryTabs({ active }: { active: 'categorias' | 'subcategorias
           aria-selected={active === t.id}
           href={t.href}
           className={cn(
-            'rounded-md px-3 py-1.5 text-center font-medium transition-colors',
-            active === t.id ? 'bg-background shadow-sm' : 'text-muted-foreground hover:text-foreground',
+            'flex min-h-11 items-center justify-center rounded-sm px-3 text-center font-medium transition-[background-color,color] duration-120 ease-concreto',
+            active === t.id
+              ? 'bg-card font-semibold text-foreground'
+              : 'text-muted-foreground hover:text-foreground',
           )}
         >
           {t.label}
@@ -40,7 +43,7 @@ export const usageLabel = (n: number) =>
 export const aliasesLabel = (aliases: string[]) =>
   aliases.length === 0 ? null : `${aliases.slice(0, 4).join(', ')}${aliases.length > 4 ? '…' : ''}`;
 
-/** Uma linha que abre a edição da categoria ou subcategoria. */
+/** Uma linha Concreto que abre a edição da categoria ou subcategoria (sem bloco colorido no ícone nem " · "). */
 export function CategoryLinkRow({
   c,
   href,
@@ -56,36 +59,39 @@ export function CategoryLinkRow({
   /** ação na própria linha (ex.: remover a subcategoria) */
   trailing?: React.ReactNode;
 }) {
+  const detailText = details.filter(Boolean).join(', ');
   return (
     <li className="flex items-center gap-1 pr-2" data-testid="category-row">
       <Link
         href={href}
-        className="flex min-w-0 flex-1 items-center gap-3 py-3 pl-4 transition-colors hover:bg-accent/50"
+        className="flex min-h-16 min-w-0 flex-1 items-center gap-3 py-2.5 pl-4 transition-[background-color] duration-120 ease-concreto hover:bg-accent focus-visible:outline-offset-[-2px] pointer-fine:min-h-13"
       >
         <span
           className={cn(
-            'flex size-9 shrink-0 items-center justify-center rounded-lg',
-            c.archived ? 'bg-muted text-muted-foreground' : 'bg-primary/12 text-primary',
+            'flex size-8 shrink-0 items-center justify-center rounded-sm border border-rule-strong text-muted-foreground [&_svg]:size-4',
+            c.archived && 'opacity-60',
           )}
         >
-          <CategoryIcon name={icon} className="size-5" />
+          <CategoryIcon name={icon} />
         </span>
         <span className="min-w-0 flex-1">
-          <span className={cn('block break-words', c.archived ? 'text-muted-foreground' : 'font-medium')}>
+          <span
+            className={cn('block text-base break-words', c.archived ? 'text-muted-foreground' : 'font-[550]')}
+          >
             {c.name}
           </span>
-          <span className="block text-xs break-words text-muted-foreground">
-            {details.filter(Boolean).join(' · ')}
-          </span>
+          {detailText && (
+            <span className="block text-meta break-words text-muted-foreground">{detailText}</span>
+          )}
         </span>
-        {!trailing && <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
+        {!trailing && <ChevronRight className="mr-2 size-4 shrink-0 text-muted-foreground" aria-hidden />}
       </Link>
       {trailing}
     </li>
   );
 }
 
-/** Lista em card, com título e contagem; vazia mostra a mensagem. */
+/** Lista em folha Concreto, com título de seção e ação opcional; vazia usa EmptyState. */
 export function CategorySection({
   title,
   description,
@@ -100,21 +106,21 @@ export function CategorySection({
   children: React.ReactNode[];
 }) {
   return (
-    <section aria-label={title} className="space-y-2">
-      <div className="flex items-center justify-between gap-2 px-1">
+    <section aria-label={title} className="space-y-3">
+      <div className="flex min-h-11 items-center justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-sm font-medium text-muted-foreground">{title}</h2>
-          {description && <p className="text-xs text-muted-foreground">{description}</p>}
+          <h2 className="text-[1.1875rem] font-semibold tracking-[-0.01em]">{title}</h2>
+          {description && <p className="text-meta text-muted-foreground">{description}</p>}
         </div>
         {action}
       </div>
-      {children.length === 0 ? (
-        <p className="rounded-xl border bg-card px-4 py-6 text-center text-sm text-muted-foreground">
-          {empty ?? 'Nenhuma.'}
-        </p>
-      ) : (
-        <ul className="divide-y overflow-hidden rounded-xl border bg-card">{children}</ul>
-      )}
+      <div className="overflow-hidden rounded-lg border bg-card">
+        {children.length === 0 ? (
+          <EmptyState>{empty ?? 'Nenhuma.'}</EmptyState>
+        ) : (
+          <ul className="divide-y">{children}</ul>
+        )}
+      </div>
     </section>
   );
 }

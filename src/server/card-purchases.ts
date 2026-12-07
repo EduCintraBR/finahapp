@@ -157,7 +157,7 @@ export async function createCardPurchase(
     const account = await getPrimaryAccount(tx);
     const dateError = checkNotBeforeOpening(input.date, account.openingBalanceDate);
     if (dateError)
-      throw new UserError(`${dateError} Compras parceladas antigas: use "Parcelamento em andamento".`);
+      throw new UserError(`${dateError} Compras parceladas antigas: use "Registrar parcelamento antigo".`);
     if (input.amount < input.installments)
       throw new UserError('Cada parcela precisa ter pelo menos R$ 0,01.');
     checkOriginal(input.originalAmount, input.amount);

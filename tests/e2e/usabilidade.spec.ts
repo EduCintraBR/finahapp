@@ -1,7 +1,7 @@
 /**
  * Ajustes de usabilidade (21/10/2026), no navegador (375px): tema claro/escuro, cartão pré-selecionado em
  * "Nova compra", volta para a lista do mês depois de lançar e seletor de mês nas telas de cartão.
- * Roda depois dos testes de importação (precisa de cartões e faturas já criados) e cria o que mais precisar.
+ * Cria o que precisa: roda também sozinho, sem depender dos dados de outros arquivos.
  */
 import { expect, test, type Page } from '@playwright/test';
 import {
@@ -25,24 +25,24 @@ const theme = (page: Page) => page.locator('html').getAttribute('data-theme');
 const noHorizontalScroll = async (page: Page) =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
 
-test('tema: padrão escuro, alterna pelo botão do cabeçalho, escolha completa em Ajustes e persiste', async ({
+test('tema: padrão escuro; no celular a troca fica em Ajustes (D-UI-6), com escolha completa, e persiste', async ({
   page,
 }) => {
   expect(await theme(page)).toBe('dark');
   await expect(page.getByRole('link', { name: 'Mês anterior' })).toBeVisible(); // o cabeçalho cabe em 375px
   await noHorizontalScroll(page);
-
-  await page.getByRole('button', { name: 'Mudar para o tema claro' }).click();
-  await expect.poll(() => theme(page)).toBe('light');
-  const bg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-  expect(bg).not.toBe('rgb(15, 18, 19)');
-
-  await page.reload();
-  expect(await theme(page)).toBe('light'); // guardado neste aparelho
-  await expect(page.getByRole('button', { name: 'Mudar para o tema escuro' })).toBeVisible();
+  // no celular o botão rápido saiu do topo (ele fica a partir de 768px; ver dispositivos/ipad.spec.ts)
+  await expect(page.getByRole('button', { name: /Mudar para o tema/ })).toHaveCount(0);
 
   await page.goto('/ajustes');
   const group = page.getByRole('radiogroup', { name: 'Tema' });
+  await group.getByRole('radio', { name: 'Claro' }).click();
+  await expect.poll(() => theme(page)).toBe('light');
+  const bg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  expect(bg).not.toBe('rgb(20, 20, 17)'); // fundo do escuro (Concreto, #141411)
+
+  await page.reload();
+  expect(await theme(page)).toBe('light'); // guardado neste aparelho
   await expect(group.getByRole('radio', { name: 'Claro' })).toHaveAttribute('aria-checked', 'true');
   await group.getByRole('radio', { name: 'Escuro' }).click();
   await expect.poll(() => theme(page)).toBe('dark');
@@ -65,32 +65,36 @@ test('Nova compra dentro de um cartão já vem com esse cartão selecionado (nã
   await expect(page).toHaveURL(/\/cartoes\/[0-9a-f-]{36}$/);
   const secondId = page.url().split('/').pop()!;
 
-  await page.getByRole('link', { name: 'Nova compra' }).click();
+  await page.getByRole('link', { name: 'Lançar compra' }).click();
   await expect(page).toHaveURL(new RegExp(`tipo=cartao&cartao=${secondId}`));
   await expect(page.getByLabel('Cartão', { exact: true })).toHaveValue(secondId);
-  // sem vir de um cartão, continua sendo o primeiro da lista
+  // sem vir de um cartão, continua sendo o primeiro da lista (rodando sozinho, pode ser o único)
   await page.goto('/lancamentos/novo?tipo=cartao');
-  await expect(page.getByLabel('Cartão', { exact: true })).not.toHaveValue(secondId);
+  const select = page.getByLabel('Cartão', { exact: true });
+  const first = await select.locator('option:not([value=""])').first().getAttribute('value');
+  await expect(select).toHaveValue(first!);
 });
 
 test('depois de lançar na conta, volta para a lista do mês da data (não para os detalhes)', async ({
   page,
 }) => {
-  const lastDayOfLastMonth = addDays(monthStart(today()), -1);
+  // o mês que vem (agendado): o mês passado pode ser antes do saldo inicial do banco do E2E (1º dia do mês)
+  const firstOfNextMonth = addMonths(monthStart(today()), 1);
   await page.goto('/lancamentos/novo');
   await waitHydrated(page.getByLabel('Valor'));
   await page.getByLabel('Valor').fill('15,00');
-  await page.getByLabel('Descrição').fill('Lançado no mês passado');
+  await page.getByLabel('Descrição').fill('Lançado no mês que vem');
   await pickCategory(page, 'Mercado');
-  await page.locator('#date').fill(lastDayOfLastMonth);
+  await page.locator('#date').fill(firstOfNextMonth);
   await page.getByRole('button', { name: 'Lançar' }).click();
 
-  const month = toMonthParam(monthStart(lastDayOfLastMonth));
+  const month = toMonthParam(firstOfNextMonth);
   await expect(page).toHaveURL(new RegExp(`/lancamentos\\?mes=${month}$`));
-  await expect(page.getByRole('link', { name: /Lançado no mês passado/ })).toBeVisible();
+  await expect(page.getByRole('link', { name: /Lançado no mês que vem/ })).toBeVisible();
 
   // no mês atual, a lista fica sem parâmetro
   await page.goto('/lancamentos/novo');
+  await waitHydrated(page.getByLabel('Valor'));
   await page.getByLabel('Valor').fill('7,00');
   await page.getByLabel('Descrição').fill('Lançado hoje');
   await pickCategory(page, 'Mercado');

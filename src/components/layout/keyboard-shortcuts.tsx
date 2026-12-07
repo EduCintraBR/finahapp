@@ -1,0 +1,113 @@
+'use client';
+
+import { useEffect } from 'react';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { withMonth } from './month-link';
+import { areaOf } from './nav-items';
+import { openNewEntry } from './new-entry-sheet';
+
+/** Campo onde a tecla é texto, não atalho. */
+export function isEditableTarget(target: EventTarget | null): boolean {
+  if (typeof HTMLElement === 'undefined' || !(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  if (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return true;
+  return (
+    target.closest('[contenteditable=""], [contenteditable="true"], [role="textbox"], [role="combobox"]') !==
+    null
+  );
+}
+
+/** Painel, janela, menu ou lista de opções aberta: as teclas são dela (o Esc o próprio Radix trata e devolve o foco). */
+function overlayOpen(): boolean {
+  return (
+    document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]') !== null
+  );
+}
+
+export type Shortcut = 'new-entry' | 'search' | 'month-prev' | 'month-next';
+
+/**
+ * Qual atalho a tecla pede (DESIGN.md §10), ou nada. Usa `e.key` (o caractere), então `[` e `]` valem no teclado
+ * ABNT2 sem depender da posição da tecla. Fica de fora: Ctrl/Alt/Meta (atalhos do navegador e do sistema; AltGr
+ * chega como Ctrl+Alt), composição de acento (`isComposing`, keyCode 229), tecla repetida e foco em campo editável.
+ */
+export function shortcutFor(
+  e: Pick<
+    KeyboardEvent,
+    'key' | 'ctrlKey' | 'altKey' | 'metaKey' | 'isComposing' | 'keyCode' | 'repeat' | 'target'
+  >,
+): Shortcut | null {
+  if (e.isComposing || e.keyCode === 229 || e.repeat) return null;
+  if (e.ctrlKey || e.altKey || e.metaKey) return null;
+  if (isEditableTarget(e.target)) return null;
+  switch (e.key) {
+    case 'n':
+    case 'N':
+      return 'new-entry';
+    case '/':
+      return 'search';
+    case '[':
+      return 'month-prev';
+    case ']':
+      return 'month-next';
+    default:
+      return null;
+  }
+}
+
+const SEARCH = 'form[role="search"] input[type="search"][name="q"]';
+
+function focusSearchWhenReady(tries = 50) {
+  const input = document.querySelector<HTMLInputElement>(SEARCH);
+  if (input) {
+    input.focus();
+    input.select();
+    return;
+  }
+  if (tries > 0) window.setTimeout(() => focusSearchWhenReady(tries - 1), 100);
+}
+
+/**
+ * Atalhos do teclado físico (iPad com teclado, notebook, desktop), num listener só, no shell:
+ * `N` novo lançamento (abre o painel do +; na Casa, a entrada de estoque), `/` busca em Lançamentos, `[` / `]` mês
+ * anterior / próximo (nas telas com seletor de mês) e `Esc` fecha sheet, dialog e menu (Radix). Com um painel aberto,
+ * só o Esc vale.
+ */
+export function KeyboardShortcuts() {
+  const router = useRouter();
+  const pathname = usePathname();
+  const params = useSearchParams();
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      const shortcut = shortcutFor(e);
+      if (!shortcut || overlayOpen()) return;
+
+      if (shortcut === 'new-entry') {
+        e.preventDefault();
+        if (areaOf(pathname) === 'casa') router.push('/casa/entrada');
+        else openNewEntry();
+      } else if (shortcut === 'search') {
+        e.preventDefault();
+        if (pathname !== '/lancamentos') router.push(withMonth('/lancamentos', params));
+        focusSearchWhenReady();
+      } else {
+        // as setas do seletor de mês existem só nas telas que dependem do mês
+        const arrow = document.querySelector<HTMLAnchorElement>(`a[data-shortcut="${shortcut}"]`);
+        if (!arrow) return;
+        e.preventDefault();
+        arrow.click();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    // sinal de que os atalhos já respondem (o E2E espera por ele em vez de repetir a tecla)
+    document.documentElement.dataset.shortcuts = 'on';
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      delete document.documentElement.dataset.shortcuts;
+    };
+  }, [router, pathname, params]);
+
+  return null;
+}

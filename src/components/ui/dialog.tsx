@@ -1,7 +1,7 @@
 'use client';
 
 import * as React from 'react';
-import { cn } from 'cn';
+import { cn } from '@/lib/utils';
 import { XIcon } from 'lucide-react';
 import { Dialog as DialogPrimitive } from 'radix-ui';
 
@@ -54,9 +54,9 @@ function DialogContent({
         data-slot="dialog-content"
         className={cn(
           // celular: painel que sobe de baixo (alcançável com o polegar, acima do indicador do iPhone)
-          'fixed inset-x-0 bottom-(--kb) z-50 grid max-h-[calc(90dvh-var(--kb))] w-full gap-4 overflow-y-auto rounded-t-2xl border-t bg-background p-6 pt-8 pb-[calc(1.5rem+env(safe-area-inset-bottom))] shadow-lg duration-200 outline-none data-[state=closed]:animate-out data-[state=closed]:slide-out-to-bottom data-[state=open]:animate-in data-[state=open]:slide-in-from-bottom',
-          // desktop: janela no centro
-          'sm:inset-x-auto sm:top-[50%] sm:bottom-auto sm:left-[50%] sm:max-w-lg sm:translate-x-[-50%] sm:translate-y-[-50%] sm:rounded-lg sm:border sm:pt-6 sm:pb-6 sm:data-[state=closed]:fade-out-0 sm:data-[state=closed]:slide-out-to-bottom-2 sm:data-[state=open]:fade-in-0 sm:data-[state=open]:slide-in-from-bottom-2',
+          'fixed inset-x-0 bottom-(--kb) z-50 grid max-h-[calc(90dvh-var(--kb))] w-full gap-4 overflow-y-auto rounded-t-lg border-t bg-background p-6 pt-8 pb-[calc(1.5rem+env(safe-area-inset-bottom))] shadow-overlay duration-200 outline-none data-[state=closed]:animate-out data-[state=closed]:slide-out-to-bottom data-[state=open]:animate-in data-[state=open]:slide-in-from-bottom',
+          // tablet e desktop com altura de sobra (UX-10, 768×600): janela no centro
+          'dialog-wide:inset-x-auto dialog-wide:top-[50%] dialog-wide:bottom-auto dialog-wide:left-[50%] dialog-wide:max-w-lg dialog-wide:translate-x-[-50%] dialog-wide:translate-y-[-50%] dialog-wide:rounded-lg dialog-wide:border dialog-wide:pt-6 dialog-wide:pb-6 dialog-wide:data-[state=closed]:fade-out-0 dialog-wide:data-[state=closed]:slide-out-to-bottom-2 dialog-wide:data-[state=open]:fade-in-0 dialog-wide:data-[state=open]:slide-in-from-bottom-2',
           className,
         )}
         {...props}
@@ -64,13 +64,13 @@ function DialogContent({
       >
         <div
           aria-hidden
-          className="absolute top-2.5 left-1/2 h-1 w-10 -translate-x-1/2 rounded-full bg-muted sm:hidden"
+          className="absolute top-2.5 left-1/2 h-1 w-10 -translate-x-1/2 rounded-full bg-muted dialog-wide:hidden"
         />
         {children}
         {showCloseButton && (
           <DialogPrimitive.Close
             data-slot="dialog-close"
-            className="absolute top-4 right-4 rounded-xs opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4"
+            className="absolute top-2 right-2 inline-flex size-11 items-center justify-center rounded-md text-muted-foreground transition-[background-color,color] duration-120 ease-concreto hover:bg-accent hover:text-foreground active:bg-accent/60 disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-5"
           >
             <XIcon />
             <span className="sr-only">Fechar</span>
@@ -85,7 +85,7 @@ function DialogHeader({ className, ...props }: React.ComponentProps<'div'>) {
   return (
     <div
       data-slot="dialog-header"
-      className={cn('flex flex-col gap-2 text-center sm:text-left', className)}
+      className={cn('flex flex-col gap-2 text-center dialog-wide:text-left', className)}
       {...props}
     />
   );
@@ -102,7 +102,7 @@ function DialogFooter({
   return (
     <div
       data-slot="dialog-footer"
-      className={cn('flex flex-col-reverse gap-2 sm:flex-row sm:justify-end', className)}
+      className={cn('flex flex-col-reverse gap-2 dialog-wide:flex-row dialog-wide:justify-end', className)}
       {...props}
     >
       {children}

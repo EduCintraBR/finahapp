@@ -1,5 +1,5 @@
 /**
- * Detalhe da categoria (D75) no navegador (375px): da pizza da Início e de Relatórios, a lista que soma a fatia,
+ * Detalhe da categoria (D75) no navegador (375px): dos Gastos do mês da Início e de Relatórios, a lista que soma a fatia,
  * e a troca rápida de categoria sem sair da tela.
  */
 import { expect, test } from '@playwright/test';
@@ -24,14 +24,16 @@ test('abrir a categoria pela pizza e por Relatórios, e trocar a categoria de um
   await page.getByRole('button', { name: 'Lançar' }).click();
   await expect(page.getByRole('link', { name: /Detalhe da categoria/ })).toBeVisible();
 
-  // da Início: a legenda da pizza leva ao detalhe (Gasto Bruto), e "Início" volta
+  // da Início: na visão Bruto, a categoria do painel "Gastos do mês" leva ao detalhe (Gasto Bruto), e "Início" volta
   await page.goto('/');
-  const legend = page.getByRole('list', { name: 'Legenda das categorias' });
-  await expect(legend).toBeVisible();
-  await legend.getByRole('link').first().click();
+  await page.getByTestId('spend-gross').click();
+  await expect(page.getByTestId('spend-gross')).toHaveAttribute('aria-checked', 'true');
+  const bars = page.getByRole('list', { name: 'Gastos por categoria' });
+  await expect(bars).toBeVisible();
+  await bars.getByRole('link').first().click();
   await expect(page).toHaveURL(/\/relatorios\/categoria\/.+visao=bruto.+de=inicio/);
   await expect(page.getByTestId('category-total')).toBeVisible();
-  await expect(page.getByText(/Gasto Bruto ·/)).toBeVisible();
+  await expect(page.getByText(/Gasto Bruto,/)).toBeVisible();
   await page.getByRole('link', { name: 'Início' }).first().click();
   await expect(page).toHaveURL(/\/(\?.*)?$/);
 

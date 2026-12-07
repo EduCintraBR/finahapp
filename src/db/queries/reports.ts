@@ -245,8 +245,24 @@ function dueWindow(col: SQL, from: ISODate | null, to: ISODate, overdueBefore: I
     : sql`${col} between ${from} and ${to}`;
 }
 
+/**
+ * Faturas com o total (itens ACTIVE) e o pago (INVOICE_PAYMENT POSTED não apagados), para o "falta pagar":
+ * aliases `v` (fatura), `c` (cartão), `tot.total` e `pay.paid`. Fatura sem item fica de fora (join em `tot`).
+ * Regra única de invoicesRemaining, listInvoicesDue e invoiceFlows (cash-forecast.ts).
+ */
+export const INVOICE_BALANCE_FROM = sql`invoices v
+        join credit_cards c on c.id = v.credit_card_id
+        join (select invoice_id, sum(amount_cents) total from invoice_items where status = 'ACTIVE' group by invoice_id) tot
+          on tot.invoice_id = v.id
+        left join (select paid_invoice_id, sum(amount_cents) paid from transactions
+                   where kind = 'INVOICE_PAYMENT' and status = 'POSTED' and deleted_at is null group by paid_invoice_id) pay
+          on pay.paid_invoice_id = v.id`;
+
+/** O que falta pagar de uma fatura em INVOICE_BALANCE_FROM: max(0, total − pago). */
+export const INVOICE_REMAINING_SQL = sql`greatest(0, tot.total - coalesce(pay.paid, 0))`;
+
 /** O que falta pagar das faturas com vencimento na janela (Σ max(0, total − pago) por fatura). */
-async function invoicesRemaining(
+export async function invoicesRemaining(
   db: AnyDB,
   from: ISODate | null,
   to: ISODate,
@@ -254,17 +270,37 @@ async function invoicesRemaining(
 ): Promise<Cents> {
   const [r] = await rows<{ v: string | null }>(
     db,
-    sql`select sum(greatest(0, tot.total - coalesce(pay.paid, 0))) as v
-        from invoices v
-        join credit_cards c on c.id = v.credit_card_id
-        join (select invoice_id, sum(amount_cents) total from invoice_items where status = 'ACTIVE' group by invoice_id) tot
-          on tot.invoice_id = v.id
-        left join (select paid_invoice_id, sum(amount_cents) paid from transactions
-                   where kind = 'INVOICE_PAYMENT' and status = 'POSTED' and deleted_at is null group by paid_invoice_id) pay
-          on pay.paid_invoice_id = v.id
+    sql`select sum(${INVOICE_REMAINING_SQL}) as v
+        from ${INVOICE_BALANCE_FROM}
         where ${dueWindow(sql`v.due_date`, from, to, overdueBefore)}`,
   );
   return centsFromDb(r?.v);
+}
+
+export type InvoiceDue = { id: string; cardName: string; dueDate: ISODate; remainingCents: Cents };
+
+/**
+ * As faturas com saldo a pagar no "A pagar" do mês (mesma janela de cashSummary, D72): vencem no mês ou estão
+ * atrasadas de antes e sem baixa. Por vencimento e depois nome do cartão. Σ remainingCents = a parte de faturas
+ * do A pagar.
+ */
+export async function listInvoicesDue(db: AnyDB, month: ISODate, today: ISODate): Promise<InvoiceDue[]> {
+  const from = monthStart(month);
+  const to = monthEnd(month);
+  const overdueBefore = overdueCutoff(month, today);
+  const r = await rows<{ id: string; card_name: string; due_date: string; remaining: string }>(
+    db,
+    sql`select v.id, c.name as card_name, v.due_date::text as due_date, ${INVOICE_REMAINING_SQL} as remaining
+        from ${INVOICE_BALANCE_FROM}
+        where ${dueWindow(sql`v.due_date`, from, to, overdueBefore)} and ${INVOICE_REMAINING_SQL} > 0
+        order by v.due_date, c.name, v.id`,
+  );
+  return r.map((x) => ({
+    id: x.id,
+    cardName: x.card_name,
+    dueDate: x.due_date,
+    remainingCents: centsFromDb(x.remaining),
+  }));
 }
 
 /**

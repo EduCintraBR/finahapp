@@ -26,7 +26,7 @@ import { creditCards, recurringTemplates } from '../schema';
 import { getPrimaryAccount } from './accounts';
 import { getAccountBalance } from './balance';
 import { invoiceRows, listCardSummaries } from './cards';
-import { loadProjectionTemplates, rows } from './reports';
+import { INVOICE_BALANCE_FROM, INVOICE_REMAINING_SQL, loadProjectionTemplates, rows } from './reports';
 
 /** Parcelas que a simulação de compra no cartão oferece. */
 export const MAX_SIMULATED_INSTALLMENTS = 12;
@@ -114,7 +114,7 @@ async function pendingFlows(db: AnyDB, today: ISODate, to: ISODate): Promise<Cas
       source: loan ? 'LOAN' : 'PENDING',
       overdue: isOverdue(x.date, today),
       label: x.description,
-      detail: loan ? `Empréstimo · parcela ${x.loan_installment}` : x.category,
+      detail: loan ? `Empréstimo, parcela ${x.loan_installment}` : x.category,
       href: `/lancamentos/${x.id}`,
     };
   });
@@ -160,15 +160,9 @@ async function invoiceFlows(db: AnyDB, today: ISODate, to: ISODate): Promise<Cas
   }>(
     db,
     sql`select v.id, c.name as card_name, v.due_date::text as due_date, v.closing_date::text as closing_date,
-               greatest(0, tot.total - coalesce(pay.paid, 0)) as remaining
-        from invoices v
-        join credit_cards c on c.id = v.credit_card_id
-        join (select invoice_id, sum(amount_cents) total from invoice_items where status = 'ACTIVE' group by invoice_id) tot
-          on tot.invoice_id = v.id
-        left join (select paid_invoice_id, sum(amount_cents) paid from transactions
-                   where kind = 'INVOICE_PAYMENT' and status = 'POSTED' and deleted_at is null group by paid_invoice_id) pay
-          on pay.paid_invoice_id = v.id
-        where v.due_date <= ${to} and greatest(0, tot.total - coalesce(pay.paid, 0)) > 0`,
+               ${INVOICE_REMAINING_SQL} as remaining
+        from ${INVOICE_BALANCE_FROM}
+        where v.due_date <= ${to} and ${INVOICE_REMAINING_SQL} > 0`,
   );
   return r.map((x) => {
     const closed = compareDates(x.closing_date, today) <= 0;
@@ -182,7 +176,7 @@ async function invoiceFlows(db: AnyDB, today: ISODate, to: ISODate): Promise<Cas
       label: `Fatura ${x.card_name}`,
       detail: closed
         ? 'Fechada'
-        : `Aberta · fecha em ${x.closing_date.slice(8)}/${x.closing_date.slice(5, 7)}`,
+        : `Aberta, fecha em ${x.closing_date.slice(8)}/${x.closing_date.slice(5, 7)}`,
       href: `/cartoes/faturas/${x.id}`,
     };
   });
@@ -223,10 +217,10 @@ async function templateFlows(db: AnyDB, today: ISODate, to: ISODate): Promise<Ca
         overdue: false,
         label: name?.description ?? 'Fixo',
         detail: it.subscription
-          ? `Assinatura · ${name?.card ?? 'cartão'}`
+          ? `Assinatura, ${name?.card ?? 'cartão'}`
           : it.type === 'FIXED'
-            ? 'Fixo · previsto'
-            : 'Recorrente · estimado',
+            ? 'Fixo, previsto'
+            : 'Recorrente, estimado',
         href: `/fixos/${it.templateId}`,
       });
     }

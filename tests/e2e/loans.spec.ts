@@ -20,7 +20,7 @@ const noHorizontalScroll = async () =>
 
 /** "R$ 1.234,56" → centavos. */
 const cents = (text: string) => {
-  const m = /(-?)R\$\s([\d.]+),(\d{2})/.exec(text.replace(/ /g, ' '));
+  const m = /([-−]?)\s?R\$\s([\d.]+),(\d{2})/.exec(text.replace(/\s/g, ' '));
   if (!m) throw new Error(`sem valor em: ${text}`);
   return (m[1] ? -1 : 1) * Number(m[2]!.replace(/\./g, '') + m[3]);
 };
@@ -41,10 +41,9 @@ const openPay = async () => {
     await expect(sheet).toBeVisible({ timeout: 1_000 });
   }).toPass();
 };
-const homeCard = (label: string) => page.locator('[data-slot=card]').filter({ hasText: label }).first();
 const accountBalance = async () => {
   await page.goto('/');
-  return cents(await visibleText(homeCard('Saldo atual')));
+  return cents(await visibleText(page.getByRole('region', { name: 'Saldo' })));
 };
 
 test.beforeAll(async ({ browser }) => {
@@ -77,7 +76,7 @@ test('cadastrar: o total com juros vira parcelas e o valor recebido entra no sal
   await expect(page.getByLabel('Total a pagar')).toHaveValue('12.000,00');
   await page.getByLabel('Parcelas').fill('12');
   await expect(
-    page.getByText(/12× de R\$\s1\.000,00 · juros embutidos R\$\s2\.000,00 \(20,00%/),
+    page.getByText(/12× de R\$\s1\.000,00, juros embutidos R\$\s2\.000,00 \(20,00%/),
   ).toBeVisible();
   await noHorizontalScroll();
   await page.getByRole('button', { name: 'Cadastrar empréstimo' }).click();
@@ -90,7 +89,7 @@ test('cadastrar: o total com juros vira parcelas e o valor recebido entra no sal
 
   expect(await accountBalance()).toBe(before + 1_000_000); // entrou no saldo da conta
   // ...mas não é receita: o "Entrou" da Home não inclui o valor recebido
-  await expect(homeCard('Entrou')).not.toContainText(brl('10.000,00'));
+  await expect(page.getByTestId('kpi-entrou')).not.toContainText(brl('10.000,00'));
 });
 
 test('antecipar as 3 últimas parcelas com um valor só: o desconto é calculado', async () => {
@@ -129,7 +128,7 @@ test('pagar a 1ª parcela com atraso e valor maior: aparece o acréscimo', async
   await expect(page.getByTestId('pay-preview')).toContainText('acréscimo de R$');
   await page.getByRole('button', { name: 'Registrar pagamento' }).click();
   await expect(page.getByText(/Pagamento registrado/)).toContainText('acréscimo de');
-  await expect(page.getByText('Acréscimo por atraso')).toBeVisible();
+  await expect(page.getByText('Acréscimos pagos')).toBeVisible();
   await expect(page.getByTestId('loan-remaining')).toContainText(brl('8.000,00'));
 });
 
@@ -157,7 +156,9 @@ test('o empréstimo aparece na Home e na lista, e a projeção desconta as parce
   await page.goto('/emprestimos');
   await expect(page.getByRole('link', { name: /Empréstimo pessoal/ })).toContainText('parcelas pagas');
   await page.goto('/relatorios/projecao');
-  await expect(page.getByText('· Empréstimos').first()).toBeVisible();
+  await expect(
+    page.getByTestId('projection-month').getByText('Empréstimos', { exact: true }).first(),
+  ).toBeVisible();
 });
 
 test('excluir um empréstimo sem pagamentos devolve o saldo; com pagamento, não deixa', async () => {

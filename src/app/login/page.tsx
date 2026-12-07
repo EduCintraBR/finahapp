@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { BrandMark } from '@/components/layout/logo';
 import { LoginForm } from './login-form';
 
 export const metadata: Metadata = { title: 'Entrar' };
@@ -9,18 +9,20 @@ export default async function LoginPage({ searchParams }: PageProps<'/login'>) {
   const target = typeof callbackUrl === 'string' ? toPath(callbackUrl) : '/';
 
   return (
-    <main className="flex min-h-dvh items-center justify-center p-4">
-      <Card className="w-full max-w-sm">
-        <CardHeader className="items-center text-center">
-          {/* eslint-disable-next-line @next/next/no-img-element -- SVG estático pequeno */}
-          <img src="/icon.svg" alt="" width={48} height={48} className="mx-auto mb-2 rounded-xl" />
-          <CardTitle className="text-xl">Finah</CardTitle>
-          <CardDescription>Controle financeiro do casal</CardDescription>
-        </CardHeader>
-        <CardContent>
+    // Concreto (DESIGN.md §8): uma folha só, sem sombra; a marca à esquerda, como no topo do app
+    <main className="flex min-h-dvh items-center justify-center px-4 pt-safe">
+      <div className="w-full max-w-sm space-y-6 py-8">
+        <header className="flex items-center gap-3">
+          <BrandMark className="size-10 shrink-0" />
+          <div>
+            <h1 className="text-[1.4375rem] leading-tight font-semibold tracking-[-0.01em]">Finah</h1>
+            <p className="text-sm text-muted-foreground">Controle financeiro do casal</p>
+          </div>
+        </header>
+        <section aria-label="Entrar" className="rounded-lg border bg-card p-4 sm:p-5">
           <LoginForm callbackUrl={target} />
-        </CardContent>
-      </Card>
+        </section>
+      </div>
     </main>
   );
 }

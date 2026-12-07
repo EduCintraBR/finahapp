@@ -1,18 +1,13 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { Ellipsis, MapPin, PackagePlus, Pencil, Undo2 } from 'lucide-react';
+import { Ellipsis, PackagePlus, Pencil, Undo2 } from 'lucide-react';
 import { ActionButton } from '@/components/forms/action-button';
+import { DetailColumns } from '@/components/layout/detail-columns';
 import { PageHeader } from '@/components/layout/page-header';
-import {
-  dateBR,
-  entryLabel,
-  lotContentText,
-  MOVEMENT_LABEL,
-  quantityText,
-  signedPackages,
-} from '@/components/stock/format';
-import { CheckBadge, ExpiryBadge, LowBadge } from '@/components/stock/stock-icons';
+import { dateBR, entryLabel, lotContentText, MOVEMENT_LABEL, quantityText } from '@/components/stock/format';
+import { MovementRow } from '@/components/stock/movement-row';
+import { checkTag, expiryTag, expiryWord, lowTag } from '@/components/stock/stock-icons';
 import {
   CheckForm,
   CountForm,
@@ -22,8 +17,9 @@ import {
   UseForm,
 } from '@/components/stock/stock-forms';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { SheetAction } from '@/components/ui/sheet-action';
+import { EmptyState } from '@/components/ui/states';
+import { Tag } from '@/components/ui/tag';
 import { getDb } from '@/db/client';
 import { listStockLocations, productDetail } from '@/db/queries/stock';
 import { today } from '@/domain/dates';
@@ -31,7 +27,6 @@ import { formatAmount } from '@/domain/stock/measure';
 import { formLabel } from '@/domain/stock/medicine';
 import { expiryLevel } from '@/domain/stock/quantity';
 import { ageText, checkDue, nextCheckDate } from '@/domain/stock/rotation';
-import { cn } from '@/lib/utils';
 import { cancelStockMovementAction, openStockLotAction } from '../../actions';
 
 export const metadata: Metadata = { title: 'Produto' };
@@ -59,10 +54,13 @@ export default async function ProductPage({ params }: PageProps<'/casa/produtos/
     defaultContent: product.defaultContent,
     defaultLocationId: product.defaultLocationId,
   };
-  const lotChoices = inStock.map((l) => ({
-    id: l.id,
-    label: `${l.code} · ${lotContentText(l, product.measure)}${l.expiryDate ? ` · vence ${dateBR(l.expiryDate)}` : ''}`,
-  }));
+  const lotChoices = inStock.map((l) => {
+    const level = expiryLevel(l.expiryDate, hoje);
+    return {
+      id: l.id,
+      label: `${l.code}, ${lotContentText(l, product.measure)}${l.expiryDate && level ? `, ${expiryWord(product.expiryKind, level).toLowerCase()} ${dateBR(l.expiryDate)}` : ''}`,
+    };
+  });
   const repackChoices = inStock.map((l) => ({
     id: l.id,
     code: l.code,
@@ -76,11 +74,14 @@ export default async function ProductPage({ params }: PageProps<'/casa/produtos/
   const medicine = product.isMedicine
     ? [product.activeIngredient, product.strength, product.medicineForm && formLabel(product.medicineForm)]
         .filter(Boolean)
-        .join(' · ')
+        .join(', ')
     : '';
 
+  const H2 = 'text-[1.1875rem] font-semibold tracking-[-0.01em]';
+  const tags = [product.low && lowTag(), expiryTag(product.nextExpiry, product.expiry, kind)].filter(Boolean);
+
   return (
-    <div className="mx-auto max-w-2xl space-y-4">
+    <div className="mx-auto max-w-2xl space-y-5 lg:max-w-5xl">
       <PageHeader
         title={product.name}
         description={product.categoryLabel}
@@ -96,157 +97,153 @@ export default async function ProductPage({ params }: PageProps<'/casa/produtos/
         }
       />
 
-      <Card className="gap-3">
-        <CardContent className="space-y-3">
-          <div className="flex items-end justify-between gap-3">
-            <div>
-              <p className="text-3xl font-semibold tabular-nums" data-testid="product-total">
+      <DetailColumns
+        aside={
+          <section aria-label="Resumo do produto" className="space-y-4 rounded-lg border bg-card p-4 sm:p-5">
+            <div className="space-y-2">
+              {tags.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 text-meta text-muted-foreground">
+                  {tags}
+                </div>
+              )}
+              <p
+                className="text-figure-l font-[650] tracking-[-0.025em] [font-stretch:112%] tabular-nums"
+                data-testid="product-total"
+              >
                 {q.main}
               </p>
               {q.packages && <p className="text-sm text-muted-foreground tabular-nums">{q.packages}</p>}
+              {medicine && (
+                <p className="text-sm" data-testid="product-medicine">
+                  {medicine}
+                </p>
+              )}
+              {product.people.length > 0 && (
+                <p className="text-sm text-muted-foreground" data-testid="product-people">
+                  Para {product.people.map((p) => p.name).join(', ')}
+                </p>
+              )}
             </div>
-            <div className="flex flex-col items-end gap-1">
-              {product.low && <LowBadge />}
-              <ExpiryBadge date={product.nextExpiry} level={product.expiry} kind={kind} />
-            </div>
-          </div>
-          {medicine && (
-            <p className="text-sm" data-testid="product-medicine">
-              {medicine}
-            </p>
-          )}
-          {product.people.length > 0 && (
-            <p className="text-sm text-muted-foreground" data-testid="product-people">
-              Para {product.people.map((p) => p.name).join(', ')}
-            </p>
-          )}
-          {(product.minQuantity !== null ||
-            product.targetQuantity !== null ||
-            product.locationNames.length > 0) && (
-            <dl className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
-              {product.locationNames.length > 0 && (
-                <div className="flex items-center gap-1">
-                  <MapPin className="size-3.5" aria-hidden />
-                  <dt className="sr-only">Local</dt>
-                  <dd>{product.locationNames.join(', ')}</dd>
-                </div>
-              )}
-              {product.minQuantity !== null && (
-                <div className="flex gap-1">
-                  <dt>Mínimo</dt>
-                  <dd className="font-medium text-foreground">
-                    {formatAmount(product.measure, product.minQuantity)}
-                  </dd>
-                </div>
-              )}
-              {product.targetQuantity !== null && (
-                <div className="flex gap-1">
-                  <dt>Meta</dt>
-                  <dd className="font-medium text-foreground">
-                    {formatAmount(product.measure, product.targetQuantity)}
-                  </dd>
-                </div>
-              )}
-            </dl>
-          )}
-          {archived ? (
-            <p className="text-sm text-muted-foreground">Produto arquivado.</p>
-          ) : (
-            <div className="grid grid-cols-3 gap-2 pt-1">
-              <SheetAction
-                label="Entrada"
-                title={`Entrada de ${product.name}`}
-                icon={<PackagePlus aria-hidden />}
-                variant="default"
-              >
-                <LotForm product={option} locations={locations} today={hoje} />
-              </SheetAction>
-              <SheetAction label="Usei" title={`Usei ${product.name}`} variant="outline">
-                {inStock.length > 0 ? (
-                  <UseForm productId={id} kind="USE" lots={lotChoices} today={hoje} />
-                ) : (
-                  <p className="text-sm text-muted-foreground">Sem estoque para dar baixa.</p>
+            {(product.minQuantity !== null ||
+              product.targetQuantity !== null ||
+              product.locationNames.length > 0) && (
+              <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 border-t pt-4 text-sm">
+                {product.locationNames.length > 0 && (
+                  <>
+                    <dt className="text-muted-foreground">Onde fica</dt>
+                    <dd className="text-right">{product.locationNames.join(', ')}</dd>
+                  </>
                 )}
-              </SheetAction>
-              <SheetAction label="Descartei" title={`Descartei ${product.name}`} variant="outline">
-                {inStock.length > 0 ? (
-                  <UseForm productId={id} kind="DISCARD" lots={lotChoices} today={hoje} />
-                ) : (
-                  <p className="text-sm text-muted-foreground">Sem estoque para descartar.</p>
+                {product.minQuantity !== null && (
+                  <>
+                    <dt className="text-muted-foreground">Mínimo</dt>
+                    <dd className="text-right font-medium tabular-nums">
+                      {formatAmount(product.measure, product.minQuantity)}
+                    </dd>
+                  </>
                 )}
-              </SheetAction>
-              {toOpen && (
-                <div className="col-span-3">
-                  <ActionButton
-                    action={openStockLotAction}
-                    fields={{ lotId: toOpen.id, date: hoje }}
-                    label={`Abri 1 ${toOpen.packageName}`}
-                    pendingLabel="Abrindo…"
-                    variant="secondary"
-                  />
-                </div>
-              )}
-              {inStock.length > 0 && (
+                {product.targetQuantity !== null && (
+                  <>
+                    <dt className="text-muted-foreground">Meta</dt>
+                    <dd className="text-right font-medium tabular-nums">
+                      {formatAmount(product.measure, product.targetQuantity)}
+                    </dd>
+                  </>
+                )}
+              </dl>
+            )}
+            {archived ? (
+              <p className="text-sm text-muted-foreground">Produto arquivado.</p>
+            ) : (
+              <div className="grid grid-cols-3 gap-2 border-t pt-4">
                 <SheetAction
-                  label="Envasar"
-                  title={`Envasar ${product.name}`}
-                  description="Passe para garrafas PET (ou outra embalagem): os pacotes saem e nasce um lote novo, com código e etiqueta."
-                  variant="outline"
-                  className="col-span-3"
+                  label="Entrada"
+                  title={`Entrada de ${product.name}`}
+                  icon={<PackagePlus aria-hidden />}
+                  variant="default"
                 >
-                  <RepackForm
-                    product={{ ...option, repackShelfLifeMonths: product.repackShelfLifeMonths }}
-                    lots={repackChoices}
-                    locations={locations}
-                    today={hoje}
-                  />
+                  <LotForm product={option} locations={locations} today={hoje} />
                 </SheetAction>
-              )}
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      <Card className="gap-0 pb-0">
-        <CardHeader className="pb-3">
-          <CardTitle>Lotes</CardTitle>
-          <CardDescription>Na ordem de uso: o que vence primeiro vem antes.</CardDescription>
-        </CardHeader>
-        <CardContent className="border-t px-0">
+                <SheetAction label="Usei" title={`Usei ${product.name}`} variant="outline">
+                  {inStock.length > 0 ? (
+                    <UseForm productId={id} kind="USE" lots={lotChoices} today={hoje} />
+                  ) : (
+                    <p className="text-sm text-muted-foreground">Sem estoque para dar baixa.</p>
+                  )}
+                </SheetAction>
+                <SheetAction label="Descartei" title={`Descartei ${product.name}`} variant="outline">
+                  {inStock.length > 0 ? (
+                    <UseForm productId={id} kind="DISCARD" lots={lotChoices} today={hoje} />
+                  ) : (
+                    <p className="text-sm text-muted-foreground">Sem estoque para descartar.</p>
+                  )}
+                </SheetAction>
+                {toOpen && (
+                  <div className="col-span-3 [&_button]:w-full">
+                    <ActionButton
+                      action={openStockLotAction}
+                      fields={{ lotId: toOpen.id, date: hoje }}
+                      label={`Abri 1 ${toOpen.packageName}`}
+                      pendingLabel="Abrindo…"
+                      variant="outline"
+                    />
+                  </div>
+                )}
+                {inStock.length > 0 && (
+                  <SheetAction
+                    label="Envasar"
+                    title={`Envasar ${product.name}`}
+                    description="Passe para garrafas PET (ou outra embalagem): os pacotes saem e nasce um lote novo, com código e etiqueta."
+                    variant="outline"
+                    className="col-span-3"
+                  >
+                    <RepackForm
+                      product={{ ...option, repackShelfLifeMonths: product.repackShelfLifeMonths }}
+                      lots={repackChoices}
+                      locations={locations}
+                      today={hoje}
+                    />
+                  </SheetAction>
+                )}
+              </div>
+            )}
+          </section>
+        }
+      >
+        <section aria-label="Lotes" className="overflow-hidden rounded-lg border bg-card">
+          <header className="space-y-1 border-b px-4 py-3">
+            <h2 className={H2}>Lotes</h2>
+            <p className="text-meta text-muted-foreground">
+              Na ordem de uso: o que vence primeiro vem antes.
+            </p>
+          </header>
           {inStock.length === 0 ? (
-            <p className="px-6 py-6 text-center text-sm text-muted-foreground">Nenhum lote com estoque.</p>
+            <EmptyState>Nenhum lote com estoque.</EmptyState>
           ) : (
             <ul className="divide-y" data-testid="product-lots">
               {inStock.map((l, i) => {
                 const next = nextCheckDate(l.entryDate, l.lastCheckDate, product.checkEveryMonths);
+                const facts = [
+                  `${entryLabel(l.origin)} em ${dateBR(l.entryDate)} (${ageText(l.entryDate, hoje)})`,
+                  l.locationName,
+                  l.notes,
+                ].filter(Boolean);
                 return (
-                  <li key={l.id} className="flex items-center gap-3 px-4 py-3 sm:px-6">
+                  <li key={l.id} className="flex min-h-16 items-center gap-3 px-4 py-2 pointer-fine:min-h-13">
                     <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-meta text-muted-foreground">
                         <Link
                           href={`/casa/lotes/${l.id}`}
-                          className="font-mono text-sm font-semibold hover:underline"
+                          className="font-mono text-base font-semibold text-foreground underline decoration-rule-strong underline-offset-4 hover:decoration-foreground"
                         >
                           {l.code}
                         </Link>
-                        {i === 0 && inStock.length > 1 && (
-                          <span className="rounded-full bg-primary/12 px-2 py-0.5 text-xs font-medium text-primary">
-                            Usar primeiro
-                          </span>
-                        )}
-                        <ExpiryBadge
-                          date={l.expiryDate}
-                          level={expiryLevel(l.expiryDate, hoje)}
-                          kind={kind}
-                        />
-                        <CheckBadge date={next} due={checkDue(next, hoje)} />
+                        {i === 0 && inStock.length > 1 && <Tag tone="neutral">Usar primeiro</Tag>}
+                        {expiryTag(l.expiryDate, expiryLevel(l.expiryDate, hoje), kind)}
+                        {checkTag(next, checkDue(next, hoje))}
                       </div>
                       <p className="text-sm tabular-nums">{lotContentText(l, product.measure)}</p>
-                      <p className="text-xs text-muted-foreground">
-                        {entryLabel(l.origin)} em {dateBR(l.entryDate)} ({ageText(l.entryDate, hoje)})
-                        {l.locationName && ` · ${l.locationName}`}
-                        {l.notes && ` · ${l.notes}`}
-                      </p>
+                      <p className="text-meta text-muted-foreground">{facts.join(', ')}</p>
                     </div>
                     {!archived && (
                       <SheetAction
@@ -261,15 +258,15 @@ export default async function ProductPage({ params }: PageProps<'/casa/produtos/
                             <Link href={`/casa/etiquetas?lote=${l.id}`}>Imprimir etiquetas</Link>
                           </Button>
                           <section className="space-y-3">
-                            <h3 className="text-sm font-semibold">Contei</h3>
+                            <h3 className="text-base font-semibold">Contei</h3>
                             <CountForm lotId={l.id} code={l.code} current={l.quantity} today={hoje} />
                           </section>
                           <section className="space-y-3 border-t pt-4">
-                            <h3 className="text-sm font-semibold">Conferi</h3>
+                            <h3 className="text-base font-semibold">Conferi</h3>
                             <CheckForm lotId={l.id} code={l.code} today={hoje} />
                           </section>
                           <section className="space-y-3 border-t pt-4">
-                            <h3 className="text-sm font-semibold">Corrigir o lote</h3>
+                            <h3 className="text-base font-semibold">Corrigir o lote</h3>
                             <LotEditForm
                               lot={l}
                               measure={product.measure}
@@ -286,43 +283,25 @@ export default async function ProductPage({ params }: PageProps<'/casa/produtos/
             </ul>
           )}
           {empty.length > 0 && (
-            <p className="border-t px-4 py-3 text-xs text-muted-foreground sm:px-6">
+            <p className="border-t px-4 py-3 text-meta text-muted-foreground">
               Lotes zerados: {empty.map((l) => l.code).join(', ')}
             </p>
           )}
-        </CardContent>
-      </Card>
+        </section>
 
-      <Card className="gap-0 pb-0">
-        <CardHeader className="pb-3">
-          <CardTitle>Histórico</CardTitle>
-          <CardDescription>Movimento errado? Desfaça: ele sai da conta, mas fica registrado.</CardDescription>
-        </CardHeader>
-        <CardContent className="border-t px-0">
+        <section aria-label="Histórico" className="overflow-hidden rounded-lg border bg-card">
+          <header className="space-y-1 border-b px-4 py-3">
+            <h2 className={H2}>Histórico</h2>
+            <p className="text-meta text-muted-foreground">
+              Movimento errado? Desfaça: ele sai da conta, mas fica registrado.
+            </p>
+          </header>
           {movements.length === 0 ? (
-            <p className="px-6 py-6 text-center text-sm text-muted-foreground">Nenhum movimento ainda.</p>
+            <EmptyState>Nenhum movimento ainda.</EmptyState>
           ) : (
             <ul className="divide-y" data-testid="product-history">
               {movements.map((m) => (
-                <li key={m.id} className="flex items-center gap-3 px-4 py-3 sm:px-6">
-                  <div className={cn('min-w-0 flex-1', m.cancelledAt && 'text-muted-foreground')}>
-                    <p className="text-sm font-medium">
-                      {MOVEMENT_LABEL[m.kind]} · <span className="font-mono">{m.lotCode}</span>
-                      {m.cancelledAt && <span className="font-normal"> · desfeito</span>}
-                    </p>
-                    <p className="text-xs text-muted-foreground">
-                      {dateBR(m.movementDate)} · {m.userName}
-                      {m.notes && ` · ${m.notes}`}
-                    </p>
-                  </div>
-                  <span
-                    className={cn(
-                      'text-sm font-medium tabular-nums',
-                      m.cancelledAt && 'line-through opacity-60',
-                    )}
-                  >
-                    {signedPackages(m.quantity)}
-                  </span>
+                <MovementRow key={m.id} m={m} code={m.lotCode}>
                   {!m.cancelledAt && !archived && (
                     <ActionButton
                       action={cancelStockMovementAction}
@@ -337,12 +316,12 @@ export default async function ProductPage({ params }: PageProps<'/casa/produtos/
                       }}
                     />
                   )}
-                </li>
+                </MovementRow>
               ))}
             </ul>
           )}
-        </CardContent>
-      </Card>
+        </section>
+      </DetailColumns>
     </div>
   );
 }

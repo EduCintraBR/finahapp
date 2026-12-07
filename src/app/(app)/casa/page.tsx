@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { ChevronRight, PackagePlus, Plus } from 'lucide-react';
+import { PackagePlus, Plus } from 'lucide-react';
 import { ActionButton } from '@/components/forms/action-button';
 import { PageHeader } from '@/components/layout/page-header';
 import { MOVEMENT_LABEL, signedPackages } from '@/components/stock/format';
@@ -9,7 +9,9 @@ import { ShoppingList } from '@/components/stock/shopping-list';
 import { StockSearchForm } from '@/components/stock/search-form';
 import { StockCategoryIcon } from '@/components/stock/stock-icons';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { ListGroup, ListRow } from '@/components/ui/list-row';
+import { EmptyState } from '@/components/ui/states';
+import { Tag } from '@/components/ui/tag';
 import { getDb } from '@/db/client';
 import {
   listStockCategories,
@@ -20,11 +22,17 @@ import {
 } from '@/db/queries/stock';
 import { formatDateBR, today } from '@/domain/dates';
 import { SUGGESTED_CATEGORIES } from '@/domain/stock/catalog';
+import { cn } from '@/lib/utils';
 import { createSuggestedStockCategoriesAction } from './actions';
 
 export const metadata: Metadata = { title: 'Casa' };
 
-/** Quadro de alerta da Início: o conteúdo (até 4 linhas) e o link para ver tudo. */
+const H2 = 'text-[1.1875rem] font-semibold tracking-[-0.01em]';
+
+/**
+ * Quadro do que pede atenção (folha com fio, sem amarelo): título com a contagem, a frase do que entra ali, até 4
+ * linhas e "Ver todos" quando há mais.
+ */
 function Board({
   title,
   description,
@@ -40,22 +48,22 @@ function Board({
 }) {
   if (count === 0) return null;
   return (
-    <Card className="gap-0 border-warning/60 pb-0" role="region" aria-label={title}>
-      <CardHeader className="pb-3">
-        <div className="flex items-center justify-between gap-2">
-          <CardTitle>
-            {title} <span className="text-muted-foreground">({count})</span>
-          </CardTitle>
+    <section aria-label={title} className="min-w-0 overflow-hidden rounded-lg border bg-card">
+      <header className="space-y-1 border-b px-4 py-3">
+        <div className="flex min-h-11 items-center justify-between gap-3">
+          <h2 className={H2}>
+            {title} <span className="font-normal text-muted-foreground">({count})</span>
+          </h2>
           {count > 4 && (
-            <Button asChild variant="ghost" size="sm">
+            <Button asChild variant="ghost" size="sm" className="-mr-2">
               <Link href={href}>Ver todos</Link>
             </Button>
           )}
         </div>
-        <CardDescription>{description}</CardDescription>
-      </CardHeader>
-      <CardContent className="border-t px-0">{children}</CardContent>
-    </Card>
+        <p className="text-meta text-muted-foreground">{description}</p>
+      </header>
+      {children}
+    </section>
   );
 }
 
@@ -80,7 +88,7 @@ export default async function CasaHomePage() {
   const belowTarget = shopping.filter((i) => !i.need.belowMin);
 
   return (
-    <div className="mx-auto max-w-2xl space-y-4 lg:max-w-5xl">
+    <div className="mx-auto max-w-2xl space-y-5 lg:max-w-5xl">
       <PageHeader
         title="Casa"
         description="O estoque da casa: o que tem, quanto e onde."
@@ -96,16 +104,17 @@ export default async function CasaHomePage() {
       />
 
       {tops.length === 0 ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>Comece pelas categorias</CardTitle>
-            <CardDescription>
-              Elas organizam o estoque. As sugeridas são {SUGGESTED_CATEGORIES.map((c) => c.name).join(', ')},
-              e Alimentos já vem com Grãos, Massas, Enlatados, Café da manhã e Temperos. Dá para renomear,
-              criar e arquivar depois.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-2 sm:flex-row">
+        <section
+          aria-label="Comece pelas categorias"
+          className="space-y-4 rounded-lg border bg-card p-4 sm:p-5"
+        >
+          <h2 className={H2}>Comece pelas categorias</h2>
+          <p className="max-w-[65ch] text-sm text-muted-foreground">
+            Elas organizam o estoque. As sugeridas são {SUGGESTED_CATEGORIES.map((c) => c.name).join(', ')}, e
+            Alimentos já vem com Grãos, Massas, Enlatados, Café da manhã e Temperos. Dá para renomear, criar e
+            arquivar depois.
+          </p>
+          <div className="flex flex-col gap-2 sm:flex-row">
             <ActionButton
               action={createSuggestedStockCategoriesAction}
               fields={{}}
@@ -116,8 +125,8 @@ export default async function CasaHomePage() {
             <Button asChild variant="outline" className="w-full sm:w-auto">
               <Link href="/casa/categorias">Criar as minhas</Link>
             </Button>
-          </CardContent>
-        </Card>
+          </div>
+        </section>
       ) : (
         <>
           <StockSearchForm />
@@ -157,89 +166,83 @@ export default async function CasaHomePage() {
               </Board>
             </div>
           )}
-          <section aria-label="Categorias" className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-            {tops.map((c) => {
-              const mine = products.filter((p) => p.topCategoryId === c.id);
-              const alerts = mine.filter(
-                (p) => p.low || p.expiry === 'expired' || p.expiry === 'soon',
-              ).length;
-              return (
-                <Link
-                  key={c.id}
-                  href={`/casa/estoque?categoria=${c.id}`}
-                  className="flex flex-col gap-3 rounded-xl border bg-card p-4 transition-colors hover:bg-accent"
-                >
-                  <span className="flex size-10 items-center justify-center rounded-lg bg-primary/12 text-primary">
-                    <StockCategoryIcon name={c.icon} className="size-5" />
-                  </span>
-                  <span className="min-w-0">
-                    <span className="block truncate font-medium">{c.name}</span>
-                    <span className="block text-xs text-muted-foreground">
-                      {mine.length === 0
+          <div className="grid gap-5 lg:grid-cols-2 lg:items-start">
+            <ListGroup title="Categorias" aria-label="Categorias">
+              {tops.map((c) => {
+                const mine = products.filter((p) => p.topCategoryId === c.id);
+                const alerts = mine.filter(
+                  (p) => p.low || p.expiry === 'expired' || p.expiry === 'soon',
+                ).length;
+                return (
+                  <ListRow
+                    key={c.id}
+                    href={`/casa/estoque?categoria=${c.id}`}
+                    icon={<StockCategoryIcon name={c.icon} />}
+                    title={c.name}
+                    detail={[
+                      mine.length === 0
                         ? 'Nenhum produto'
-                        : `${mine.length} ${mine.length === 1 ? 'produto' : 'produtos'}`}
-                      {alerts > 0 && (
-                        <span className="text-warning-text">
-                          {' '}
-                          · {alerts} {alerts === 1 ? 'alerta' : 'alertas'}
-                        </span>
-                      )}
-                    </span>
-                  </span>
-                </Link>
-              );
-            })}
-          </section>
+                        : `${mine.length} ${mine.length === 1 ? 'produto' : 'produtos'}`,
+                      alerts > 0 && (
+                        <Tag key="alerts" tone="neutral">
+                          {alerts} {alerts === 1 ? 'alerta' : 'alertas'}
+                        </Tag>
+                      ),
+                    ]}
+                  />
+                );
+              })}
+            </ListGroup>
 
-          <Card className="gap-0 pb-0">
-            <CardHeader className="pb-3">
-              <div className="flex items-center justify-between gap-2">
-                <CardTitle>Últimos movimentos</CardTitle>
-                <Button asChild variant="ghost" size="sm">
+            <ListGroup
+              title="Últimos movimentos"
+              aria-label="Últimos movimentos"
+              action={
+                <Button asChild variant="ghost" size="sm" className="-mr-2">
                   <Link href="/casa/produtos/novo">
                     <Plus aria-hidden /> Produto
                   </Link>
                 </Button>
-              </div>
-            </CardHeader>
-            <CardContent className="border-t px-0">
+              }
+            >
               {recent.length === 0 ? (
-                <p className="px-6 py-6 text-center text-sm text-muted-foreground">
-                  Nada ainda. Cadastre um produto e dê a primeira entrada.
-                </p>
+                <li>
+                  <EmptyState>Nada ainda. Cadastre um produto e dê a primeira entrada.</EmptyState>
+                </li>
               ) : (
-                <ul className="divide-y">
-                  {recent.map((m) => (
-                    <li key={m.id}>
-                      <Link
-                        href={`/casa/produtos/${m.productId}`}
-                        className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/40 sm:px-6"
+                recent.map((m) => (
+                  <ListRow
+                    key={m.id}
+                    href={`/casa/produtos/${m.productId}`}
+                    title={m.productName}
+                    detail={[
+                      MOVEMENT_LABEL[m.kind],
+                      <span key="code" className="font-mono">
+                        {m.lotCode}
+                      </span>,
+                      formatDateBR(m.movementDate),
+                      m.userName,
+                      m.cancelledAt && (
+                        <Tag key="undone" tone="neutral">
+                          Desfeito
+                        </Tag>
+                      ),
+                    ]}
+                    value={
+                      <span
+                        className={cn(
+                          'tabular-nums',
+                          m.cancelledAt ? 'text-muted-foreground line-through' : 'font-medium',
+                        )}
                       >
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-sm font-medium">{m.productName}</p>
-                          <p className="text-xs text-muted-foreground">
-                            {MOVEMENT_LABEL[m.kind]} · {m.lotCode} · {formatDateBR(m.movementDate)} ·{' '}
-                            {m.userName}
-                            {m.cancelledAt && ' · desfeito'}
-                          </p>
-                        </div>
-                        <span
-                          className={
-                            m.cancelledAt
-                              ? 'text-sm text-muted-foreground tabular-nums line-through'
-                              : 'text-sm font-medium tabular-nums'
-                          }
-                        >
-                          {signedPackages(m.quantity)}
-                        </span>
-                        <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
+                        {signedPackages(m.quantity)}
+                      </span>
+                    }
+                  />
+                ))
               )}
-            </CardContent>
-          </Card>
+            </ListGroup>
+          </div>
         </>
       )}
     </div>

@@ -1,13 +1,15 @@
-import Link from 'next/link';
-import { ChevronRight } from 'lucide-react';
 import type { RotationLot } from '@/db/queries/stock';
+import { ListRow } from '@/components/ui/list-row';
 import type { ISODate } from '@/domain/dates';
 import { ageText } from '@/domain/stock/rotation';
 import { cn } from '@/lib/utils';
 import { entryLabel, lotContentText } from './format';
-import { CheckBadge, ExpiryBadge } from './stock-icons';
+import { checkTag, expiryTag } from './stock-icons';
 
-/** Lotes do rodízio (D85): produto e código, validade, conferência, idade e quanto tem. Um toque abre o lote. */
+/**
+ * Lotes do rodízio (D85, `ListRow`): produto e código no título; no detalhe, com vírgulas, a validade, a conferência,
+ * a idade, quanto tem e onde fica. Um toque abre o lote.
+ */
 export function RotationList({
   lots,
   today,
@@ -20,28 +22,22 @@ export function RotationList({
   return (
     <ul className={cn('divide-y', className)} data-testid="rotation-lots">
       {lots.map((l) => (
-        <li key={l.id}>
-          <Link
-            href={`/casa/lotes/${l.id}`}
-            className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/40 sm:px-6"
-          >
-            <div className="min-w-0 flex-1 space-y-1">
-              <p className="flex items-baseline gap-2">
-                <span className="min-w-0 truncate font-medium">{l.productName}</span>
-                <span className="shrink-0 font-mono text-xs text-muted-foreground">{l.code}</span>
-              </p>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <ExpiryBadge date={l.expiryDate} level={l.expiry} kind={l.expiryKind} />
-                <CheckBadge date={l.nextCheck} due={l.checkDue} />
-              </div>
-              <p className="text-xs text-muted-foreground">
-                {entryLabel(l.origin)} {ageText(l.entryDate, today)} · {lotContentText(l, l.measure)}
-                {l.locationName && ` · ${l.locationName}`}
-              </p>
-            </div>
-            <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-          </Link>
-        </li>
+        <ListRow
+          key={l.id}
+          href={`/casa/lotes/${l.id}`}
+          title={
+            <>
+              {l.productName} <span className="font-mono text-meta text-muted-foreground">{l.code}</span>
+            </>
+          }
+          detail={[
+            expiryTag(l.expiryDate, l.expiry, l.expiryKind),
+            checkTag(l.nextCheck, l.checkDue),
+            `${entryLabel(l.origin)} ${ageText(l.entryDate, today)}`,
+            lotContentText(l, l.measure),
+            l.locationName,
+          ]}
+        />
       ))}
     </ul>
   );

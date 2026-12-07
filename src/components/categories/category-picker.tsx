@@ -29,7 +29,7 @@ const fold = (s: string) =>
 const SEARCH_FROM = 10;
 
 const TILE =
-  'flex min-h-20 flex-col items-center justify-center gap-1.5 rounded-xl border p-2 text-center text-xs leading-tight font-medium transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 active:scale-[0.98] aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:text-primary';
+  'flex min-h-20 flex-col items-center justify-center gap-1.5 rounded-xl border p-2 text-center text-xs leading-tight font-medium transition-colors outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.98] aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:text-primary';
 
 /**
  * Escolha de categoria em grade de ícones, num painel inferior (um toque abre, outro escolhe e fecha). Categoria com
@@ -113,8 +113,8 @@ export function CategoryPicker({
             type="button"
             data-invalid={invalid || undefined}
             className={cn(
-              'flex h-9 w-full min-w-0 items-center gap-2 rounded-md border border-input bg-transparent px-3 text-left text-base shadow-xs outline-none md:text-sm dark:bg-input/30',
-              'focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 data-invalid:border-destructive',
+              'flex h-11 w-full min-w-0 items-center gap-2 rounded-md border border-input bg-transparent px-3 text-left text-base outline-none dark:bg-card pointer-fine:text-sm',
+              'focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring data-invalid:border-destructive',
             )}
           >
             {selected ? (

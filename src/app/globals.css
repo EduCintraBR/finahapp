@@ -1,20 +1,60 @@
+/* Hallmark · shape: app screen · genre: editorial · theme: custom (Concreto) · redesign: full · signature: a régua do mês */
 @import 'tailwindcss';
 @import 'tw-animate-css';
 @import 'shadcn/tailwind.css';
 
 /* Tema: o atributo data-theme ("light" | "dark") fica no <html>; o padrão é escuro (ver theme-script.tsx). */
 @custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
-/* Menu lateral escondido: o atributo data-sidebar="collapsed" fica no <html> (ver src/lib/sidebar.ts). */
-@custom-variant sidebar-collapsed (&:where([data-sidebar='collapsed'] *));
+/*
+ * Navegação (DESIGN.md §6 e §7), um componente em três formas: barra inferior < 48rem, trilho de 80px de 48 a 80rem
+ * e sidebar de 240px a partir de 80rem. `nav-wide` = a forma sidebar: ≥ 80rem e o menu não recolhido (D96; o
+ * atributo data-sidebar="collapsed" fica no <html>, ver src/lib/sidebar.ts). Recolhida, a sidebar volta a ser trilho.
+ */
+@custom-variant nav-wide {
+  @media (min-width: 80rem) {
+    &:where(html:not([data-sidebar='collapsed']) *) {
+      @slot;
+    }
+  }
+}
+/* Extras de mouse/trackpad (dica de atalho, ações na linha, tooltip): nunca pela largura, porque o iPad é toque. */
+@custom-variant pointer-fine {
+  @media (hover: hover) and (pointer: fine) {
+    @slot;
+  }
+}
+/* UX-10: janela central só com largura de tablet E altura de sobra; abaixo disso (iPhone deitado inclusive), sheet. */
+@custom-variant dialog-wide {
+  @media (min-width: 48rem) and (min-height: 37.5rem) {
+    @slot;
+  }
+}
 
 @theme inline {
-  --radius-sm: calc(var(--radius) * 0.6);
-  --radius-md: calc(var(--radius) * 0.8);
+  /* Archivo (next/font/local, src/app/fonts.ts): a classe da variável fica no <html> */
+  --font-sans: var(--font-archivo), ui-sans-serif, system-ui, sans-serif;
+  /* números (DESIGN.md, Tipografia): herói 40px (48px a partir de 1024), números do mês 20px */
+  --text-figure-xl: 2.5rem;
+  --text-figure-xl--line-height: 1.1;
+  --text-figure-l: 1.75rem;
+  --text-figure-l--line-height: 1.15;
+  --text-figure-m: 1.25rem;
+  --text-figure-m--line-height: 1.25;
+  /* metadado (DESIGN.md §3): linha de detalhe, legenda, tag; entre o text-xs (12) e o text-sm (14) */
+  --text-meta: 0.8125rem;
+  --text-meta--line-height: calc(1.125 / 0.8125);
+  /* forma de concreto: 3px em tags, 4px em controles, 8px em folhas, sheet e dialog */
+  --radius-xs: 0.125rem;
+  --radius-sm: 0.1875rem;
+  --radius-md: 0.25rem;
   --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.4);
-  --radius-2xl: calc(var(--radius) * 1.8);
-  --radius-3xl: calc(var(--radius) * 2.2);
-  --radius-4xl: calc(var(--radius) * 2.6);
+  --radius-xl: var(--radius);
+  --radius-2xl: var(--radius);
+  --radius-3xl: var(--radius);
+  --radius-4xl: var(--radius);
+  --shadow-overlay: var(--overlay-shadow);
+  /* movimento só de estado: duration-120 (micro) e duration-200 (curto) com ease-concreto */
+  --ease-concreto: cubic-bezier(0.16, 1, 0.3, 1);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -30,6 +70,7 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -51,6 +92,10 @@
   --color-warning: var(--warning);
   --color-warning-foreground: var(--warning-foreground);
   --color-warning-text: var(--warning-text);
+  --color-accent-fill: var(--accent-fill);
+  --color-accent-fill-foreground: var(--accent-fill-foreground);
+  --color-nav-indicator: var(--nav-indicator);
+  --color-rule-strong: var(--rule-strong);
   --color-series-1: var(--series-1);
   --color-series-2: var(--series-2);
   --color-series-3: var(--series-3);
@@ -59,98 +104,122 @@
   --color-series-other: var(--series-other);
 }
 
-/* ───────── claro ───────── */
-:root {
-  color-scheme: light;
-  --radius: 0.625rem;
-  /* neutros levemente tingidos de verde-azulado (matiz 200) para combinar com a marca */
-  --background: oklch(0.975 0.004 200);
-  --foreground: oklch(0.2 0.012 200);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.2 0.012 200);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.2 0.012 200);
-  --secondary: oklch(0.955 0.006 200);
-  --secondary-foreground: oklch(0.25 0.012 200);
-  --muted: oklch(0.955 0.006 200);
-  --muted-foreground: oklch(0.5 0.012 200);
-  --accent: oklch(0.945 0.012 185);
-  --accent-foreground: oklch(0.25 0.012 200);
-  --destructive: oklch(0.55 0.2 27);
-  --border: oklch(0.9 0.006 200);
-  --input: oklch(0.88 0.007 200);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  /* marca: verde-azulado; receita/despesa para valores */
-  --primary: oklch(0.5 0.1 170);
-  --primary-foreground: oklch(0.985 0 0);
-  --ring: oklch(0.5 0.1 170 / 55%);
-  --income: oklch(0.52 0.14 155);
-  --expense: oklch(0.56 0.2 25);
-  /* aviso (âmbar): preenchimento, texto sobre o preenchimento e texto sobre o fundo do tema */
-  --warning: oklch(0.8 0.16 82);
-  --warning-foreground: oklch(0.25 0.05 70);
-  --warning-text: oklch(0.5 0.12 65);
-  --sidebar: oklch(0.99 0.003 200);
-  --sidebar-foreground: oklch(0.2 0.012 200);
-  --sidebar-primary: oklch(0.5 0.1 170);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.945 0.012 185);
-  --sidebar-accent-foreground: oklch(0.25 0.012 200);
-  --sidebar-border: oklch(0.9 0.006 200);
-  --sidebar-ring: oklch(0.5 0.1 170 / 55%);
-  /* séries dos gráficos: paleta validada (CVD e contraste) nos dois temas */
-  --series-1: #2a78d6;
-  --series-2: #eb6834;
-  --series-3: #1baf7a;
-  --series-4: #eda100;
-  --series-5: #e87ba4;
-  --series-other: oklch(0.7 0.01 200);
+/* Breakpoints: sm (40rem), md (48rem), lg (64rem) e xl (80rem) seguem o padrão do Tailwind; o sm NÃO muda
+   (179 usos). 2xl passa a 90rem (1440). Se uma tela precisar de 480px, criar --breakpoint-xs: 30rem. */
+@theme {
+  --breakpoint-2xl: 90rem;
 }
 
-/* ───────── escuro (padrão) ───────── */
+/* ───────── Concreto: valores nos nomes atuais (ver DESIGN.md, seção Cor) ─────────
+   Mapa: --background = chão (paper) · --card/--popover = folha (paper-2) · --sidebar = trilho (paper-3)
+   --foreground = tinta (ink) · --muted-foreground = tinta 2 (ink-2) · --border = fio (rule)
+   --input = mudo (borda de campo, ≥ 3:1) · --primary = tinta invertida · --ring = foco
+   --expense = apelido temporário do perigo (as telas usam text-expense para atraso; trocam para --destructive tela a tela); a despesa em tinta com "−" vem do <Amount> · --destructive = perigo (atraso, negativo)
+   --warning / --accent-fill = amarelo concreto, só como preenchimento, com texto em tinta por cima
+   --nav-indicator = fio de 3px do item atual da navegação: amarelo escurecido no claro (≥ 3:1 sobre trilho e folha)
+   --muted/--secondary/--accent = superfície de realce (hover, skeleton), um passo acima da folha */
+
+/* ───────── claro · papel ───────── */
+:root {
+  color-scheme: light;
+  --radius: 0.5rem;
+  --background: #ebebe7;
+  --foreground: #1a1915;
+  --card: #f8f8f5;
+  --card-foreground: #1a1915;
+  --popover: #f8f8f5;
+  --popover-foreground: #1a1915;
+  --secondary: #e0e0da;
+  --secondary-foreground: #1a1915;
+  --muted: #e0e0da;
+  --muted-foreground: #5c584f;
+  --accent: #e0e0da;
+  --accent-foreground: #1a1915;
+  --destructive: #b0341b;
+  --destructive-foreground: #f8f8f5;
+  --border: #d3d2cb;
+  --rule-strong: #aeaca3;
+  --input: #625e55;
+  --primary: #1a1915;
+  --primary-foreground: #f8f8f5;
+  --ring: #1a1915;
+  --income: #1a6c3e;
+  --expense: #b0341b;
+  --warning: #f2c230;
+  --warning-foreground: #1a1915;
+  --warning-text: #1a1915;
+  --accent-fill: #f2c230;
+  --accent-fill-foreground: #1a1915;
+  --nav-indicator: #8a6500;
+  --sidebar: #e0e0da;
+  --sidebar-foreground: #1a1915;
+  --sidebar-primary: #1a1915;
+  --sidebar-primary-foreground: #f8f8f5;
+  --sidebar-accent: #f8f8f5;
+  --sidebar-accent-foreground: #1a1915;
+  --sidebar-border: #d3d2cb;
+  --sidebar-ring: #1a1915;
+  /* séries dos gráficos (o previsto é contorno ou tracejado, nunca degradê) */
+  --series-1: #9c7300;
+  --series-2: #2f6fb8;
+  --series-3: #c2502c;
+  --series-4: #2f8a52;
+  --series-5: #8a5aa6;
+  --series-other: #7f796c;
+  --chart-1: var(--series-1);
+  --chart-2: var(--series-2);
+  --chart-3: var(--series-3);
+  --chart-4: var(--series-4);
+  --chart-5: var(--series-5);
+  --overlay-shadow: 0 12px 32px -8px rgb(40 30 10 / 0.25), 0 2px 6px rgb(40 30 10 / 0.12);
+}
+
+/* ───────── escuro (padrão) · carvão quente ───────── */
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --background: oklch(0.155 0.006 200);
-  --foreground: oklch(0.97 0.004 200);
-  --card: oklch(0.205 0.008 200);
-  --card-foreground: oklch(0.97 0.004 200);
-  --popover: oklch(0.225 0.009 200);
-  --popover-foreground: oklch(0.97 0.004 200);
-  --secondary: oklch(0.265 0.01 200);
-  --secondary-foreground: oklch(0.97 0.004 200);
-  --muted: oklch(0.25 0.009 200);
-  --muted-foreground: oklch(0.72 0.012 200);
-  --accent: oklch(0.28 0.02 185);
-  --accent-foreground: oklch(0.97 0.004 200);
-  --destructive: oklch(0.7 0.19 22);
-  --border: oklch(1 0 0 / 9%);
-  --input: oklch(1 0 0 / 14%);
-  --primary: oklch(0.72 0.13 170);
-  --primary-foreground: oklch(0.18 0.03 170);
-  --ring: oklch(0.72 0.13 170 / 55%);
-  --income: oklch(0.76 0.15 155);
-  --expense: oklch(0.72 0.17 20);
-  --warning: oklch(0.8 0.16 82);
-  --warning-foreground: oklch(0.25 0.05 70);
-  --warning-text: oklch(0.84 0.13 88);
-  --sidebar: oklch(0.19 0.008 200);
-  --sidebar-foreground: oklch(0.97 0.004 200);
-  --sidebar-primary: oklch(0.72 0.13 170);
-  --sidebar-primary-foreground: oklch(0.18 0.03 170);
-  --sidebar-accent: oklch(0.28 0.02 185);
-  --sidebar-accent-foreground: oklch(0.97 0.004 200);
-  --sidebar-border: oklch(1 0 0 / 9%);
-  --sidebar-ring: oklch(0.72 0.13 170 / 55%);
-  --series-1: #3987e5;
-  --series-2: #d95926;
-  --series-3: #199e70;
-  --series-4: #c98500;
-  --series-5: #d55181;
-  --series-other: oklch(0.5 0.01 200);
+  --background: #141411;
+  --foreground: #efebe1;
+  --card: #1c1b18;
+  --card-foreground: #efebe1;
+  --popover: #1c1b18;
+  --popover-foreground: #efebe1;
+  --secondary: #262521;
+  --secondary-foreground: #efebe1;
+  --muted: #262521;
+  --muted-foreground: #aaa597;
+  --accent: #262521;
+  --accent-foreground: #efebe1;
+  --destructive: #f2735a;
+  --destructive-foreground: #141411;
+  --border: #302e29;
+  --rule-strong: #4a4740;
+  --input: #8b877c;
+  --primary: #efebe1;
+  --primary-foreground: #141411;
+  --ring: #f2c230;
+  --income: #6cc489;
+  --expense: #f2735a;
+  --warning: #f2c230;
+  --warning-foreground: #141411;
+  --warning-text: #efebe1;
+  --accent-fill: #f2c230;
+  --accent-fill-foreground: #141411;
+  --nav-indicator: #f2c230;
+  --sidebar: #0e0e0c;
+  --sidebar-foreground: #efebe1;
+  --sidebar-primary: #efebe1;
+  --sidebar-primary-foreground: #141411;
+  --sidebar-accent: #1c1b18;
+  --sidebar-accent-foreground: #efebe1;
+  --sidebar-border: #302e29;
+  --sidebar-ring: #f2c230;
+  --series-1: #d49b38;
+  --series-2: #6aa6e8;
+  --series-3: #e0785a;
+  --series-4: #8fcf9f;
+  --series-5: #c9a0dc;
+  --series-other: #76726a;
+  --overlay-shadow: 0 12px 32px -8px rgb(0 0 0 / 0.45), 0 2px 6px rgb(0 0 0 / 0.25);
 }
 
 @layer base {
@@ -161,10 +230,41 @@
   body {
     /* PWA: a página não "quica" além do fim (no iOS mostrava o fundo branco atrás do app) */
     overscroll-behavior-y: none;
+    /* sem rolagem lateral em nenhuma faixa; clip (e não hidden) mantém o position: sticky */
+    overflow-x: clip;
+  }
+  :root {
+    --gutter: 1rem;
+    @media (min-width: 48rem) {
+      --gutter: 1.5rem;
+    }
+    @media (min-width: 80rem) {
+      --gutter: 2rem;
+    }
+  }
+  html {
+    /* nada de negrito ou itálico falso: a Archivo variável tem os pesos de verdade */
+    font-synthesis: none;
+    scrollbar-color: var(--input) var(--background);
+    /* o foco do Tab não para atrás do topo (3.5rem) + cabeçalho do dia colantes nem do menu de baixo (WCAG 2.4.11) */
+    scroll-padding-top: calc(6rem + env(safe-area-inset-top));
+    scroll-padding-bottom: calc(4rem + env(safe-area-inset-bottom));
+    @media (min-width: 48rem) {
+      scroll-padding-bottom: 0;
+    }
+  }
+  /* foco visível em tudo que não desenha o próprio anel (links de lista, linhas clicáveis): 2px, na hora */
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
   }
   body {
     @apply bg-background text-foreground antialiased;
     -webkit-tap-highlight-color: transparent;
+  }
+  ::selection {
+    background: color-mix(in oklab, var(--accent-fill) 32%, transparent);
+    color: var(--foreground);
   }
   /* iOS Safari: o campo de data nativo ignora altura e largura (ficava mais alto e invadia a coluna ao lado) */
   input[type='date'],
@@ -180,10 +280,31 @@
   }
 }
 
+/* margem lateral do conteúdo (16/24/32px) que respeita o recorte do iPhone deitado; com o trilho, a esquerda é dele */
+@utility px-gutter {
+  padding-inline-start: max(var(--gutter), env(safe-area-inset-left));
+  padding-inline-end: max(var(--gutter), env(safe-area-inset-right));
+  @media (min-width: 48rem) {
+    padding-inline-start: var(--gutter);
+  }
+}
+
 @utility pb-safe {
   padding-bottom: env(safe-area-inset-bottom);
 }
 
 @utility pt-safe {
   padding-top: env(safe-area-inset-top);
+}
+
+/* Movimento reduzido: o estado muda na hora, sem transição nem animação (sheet, toast, skeleton). */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

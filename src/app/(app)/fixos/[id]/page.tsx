@@ -1,15 +1,16 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { Ellipsis, Pencil } from 'lucide-react';
-import { DetailColumns } from '@/components/layout/detail-columns';
 import { EntryRowItem } from '@/components/entries/entry-list';
 import { ActionButton } from '@/components/forms/action-button';
+import { DetailColumns } from '@/components/layout/detail-columns';
 import { PageHeader } from '@/components/layout/page-header';
 import { Amount } from '@/components/money/amount';
 import { EndTemplateForm } from '@/components/recurring/end-template-form';
 import { TemplateForm } from '@/components/recurring/template-form';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { SheetAction } from '@/components/ui/sheet-action';
+import { EmptyState } from '@/components/ui/states';
+import { Tag } from '@/components/ui/tag';
 import { getDb } from '@/db/client';
 import { listActiveCards } from '@/db/queries/cards';
 import { getTemplate, listOccurrences } from '@/db/queries/entries';
@@ -40,7 +41,7 @@ export default async function TemplatePage({ params }: PageProps<'/fixos/[id]'>)
   const effectiveDefault = compareDates(t.startMonth, month) > 0 ? t.startMonth : month;
 
   return (
-    <div className="mx-auto max-w-2xl space-y-4 lg:max-w-5xl">
+    <div className="mx-auto max-w-2xl space-y-5 lg:max-w-5xl">
       <PageHeader
         title={t.description}
         description={t.direction === 'INCOME' ? 'Receita prevista' : 'Conta a pagar'}
@@ -55,7 +56,7 @@ export default async function TemplatePage({ params }: PageProps<'/fixos/[id]'>)
           >
             <div className="space-y-3">
               <p className="text-sm text-muted-foreground">
-                Excluir apaga este fixo e as contas dele que não foram pagas (pendentes e canceladas, de
+                Excluir apaga este fixo e as contas dele que não foram pagas (a pagar e canceladas, de
                 qualquer mês). As já pagas ficam no extrato e no saldo, só deixam de ser ligadas a um fixo.
               </p>
               <ActionButton
@@ -79,31 +80,32 @@ export default async function TemplatePage({ params }: PageProps<'/fixos/[id]'>)
       <DetailColumns
         aside={
           <>
-            <Card className="gap-3 py-4">
-              <CardContent className="space-y-2 px-4 sm:px-6">
+            <section aria-label="Resumo do fixo" className="space-y-4 rounded-lg border bg-card p-4 sm:p-5">
+              <div className="space-y-2">
+                {ended && <Tag tone="neutral">{!t.isActive ? 'Desativado' : 'Encerrado'}</Tag>}
                 <Amount
                   cents={t.amountCents}
                   direction={t.direction === 'INCOME' ? 'in' : 'out'}
-                  className="block text-3xl font-semibold tracking-tight"
+                  className="block text-figure-l font-[650] tracking-[-0.025em] [font-stretch:112%] sm:text-figure-xl"
                 />
-                <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 pt-1 text-sm">
-                  <dt className="text-muted-foreground">Tipo</dt>
-                  <dd>{RECURRING_TYPE_LABEL[t.type]}</dd>
-                  <dt className="text-muted-foreground">Vencimento</dt>
-                  <dd>todo dia {t.dayOfMonth}</dd>
-                  <dt className="text-muted-foreground">Categoria</dt>
-                  <dd>
-                    {t.categoryName} · {PAYMENT_METHOD_LABEL[t.paymentMethod]}
-                  </dd>
-                  <dt className="text-muted-foreground">Período</dt>
-                  <dd className="first-letter:uppercase">
-                    {formatMonthLabel(t.startMonth)}
-                    {t.endMonth ? ` até ${formatMonthLabel(t.endMonth)}` : ' em diante'}
-                    {!t.isActive && ' (desativado)'}
-                  </dd>
-                </dl>
-              </CardContent>
-            </Card>
+              </div>
+              <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 border-t pt-4 text-sm">
+                <dt className="text-muted-foreground">Tipo</dt>
+                <dd>{RECURRING_TYPE_LABEL[t.type]}</dd>
+                <dt className="text-muted-foreground">Vencimento</dt>
+                <dd>todo dia {t.dayOfMonth}</dd>
+                <dt className="text-muted-foreground">Categoria</dt>
+                <dd>
+                  {t.categoryName}, {PAYMENT_METHOD_LABEL[t.paymentMethod]}
+                </dd>
+                <dt className="text-muted-foreground">Período</dt>
+                <dd className="first-letter:uppercase">
+                  {formatMonthLabel(t.startMonth)}
+                  {t.endMonth ? ` até ${formatMonthLabel(t.endMonth)}` : ' em diante'}
+                  {!t.isActive && ' (desativado)'}
+                </dd>
+              </dl>
+            </section>
 
             {/* só leitura; mudar e encerrar abrem painel (o vermelho cheio só dentro do "Encerrar") */}
             {!ended && (
@@ -145,28 +147,28 @@ export default async function TemplatePage({ params }: PageProps<'/fixos/[id]'>)
           </>
         }
       >
-        <Card className="gap-0 pb-0">
-          <CardHeader className="pb-3">
-            <CardTitle>Histórico</CardTitle>
-          </CardHeader>
-          <CardContent className="divide-y border-t px-0">
-            {occurrences.length === 0 ? (
-              <p className="px-4 py-6 text-center text-sm text-muted-foreground">
-                Nenhuma conta gerada ainda.
-              </p>
-            ) : (
-              occurrences.map((e) => (
-                <EntryRowItem
-                  key={e.id}
-                  e={e}
-                  today={hoje}
-                  href={`/lancamentos/${e.id}?voltar=/fixos/${t.id}`}
-                  showDate
-                />
-              ))
-            )}
-          </CardContent>
-        </Card>
+        <section aria-label="Histórico" className="overflow-hidden rounded-lg border bg-card">
+          <header className="flex min-h-12 items-center border-b px-4">
+            <h2 className="text-[1.1875rem] font-semibold tracking-[-0.01em]">Histórico</h2>
+          </header>
+          {occurrences.length === 0 ? (
+            <EmptyState>Nenhuma conta gerada ainda.</EmptyState>
+          ) : (
+            <ul className="divide-y">
+              {occurrences.map((e) => (
+                <li key={e.id}>
+                  <EntryRowItem
+                    e={e}
+                    today={hoje}
+                    href={`/lancamentos/${e.id}?voltar=/fixos/${t.id}`}
+                    showDate
+                    hideRecurring
+                  />
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
       </DetailColumns>
     </div>
   );

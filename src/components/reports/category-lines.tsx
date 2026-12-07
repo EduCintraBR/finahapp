@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { Tag } from 'lucide-react';
 import { setCategoryAction } from '@/app/(app)/relatorios/categoria/actions';
 import { CategoryPicker } from '@/components/categories/category-picker';
+import { dayLabel } from '@/components/dates/day-label';
 import { FormError } from '@/components/forms/fields';
 import { Amount } from '@/components/money/amount';
 import { Button } from '@/components/ui/button';
@@ -13,7 +14,7 @@ import { toast } from '@/components/ui/toaster';
 import type { CategoryLine } from '@/db/queries/category-detail';
 import type { CategoryOption } from '@/db/queries/lookups';
 import { categoryLabel } from '@/domain/categories';
-import { formatDateBR, formatDayLabel } from '@/domain/dates';
+import { formatDateBR, type ISODate } from '@/domain/dates';
 import { formatBRL } from '@/domain/money';
 
 /** Onde abrir o lançamento: a compra no cartão tem tela própria; os demais, o detalhe do lançamento. */
@@ -39,7 +40,7 @@ export function CategoryLines({
     return c ? categoryLabel(c.name, categories.find((p) => p.id === c.parentId)?.name ?? null) : null;
   };
 
-  const days: { date: string; items: CategoryLine[] }[] = [];
+  const days: { date: ISODate; items: CategoryLine[] }[] = [];
   for (const l of lines) {
     const last = days[days.length - 1];
     if (last && last.date === l.date) last.items.push(l);
@@ -48,38 +49,41 @@ export function CategoryLines({
 
   return (
     <>
-      <div className="space-y-4">
+      <div className="space-y-5">
         {days.map((d) => (
           <section key={d.date} aria-label={formatDateBR(d.date)}>
-            <h3 className="px-1 pb-1 text-xs font-medium text-muted-foreground first-letter:uppercase">
-              {formatDayLabel(d.date)}
-            </h3>
-            <ul className="divide-y rounded-lg border bg-card">
+            <h3 className="px-1 pb-1 text-meta font-medium text-muted-foreground">{dayLabel(d.date)}</h3>
+            <ul className="divide-y overflow-hidden rounded-lg border bg-card">
               {d.items.map((l) => {
                 const href = lineHref(l);
                 const body = (
                   <>
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-medium">{l.description}</div>
-                      <div className="truncate text-xs text-muted-foreground">
-                        {[l.detail, nameOf(l.categoryId)].filter(Boolean).join(' · ')}
+                      <div className="line-clamp-2 text-base font-[550] break-words">{l.description}</div>
+                      <div className="truncate text-meta text-muted-foreground">
+                        {[l.detail, nameOf(l.categoryId)].filter(Boolean).join(', ')}
                       </div>
                     </div>
                     <Amount
                       cents={Math.abs(l.amountCents)}
                       direction={l.amountCents < 0 ? 'in' : undefined}
-                      className="text-sm font-semibold"
+                      className="shrink-0 text-base font-semibold"
                     />
                   </>
                 );
                 return (
-                  <li key={l.key} className="flex items-center gap-1 pr-1" data-testid="category-line">
+                  <li key={l.key} className="flex items-center gap-1 pr-2" data-testid="category-line">
                     {href ? (
-                      <Link href={href} className="flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5">
+                      <Link
+                        href={href}
+                        className="flex min-h-16 min-w-0 flex-1 items-center gap-3 px-4 py-2 focus-visible:outline-offset-[-2px] pointer-fine:min-h-13"
+                      >
                         {body}
                       </Link>
                     ) : (
-                      <div className="flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5">{body}</div>
+                      <div className="flex min-h-16 min-w-0 flex-1 items-center gap-3 px-4 py-2 pointer-fine:min-h-13">
+                        {body}
+                      </div>
                     )}
                     {l.lockedReason === null ? (
                       <Button
@@ -92,7 +96,7 @@ export function CategoryLines({
                         <Tag aria-hidden />
                       </Button>
                     ) : (
-                      <span className="size-9 shrink-0" title={l.lockedReason} aria-hidden />
+                      <span className="size-11 shrink-0" title={l.lockedReason} aria-hidden />
                     )}
                   </li>
                 );
@@ -140,7 +144,7 @@ function ChangeForm({
       <DialogHeader>
         <DialogTitle>Trocar categoria</DialogTitle>
         <DialogDescription>
-          {line.description} · {formatBRL(Math.abs(line.amountCents))}. Muda só a categoria: valor e datas
+          {line.description}, {formatBRL(Math.abs(line.amountCents))}. Muda só a categoria: valor e datas
           ficam como estão.
         </DialogDescription>
       </DialogHeader>
@@ -162,14 +166,27 @@ function ChangeForm({
         </div>
         {line.recurringTemplateId && (
           <fieldset className="grid gap-2 rounded-lg border p-3 text-sm">
-            <legend className="px-1 text-xs text-muted-foreground">Este lançamento vem de um fixo</legend>
-            <label className="flex items-center gap-2">
-              <input type="radio" name="scope" value="THIS" defaultChecked /> Só este
+            <legend className="px-1 text-meta text-muted-foreground">Este lançamento vem de um fixo</legend>
+            <label className="flex min-h-11 cursor-pointer items-center gap-2.5">
+              <input
+                type="radio"
+                name="scope"
+                value="THIS"
+                defaultChecked
+                className="size-5 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2"
+              />
+              Só este
             </label>
-            <label className="flex items-center gap-2">
-              <input type="radio" name="scope" value="THIS_AND_FUTURE" /> Este e os próximos
+            <label className="flex min-h-11 cursor-pointer items-center gap-2.5">
+              <input
+                type="radio"
+                name="scope"
+                value="THIS_AND_FUTURE"
+                className="size-5 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2"
+              />
+              Este e os próximos
             </label>
-            <p className="text-xs text-muted-foreground">
+            <p className="text-meta text-muted-foreground">
               &ldquo;Este e os próximos&rdquo; também muda o fixo e as contas pendentes dali em diante. As já
               pagas ficam como estão.
             </p>

@@ -1,5 +1,6 @@
 'use client';
 
+import { ChevronRight } from 'lucide-react';
 import {
   CartesianGrid,
   Line,
@@ -33,18 +34,19 @@ const compact = new Intl.NumberFormat('pt-BR', {
   notation: 'compact',
   maximumFractionDigits: 1,
 });
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const axisLabel = (cents: number) => compact.format(Math.trunc(cents / 100));
 
 function ChartTooltip({ active, payload, label }: TooltipContentProps<ValueType, NameType>) {
   if (!active || !payload?.length) return null;
   return (
-    <div className="rounded-md border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md">
-      <div className="mb-1 font-medium first-letter:uppercase">{label}</div>
+    <div className="rounded-md border bg-popover px-3 py-2 text-meta text-popover-foreground shadow-overlay">
+      <div className="mb-1 font-medium">{cap(String(label ?? ''))}</div>
       {SERIES.map((s) => {
         const p = payload.find((x) => x.dataKey === s.key);
         return (
           <div key={s.key} className="flex items-center gap-2">
-            <span className="size-2 rounded-full" style={{ background: s.color }} aria-hidden />
+            <span className="size-2 rounded-[1px]" style={{ background: s.color }} aria-hidden />
             <span className="text-muted-foreground">{s.name}</span>
             <span className="ml-auto font-medium tabular-nums">
               {p?.value == null ? '—' : formatBRL(Number(p.value))}
@@ -69,10 +71,14 @@ export function EvolutionChart({
 }) {
   return (
     <div className="space-y-3">
-      <div className="flex gap-4 text-xs text-muted-foreground" aria-hidden>
+      <div className="flex gap-4 text-meta text-muted-foreground" aria-hidden>
         {SERIES.map((s) => (
           <span key={s.key} className="flex items-center gap-1.5">
-            <span className="h-0.5 w-4 rounded-full" style={{ background: s.color }} />
+            {s.key === active ? (
+              <span className="h-0.5 w-4 rounded-sm" style={{ background: s.color }} />
+            ) : (
+              <span className="w-4 border-t-[1.5px] border-dashed" style={{ borderColor: s.color }} />
+            )}
             {s.name}
           </span>
         ))}
@@ -112,7 +118,7 @@ export function EvolutionChart({
                 name={s.name}
                 stroke={s.color}
                 strokeWidth={s.key === active ? 2.5 : 1.5}
-                strokeOpacity={s.key === active ? 1 : 0.55}
+                strokeDasharray={s.key === active ? undefined : '4 3'}
                 connectNulls={false}
                 dot={
                   s.key === active ? { r: 3.5, fill: s.color, stroke: 'var(--card)', strokeWidth: 2 } : false
@@ -124,9 +130,15 @@ export function EvolutionChart({
           </LineChart>
         </ResponsiveContainer>
       </div>
-      <details className="text-sm">
-        <summary className="cursor-pointer text-xs text-muted-foreground">Ver em tabela</summary>
-        <table className="mt-2 w-full text-xs tabular-nums">
+      <details className="group text-sm">
+        <summary className="flex min-h-11 cursor-pointer items-center gap-1.5 text-meta text-muted-foreground [&::-webkit-details-marker]:hidden">
+          <ChevronRight
+            className="size-4 shrink-0 group-open:rotate-90 motion-safe:transition-transform motion-safe:duration-120 motion-safe:ease-concreto"
+            aria-hidden
+          />
+          Ver em tabela
+        </summary>
+        <table className="mt-2 w-full text-meta tabular-nums">
           <thead className="text-muted-foreground">
             <tr>
               <th className="py-1 text-left font-normal">Mês</th>
@@ -137,7 +149,7 @@ export function EvolutionChart({
           <tbody>
             {data.map((d) => (
               <tr key={d.month} className="border-t">
-                <td className="py-1 first-letter:uppercase">{d.label}</td>
+                <td className="py-1">{cap(d.label)}</td>
                 <td className="py-1 text-right">
                   {d.monthlyCents == null ? '—' : formatBRL(d.monthlyCents)}
                 </td>

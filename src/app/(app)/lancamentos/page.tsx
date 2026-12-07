@@ -1,13 +1,16 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { Suspense } from 'react';
 import { Search } from 'lucide-react';
 import { auth } from '@/auth';
-import { MonthKpis } from '@/components/dashboard/overview';
+import { EntriesSummary } from '@/components/entries/entries-summary';
+import { EntryDetailPane } from '@/components/entries/entry-detail';
 import { EntryList } from '@/components/entries/entry-list';
+import { DetailErrorBoundary, EntryDetailSkeleton, EntrySplitList } from '@/components/entries/entry-split';
+import { DETAIL_PARAM, withDetail } from '@/components/entries/split-url';
+import { MoreFilters } from '@/components/entries/more-filters';
 import { monthSuffix } from '@/components/layout/month-link';
 import { PageHeader } from '@/components/layout/page-header';
-import { Amount } from '@/components/money/amount';
-import { Card } from '@/components/ui/card';
 import { FilterChip } from '@/components/ui/filter-chip';
 import { Input } from '@/components/ui/input';
 import { getDb } from '@/db/client';
@@ -18,6 +21,7 @@ import { categoryLabel } from '@/domain/categories';
 import { monthStart, today, toMonthParam } from '@/domain/dates';
 import { ACCOUNT_PAYMENT_METHODS, PAYMENT_METHOD_LABEL } from '@/lib/labels';
 import { resolveMonth } from '@/lib/month';
+import { cn } from '@/lib/utils';
 import { ensureOccurrences } from '@/server/ensure-occurrences';
 
 export const metadata: Metadata = { title: 'Lançamentos' };
@@ -55,9 +59,14 @@ export default async function EntriesPage({ searchParams }: PageProps<'/lancamen
 
   const current = monthStart(hoje);
   const suffix = monthSuffix(month, current);
-  // os filtros vivem na URL: cada opção é um link que troca só o seu parâmetro
+  // D-UI-8: `?detalhe=<id>` abre o lançamento ao lado da lista (a partir de 1024px; abaixo, no lugar dela)
+  const detailId = str(sp[DETAIL_PARAM]);
+  // os filtros vivem na URL: cada opção é um link que troca só o seu parâmetro (e fecha o painel: o item aberto
+  // pode não estar mais na lista filtrada)
   const params = Object.fromEntries(
-    Object.entries(sp).flatMap(([k, v]) => (typeof v === 'string' && v !== '' ? [[k, v]] : [])),
+    Object.entries(sp).flatMap(([k, v]) =>
+      typeof v === 'string' && v !== '' && k !== DETAIL_PARAM ? [[k, v]] : [],
+    ),
   );
   const hrefWith = (key: string, value?: string) => {
     const next = new URLSearchParams(params);
@@ -73,7 +82,9 @@ export default async function EntriesPage({ searchParams }: PageProps<'/lancamen
       ...choices.map(([v, label]) => ({ label, href: hrefWith(key, v), active: v === current })),
     ],
   });
-  const chips = [
+
+  // UX-5: os 3 filtros mais usados à vista; Meio, De quem é e Quem lançou reunidos em "Mais filtros"
+  const primaryChips = [
     {
       label: 'Tipo',
       ...chip('tipo', filters.kind, 'Receitas e despesas', [
@@ -83,9 +94,9 @@ export default async function EntriesPage({ searchParams }: PageProps<'/lancamen
     },
     {
       label: 'Situação',
-      ...chip('status', filters.status, 'Pagos e pendentes', [
+      ...chip('status', filters.status, 'Todas', [
         ['POSTED', 'Pagos'],
-        ['PENDING', 'Pendentes'],
+        ['PENDING', 'A pagar ou receber'],
       ]),
     },
     {
@@ -94,8 +105,6 @@ export default async function EntriesPage({ searchParams }: PageProps<'/lancamen
         'categoria',
         filters.categoryId,
         'Todas as categorias',
-        // mesmo nome em despesa e receita (ex.: Empréstimo): a de receita ganha o sufixo
-        // mãe e filhas juntas: "Mercado", "Mercado › Hortifruti" (filtrar pela mãe inclui as filhas)
         categories
           .map((c) => ({
             c,
@@ -110,6 +119,8 @@ export default async function EntriesPage({ searchParams }: PageProps<'/lancamen
           ]),
       ),
     },
+  ];
+  const secondaryGroups = [
     {
       label: 'Meio',
       ...chip(
@@ -139,30 +150,24 @@ export default async function EntriesPage({ searchParams }: PageProps<'/lancamen
 
   const activeFilters = Object.entries(filters).filter(([k, v]) => k !== 'month' && v !== undefined).length;
   const mesParam = toMonthParam(month);
+  const clearHref = `/lancamentos?mes=${mesParam}`;
   const returnTo = `/lancamentos?${new URLSearchParams(params)}`;
+  const listHref = `/lancamentos${withDetail(params, null)}`;
+  const paneHref = detailId ? `/lancamentos${withDetail(params, detailId)}` : listHref;
+  // abaixo de 1024px, com o painel aberto (link direto, iPad girado), o detalhe ocupa a tela no lugar da lista
+  const listOnlyWide = detailId ? 'hidden lg:block' : undefined;
 
   return (
-    <div className="space-y-4">
-      {/* Fixos, Empréstimos, Importar e Conferir ficam no "Mais" (celular) e na sidebar (desktop) */}
+    <div className="space-y-5">
       <PageHeader title="Lançamentos" />
 
       {summary && (
-        <Card className="gap-0 py-0" aria-label="Resumo do mês">
-          <MonthKpis summary={summary} suffix={suffix} wide />
-          <div
-            className="flex items-baseline justify-between gap-3 border-t px-4 py-3 text-sm sm:px-6"
-            data-testid="kpi-saidas"
-          >
-            <span>
-              <span className="font-medium">Saídas do mês</span>
-              <span className="block text-xs text-muted-foreground">já saiu + a pagar, com atrasados</span>
-            </span>
-            <Amount cents={summary.outTotalCents} className="text-lg font-semibold whitespace-nowrap" />
-          </div>
-        </Card>
+        <div className={listOnlyWide}>
+          <EntriesSummary summary={summary} suffix={suffix} />
+        </div>
       )}
 
-      <div className="space-y-2">
+      <div className={cn('space-y-2.5', listOnlyWide)}>
         <form method="get" role="search" className="relative">
           {Object.entries(params)
             .filter(([k]) => k !== 'q')
@@ -182,37 +187,64 @@ export default async function EntriesPage({ searchParams }: PageProps<'/lancamen
             className="pl-9"
           />
         </form>
-        <div
-          className="-mx-4 flex [scrollbar-width:none] gap-2 overflow-x-auto px-4 pb-1"
-          aria-label="Filtros"
-        >
-          {chips.map((c) => (
+        <div className="flex flex-wrap items-center gap-2" aria-label="Filtros">
+          {primaryChips.map((c) => (
             <FilterChip key={c.label} label={c.label} value={c.value} options={c.options} />
           ))}
+          <MoreFilters groups={secondaryGroups} />
           {activeFilters > 0 && (
             <Link
-              href={`/lancamentos?mes=${mesParam}`}
-              className="inline-flex h-8 shrink-0 items-center px-2 text-sm font-medium whitespace-nowrap text-primary"
+              href={clearHref}
+              className="inline-flex min-h-11 shrink-0 items-center rounded-md px-2 text-sm font-semibold underline decoration-rule-strong underline-offset-4 transition-[background-color] duration-120 ease-concreto hover:bg-accent focus-visible:outline-offset-2"
             >
               Limpar filtros
             </Link>
           )}
         </div>
         {activeFilters > 0 && (
-          <p className="text-xs text-muted-foreground">
+          <p className="text-meta text-muted-foreground">
             O resumo acima é do mês inteiro; a lista segue os filtros.
           </p>
         )}
       </div>
 
-      <EntryList
-        entries={entries}
-        today={hoje}
-        returnTo={returnTo}
-        month={month}
-        viewerId={session?.user?.id}
-        table
-      />
+      <div
+        className={cn(
+          detailId &&
+            'lg:grid lg:grid-cols-[minmax(0,1fr)_23rem] lg:items-start lg:gap-5 xl:grid-cols-[minmax(0,1fr)_24rem] xl:gap-6 2xl:grid-cols-[minmax(0,1fr)_26rem]',
+        )}
+      >
+        <div className={cn('min-w-0', listOnlyWide)}>
+          <EntrySplitList activeId={detailId}>
+            <EntryList
+              entries={entries}
+              today={hoje}
+              returnTo={returnTo}
+              month={month}
+              viewerId={session?.user?.id}
+              table
+              hasFilters={activeFilters > 0}
+              clearHref={clearHref}
+              activeId={detailId}
+            />
+          </EntrySplitList>
+        </div>
+        {detailId && (
+          // não é diálogo: os atalhos N, /, [ e ] seguem valendo com o painel aberto; rolagem própria abaixo do topo;
+          // a folga de 4px (-m-1 p-1) é para o `overflow` não cortar o anel de foco
+          <aside
+            aria-label="Detalhe do lançamento"
+            data-testid="entry-detail-pane"
+            className="min-w-0 lg:sticky lg:top-[calc(3.5rem+1rem+env(safe-area-inset-top))] lg:-m-1 lg:max-h-[calc(100dvh-5.5rem-env(safe-area-inset-top))] lg:overflow-y-auto lg:overscroll-contain lg:p-1"
+          >
+            <DetailErrorBoundary key={detailId} closeHref={listHref}>
+              <Suspense key={detailId} fallback={<EntryDetailSkeleton />}>
+                <EntryDetailPane id={detailId} listHref={listHref} paneHref={paneHref} users={users} />
+              </Suspense>
+            </DetailErrorBoundary>
+          </aside>
+        )}
+      </div>
     </div>
   );
 }

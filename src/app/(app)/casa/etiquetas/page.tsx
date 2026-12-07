@@ -8,7 +8,6 @@ import { entryLabel } from '@/components/stock/format';
 import { PrintButton } from '@/components/stock/print-button';
 import { expiryWord } from '@/components/stock/stock-icons';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { getDb } from '@/db/client';
 import { lotDetail, type LotDetail } from '@/db/queries/stock';
@@ -50,7 +49,7 @@ function Label({ detail, qr }: { detail: LotDetail; qr: string }) {
         <p className="truncate text-[7cqw] leading-tight font-semibold">{product.name}</p>
         <p className="text-[4.5cqw] leading-tight text-neutral-600">
           {lot.packageName}
-          {content && ` · ${content}`}
+          {content && ` de ${content}`}
         </p>
         <p className="mt-[3cqw] font-mono text-[23cqw] leading-none font-bold tracking-tight">{lot.code}</p>
         <dl className="mt-[6cqw] space-y-[2cqw] text-[6cqw] leading-tight">
@@ -123,42 +122,44 @@ export default async function LabelsPage({ searchParams }: PageProps<'/casa/etiq
     <div className="mx-auto max-w-2xl space-y-4 print:m-0 print:max-w-none print:space-y-0">
       {/* A4 retrato sem margem: as etiquetas ocupam a folha inteira, em quartos */}
       <style>{'@page { size: A4 portrait; margin: 0; }'}</style>
-      <div className="space-y-4 print:hidden">
+      <div className="space-y-5 print:hidden">
         <PageHeader
           title="Etiquetas"
-          description={`${lot.code} · ${detail.product.name}`}
+          description={`${lot.code}, ${detail.product.name}`}
           back={{ href: `/casa/lotes/${lot.id}`, label: lot.code }}
         />
-        <Card>
-          <CardContent>
-            <form className="grid grid-cols-2 items-end gap-3 sm:grid-cols-[1fr_1fr_auto]">
-              <input type="hidden" name="lote" value={lot.id} />
-              <Field label="Quantas etiquetas" htmlFor="labels-count">
-                <Input
-                  id="labels-count"
-                  name="n"
-                  type="number"
-                  inputMode="numeric"
-                  min={1}
-                  max={MAX_LABELS}
-                  defaultValue={count}
-                  className="text-base tabular-nums"
-                />
-              </Field>
-              <Field label="Começar na posição" htmlFor="labels-start">
-                <NativeSelect id="labels-start" name="inicio" defaultValue={String(start)}>
-                  <option value="1">1 (folha nova)</option>
-                  <option value="2">2 (pular 1)</option>
-                  <option value="3">3 (pular 2)</option>
-                  <option value="4">4 (pular 3)</option>
-                </NativeSelect>
-              </Field>
-              <Button type="submit" variant="outline" className="col-span-2 sm:col-span-1">
-                Atualizar
-              </Button>
-            </form>
-          </CardContent>
-        </Card>
+        <section aria-label="Opções das etiquetas" className="rounded-lg border bg-card p-4 sm:p-5">
+          <form className="grid grid-cols-2 items-end gap-3 sm:grid-cols-[1fr_1fr_auto]">
+            <input type="hidden" name="lote" value={lot.id} />
+            <Field label="Quantas etiquetas" htmlFor="labels-count">
+              <Input
+                id="labels-count"
+                name="n"
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={MAX_LABELS}
+                defaultValue={count}
+                className="text-base tabular-nums"
+              />
+            </Field>
+            <Field label="Começar na posição" htmlFor="labels-start">
+              <NativeSelect id="labels-start" name="inicio" defaultValue={String(start)}>
+                <option value="1">1 (folha nova)</option>
+                <option value="2">2 (pular 1)</option>
+                <option value="3">3 (pular 2)</option>
+                <option value="4">4 (pular 3)</option>
+              </NativeSelect>
+            </Field>
+            <Button
+              type="submit"
+              variant="outline"
+              className="col-span-2 focus-visible:outline-2 focus-visible:outline-offset-2 sm:col-span-1"
+            >
+              Atualizar
+            </Button>
+          </form>
+        </section>
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-sm text-muted-foreground">
             {count} {count === 1 ? 'etiqueta' : 'etiquetas'} em {sheets.length}{' '}
@@ -181,7 +182,7 @@ export default async function LabelsPage({ searchParams }: PageProps<'/casa/etiq
               className="aspect-[105/148.5] overflow-hidden rounded-md border border-dashed border-neutral-400 print:aspect-auto print:h-[148.5mm] print:w-[105mm] print:rounded-none print:border-0"
             >
               {cell === null ? (
-                <div className="flex size-full items-center justify-center text-xs text-muted-foreground print:hidden">
+                <div className="flex size-full items-center justify-center text-meta text-muted-foreground print:hidden">
                   Posição já usada
                 </div>
               ) : (

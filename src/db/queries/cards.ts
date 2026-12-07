@@ -6,7 +6,7 @@ import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { centsFromDb } from '@/server/context';
 import { isAdvancePayment } from '@/domain/card/advance';
 import { availableLimit, invoiceState, remainingToPay, type InvoiceState } from '@/domain/card/invoices';
-import { isCurrentOpenInvoice, purchaseWindow } from '@/domain/card/current-invoice';
+import { isCurrentOpenInvoice, previousClosingDate, purchaseWindow } from '@/domain/card/current-invoice';
 import { placePurchase, purchaseInterest } from '@/domain/card/store-credit';
 import { compareDates, monthStart, type ISODate } from '@/domain/dates';
 import type { AnyDB } from '../client';
@@ -177,6 +177,8 @@ export async function listCardSummaries(db: AnyDB, today: ISODate, opts: { cardI
         current ?? { ...currentWindow, id: null, totalCents: 0, paidCents: 0 },
         today,
       ),
+      // fonte única (D98/D99): mesma regra de getInvoiceDetail e do servidor para adiantar e lançar na fatura atual
+      isCurrentOpenInvoice: Boolean(current && isCurrentOpenInvoice(c, current, mine, today)),
       unpaidClosed: toPay,
       activeInstallmentPlans: p?.active ?? 0,
       lastInstallmentMonth: p?.lastMonth ?? null,
@@ -288,6 +290,8 @@ export async function getInvoiceDetail(db: AnyDB, invoiceId: string, today: ISOD
     ),
     // D98/D99: a fatura atual em aberto (adiantar e lançar compra)
     isCurrentOpenInvoice: currentOpen,
+    // Régua do ciclo (R3): fechamento do ciclo anterior; null na 1ª fatura de crediário
+    previousClosingDate: previousClosingDate(inv.card, inv.invoice, allRows),
     items,
     payments: payments.map((p) => ({
       ...p,

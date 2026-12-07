@@ -1,7 +1,7 @@
 import { Bath, Boxes, Droplets, Pill, Shirt, SprayCan, Wheat, type LucideIcon } from 'lucide-react';
 import { formatDateBR, type ISODate } from '@/domain/dates';
 import type { ExpiryLevel } from '@/domain/stock/quantity';
-import { cn } from '@/lib/utils';
+import { Tag } from '@/components/ui/tag';
 
 /** Ícones das categorias da Casa (nome do Lucide em stock_categories.icon); desconhecido → caixas. */
 const ICONS: Record<string, LucideIcon> = {
@@ -26,67 +26,38 @@ export function expiryWord(kind: ExpiryKind, level: ExpiryLevel): string {
   return level === 'expired' ? 'Venceu' : 'Vence';
 }
 
-/** Selo da validade: vencido em vermelho, vencendo (30 dias) em amarelo; a palavra diz a situação, não só a cor. */
-export function ExpiryBadge({
-  date,
-  level,
-  kind = 'EXPIRY',
-  className,
-}: {
-  date: ISODate | null;
-  level: ExpiryLevel | null;
-  kind?: ExpiryKind;
-  className?: string;
-}) {
+/**
+ * Validade como fato da linha (DESIGN.md §8, Tag sempre com texto): vencido em `late` (perigo cheio), vencendo em 30
+ * dias no fio (`neutral`, como "Perto do limite", sem amarelo) e em dia como texto simples, sem tag. Devolve `null`
+ * sem data, para a lista de fatos não deixar vírgula sobrando.
+ */
+export function expiryTag(date: ISODate | null, level: ExpiryLevel | null, kind: ExpiryKind = 'EXPIRY') {
   if (!date || !level) return null;
+  const text = `${expiryWord(kind, level)} ${formatDateBR(date)}`;
+  if (level === 'ok') return <span key="expiry">{text}</span>;
   return (
-    <span
-      className={cn(
-        'inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap',
-        level === 'expired' && 'bg-expense/15 text-expense',
-        level === 'soon' && 'bg-warning/20 text-warning-text',
-        level === 'ok' && 'bg-muted text-muted-foreground',
-        className,
-      )}
-    >
-      {expiryWord(kind, level)} {formatDateBR(date)}
-    </span>
+    <Tag key="expiry" tone={level === 'expired' ? 'late' : 'neutral'}>
+      {text}
+    </Tag>
   );
 }
 
-/** Conferência periódica (D85): "Conferir" em amarelo quando a data chegou. */
-export function CheckBadge({
-  date,
-  due,
-  className,
-}: {
-  date: ISODate | null;
-  due: boolean;
-  className?: string;
-}) {
+/** Conferência periódica (D85): quando a data chegou, "Conferir dd/mm/aaaa" no fio; antes, só o texto. */
+export function checkTag(date: ISODate | null, due: boolean) {
   if (!date) return null;
+  if (!due) return <span key="check">Conferir em {formatDateBR(date)}</span>;
   return (
-    <span
-      className={cn(
-        'inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap',
-        due ? 'bg-warning/20 text-warning-text' : 'bg-muted text-muted-foreground',
-        className,
-      )}
-    >
-      {due ? 'Conferir' : 'Conferir em'} {formatDateBR(date)}
-    </span>
+    <Tag key="check" tone="neutral">
+      Conferir {formatDateBR(date)}
+    </Tag>
   );
 }
 
-export function LowBadge({ className }: { className?: string }) {
+/** Abaixo do estoque mínimo: "Acabando" no fio (sem amarelo, como "Perto do limite"). */
+export function lowTag() {
   return (
-    <span
-      className={cn(
-        'inline-flex shrink-0 items-center rounded-full bg-warning/20 px-2 py-0.5 text-xs font-medium text-warning-text',
-        className,
-      )}
-    >
+    <Tag key="low" tone="neutral">
       Acabando
-    </span>
+    </Tag>
   );
 }

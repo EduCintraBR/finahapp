@@ -20,15 +20,14 @@ const noHorizontalScroll = async () =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
 /** "R$ 1.234,56" → centavos (o primeiro valor do texto). */
 const cents = (text: string) => {
-  const m = /(-?)R\$\s([\d.]+),(\d{2})/.exec(text.replace(/ /g, ' '));
+  const m = /([-−]?)\s?R\$\s([\d.]+),(\d{2})/.exec(text.replace(/\s/g, ' '));
   if (!m) throw new Error(`sem valor em: ${text}`);
   return (m[1] ? -1 : 1) * Number(m[2]!.replace(/\./g, '') + m[3]);
 };
-const homeCard = (label: string) => page.locator('[data-slot=card]').filter({ hasText: label }).first();
 const balance = async () => {
   await page.goto('/');
-  // o card traz "Saldo atual · Conta principal R$ x": o primeiro valor é o saldo
-  return cents(await visibleText(homeCard('Saldo atual')));
+  // a região do saldo traz "Saldo atual, Conta principal R$ x": o primeiro valor é o saldo
+  return cents(await visibleText(page.getByRole('region', { name: 'Saldo' })));
 };
 const kpiAmount = async (slug: string) => cents(await visibleText(page.getByTestId(`kpi-${slug}`)));
 
@@ -56,8 +55,7 @@ test('despesa lançada sem "Já paguei" fica a pagar (vencida se a data passou) 
   const opening = monthStart(today()); // primeiro dia do controle: a data mais antiga permitida
   await newExpense('Cemig vencida', 31_000, { paid: false, date: opening });
   const row = page.getByRole('link', { name: /Cemig vencida/ });
-  await expect(row).toContainText('Pendente');
-  if (opening !== today()) await expect(row).toContainText('Atrasada desde');
+  await expect(row).toContainText(opening !== today() ? 'Atrasada desde' : 'Vence hoje');
   expect(await balance()).toBe(before); // continua tudo na conta
 
   // aparece em "Pendentes" na Home, pronta para a baixa
@@ -97,8 +95,8 @@ test('receita sem "Recebi" fica a receber e atrasada, e só entra no saldo na ba
   await expect(page).toHaveURL(/\/lancamentos(\?|$)/);
 
   const row = page.getByRole('link', { name: /Freela a receber/ });
-  await expect(row).toContainText('Pendente');
-  if (opening !== today()) await expect(row).toContainText('Atrasada desde');
+  // receita vencida é "Atrasado" (conta e fatura, "Atrasada"), igual na Início, no Resumo e no detalhe
+  await expect(row).toContainText(opening !== today() ? 'Atrasado desde' : 'Vence hoje');
   expect(await balance()).toBe(before); // não entrou sozinha, mesmo com a data já vencida
 
   await row.click();
@@ -113,11 +111,11 @@ test('despesa que nasceu paga pode voltar a "a pagar"', async () => {
   await newExpense('Paga sem querer', 1_000, { paid: true, date: today() });
   const row = page.getByRole('link', { name: /Paga sem querer/ });
   await expect(row).toBeVisible();
-  await expect(row).not.toContainText('Pendente'); // pago é o caso normal: sem selo
+  await expect(row).not.toContainText(/A pagar|Vence hoje|Atrasada/); // pago é o caso normal: sem selo
   await row.click();
   await moreAction(page, 'Marcar como a pagar');
   await page.getByRole('alertdialog').getByRole('button', { name: 'Marcar como a pagar' }).click();
-  await expect(page.getByText('Pendente').first()).toBeVisible();
+  await expect(page.getByText('A pagar', { exact: true }).first()).toBeVisible();
   await expect(page.getByRole('button', { name: 'Marcar como a pagar' })).toHaveCount(0);
 });
 
@@ -137,7 +135,7 @@ test('despesa paga: na edição, desmarcar "Já paguei" e salvar a devolve para 
   await form.getByRole('button', { name: 'Salvar alterações' }).click();
 
   await expect(page).toHaveURL(/\/lancamentos/);
-  await expect(page.getByRole('link', { name: /Cemig Outubro/ })).toContainText('Pendente');
+  await expect(page.getByRole('link', { name: /Cemig Outubro/ })).toContainText('Vence hoje');
   expect(await balance()).toBe(before + 5_000); // o valor voltou para o saldo
 });
 
@@ -165,8 +163,28 @@ test('receita recebida: na edição, desmarcar "Recebi" e salvar a devolve para 
   await form.getByRole('button', { name: 'Salvar alterações' }).click();
 
   await expect(page).toHaveURL(/\/lancamentos/);
-  await expect(page.getByRole('link', { name: /Venda recebida/ })).toContainText('Pendente');
+  await expect(page.getByRole('link', { name: /Venda recebida/ })).toContainText('Vence hoje');
   expect(await balance()).toBe(before - 8_000); // saiu do saldo até a baixa
+});
+
+test('"Voltar" no passo do aporte: corrige o valor e confirma sem aporte', async () => {
+  const bal = await balance();
+  expect(bal, 'precisa de saldo positivo para pagar sem aporte').toBeGreaterThan(0);
+  await newExpense('Conta digitada errada', bal + 50_000, { paid: false, date: today() });
+  await page.goto('/');
+  const dialog = await openPayment(page, await homePending(page, 'Conta digitada errada'));
+  await dialog.getByRole('button', { name: 'Confirmar' }).click();
+  await expect(dialog.getByRole('heading', { name: 'Falta saldo na conta' })).toBeVisible();
+
+  // volta, baixa o valor para caber no saldo e confirma sem preencher "De onde veio": o aporte fica desligado
+  await dialog.getByRole('button', { name: 'Voltar' }).click();
+  await expect(dialog.getByTestId('funding-fields')).toBeHidden();
+  await expect(dialog.getByRole('alert')).toHaveCount(0); // o erro de saldo antigo sai junto
+  const pay = Math.min(bal, 1_000);
+  await dialog.getByLabel('Valor pago').fill(String(pay));
+  await dialog.getByRole('button', { name: 'Confirmar' }).click();
+  await expect(dialog).toBeHidden();
+  expect(await balance()).toBe(bal - pay); // nenhum aporte entrou
 });
 
 test('dar baixa sem saldo pede o aporte, com observação; o aporte entra no saldo e fica fora de "Entrou"', async () => {

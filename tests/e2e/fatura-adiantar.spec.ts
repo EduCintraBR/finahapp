@@ -3,7 +3,7 @@
  * Desfazer, e o efeito em saldo, limite e "A pagar" sem contar duas vezes. Fatura futura não oferece adiantar;
  * fatura fechada continua com "Pagar fatura". Nenhuma data ou mês fixo: tudo sai de hoje e da regra do cartão.
  */
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { resolveInvoice } from '../../src/domain/card/invoices';
 import { addMonths, monthStart, toMonthParam, today } from '../../src/domain/dates';
 import { tryParseBRL } from '../../src/domain/money';
@@ -16,16 +16,16 @@ test.describe.configure({ mode: 'serial' });
 
 const CARD = 'Cartão Adiantar D98';
 const rule = { closingDay: 13, dueDay: 20 }; // vencimento 20 → fechamento sugerido 13
-const current = resolveInvoice(today(), [], rule); // a fatura que recebe uma compra feita hoje
 const brl = (s: string) => new RegExp(`R\\$\\s${s.replace(/\./g, '\\.')}`);
-// "A pagar" do mês em que a fatura atual vence (sem ?mes= quando é o mês corrente)
-const dueQs =
-  monthStart(current.dueDate) === monthStart(today()) ? '' : `?mes=${toMonthParam(current.dueDate)}`;
 
 let page: Page;
+let current: ReturnType<typeof resolveInvoice>; // a fatura que recebe uma compra feita hoje
+// "A pagar" do mês em que a fatura atual vence (sem ?mes= quando é o mês corrente)
+let dueQs = '';
 let cardUrl = '';
 let invoiceUrl = '';
 let balanceBefore = 0;
+let rulerPayBefore = 0;
 
 const advanceBtn = () => page.getByRole('button', { name: 'Adiantar fatura' });
 const payBtn = () => page.getByRole('button', { name: 'Pagar fatura' });
@@ -33,6 +33,14 @@ const remaining = () => page.getByTestId('invoice-remaining');
 const available = () => page.getByText(/^Disponível/).first();
 const noHorizontalScroll = async () =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+
+/** Quantidade de itens "a pagar" na régua do mês do vencimento da fatura (0 quando não há). */
+async function rulerPayCount(): Promise<number> {
+  await page.goto(`/${dueQs}`);
+  const label = (await page.getByTestId('month-ruler').getAttribute('aria-label')) ?? '';
+  const m = /(\d+)\s+a pagar/.exec(label);
+  return m ? Number(m[1]) : 0;
+}
 
 /** Saldo da conta na Início, em centavos. */
 async function balance(): Promise<number> {
@@ -60,12 +68,16 @@ async function advance(amount?: string) {
 }
 
 test.beforeAll(async ({ browser }) => {
+  const hoje = today();
+  current = resolveInvoice(hoje, [], rule);
+  dueQs = monthStart(current.dueDate) === monthStart(hoje) ? '' : `?mes=${toMonthParam(current.dueDate)}`;
   page = await browser.newPage({ viewport: { width: 375, height: 812 } });
   await login(page, e2eEnv.users.eduardo);
 });
 test.afterAll(async () => page.close());
 
 test('fatura atual em aberto mostra "Adiantar fatura" (não "Pagar fatura")', async () => {
+  rulerPayBefore = await rulerPayCount();
   await page.goto('/cartoes/novo');
   await page.getByLabel('Nome').fill(CARD);
   await page.getByLabel('Dia do vencimento').fill(String(rule.dueDay));
@@ -88,6 +100,8 @@ test('fatura atual em aberto mostra "Adiantar fatura" (não "Pagar fatura")', as
   await expect(payBtn()).toHaveCount(0);
   await expect(page.getByText('Falta pagar (até agora)')).toBeVisible();
   await noHorizontalScroll();
+  // a fatura com saldo soma +1 na régua do mês do vencimento (listInvoicesDue)
+  expect(await rulerPayCount()).toBe(rulerPayBefore + 1);
   balanceBefore = await balance();
 });
 
@@ -126,6 +140,8 @@ test('adiantar o resto: falta R$ 0,00, a fatura segue Aberta e o botão some', a
   await expect(advanceBtn()).toHaveCount(0);
   expect(await balance()).toBe(balanceBefore - 10_000);
   await expect(await toPayLine()).toHaveCount(0);
+  // quitada: sai da régua do mês do vencimento
+  expect(await rulerPayCount()).toBe(rulerPayBefore);
 });
 
 test('compra nova depois de quitar volta a somar no que falta e o botão volta', async () => {
@@ -146,7 +162,7 @@ test('Desfazer um adiantamento devolve saldo, limite e o que falta pagar', async
   await page.goto(invoiceUrl);
   // a linha do adiantamento de 40,00 (cada linha tem a data, o selo, o valor e o Desfazer)
   const row = page
-    .locator('div.flex.items-center.gap-3')
+    .getByRole('listitem')
     .filter({ hasText: /R\$\s40,00/ })
     .filter({ has: page.getByRole('button', { name: 'Desfazer', exact: true }) });
   await expect(row).toHaveCount(1);
@@ -204,5 +220,38 @@ test('fatura fechada continua com "Pagar fatura", sem o selo de adiantado', asyn
   await expect(page.getByText('Paga', { exact: true }).first()).toBeVisible();
   await expect(page.getByText('Pagamentos', { exact: true })).toBeVisible();
   await expect(page.getByText('Adiantado', { exact: true })).toHaveCount(0);
+  await noHorizontalScroll();
+});
+
+test('tela do cartão (UX-11): adianta a fatura atual direto do bloco do topo', async () => {
+  // o teste anterior pôs a 3ª parcela do sofá (R$ 10,00) na fatura atual: os valores vêm da tela, não fixos
+  const cents = async (l: Locator) => {
+    const m = (await l.textContent())!.match(/([\d.]+,\d{2})/)!;
+    return Number(m[1]!.replace(/\./g, '').replace(',', ''));
+  };
+  const asBrl = (c: number) =>
+    brl(`${Math.floor(c / 100).toLocaleString('pt-BR')},${String(c % 100).padStart(2, '0')}`);
+  await page.goto(cardUrl);
+  const remainingCard = page.getByTestId('card-invoice-remaining');
+  const paidCard = page.getByTestId('card-invoice-paid');
+  await expect(remainingCard).toContainText(brl('75,00')); // 65,00 + 10,00 do sofá
+  const due = await cents(remainingCard);
+  const paid = await cents(paidCard);
+  const free = await cents(available());
+  await expect(advanceBtn()).toBeVisible();
+  // UX-12: "Lançar compra" do bloco "Fatura atual" leva o mesmo &fatura= da tela da fatura
+  await expect(page.getByRole('link', { name: 'Lançar compra' })).toHaveAttribute(
+    'href',
+    new RegExp(
+      `^/lancamentos/novo\\?tipo=cartao&cartao=${cardUrl.split('/').pop()}&fatura=${invoiceUrl.split('/').pop()}$`,
+    ),
+  );
+  await noHorizontalScroll();
+
+  await advance(); // sugestão = o que falta
+  await expect(remainingCard).toContainText(brl('0,00'));
+  await expect(paidCard).toContainText(asBrl(paid + due));
+  await expect(advanceBtn()).toHaveCount(0);
+  await expect(available()).toContainText(asBrl(free + due));
   await noHorizontalScroll();
 });
