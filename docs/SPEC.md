@@ -255,6 +255,14 @@ Seletor de mês no topo, com o padrão no mês atual.
 
 - Email + senha (argon2id), sessão de 30 dias, renovada quando o navegador carrega uma página (navegar por dentro do app não renova).
 - Rate limit no login.
+- Tudo exige login, menos `/login`, `/privacy`, `/api/auth/*` e `/api/health*` (`isPublicPath`) e os arquivos estáticos.
+
+**Página de privacidade (`/privacy`)** (pedido do usuário, 07/12/2026)
+
+- Abre sem login e com login, sem redirecionar. Só o caminho exato é público: `/privacy/x` e variações exigem login, e o Next leva `/privacy/` para `/privacy`.
+- Não lê sessão nem banco e não carrega nada de fora. É renderizada a cada pedido, como as outras páginas, por causa do nonce do CSP (D64).
+- Texto, contato e data da última atualização ficam só em `src/content/privacy.tsx`.
+- O `/login` tem o link "Política de privacidade". "Voltar para o app" leva ao Início; sem sessão, o proxy manda para o login.
 
 **PWA**
 

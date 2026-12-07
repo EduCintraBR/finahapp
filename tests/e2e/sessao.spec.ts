@@ -192,6 +192,88 @@ test('sem sessão, o que é público continua no ar e as APIs respondem 401', as
   expect(new URL(out.headers().location!, e2eEnv.baseURL).pathname).toBe('/login');
 });
 
+test('/privacy abre sem sessão, com sessão e com cookie que não vale mais, sem redirecionar', async ({
+  request,
+}) => {
+  const { token, sessionVersion } = await tokenFactory();
+  const cookies: [string, string | null][] = [
+    ['sem sessão', null],
+    ['com sessão', await token()],
+    ['revogado', await token({ sv: sessionVersion - 1 })],
+    ['lixo', 'nao-e-um-token'],
+  ];
+  for (const [name, cookie] of cookies)
+    for (const [kind, headers] of REQUESTS) {
+      // RSC sem o `?_rsc=` certo leva um redirecionamento do Next para a mesma rota: vale onde termina
+      const res = await request.get('/privacy', {
+        headers: { ...headers, ...(cookie ? { Cookie: `${COOKIE}=${cookie}` } : {}) },
+        maxRedirects: headers.RSC ? 1 : 0,
+      });
+      const label = `${name}, ${kind}`;
+      expect.soft(res.status(), `${label}: status`).toBe(200);
+      expect.soft(new URL(res.url()).pathname, `${label}: fim`).toBe('/privacy');
+      expect
+        .soft((await res.text()).includes(e2eEnv.users.eduardo.name), `${label}: traz o nome`)
+        .toBe(false);
+    }
+  expect((await get(request, '/privacy?x=1')).status()).toBe(200);
+});
+
+test('sem sessão, só o caminho exato de /privacy é público', async ({ request }) => {
+  for (const path of ['/privacy/x', '/privacyx', '/Privacy', '/%70rivacy', '/privacy%2fx', '/privacy;x'])
+    for (const [kind, headers] of REQUESTS) {
+      const res = await get(request, path, headers);
+      const label = `${kind} ${path}`;
+      expect.soft(res.status(), `${label}: status`).toBe(307);
+      expect
+        .soft(
+          new URL(res.headers().location ?? '/sem-location', e2eEnv.baseURL).pathname,
+          `${label}: destino`,
+        )
+        .toBe('/login');
+    }
+  // a barra final é tirada pelo Next antes do proxy
+  const slash = await get(request, '/privacy/');
+  expect(slash.status()).toBe(308);
+  expect(new URL(slash.headers().location!, e2eEnv.baseURL).pathname).toBe('/privacy');
+});
+
+test('/privacy tem o mesmo CSP e os mesmos cabeçalhos do login e não carrega nada de fora', async ({
+  page,
+}) => {
+  const outside: string[] = [];
+  const errors: string[] = [];
+  page.on('request', (r) => {
+    if (/^https?:/.test(r.url()) && new URL(r.url()).origin !== e2eEnv.baseURL) outside.push(r.url());
+  });
+  page.on('console', (m) => {
+    if (m.type() === 'error') errors.push(m.text());
+  });
+  const security = async (path: string) => {
+    const h = (await page.goto(path))!.headers();
+    return [
+      h['content-security-policy']?.replace(/'nonce-[^']+'/, "'nonce'"),
+      h['x-content-type-options'],
+      h['x-frame-options'],
+      h['referrer-policy'],
+      h['cross-origin-opener-policy'],
+      h['cross-origin-resource-policy'],
+      h['permissions-policy'],
+    ];
+  };
+  const login = await security('/login');
+  expect(login[0]).toContain("'nonce'");
+  await page.getByRole('link', { name: 'Política de privacidade' }).click();
+  await expect(page).toHaveURL('/privacy');
+  expect(await security('/privacy')).toEqual(login);
+  await expect(page.getByRole('heading', { level: 1, name: 'Privacidade' })).toBeVisible();
+  expect(outside).toEqual([]);
+  expect(errors).toEqual([]);
+
+  await page.getByRole('link', { name: 'Voltar para o app' }).first().click();
+  await expect(page).toHaveURL(/\/login/);
+});
+
 test('sem sessão, o login volta para a tela pedida', async ({ page }) => {
   await page.goto('/lancamentos?mes=2026-11');
   await expect(page).toHaveURL(/\/login\?callbackUrl=/);

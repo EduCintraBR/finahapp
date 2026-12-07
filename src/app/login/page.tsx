@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import Link from 'next/link';
 import { BrandMark } from '@/components/layout/logo';
 import { LoginForm } from './login-form';
 
@@ -22,6 +23,14 @@ export default async function LoginPage({ searchParams }: PageProps<'/login'>) {
         <section aria-label="Entrar" className="rounded-lg border bg-card p-4 sm:p-5">
           <LoginForm callbackUrl={target} />
         </section>
+        <p className="-mt-2">
+          <Link
+            href="/privacy"
+            className="inline-flex min-h-11 items-center text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground hover:decoration-2"
+          >
+            Política de privacidade
+          </Link>
+        </p>
       </div>
     </main>
   );
