@@ -52,7 +52,7 @@ test('compra parcelada com juros: valor da compra, total a pagar e prévia do ac
   await page.getByLabel('Parcelas').fill('3');
   await page.getByLabel('Total a pagar').fill('11500');
   await expect(page.getByText(/1ª de R\$\s38,34 \+ 2× de R\$\s38,33/)).toBeVisible();
-  await expect(page.getByText(/Acréscimo de R\$\s15,00 \(15,00% · ~\d+,\d{2}% ao mês\)/)).toBeVisible();
+  await expect(page.getByText(/Acréscimo de R\$\s15,00 \(15,00%, ~\d+,\d{2}% ao mês\)/)).toBeVisible();
   await page.getByLabel('Descrição').fill('Fone');
   await pickCategory(page, 'Compras');
   await noHorizontalScroll();

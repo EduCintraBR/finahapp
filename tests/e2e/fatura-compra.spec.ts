@@ -95,7 +95,7 @@ test('o formulário vem travado no cartão, avisa a fatura e limita a data à ja
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Lançar compra');
   await expect(page.getByTestId('invoice-target')).toHaveText(
     new RegExp(
-      `^Cai na fatura de ${formatMonthLabel(current.referenceMonth)} · fecha ${formatDateBR(current.closingDate).slice(0, 5)}$`,
+      `^Cai na fatura de ${formatMonthLabel(current.referenceMonth)}, fecha ${formatDateBR(current.closingDate).slice(0, 5)}$`,
       'i',
     ),
   );

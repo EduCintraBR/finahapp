@@ -49,7 +49,7 @@ export type InvoiceTarget = {
   closingDate: string;
   window: { from: string; to: string };
 };
-/** carteira de um cartão de benefícios; `label` já traz o saldo ("Multibenefícios · saldo R$ 800,00") */
+/** carteira de um cartão de benefícios; `label` já traz o saldo ("Cartão Contas, Multibenefícios, saldo R$ 800,00") */
 export type WalletOption = { id: string; label: string };
 
 /** Prévia das parcelas com a mesma regra do servidor (resto na 1ª). Só exibição. */
@@ -83,7 +83,7 @@ function interestPreview(
     dueDate: addMonths(firstDue, i),
   }));
   const r = purchaseInterest(original.value, parcels, purchaseDate);
-  return `Acréscimo de ${formatBRL(r.extraCents)} (${formatPercent(r.percent)} · ~${formatPercent(r.monthlyRate!)} ao mês)`;
+  return `Acréscimo de ${formatBRL(r.extraCents)} (${formatPercent(r.percent)}, ~${formatPercent(r.monthlyRate!)} ao mês)`;
 }
 
 export function EntryForm({
@@ -250,7 +250,9 @@ export function EntryForm({
               onClick={() => pick(m)}
               className={cn(
                 'min-h-11 rounded-md text-sm font-medium transition-[background-color,color] duration-120 ease-concreto',
-                mode === m ? 'bg-card font-semibold text-foreground' : 'text-muted-foreground',
+                mode === m
+                  ? 'bg-card font-semibold text-foreground shadow-[inset_0_-3px_0_var(--foreground)]'
+                  : 'text-muted-foreground',
                 mode === m && m === 'INCOME' && 'text-income',
               )}
             >
@@ -272,7 +274,7 @@ export function EntryForm({
           className="rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-sm font-medium text-primary"
         >
           <span>
-            Cai na fatura de {formatMonthLabel(target.referenceMonth)} · fecha{' '}
+            Cai na fatura de {formatMonthLabel(target.referenceMonth)}, fecha{' '}
             {formatDateBR(target.closingDate).slice(0, 5)}
           </span>
         </p>
@@ -546,7 +548,7 @@ export function EntryForm({
         <button
           type="button"
           onClick={() => setNotesOpen(true)}
-          className="text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:underline"
+          className="relative text-sm font-medium text-primary underline-offset-4 after:absolute after:inset-x-0 after:-inset-y-3 after:content-[''] hover:underline focus-visible:underline"
         >
           + Adicionar observação
         </button>
