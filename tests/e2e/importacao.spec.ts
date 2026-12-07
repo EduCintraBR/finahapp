@@ -1,11 +1,11 @@
 /**
- * Importação da fatura por OFX no navegador (375px), com a fixture anonimizada do Nubank.
+ * Importação da fatura por OFX e por CSV no navegador (375px). O OFX é a fixture anonimizada do Nubank.
  * As datas da fixture são deslocadas para o mês atual, para o teste valer em qualquer data.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { addMonths, diffMonths, today } from '../../src/domain/dates';
+import { addMonths, diffMonths, formatMonthLabel, monthStart, today } from '../../src/domain/dates';
 import { e2eEnv } from './env';
 import { login } from './login';
 
@@ -65,5 +65,56 @@ test('importar a fatura: criar em lote, confirmar o total da parcela 1/2 e bater
     buffer: shiftedFixture(),
   });
   await page.getByRole('button', { name: 'Importar e revisar' }).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'já foi importado' })).toBeVisible();
+});
+
+test('importar a fatura por CSV: escolher o mês, revisar até o fim e não aceitar o mesmo arquivo de novo', async ({
+  page,
+}) => {
+  await login(page, e2eEnv.users.eduardo);
+
+  await page.goto('/cartoes/novo');
+  await page.getByLabel('Nome').fill('Nubank CSV');
+  await page.getByLabel('Dia do vencimento').fill('16');
+  await expect(page.getByLabel('Dia do fechamento')).toHaveValue('9');
+  await page.getByLabel('Limite').fill('4.300,00');
+  await page.getByRole('button', { name: 'Cadastrar cartão' }).click();
+  await expect(page.getByText('Nubank CSV').first()).toBeVisible();
+  await page.getByRole('link', { name: 'Importar fatura (OFX)' }).click();
+
+  const month = addMonths(monthStart(today()), 1);
+  const file = {
+    name: 'fatura.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(
+      [
+        'date,category,title,amount',
+        `${today()},restaurante,Restaurante Exemplo CSV,36.13`,
+        `${today()},saúde,Drogaria Exemplo CSV,39.00`,
+        `${today()},compras,Loja Exemplo CSV,100.00`,
+      ].join('\n'),
+    ),
+  };
+  const send = async () => {
+    await page.getByLabel('Arquivo da fatura (OFX ou CSV)').setInputFiles(file);
+    await page.getByLabel('Mês da fatura (só para CSV)').selectOption(month.slice(0, 7));
+    await page.getByRole('button', { name: 'Importar e revisar' }).click();
+  };
+  await send();
+  await expect(page).toHaveURL(/\/importacoes\//);
+  await expect(
+    page.getByText(`Mês da fatura: ${formatMonthLabel(month)}, 3 linhas, 3 a revisar`),
+  ).toBeVisible();
+
+  const line = (name: string) => page.getByRole('article').filter({ hasText: name });
+  await line('Drogaria Exemplo CSV').getByRole('button', { name: 'Ignorar linha' }).click();
+  await expect(page.getByText('3 linhas, 2 a revisar')).toBeVisible();
+  await line('Loja Exemplo CSV').getByRole('button', { name: 'Criar lançamento' }).click();
+  await expect(page.getByText('3 linhas, 1 a revisar')).toBeVisible();
+  await page.getByRole('button', { name: 'Criar as 1 novas' }).click();
+  await expect(page.getByText('3 linhas, 0 a revisar')).toBeVisible();
+
+  await page.getByRole('link', { name: 'Importações' }).click();
+  await send();
   await expect(page.getByRole('alert').filter({ hasText: 'já foi importado' })).toBeVisible();
 });
