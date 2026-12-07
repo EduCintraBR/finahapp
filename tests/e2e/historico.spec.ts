@@ -54,7 +54,7 @@ test('importar o mês anterior ao início: mostra o recuo, confirma, ignora em l
   // confirmar: reenvia o mesmo arquivo (guardado pelo componente) e abre a revisão
   await alert.getByRole('button', { name: 'Recuar o início e importar' }).click();
   await expect(page).toHaveURL(/\/importacoes\//);
-  await expect(page.getByText('Extrato da conta', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Extrato da conta', exact: true })).toBeVisible();
   await expect(page.getByText('4 linhas, 4 a revisar')).toBeVisible();
   const reviewUrl = page.url();
 

@@ -60,7 +60,7 @@ export function AnticipationForm({
               className="size-4 accent-primary"
             />
             <span className="flex-1">
-              {o.number}/{count} · {o.monthLabel}
+              {o.number}/{count}, {o.monthLabel}
             </span>
             <span className="tabular-nums">{formatBRL(o.amountCents)}</span>
           </label>
@@ -86,7 +86,7 @@ export function AnticipationForm({
       <div
         role="radiogroup"
         aria-label="Como foi pago"
-        className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1 text-sm"
+        className="grid grid-cols-2 gap-1 rounded-md border bg-muted p-1 text-sm"
       >
         {(
           [
@@ -101,8 +101,10 @@ export function AnticipationForm({
             aria-checked={settlement === v}
             onClick={() => setSettlement(v)}
             className={cn(
-              'h-9 rounded-md font-medium',
-              settlement === v ? 'bg-background shadow-sm' : 'text-muted-foreground',
+              'min-h-11 rounded-sm px-2 font-medium transition-[background-color,color] duration-120 ease-concreto',
+              settlement === v
+                ? 'bg-card font-semibold text-foreground'
+                : 'text-muted-foreground hover:text-foreground',
             )}
           >
             {label}

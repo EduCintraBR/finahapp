@@ -1,6 +1,8 @@
 import type { Metadata } from 'next';
+import Link from 'next/link';
 import { PageHeader } from '@/components/layout/page-header';
 import { RotationList } from '@/components/stock/rotation-list';
+import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/states';
 import { getDb } from '@/db/client';
 import { rotationLots, type RotationLot } from '@/db/queries/stock';
@@ -53,7 +55,15 @@ export default async function RotationPage() {
       />
       {lots.length === 0 ? (
         <div className="rounded-lg border bg-card">
-          <EmptyState>Nenhum lote com estoque ainda.</EmptyState>
+          <EmptyState
+            action={
+              <Button asChild variant="outline" className="h-11">
+                <Link href="/casa/entrada">Dar entrada</Link>
+              </Button>
+            }
+          >
+            Nenhum lote com estoque ainda.
+          </EmptyState>
         </div>
       ) : (
         <>

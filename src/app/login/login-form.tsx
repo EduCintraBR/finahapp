@@ -56,8 +56,8 @@ export function LoginForm({ callbackUrl }: { callbackUrl: string }) {
       </div>
 
       {flow?.step === 'enroll' && (
-        <div className="space-y-3 rounded-lg border bg-muted/40 p-3 text-sm">
-          <p className="font-medium">Ative a verificação em duas etapas</p>
+        <div className="space-y-3 border-t pt-4 text-sm">
+          <p className="font-semibold">Ative a verificação em duas etapas</p>
           <p className="text-muted-foreground">
             1. No celular, abra um app autenticador (Google Authenticator, 1Password, Authy…) e leia o QR
             code.
@@ -72,7 +72,7 @@ export function LoginForm({ callbackUrl }: { callbackUrl: string }) {
           />
           <p className="text-muted-foreground">
             Sem câmera? Digite a chave:{' '}
-            <code data-testid="totp-secret" className="font-mono text-xs break-all text-foreground">
+            <code data-testid="totp-secret" className="font-mono text-meta break-all text-foreground">
               {flow.secret}
             </code>
           </p>
@@ -99,7 +99,7 @@ export function LoginForm({ callbackUrl }: { callbackUrl: string }) {
             placeholder="123456"
           />
           {flow.step === 'code' && (
-            <p className="text-xs text-muted-foreground">
+            <p className="text-meta text-muted-foreground">
               Os 6 dígitos do app autenticador, ou um código de recuperação.
             </p>
           )}
@@ -121,7 +121,7 @@ export function LoginForm({ callbackUrl }: { callbackUrl: string }) {
               : 'Entrar'}
       </Button>
       {flow && (
-        <Button type="button" variant="ghost" className="w-full" onClick={() => setFlow(null)}>
+        <Button type="button" variant="ghost" className="h-11 w-full" onClick={() => setFlow(null)}>
           Voltar
         </Button>
       )}

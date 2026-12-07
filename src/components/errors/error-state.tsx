@@ -80,7 +80,7 @@ export function ErrorState({
         )}
       </div>
       {digest && (
-        <p className="text-xs text-muted-foreground">
+        <p className="text-meta text-muted-foreground">
           Se continuar, informe o código <span className="font-mono select-all">{digest}</span>
         </p>
       )}

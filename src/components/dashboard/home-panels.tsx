@@ -111,7 +111,7 @@ export function CardRow({
                 ]
             : [idle ? 'nenhuma fatura em aberto' : `sem fatura em ${formatMonthShort(s.viewMonth)}`]),
           s.availableCents !== null && (
-            <span key="limit" className="whitespace-nowrap">
+            <span key="limit" className={cn('whitespace-nowrap', s.availableCents < 0 && 'text-destructive')}>
               disponível {formatBRL(s.availableCents)}
             </span>
           ),
@@ -200,7 +200,6 @@ export function BenefitRow({ c, href }: { c: BenefitCardView; href: string }) {
       href={href}
       icon={<Utensils />}
       title={c.name}
-      className={cn(c.ended && 'opacity-70')}
       detail={[
         c.wallets.map((w) => `${w.name} ${formatBRL(w.balanceCents)}`).join(', ') || c.issuer,
         c.ended
@@ -211,7 +210,12 @@ export function BenefitRow({ c, href }: { c: BenefitCardView; href: string }) {
               ? `crédito ${formatDateBR(c.nextCreditDate).slice(0, 5)}`
               : null,
       ]}
-      value={<Amount cents={c.totalBalanceCents} className="font-semibold" />}
+      value={
+        <Amount
+          cents={c.totalBalanceCents}
+          className={cn('font-semibold', c.ended && 'text-muted-foreground')}
+        />
+      }
     />
   );
 }

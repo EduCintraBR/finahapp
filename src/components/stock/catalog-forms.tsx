@@ -109,7 +109,7 @@ const RENAME_ACTIONS = {
   person: renameStockPersonAction,
 };
 
-/** Renomear categoria, local ou pessoa (painel do "⋯"). */
+/** Renomear categoria, local ou pessoa (painel do lápis). */
 export function RenameForm({
   kind,
   id,

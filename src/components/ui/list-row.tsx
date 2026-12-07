@@ -5,7 +5,7 @@ import { cn } from '@/lib/utils';
  * Linha de lista (DESIGN.md §8): ícone da categoria num quadrado vazado de 32px, título 16px/550, detalhe 13px em tinta
  * 2 com vírgulas (nunca " · "), valor à direita. 64px no toque e 52px com ponteiro fino. Com `href`, a linha inteira
  * é o link; a `action` (ex.: "Paguei") fica fora do link, para não aninhar controles, e leva o valor para o começo
- * da linha de detalhe ("− R$ 890,00, [Atrasada desde 28/11]").
+ * da linha de detalhe ("− R$ 890,00 [Atrasada desde 28/11]").
  */
 export function ListRow({
   icon,
@@ -20,7 +20,7 @@ export function ListRow({
 }: Omit<React.ComponentProps<'li'>, 'title' | 'value'> & {
   icon?: React.ReactNode;
   title: React.ReactNode;
-  /** fatos do detalhe; os textos vazios somem e o resto é unido por vírgula */
+  /** fatos do detalhe; os textos vazios somem e o resto é unido por vírgula (menos ao lado de uma Tag) */
   detail?: React.ReactNode[];
   value?: React.ReactNode;
   /** quem lançou: inicial num quadrado de 18px no canto do ícone */
@@ -60,9 +60,13 @@ export function ListRow({
             className="flex flex-wrap items-center gap-x-1 gap-y-1 text-meta text-muted-foreground"
           >
             {facts.map((f, i) => (
-              <span key={i} className="inline-flex items-center">
+              // a Tag já separa pelo desenho: sem vírgula antes nem depois dela, e com um pouco mais de respiro
+              <span
+                key={i}
+                className="inline-flex items-center has-data-[slot=tag]:mr-1 [&:has(+*_[data-slot=tag])]:mr-1 [&:has(+*_[data-slot=tag])>[data-comma]]:hidden [&:has([data-slot=tag])>[data-comma]]:hidden"
+              >
                 {f}
-                {i < facts.length - 1 && ','}
+                {i < facts.length - 1 && <span data-comma="">,</span>}
               </span>
             ))}
           </span>

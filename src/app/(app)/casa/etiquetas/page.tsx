@@ -49,7 +49,7 @@ function Label({ detail, qr }: { detail: LotDetail; qr: string }) {
         <p className="truncate text-[7cqw] leading-tight font-semibold">{product.name}</p>
         <p className="text-[4.5cqw] leading-tight text-neutral-600">
           {lot.packageName}
-          {content && `, ${content}`}
+          {content && ` de ${content}`}
         </p>
         <p className="mt-[3cqw] font-mono text-[23cqw] leading-none font-bold tracking-tight">{lot.code}</p>
         <dl className="mt-[6cqw] space-y-[2cqw] text-[6cqw] leading-tight">
