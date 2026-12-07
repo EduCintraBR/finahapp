@@ -36,7 +36,7 @@ export default async function NewEntryPage({ searchParams }: PageProps<'/lancame
     : new Map<string, string>();
   // carteiras de cartões de benefícios (inclusive encerrados: o saldo que sobrou ainda pode ser gasto)
   const wallets = benefitCards.flatMap((c) =>
-    c.wallets.map((w) => ({ id: w.id, label: `${c.name} · ${w.name} · saldo ${formatBRL(w.balanceCents)}` })),
+    c.wallets.map((w) => ({ id: w.id, label: `${c.name}, ${w.name}, saldo ${formatBRL(w.balanceCents)}` })),
   );
   return (
     <div className="mx-auto max-w-lg space-y-4">

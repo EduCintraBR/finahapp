@@ -137,4 +137,16 @@ echo "$r" | grep -q '^200 {"ok":true' || fail "payload deveria ter ok:true: $r"
 r="$(ops_health -)"; [ "${r%% *}" = 401 ] || fail "sem token deveria seguir 401: $r"
 echo "✓ 200 com ok:true (worker + backup → volume ops_status → app)"
 
+step "Cópia off-site: envio certo e envio que falha (age e rclone de verdade, sem sair do container)"
+key="$(docker compose exec -T backup sh -c 'age-keygen 2>/dev/null | age-keygen -y')"
+offsite_backup() { docker compose exec -T -e BACKUP_AGE_RECIPIENT="$key" -e RCLONE_REMOTE="$1" backup backup.sh; }
+offsite_backup /tmp/offsite-smoke || fail "o backup com cópia off-site deveria terminar bem"
+docker compose exec -T backup sh -c 'ls /tmp/offsite-smoke/daily/finah-*.dump.age' >/dev/null || fail "a cópia cifrada não chegou ao destino"
+code=0; offsite_backup remoto-inexistente:backups || code=$?
+[ "$code" = 75 ] || fail "falha só no envio deveria sair com 75 (o deploy depende disso): $code"
+r="$(ops_health "$OPS_HEALTH_TOKEN")"
+[ "${r%% *}" = 503 ] || fail "com o envio falhando, a monitoria deveria ver 503: $r"
+echo "$r" | grep -q '"offsite":"error"' || fail "a monitoria deveria ver offsite:error: $r"
+echo "✓ envio certo = 0; falha só no envio = 75, com offsite:error na monitoria"
+
 printf '\n✓ Smoke test completo\n'

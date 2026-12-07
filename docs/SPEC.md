@@ -253,7 +253,7 @@ Seletor de mês no topo, com o padrão no mês atual.
 
 **Autenticação**
 
-- Email + senha (argon2id), sessão de 30 dias.
+- Email + senha (argon2id), sessão de 30 dias, renovada quando o navegador carrega uma página (navegar por dentro do app não renova).
 - Rate limit no login.
 
 **PWA**
