@@ -1,9 +1,10 @@
 import NextAuth from 'next-auth';
-import { NextResponse } from 'next/server';
+import { type NextFetchEvent, type NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/db/client';
 import { validSession } from '@/server/auth/session-check';
 import { authConfig, isPublicPath } from './auth.config';
 import { buildCsp } from './lib/csp';
+import { renewSessionOnlyOnPageLoad } from './lib/session-cookie';
 
 const { auth } = NextAuth(authConfig);
 
@@ -13,7 +14,7 @@ const { auth } = NextAuth(authConfig);
  * novo em cada página. O Auth.js só aplica o `authorized` antes desta função quando ele devolve uma `Response` (o 401
  * das /api/ e o /login de quem já entrou): o `false` é ignorado, então o redirecionamento para o login é feito aqui.
  */
-export default auth(async (req) => {
+const guard = auth(async (req, _event: NextFetchEvent) => {
   const { pathname, search } = req.nextUrl;
   if (!req.auth?.user && !isPublicPath(pathname) && pathname !== '/sair') {
     const login = new URL('/login', req.nextUrl);
@@ -43,6 +44,12 @@ export default auth(async (req) => {
   res.headers.set('Content-Security-Policy', csp);
   return res;
 });
+
+/** Por fora do `auth`, que acrescenta o cookie de sessão à resposta depois da função acima. */
+export default async function proxy(req: NextRequest, event: NextFetchEvent) {
+  const res = await guard(req, event);
+  return res && renewSessionOnlyOnPageLoad(req, res);
+}
 
 export const config = {
   matcher: [

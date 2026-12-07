@@ -89,7 +89,8 @@ test('sem sessão: outros métodos e endereço inexistente; o retorno guarda os 
   await expectOnlyRedirect(await get(request, filtered), loginFor(filtered), filtered);
 });
 
-test('cookie inválido, adulterado, vencido ou revogado não abre nenhuma tela', async ({ request }) => {
+/** Monta cookies de sessão do Eduardo: válidos, ou com o defeito pedido em `over`. */
+async function tokenFactory() {
   const { db, client } = createDb(e2eEnv.databaseUrl, { max: 1 });
   const [user] = await db.select().from(users).where(eq(users.email, e2eEnv.users.eduardo.email));
   await client.end();
@@ -100,6 +101,11 @@ test('cookie inválido, adulterado, vencido ou revogado não abre nenhuma tela',
       maxAge: over.maxAge ?? 600,
       token: { sub: user!.id, sv: over.sv ?? user!.sessionVersion },
     });
+  return { token, sessionVersion: user!.sessionVersion };
+}
+
+test('cookie inválido, adulterado, vencido ou revogado não abre nenhuma tela', async ({ request }) => {
+  const { token, sessionVersion } = await tokenFactory();
   const valid = await token();
   // troca um caractere no meio do conteúdo cifrado
   const at = Math.floor(valid.length / 2);
@@ -116,7 +122,7 @@ test('cookie inválido, adulterado, vencido ou revogado não abre nenhuma tela',
     ['outro segredo', await token({ secret: 'outro-segredo-qualquer-0123456789abcdef' }), loginFor],
     ['vencido', await token({ maxAge: -3600 }), loginFor],
     // versão antiga = trocou a senha ou saiu de todos os aparelhos: /sair limpa o cookie
-    ['revogado', await token({ sv: user!.sessionVersion - 1 }), () => '/sair'],
+    ['revogado', await token({ sv: sessionVersion - 1 }), () => '/sair'],
   ];
   for (const [name, cookie, target] of cases)
     for (const path of ['/', '/ajustes', '/lancamentos'])
@@ -126,6 +132,47 @@ test('cookie inválido, adulterado, vencido ou revogado não abre nenhuma tela',
           target(path),
           `${name}, ${kind} ${path}`,
         );
+});
+
+test('a sessão é renovada só em carga de página; cookie inválido é apagado sempre', async ({ request }) => {
+  const { token } = await tokenFactory();
+  const valid = await token();
+  /** Os Set-Cookie da sessão na resposta de `path`: 'renova' (com valor) ou 'apaga' (vazio). */
+  const sessionCookies = async (path: string, dest: string | null, cookie: string) => {
+    const res = await get(request, path, {
+      Cookie: `${COOKIE}=${cookie}`,
+      ...(dest ? { 'Sec-Fetch-Dest': dest } : {}),
+    });
+    const found = res
+      .headersArray()
+      .filter((h) => h.name.toLowerCase() === 'set-cookie' && h.value.startsWith(`${COOKIE}=`))
+      .map((h) => (h.value.startsWith(`${COOKIE}=;`) ? 'apaga' : 'renova'));
+    return { status: res.status(), found };
+  };
+  for (const path of ['/', '/ajustes', '/lancamentos']) {
+    for (const dest of ['document', null])
+      expect(await sessionCookies(path, dest, valid), `${path} ${dest}`).toEqual({
+        status: 200,
+        found: ['renova'],
+      });
+    expect(await sessionCookies(path, 'empty', valid), `${path} empty`).toEqual({ status: 200, found: [] });
+    for (const dest of ['document', 'empty', null])
+      expect(await sessionCookies(path, dest, 'nao-e-um-token'), `${path} ${dest}, inválido`).toEqual({
+        status: 307,
+        found: ['apaga'],
+      });
+  }
+});
+
+test('sair pelo botão de Ajustes apaga o cookie e volta a pedir login', async ({ page }) => {
+  const { token } = await tokenFactory();
+  await page.context().addCookies([{ name: COOKIE, value: await token(), url: e2eEnv.baseURL }]);
+  await page.goto('/ajustes');
+  await page.getByRole('button', { name: 'Sair', exact: true }).click();
+  await expect(page).toHaveURL(/\/login/);
+  expect((await page.context().cookies()).some((c) => c.name.startsWith(COOKIE))).toBe(false);
+  await page.goto('/lancamentos');
+  await expect(page).toHaveURL(/\/login\?callbackUrl=/);
 });
 
 test('sem sessão, o que é público continua no ar e as APIs respondem 401', async ({ request }) => {
