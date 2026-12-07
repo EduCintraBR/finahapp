@@ -243,7 +243,7 @@ test('pagar a conta com a carteira do cartão de benefícios: sai da carteira, n
   const dialog = await openPayment(page, item);
   const walletOption = await dialog
     .getByLabel('Pagar com')
-    .locator('option', { hasText: 'Cartão Contas · Contas da casa' })
+    .locator('option', { hasText: 'Cartão Contas, Contas da casa' })
     .getAttribute('value');
   await dialog.getByLabel('Pagar com').selectOption(walletOption!);
   await expect(dialog.getByText('O valor sai da carteira do cartão de benefícios')).toBeVisible();
