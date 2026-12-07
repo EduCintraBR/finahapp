@@ -5,7 +5,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { PGlite } from '@electric-sql/pglite';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { uploadStatementAction } from '@/app/(app)/importacoes/actions';
 import type { AnyDB } from '@/db/client';
 import { getAccountBalance } from '@/db/queries/balance';
 import { seed, seedConfigFromEnv } from '@/db/seed';
@@ -18,6 +19,15 @@ import { createCard } from '@/server/cards';
 import type { ServiceCtx } from '@/server/context';
 import { createAllNew, importCardStatement } from '@/server/imports';
 import { freshDb } from './helpers';
+
+// A ação do formulário roda de verdade; só a sessão e a navegação do Next são simuladas.
+vi.mock('@/server/session', () => ({ getServiceCtx: async () => ctx }));
+vi.mock('next/cache', () => ({ revalidatePath: () => {} }));
+vi.mock('next/navigation', () => ({
+  redirect: (url: string) => {
+    throw new Error(`redirect:${url}`);
+  },
+}));
 
 const OCT = readFileSync(join(process.cwd(), 'tests/fixtures/nubank-account.ofx'));
 const enc = (s: string) => new TextEncoder().encode(s);
@@ -154,6 +164,34 @@ describe('CSV da fatura do cartão', () => {
     );
     expect(t!.total).toBe(String(3_613 + 3_900 + 10_000));
   });
+
+  const upload = (referenceMonth: string) => {
+    const fd = new FormData();
+    fd.set('cardId', nubank);
+    fd.set('file', new File([csv], 'fatura.csv', { type: 'text/csv' }));
+    fd.set('referenceMonth', referenceMonth);
+    return uploadStatementAction(null, fd);
+  };
+
+  it('pelo formulário, o mês escolhido ("AAAA-MM") chega à importação', async () => {
+    await expect(upload('2026-11')).rejects.toThrow(/^redirect:\/importacoes\//);
+    expect(
+      await q(
+        `select v.reference_month::text ref, count(l.id)::int lines from import_batches b join invoices v on v.id = b.invoice_id join import_lines l on l.batch_id = b.id group by 1`,
+      ),
+    ).toEqual([{ ref: '2026-11-01', lines: 3 }]);
+  });
+
+  it.each(['', '2026-13'])(
+    'pelo formulário, sem um mês válido (%j) pede o mês e não grava nada',
+    async (month) => {
+      expect(await upload(month)).toMatchObject({
+        ok: false,
+        error: expect.stringContaining('escolha o mês da fatura'),
+      });
+      expect(await q(`select id from import_batches`)).toEqual([]);
+    },
+  );
 
   it('reimportar o mesmo CSV é bloqueado; um CSV que se sobrepõe só traz as linhas novas', async () => {
     const opts = { cardId: nubank, referenceMonth: '2026-11-01' as const };
