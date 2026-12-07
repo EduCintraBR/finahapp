@@ -10,6 +10,9 @@
 #   {"status":"ok"|"error","timestamp":<epoch>,"offsite":"ok"|"skipped"|"error","last_ok":<epoch>|null}
 # Gravado de forma atômica (mktemp na própria pasta, só do root, + mv). "ok" só no fim, depois do off-site quando RCLONE_REMOTE está definido;
 # qualquer falha (inclusive RCLONE_REMOTE sem BACKUP_AGE_RECIPIENT) grava "error". last_ok guarda o último sucesso.
+#
+# Código de saída: 0 = tudo certo; 75 = dump local gerado, validado e cifrado, mas o envio off-site falhou (o deploy
+# avisa e segue); qualquer outro = sem backup confiável (o deploy para).
 set -eu
 # Dumps, cópias cifradas e temporários só para o root (0600); o status é liberado para leitura logo abaixo.
 umask 077
@@ -89,7 +92,11 @@ if [ -n "${RCLONE_REMOTE:-}" ]; then
   pruneage "$DIR/offsite/daily" "$KEEP_DAILY"
   pruneage "$DIR/offsite/weekly" "$KEEP_WEEKLY"
   # copy (não sync): um disco local vazio nunca apaga os backups remotos. Só a pasta cifrada sai.
-  rclone copy "$DIR/offsite" "$RCLONE_REMOTE" --config /config/rclone/rclone.conf
+  # 75 (EX_TEMPFAIL) é fixo: os códigos do próprio rclone (1 a 10) se confundiriam com os dos outros comandos.
+  if ! rclone copy "$DIR/offsite" "$RCLONE_REMOTE" --config /config/rclone/rclone.conf; then
+    echo "[backup] ERRO: o envio off-site falhou; o backup local está em $file"
+    exit 75
+  fi
   echo "[backup] cópia cifrada enviada para $RCLONE_REMOTE ($(basename "$enc"))"
   offsite=ok
 fi
