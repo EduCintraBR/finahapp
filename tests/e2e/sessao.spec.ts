@@ -1,0 +1,152 @@
+/**
+ * Toda rota do app exige sessão (src/proxy.ts), na própria resposta: os pedidos aqui não seguem o redirecionamento,
+ * como um navegador seguiria. Os cookies são montados com o segredo do E2E, sem passar pela tela de login.
+ */
+import { readdirSync } from 'node:fs';
+import { type APIRequestContext, type APIResponse, expect, test } from '@playwright/test';
+import { eq } from 'drizzle-orm';
+import { encode } from 'next-auth/jwt';
+import { createDb } from '../../src/db/client';
+import { users } from '../../src/db/schema';
+import { e2eEnv } from './env';
+
+const COOKIE = 'authjs.session-token';
+const ID = '00000000-0000-4000-8000-000000000000';
+
+/** Todas as páginas de src/app/(app): uma tela nova entra no teste sozinha. */
+const ROUTES = readdirSync('src/app/(app)', { recursive: true, encoding: 'utf8' })
+  .filter((f) => /(^|\/)page\.tsx$/.test(f))
+  .map(
+    (f) => `/${f.replace(/\/?page\.tsx$/, '')}`.replace(/\/\([^)]+\)/g, '').replace(/\[[^\]]+\]/g, ID) || '/',
+  )
+  .sort();
+
+/** As formas em que o Next pede uma tela: documento, navegação e pré-carregamento no cliente. */
+const REQUESTS: [string, Record<string, string>][] = [
+  ['documento', {}],
+  ['RSC', { RSC: '1' }],
+  ['prefetch', { RSC: '1', 'Next-Router-Prefetch': '1' }],
+  [
+    'prefetch de segmento',
+    { RSC: '1', 'Next-Router-Prefetch': '1', 'Next-Router-Segment-Prefetch': '/_tree' },
+  ],
+];
+
+const get = (request: APIRequestContext, path: string, headers: Record<string, string> = {}) =>
+  request.get(path, { headers, maxRedirects: 0 });
+
+/** Redireciona para `target` e não traz tela nenhuma junto (o corpo é, no máximo, o próprio endereço). */
+async function expectOnlyRedirect(res: APIResponse, target: string, label: string) {
+  expect.soft(res.status(), `${label}: status`).toBe(307);
+  const location = new URL(res.headers().location ?? '/sem-location', e2eEnv.baseURL);
+  expect.soft(location.origin, `${label}: origem`).toBe(e2eEnv.baseURL);
+  expect.soft(`${location.pathname}${location.search}`, `${label}: destino`).toBe(target);
+  expect.soft((await res.body()).length, `${label}: tamanho do corpo`).toBeLessThan(500);
+}
+const loginFor = (path: string) => `/login?${new URLSearchParams({ callbackUrl: path })}`;
+
+test('sem sessão, todas as telas do app só redirecionam para o login', async ({ request }) => {
+  test.setTimeout(180_000);
+  expect(ROUTES).toEqual(
+    expect.arrayContaining([
+      '/',
+      '/ajustes',
+      '/lancamentos',
+      '/cartoes',
+      '/casa',
+      '/conta/conferencia',
+      '/relatorios',
+    ]),
+  );
+  for (const path of ROUTES)
+    for (const [kind, headers] of REQUESTS)
+      await expectOnlyRedirect(await get(request, path, headers), loginFor(path), `${kind} ${path}`);
+});
+
+test('sem sessão, a navegação no cliente (RSC) termina no login, mesmo seguindo os redirecionamentos', async ({
+  request,
+}) => {
+  test.setTimeout(180_000);
+  // o Next pode responder ao RSC com um 1º redirecionamento para a mesma rota com `?_rsc=`: vale o corpo do fim
+  for (const path of ROUTES)
+    for (const [kind, headers] of REQUESTS.filter(([, h]) => h.RSC))
+      for (const url of [path, `${path}?_rsc=abc12`]) {
+        const res = await request.get(url, { headers: { ...headers, 'Next-Url': path } });
+        const label = `${kind} ${url}`;
+        expect.soft(new URL(res.url()).pathname, `${label}: fim`).toBe('/login');
+        const body = await res.text();
+        for (const text of ['Conta principal', 'Navegação principal', e2eEnv.users.eduardo.name])
+          expect.soft(body.includes(text), `${label}: traz "${text}"`).toBe(false);
+      }
+});
+
+test('sem sessão: outros métodos e endereço inexistente; o retorno guarda os filtros', async ({
+  request,
+}) => {
+  await expectOnlyRedirect(await request.post('/', { maxRedirects: 0 }), loginFor('/'), 'POST /');
+  await expectOnlyRedirect(await get(request, '/nao-existe'), loginFor('/nao-existe'), '/nao-existe');
+  const filtered = '/lancamentos?mes=2026-11&q=mercado';
+  await expectOnlyRedirect(await get(request, filtered), loginFor(filtered), filtered);
+});
+
+test('cookie inválido, adulterado, vencido ou revogado não abre nenhuma tela', async ({ request }) => {
+  const { db, client } = createDb(e2eEnv.databaseUrl, { max: 1 });
+  const [user] = await db.select().from(users).where(eq(users.email, e2eEnv.users.eduardo.email));
+  await client.end();
+  const token = (over: { sv?: number; maxAge?: number; secret?: string } = {}) =>
+    encode({
+      salt: COOKIE,
+      secret: over.secret ?? e2eEnv.authSecret,
+      maxAge: over.maxAge ?? 600,
+      token: { sub: user!.id, sv: over.sv ?? user!.sessionVersion },
+    });
+  const valid = await token();
+  // troca um caractere no meio do conteúdo cifrado
+  const at = Math.floor(valid.length / 2);
+  const tampered = valid.slice(0, at) + (valid[at] === 'A' ? 'B' : 'A') + valid.slice(at + 1);
+
+  // controle: o mesmo cookie, sem defeito, abre a tela
+  const ok = await get(request, '/ajustes', { Cookie: `${COOKIE}=${valid}` });
+  expect(ok.status()).toBe(200);
+  expect(await ok.text()).toContain('Sair de todos os aparelhos');
+
+  const cases: [string, string, (path: string) => string][] = [
+    ['lixo', 'nao-e-um-token', loginFor],
+    ['adulterado', tampered, loginFor],
+    ['outro segredo', await token({ secret: 'outro-segredo-qualquer-0123456789abcdef' }), loginFor],
+    ['vencido', await token({ maxAge: -3600 }), loginFor],
+    // versão antiga = trocou a senha ou saiu de todos os aparelhos: /sair limpa o cookie
+    ['revogado', await token({ sv: user!.sessionVersion - 1 }), () => '/sair'],
+  ];
+  for (const [name, cookie, target] of cases)
+    for (const path of ['/', '/ajustes', '/lancamentos'])
+      for (const [kind, headers] of REQUESTS)
+        await expectOnlyRedirect(
+          await get(request, path, { ...headers, Cookie: `${COOKIE}=${cookie}` }),
+          target(path),
+          `${name}, ${kind} ${path}`,
+        );
+});
+
+test('sem sessão, o que é público continua no ar e as APIs respondem 401', async ({ request }) => {
+  for (const path of [
+    '/login',
+    '/api/health',
+    '/api/auth/csrf',
+    '/manifest.webmanifest',
+    '/sw.js',
+    '/icon.svg',
+  ])
+    expect((await get(request, path)).status(), path).toBe(200);
+  expect((await get(request, '/api/nao-existe')).status()).toBe(401);
+  const out = await get(request, '/sair');
+  expect(out.status()).toBeGreaterThanOrEqual(302);
+  expect(out.status()).toBeLessThanOrEqual(307);
+  expect(new URL(out.headers().location!, e2eEnv.baseURL).pathname).toBe('/login');
+});
+
+test('sem sessão, o login volta para a tela pedida', async ({ page }) => {
+  await page.goto('/lancamentos?mes=2026-11');
+  await expect(page).toHaveURL(/\/login\?callbackUrl=/);
+  await expect(page.locator('input[name="callbackUrl"]')).toHaveValue('/lancamentos?mes=2026-11');
+});

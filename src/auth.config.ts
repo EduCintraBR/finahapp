@@ -30,7 +30,7 @@ export const authConfig = {
       if (!loggedIn && pathname.startsWith('/api/')) {
         return Response.json({ ok: false, error: 'Não autenticado.' }, { status: 401 });
       }
-      return loggedIn; // false → redireciona para /login?callbackUrl=...
+      return loggedIn; // quem redireciona para o login é o src/proxy.ts
     },
     jwt({ token, user }) {
       if (user?.id) {
