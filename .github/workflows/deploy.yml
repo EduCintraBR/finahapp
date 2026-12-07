@@ -60,10 +60,25 @@ jobs:
 
       - name: Backup do banco antes de mexer
         # pipefail: sem ele o "| tail" escondia a falha do backup.sh e o deploy seguia sem backup.
-        run: ssh vps "cd $APP_DIR && bash -o pipefail -c 'docker compose exec -T backup backup.sh | tail -2'"
+        # 75 = só o envio da cópia externa falhou (ver backup.sh): o backup local existe, então avisa e segue.
+        run: |
+          code=0
+          ssh vps "cd $APP_DIR && bash -o pipefail -c 'docker compose exec -T backup backup.sh | tail -2'" || code=$?
+          if [ "$code" -eq 75 ]; then
+            msg="O backup local foi gerado e validado, mas o envio da cópia externa falhou. O deploy continua; confira a seção Backup do docs/GUIA.md."
+            echo "::warning title=Backup sem cópia externa::$msg"
+            printf '### ⚠️ Backup sem cópia externa\n\n%s\n' "$msg" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          exit "$code"
 
       - name: Guarda a imagem atual (para voltar atrás)
-        run: ssh vps "docker image inspect finah:local >/dev/null 2>&1 && docker tag finah:local finah:previous || echo 'sem imagem anterior'"
+        id: imagem
+        # guardada=sim só quando a finah:previous é a versão que está no ar agora; se não der para guardar, o deploy para.
+        run: |
+          guardada=$(ssh vps "if docker image inspect finah:local >/dev/null 2>&1; then docker tag finah:local finah:previous && echo sim; else echo nao; fi")
+          echo "imagem atual guardada: $guardada"
+          echo "guardada=$guardada" >> "$GITHUB_OUTPUT"
 
       - name: Envia o código
         # --delete tira da VPS o que saiu do repositório; .env, backups e a config do rclone são só da VPS.
@@ -75,6 +90,7 @@ jobs:
             ./ vps:$APP_DIR/
 
       - name: Build e restart (as migrações rodam antes do app)
+        id: publica
         run: ssh vps "cd $APP_DIR && docker compose up -d --build --remove-orphans"
 
       - name: Espera o app responder
@@ -111,7 +127,9 @@ jobs:
           ssh vps "cd $APP_DIR && docker compose ps --format '{{.Name}} {{.Status}}'"
 
       - name: Volta para a versão anterior se algo falhou
-        if: failure()
+        # Só se este deploy guardou a imagem atual e chegou a mexer nos containers. Antes disso a produção está intacta,
+        # e a finah:previous ainda é a de um deploy mais antigo.
+        if: failure() && steps.imagem.outputs.guardada == 'sim' && steps.publica.outcome != 'skipped'
         run: |
           echo "::error::Deploy falhou: voltando para a imagem anterior."
           # Só estado e código de saída: o log do Actions é público (repo público). Logs: SSH na VPS.

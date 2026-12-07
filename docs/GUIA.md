@@ -147,7 +147,20 @@ Cópia off-site opcional: coloque um `rclone.conf` em `docker/backup/rclone/` e 
 
 **Restaurar um backup do Drive**: baixe o `.dump.age`, copie-o e a chave privada para `/opt/finah/backups/` na VPS e rode `docker compose exec -e AGE_IDENTITY=/backups/chave.txt backup restore.sh /backups/<arquivo>.dump.age` (restaura num banco novo e compara as contagens). **Apague a chave da VPS em seguida** (`rm /opt/finah/backups/chave.txt`). Para só decifrar na sua máquina: `age -d -i chave.txt -o backup.dump arquivo.dump.age`.
 
-**Produção (Google Drive):** `RCLONE_REMOTE=gdrive:finah-backups`, com escopo `drive.file` (o backup só enxerga os arquivos que ele mesmo criou, nunca o resto do Drive). Para refazer a autorização (token revogado ou conta trocada), na sua máquina com o rclone, rode `rclone authorize drive --drive-scope drive.file` e cole o JSON do token em `/opt/finah/docker/backup/rclone/rclone.conf` na VPS, na seção `[gdrive]` (`type = drive`, `scope = drive.file`, `token = {...}`). O Drive **não apaga** backups antigos sozinho: de vez em quando, limpe a pasta `finah-backups`.
+**Produção (Google Drive):** `RCLONE_REMOTE=gdrive:finah-backups`, com escopo `drive.file` (o backup só enxerga os arquivos que ele mesmo criou, nunca o resto do Drive). O Drive **não apaga** backups antigos sozinho: de vez em quando, limpe a pasta `finah-backups`.
+
+O acesso precisa de um **client_id próprio** do Google: o compartilhado do rclone [deixa de funcionar durante 2026](https://rclone.org/drive/#making-your-own-client-id). Para criar ou refazer a autorização:
+
+1. No [Google Cloud Console](https://console.cloud.google.com/), com a conta que guarda os backups: crie um projeto, ative a **Google Drive API** e configure a tela de consentimento como **External**, só com o escopo `drive.file`.
+2. Publique o app (**Audience → Publish app**). Em "Testing", a autorização vence a cada 7 dias e a cópia para de chegar.
+3. Crie um cliente OAuth do tipo **Desktop app** e guarde o client ID e o client secret no gerenciador de senhas.
+4. Na sua máquina, rode `rclone config` e crie o remoto `gdrive` (tipo `drive`, escopo `drive.file`), colando o ID e o secret quando ele pedir. Não passe o secret na linha de comando: ele ficaria no histórico do terminal.
+5. Na VPS, guarde uma cópia do `/opt/finah/docker/backup/rclone/rclone.conf` atual, troque-o pelo novo (`rclone config file` mostra onde ele está na sua máquina) e rode `chmod 600` nele. Apague o da sua máquina.
+6. Teste com `docker compose exec backup backup.sh`: a saída precisa dizer "cópia cifrada enviada".
+
+Token revogado ou conta trocada: repita a partir do passo 4 (com outra conta, desde o 1). O `rclone.conf` tem segredos: nunca vai para o Git, chat ou e-mail. Com um client_id novo, o rclone pode não enxergar a pasta antiga e criar outra `finah-backups`; não apague a antiga, que guarda backups mais velhos.
+
+**Se só o envio ao Drive falhar**, o backup local continua valendo: o deploy mostra um aviso no GitHub Actions e segue, e a monitoria marca a falha. Se o dump, a validação ou a cifra falhar, o deploy para antes de mexer na produção.
 
 ```bash
 docker compose exec backup backup.sh                 # backup agora
