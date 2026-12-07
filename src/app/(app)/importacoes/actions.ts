@@ -5,6 +5,7 @@ import { redirect } from 'next/navigation';
 import { z } from 'zod';
 import { type ActionResult, fail, ok } from '@/lib/action-result';
 import { backfillBlockMessage } from '@/domain/account/backfill';
+import { parseMonthParam } from '@/domain/dates';
 import { runAction, UserError } from '@/server/context';
 import {
   acceptAllSuggestions,
@@ -42,8 +43,7 @@ export async function uploadStatementAction(_p: Prev, fd: FormData): Promise<Act
   if (!(file instanceof File) || file.size === 0) return fail('Escolha o arquivo da fatura (OFX ou CSV).');
   const bytes = new Uint8Array(await file.arrayBuffer());
   // CSV não traz o período: o mês da fatura vem do formulário ('AAAA-MM')
-  const month = String(fd.get('referenceMonth') ?? '');
-  const referenceMonth = /^d{4}-(0[1-9]|1[0-2])$/.test(month) ? `${month}-01` : undefined;
+  const referenceMonth = parseMonthParam(id(fd, 'referenceMonth')) ?? undefined;
   const r = await runAction(async () =>
     importCardStatement(await getServiceCtx(), {
       cardId: id(fd, 'cardId'),
