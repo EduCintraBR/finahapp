@@ -8,12 +8,18 @@ import { buildCsp } from './lib/csp';
 const { auth } = NextAuth(authConfig);
 
 /**
- * Exige sessão em tudo, exceto as rotas públicas de `isPublicPath` e os assets estáticos (o callback
- * `authorized` decide antes desta função), confere se a sessão ainda vale (senha trocada, "sair de todos os
- * aparelhos", sessão de antes do 2FA → /sair) e põe o CSP com um nonce novo em cada página.
+ * Exige sessão em tudo, exceto as rotas públicas de `isPublicPath`, /sair e os assets estáticos; confere se a sessão
+ * ainda vale (senha trocada, "sair de todos os aparelhos", sessão de antes do 2FA → /sair) e põe o CSP com um nonce
+ * novo em cada página. O Auth.js só aplica o `authorized` antes desta função quando ele devolve uma `Response` (o 401
+ * das /api/ e o /login de quem já entrou): o `false` é ignorado, então o redirecionamento para o login é feito aqui.
  */
 export default auth(async (req) => {
-  const { pathname } = req.nextUrl;
+  const { pathname, search } = req.nextUrl;
+  if (!req.auth?.user && !isPublicPath(pathname) && pathname !== '/sair') {
+    const login = new URL('/login', req.nextUrl);
+    login.searchParams.set('callbackUrl', `${pathname}${search}`); // só o caminho: nunca o host interno
+    return NextResponse.redirect(login);
+  }
   if (req.auth?.user && !isPublicPath(pathname) && pathname !== '/sair') {
     const valid = await validSession(getDb(), req.auth.user.id, req.auth.sessionVersion);
     if (!valid) {
