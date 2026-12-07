@@ -12,24 +12,10 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
-import { cn } from '@/lib/utils';
+import { BrandMark } from './logo';
 import { AREAS, areaOf, type Area } from './nav-items';
 
 const ORDER: Area[] = ['financas', 'casa'];
-
-/** A marca: o "f" com a barra amarela num quadrado de tinta de 28px (o mesmo desenho do `public/icon.svg`). */
-export function BrandMark({ className }: { className?: string }) {
-  return (
-    <svg aria-hidden viewBox="0 0 64 64" className={cn('size-7', className)}>
-      <rect width="64" height="64" rx="9" className="fill-foreground" />
-      {/* o desenho vai 2 unidades à direita para o "f" (16–44) ficar no centro do quadrado */}
-      <g transform="translate(2 0)">
-        <path d="M24 52V20c0-6 3.8-9 10-9h8v8h-5c-2.2 0-3 .9-3 3v30z" className="fill-background" />
-        <path d="M16 26h28v8H16z" className="fill-accent-fill" />
-      </g>
-    </svg>
-  );
-}
 
 /**
  * Celular (< 768px): a marca "f" no topo abre a escolha da área (Finanças ou Casa, D81). A partir de 768px a troca
