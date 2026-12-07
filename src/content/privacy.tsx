@@ -28,7 +28,10 @@ export const PRIVACY_SECTIONS: { id: string; title: string; body: ReactNode }[] 
     title: 'O que o Finah guarda',
     body: (
       <>
-        <p>Só o que você mesmo lança ou importa. O Finah não se conecta ao seu banco.</p>
+        <p>
+          O que as pessoas com conta lançam ou importam, e o que o app precisa para funcionar. O Finah não se
+          conecta ao seu banco.
+        </p>
         <ul>
           <li>
             <strong>Sua conta:</strong> nome, e-mail e senha. No banco de dados, a senha fica guardada só como
@@ -42,8 +45,8 @@ export const PRIVACY_SECTIONS: { id: string; title: string; body: ReactNode }[] 
             <strong>Suas finanças:</strong> contas e saldos, lançamentos, cartões, faturas e parcelas,
             empréstimos, benefícios, orçamentos e observações. Do cartão ficam o apelido, o emissor e os
             quatro últimos dígitos, e o nome do titular quando o cartão é adicional. O número completo, a
-            validade e o código de segurança não ficam. Da conta de banco ficam o nome e o saldo, sem agência
-            nem número.
+            validade e o código de segurança não ficam. No cadastro da conta de banco ficam o nome e o saldo,
+            sem agência nem número.
           </li>
           <li>
             <strong>Itens da casa:</strong> produtos e estoque, inclusive remédios (nome, princípio ativo e
@@ -51,8 +54,9 @@ export const PRIVACY_SECTIONS: { id: string; title: string; body: ReactNode }[] 
           </li>
           <li>
             <strong>Extratos importados:</strong> o arquivo não é guardado. Ficam o nome do arquivo e as
-            linhas lidas (data, valor e descrição). A descrição vem do seu banco e pode trazer nomes de outras
-            pessoas, como quem recebeu um Pix.
+            linhas lidas (data, valor e descrição). A descrição vem do seu banco e pode trazer dados de outras
+            pessoas, como nome, parte do CPF ou do CNPJ, banco, agência e conta de quem enviou ou recebeu um
+            Pix.
           </li>
           <li>
             <strong>Histórico de alterações:</strong> quem mudou o quê e quando, com os valores de antes e
@@ -63,8 +67,9 @@ export const PRIVACY_SECTIONS: { id: string; title: string; body: ReactNode }[] 
             achar defeitos. Esses registros podem conter dados como o e-mail e, quando algo dá erro, trechos
             do que estava sendo feito. Quem os lê está explicado em{' '}
             <a href="#compartilhamento">&quot;Com quem compartilhamos&quot;</a>. Para limitar tentativas de
-            entrada, o app também usa o endereço IP de quem tenta entrar; isso fica só na memória do servidor,
-            por 15 minutos.
+            entrada, o app usa o endereço IP e o e-mail de quem tenta entrar. As tentativas que falham contam
+            por 15 minutos e não são gravadas no banco de dados. Os registros do servidor também podem conter
+            o endereço IP.
           </li>
         </ul>
       </>
@@ -85,9 +90,8 @@ export const PRIVACY_SECTIONS: { id: string; title: string; body: ReactNode }[] 
     title: 'Onde ficam os dados',
     body: (
       <p>
-        Em um servidor só do Finah, alugado de uma empresa de hospedagem. O banco de dados fica nesse
-        servidor. A conexão entre o seu aparelho e o Finah usa HTTPS. Quem administra o servidor consegue
-        acessar os dados.
+        Em um servidor alugado de uma empresa de hospedagem. O banco de dados fica nesse servidor. A conexão
+        entre o seu aparelho e o Finah usa HTTPS. Quem administra o servidor consegue acessar os dados.
       </p>
     ),
   },
@@ -144,8 +148,8 @@ export const PRIVACY_SECTIONS: { id: string; title: string; body: ReactNode }[] 
           <li>O Finah só envia arquivos novos para o Drive. Ele não apaga nada lá.</li>
         </ul>
         <p>
-          O acesso ao Drive é feito uma única vez, pelo responsável, na conta dele. As outras pessoas que usam
-          o Finah não entram com Google, e o app não tem acesso às contas Google delas.
+          A autorização para usar o Drive é dada pelo responsável, na conta dele. As outras pessoas que usam o
+          Finah não entram com Google, e o app não tem acesso às contas Google delas.
         </p>
       </>
     ),
@@ -180,8 +184,8 @@ export const PRIVACY_SECTIONS: { id: string; title: string; body: ReactNode }[] 
     body: (
       <ul>
         <li>
-          <strong>No app:</strong> o Finah não apaga seus dados por prazo. Eles ficam guardados enquanto você
-          usar o app, ou até um pedido de exclusão ser atendido.
+          <strong>No app:</strong> o Finah não apaga seus dados por prazo. Eles ficam guardados até um pedido
+          de exclusão ser atendido, mesmo que você pare de usar o app.
         </li>
         <li>
           <strong>Ao excluir algo no app:</strong> um lançamento excluído, ou um item arquivado, some das
@@ -196,8 +200,8 @@ export const PRIVACY_SECTIONS: { id: string; title: string; body: ReactNode }[] 
           apagar à mão. Por isso, um dado que saiu do banco ainda pode existir em cópias antigas.
         </li>
         <li>
-          <strong>Registros técnicos:</strong> ficam no servidor e os mais antigos são apagados sozinhos
-          quando o espaço enche, não por prazo.
+          <strong>Registros técnicos:</strong> ficam no próprio servidor e são apagados automaticamente em
+          rodízio, por tamanho ou por tempo, sem prazo fixo garantido.
         </li>
       </ul>
     ),
