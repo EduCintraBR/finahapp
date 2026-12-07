@@ -103,7 +103,7 @@ export function AnticipationForm({
             className={cn(
               'min-h-11 rounded-sm px-2 font-medium transition-[background-color,color] duration-120 ease-concreto',
               settlement === v
-                ? 'bg-card font-semibold text-foreground'
+                ? 'bg-card font-semibold text-foreground shadow-[inset_0_-3px_0_var(--foreground)]'
                 : 'text-muted-foreground hover:text-foreground',
             )}
           >

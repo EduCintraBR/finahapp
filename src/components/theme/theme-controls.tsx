@@ -104,7 +104,7 @@ export function ThemeSwitch() {
             className={cn(
               'flex min-h-11 items-center justify-center gap-2 rounded-sm px-3 text-sm font-medium transition-[background-color,color] duration-120 ease-concreto',
               active
-                ? 'bg-card font-semibold text-foreground'
+                ? 'bg-card font-semibold text-foreground shadow-[inset_0_-3px_0_var(--foreground)]'
                 : 'text-muted-foreground hover:text-foreground',
             )}
           >

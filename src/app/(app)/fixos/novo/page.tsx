@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { TemplateForm } from '@/components/recurring/template-form';
 import { CardContent } from '@/components/ui/card';
 import { FormCard } from '@/components/forms/form-card';
+import { PageHeader } from '@/components/layout/page-header';
 import { getDb } from '@/db/client';
 import { listActiveCards } from '@/db/queries/cards';
 import { listCategories, listUsers } from '@/db/queries/lookups';
@@ -18,7 +19,7 @@ export default async function NewTemplatePage() {
   ]);
   return (
     <div className="mx-auto max-w-lg space-y-4">
-      <h1 className="text-2xl font-semibold tracking-tight">Novo fixo ou recorrente</h1>
+      <PageHeader title="Novo fixo ou recorrente" back={{ href: '/fixos', label: 'Fixos' }} />
       <FormCard>
         <CardContent>
           <TemplateForm

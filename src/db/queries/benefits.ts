@@ -208,6 +208,6 @@ export function payableWallets(cards: BenefitCardView[]): { id: string; label: s
   return cards.flatMap((c) =>
     c.wallets
       .filter((w) => w.balanceCents > 0)
-      .map((w) => ({ id: w.id, label: `${c.name} · ${w.name} · saldo ${formatBRL(w.balanceCents)}` })),
+      .map((w) => ({ id: w.id, label: `${c.name}, ${w.name}, saldo ${formatBRL(w.balanceCents)}` })),
   );
 }

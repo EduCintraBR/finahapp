@@ -26,7 +26,7 @@ export function CategoryTabs({ active }: { active: 'categorias' | 'subcategorias
           className={cn(
             'flex min-h-11 items-center justify-center rounded-sm px-3 text-center font-medium transition-[background-color,color] duration-120 ease-concreto',
             active === t.id
-              ? 'bg-card font-semibold text-foreground'
+              ? 'bg-card font-semibold text-foreground shadow-[inset_0_-3px_0_var(--foreground)]'
               : 'text-muted-foreground hover:text-foreground',
           )}
         >
