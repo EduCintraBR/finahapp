@@ -15,7 +15,8 @@ produção não precisa enviar nada nem entrar na tailnet. O app e o worker não
 
 `backup-status.json`: `{"status":"ok"|"error","timestamp":<epoch>,"offsite":"ok"|"skipped"|"error","last_ok":<epoch>|null}`.
 `ok` só depois do off-site quando `RCLONE_REMOTE` está definido; qualquer falha grava `error` (inclusive
-`RCLONE_REMOTE` sem `BACKUP_AGE_RECIPIENT`).
+`RCLONE_REMOTE` sem `BACKUP_AGE_RECIPIENT`). Quando só o envio off-site falha, o deploy de produção avisa e segue, mas o
+status continua `error`.
 
 O volume `ops_status` tem uma subpasta por escritor: `/ops-status/worker` (dono `finah`, uid 1001, só o `worker`
 grava) e `/ops-status/backup` (dono `root`, só o `backup` grava); a raiz é do `root`. O `app` monta tudo **só
