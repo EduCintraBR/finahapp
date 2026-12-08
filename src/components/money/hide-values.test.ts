@@ -21,7 +21,6 @@ describe('Amount com os valores ocultos', () => {
     for (const props of [
       { cents: 1234, direction: 'in' },
       { cents: 1234, direction: 'out' },
-      { cents: 1234, direction: 'out', pending: true },
       { cents: -500, balance: true },
       { cents: 999_999_999_999 },
       { cents: -500, className: 'text-destructive' },
@@ -29,6 +28,20 @@ describe('Amount com os valores ocultos', () => {
       { cents: -500, className: 'md:text-expense text-income' },
     ] as const)
       expect(amount(props), JSON.stringify(props)).toBe(zero);
+  });
+
+  it('o previsto oculto só muda a tinta: sem sinal, tracejado nem cor de valor', () => {
+    const plain = amount({ cents: 0 });
+    const muted = plain.replace('select-none"', 'select-none text-muted-foreground"');
+    expect(muted).not.toBe(plain);
+    for (const props of [
+      { cents: 0, pending: true },
+      { cents: 1234, direction: 'in', pending: true },
+      { cents: -500, balance: true, pending: true },
+      { cents: -500, pending: true, className: 'text-destructive' },
+      { cents: 500, pending: true, className: 'text-foreground md:text-income' },
+    ] as const)
+      expect(amount(props), JSON.stringify(props)).toBe(muted);
   });
 
   it('guarda tamanho, peso, tinta 2 e o data-testid', () => {

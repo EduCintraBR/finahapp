@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
+import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import { useMoney } from '@/components/money/hide-values';
 import { Input } from '@/components/ui/input';
@@ -21,7 +21,7 @@ const noopSubscribe = () => () => {};
  * Espaço mostram o valor; foco (Tab, abertura de painel) e dígito não. Sair do campo ou usar o olho oculta de novo.
  *
  * `data-hydrated="true"` só aparece depois que o React assume o campo no navegador (antes disso a máscara não roda
- * e o que for digitado pode se perder). Os testes E2E esperam por ele antes de preencher o formulário.
+ * e o que for digitado se perde). Os testes E2E esperam por ele antes de preencher o formulário.
  */
 export function MoneyInput({
   className,
@@ -47,12 +47,10 @@ export function MoneyInput({
 
   /** o que a pessoa digitou no campo não controlado; `null` = ainda vale o inicial */
   const [typed, setTyped] = useState<string | null>(null);
-  useEffect(() => {
-    // o React limpa o formulário depois de uma action: o campo volta ao inicial, e esta cópia também
-    const form = box.current?.querySelector('input')?.form;
-    const reset = () => setTyped(null);
-    form?.addEventListener('reset', reset);
-    return () => form?.removeEventListener('reset', reset);
+  useLayoutEffect(() => {
+    // o que foi digitado antes de o React assumir não passou pela máscara ("9990" seria lido como R$ 9.990,00)
+    const input = box.current?.querySelector('input');
+    if (input && input.value !== input.defaultValue) input.value = input.defaultValue;
   }, []);
 
   /** a pessoa está no campo: o valor aparece mesmo com os valores ocultos */
@@ -115,7 +113,9 @@ export function MoneyInput({
         autoComplete="off"
         placeholder="0,00"
         {...props}
-        {...(value === undefined ? { defaultValue: initial } : { value })}
+        // o React volta o formulário ao `defaultValue` depois de uma action, também quando o servidor recusa: com o digitado
+        // aqui, reenviar manda o que a pessoa escreveu, e não o valor antigo escondido pela máscara
+        {...(value === undefined ? { defaultValue: typed ?? initial } : { value })}
         id={masked ? undefined : id}
         className={cn('pl-9 text-base tabular-nums', className, masked && 'hidden')}
         data-hydrated={hydrated ? 'true' : undefined}

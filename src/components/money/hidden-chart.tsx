@@ -10,7 +10,7 @@ export function HiddenChart({ className }: { className?: string }) {
     <div
       data-slot="hidden-chart"
       className={cn(
-        'flex flex-col items-center justify-center gap-1 rounded-sm border bg-card px-4 text-center',
+        'flex flex-col items-center justify-center gap-1 rounded-md border bg-card px-4 text-center',
         className,
       )}
     >

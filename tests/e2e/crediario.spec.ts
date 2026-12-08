@@ -11,6 +11,7 @@ test.describe.configure({ mode: 'serial' });
 
 let page: Page;
 let storeUrl = '';
+let purchaseUrl = '';
 
 const brl = (v: string) => new RegExp(`R\\$\\s${v.replace(/\./g, '\\.')}`);
 const noHorizontalScroll = async () =>
@@ -61,6 +62,7 @@ test('compra parcelada com juros: valor da compra, total a pagar e prévia do ac
   await expect(page).toHaveURL(/\/cartoes\/faturas\//);
   await page.getByRole('link', { name: /Fone/ }).first().click();
   await expect(page).toHaveURL(/\/cartoes\/compras\//);
+  purchaseUrl = page.url();
   const interest = page.getByTestId('purchase-interest');
   await expect(interest).toContainText(brl('100,00'));
   await expect(interest).toContainText('15,00%');
@@ -118,4 +120,34 @@ test('corrigir o vencimento de uma fatura vale para todas as faturas do crediár
   const due = page.getByText(new RegExp('^(Vence|Venceu) ' + day + '/[0-9]{2}'));
   await expect(due).toHaveCount(total);
   await noHorizontalScroll();
+});
+
+test('valores ocultos: depois de uma recusa do servidor, reenviar grava o que foi digitado', async () => {
+  await page.goto(purchaseUrl);
+  await expect(page.locator('html[data-shortcuts="on"]')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Ocultar valores', exact: true }).click();
+  const sheet = page.getByRole('dialog', { name: 'Editar compra' });
+  await page.getByRole('button', { name: 'Editar', exact: true }).click();
+  const original = sheet.getByLabel('Valor da compra');
+  const total = sheet.getByLabel('Total a pagar');
+  const save = sheet.getByRole('button', { name: 'Salvar', exact: true });
+
+  // total (90,00) menor que o valor da compra (100,00): o servidor recusa
+  await total.click();
+  await total.fill('9000');
+  await save.click();
+  await expect(sheet.getByRole('alert')).toContainText('não pode ser menor que o valor da compra');
+  await expect(total).toHaveAttribute('data-slot', 'money-masked');
+
+  // corrige só o outro campo: o total vai de novo sem ninguém mexer nele
+  await original.click();
+  await original.fill('8000');
+  await save.click();
+  await expect(sheet).toBeHidden();
+
+  await page.getByRole('button', { name: 'Mostrar valores', exact: true }).click();
+  await expect(page.getByTestId('purchase-interest')).toContainText(brl('80,00'));
+  await page.goto(storeUrl);
+  // 650,00 − 90,00 (antes 115,00) − 20,00 da outra compra
+  await expect(page.getByText(/^Disponível/).first()).toContainText(brl('540,00'));
 });
