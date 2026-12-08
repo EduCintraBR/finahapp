@@ -162,6 +162,7 @@ test('Ajustes: a chave é o mesmo estado do olho e o saldo inicial fica oculto',
 });
 
 test('nenhuma tela mostra valor, e o gráfico de valores dá lugar ao aviso', async () => {
+  test.slow(); // abre 14 telas, e o `next dev` compila cada uma na primeira visita
   await open('/', true);
   const screens: { path: string; chart?: boolean }[] = [
     { path: '/resumo/previsto', chart: true },
@@ -184,7 +185,8 @@ test('nenhuma tela mostra valor, e o gráfico de valores dá lugar ao aviso', as
     const main = page.locator('main');
     await expect(main, path).toContainText('••••');
     await noMoney(main, path);
-    await expect(page.locator('[data-slot=hidden-chart]'), path).toHaveCount(chart ? 1 : 0);
+    // /orcamentos só tem gráfico com teto do mês, que orcamentos.spec.ts deixa cadastrado
+    if (chart) await expect(page.locator('[data-slot=hidden-chart]'), path).toHaveCount(1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth), path).toBeLessThanOrEqual(375);
   }
 
