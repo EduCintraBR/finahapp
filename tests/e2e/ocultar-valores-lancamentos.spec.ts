@@ -135,7 +135,11 @@ test('painel "Paguei": o olho fica ao lado do X, e o aporte sugerido vai inteiro
   expect(boxes[0]!.x + boxes[0]!.width).toBeLessThanOrEqual(boxes[1]!.x);
   expect(await dialog.getByRole('heading').evaluate((h) => getComputedStyle(h).paddingRight)).toBe('80px');
   await eye(dialog, 'Mostrar valores').click();
-  await expect(page.getByTestId('hide-values-status')).toHaveText('Valores visíveis.');
+  const status = page.getByTestId('hide-values-status');
+  await expect(status).toHaveText('Valores visíveis.');
+  // a região do aviso fica fora da janela, e o Radix a mantém à vista do leitor de tela (só esconde o resto da página)
+  expect(await status.evaluate((el) => el.closest('[aria-hidden="true"], [inert]') === null)).toBe(true);
+  await expect(dialog).not.toHaveAttribute('aria-modal', 'true');
   await expect(paid).toHaveValue(/,\d{2}$/);
   await eye(dialog, 'Ocultar valores').click();
   await expect(eye(dialog, 'Mostrar valores')).toBeFocused();
