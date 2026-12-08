@@ -9,6 +9,7 @@ import { e2eEnv } from './env';
 import { moreAction, pickCategory, waitHydrated } from './forms';
 import { visibleText } from './home';
 import { login } from './login';
+import { expectNoMoney } from './money';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -38,30 +39,6 @@ async function setHidden(hidden: boolean) {
   const button = eye(page, hidden ? 'Ocultar valores' : 'Mostrar valores');
   if (await button.isVisible()) await button.click();
   await expect(eye(page, hidden ? 'Mostrar valores' : 'Ocultar valores')).toBeVisible();
-}
-
-/** Tudo o que a tela diz, para quem vê e para o leitor de tela. Porcentagem com casas decimais não é dinheiro. */
-async function expectNoMoney(scope: Locator) {
-  const said = await scope.evaluate((root) =>
-    [root, ...root.querySelectorAll('*')].flatMap((el) => [
-      ...[...el.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent ?? ''),
-      ...['aria-label', 'aria-description', 'aria-valuetext', 'title', 'alt'].map(
-        (a) => el.getAttribute(a) ?? '',
-      ),
-      // "0,00" é o exemplo fixo do campo vazio, não um valor da pessoa
-      (el.getAttribute('placeholder') ?? '').replace(/^0,00$/, ''),
-    ]),
-  );
-  expect(said.filter((t) => /\d,\d{2}(?!\d*\s?%)|\d mil\b|R\$\s*[-−]?\d/.test(t))).toEqual([]);
-  // a máscara nunca leva sinal nem cor de valor
-  const masks = scope.getByText('R$ ••••', { exact: true });
-  const colors = await masks.evaluateAll((els) =>
-    els
-      .filter((el) => el.closest('.text-destructive, .text-income'))
-      .map((el) => el.parentElement!.outerHTML),
-  );
-  expect(colors).toEqual([]);
-  expect(await scope.innerText()).not.toMatch(/[+−-]\s*R\$/);
 }
 
 async function openSheet(button: string, title = button) {
@@ -198,6 +175,10 @@ test('adiantar e editar com a máscara na tela gravam o valor certo', async () =
   await expect(card).toBeHidden();
 
   await page.goto(purchaseUrl);
+  const edit = await openSheet('Editar', 'Editar compra');
+  expect(await tag(edit.getByLabel('Valor total'))).toBe('BUTTON');
+  await edit.getByRole('button', { name: 'Salvar', exact: true }).click();
+  await expect(edit).toBeHidden();
   const ahead = await openSheet('Antecipar parcelas');
   expect(await tag(ahead.getByLabel('Valor pago'))).toBe('BUTTON');
   await expectNoMoney(ahead);
@@ -212,6 +193,8 @@ test('adiantar e editar com a máscara na tela gravam o valor certo', async () =
   await expect(page.getByTestId('invoice-remaining')).toContainText(/R\$\s29,50/);
   await page.goto(cardUrl);
   await expect(limitText().locator('..')).toContainText(/de R\$\s100,00/);
+  await page.goto(purchaseUrl);
+  await expect(main()).toContainText(/R\$\s150,00/);
 });
 
 test('apaga o que criou', async () => {

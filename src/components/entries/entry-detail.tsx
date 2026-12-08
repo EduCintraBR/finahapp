@@ -440,6 +440,7 @@ export function EntryDetailView({
                 </>
               ),
               confirmLabel: 'Estornar',
+              money: entry.estimatedAmountCents !== null,
             }}
           />
         )}

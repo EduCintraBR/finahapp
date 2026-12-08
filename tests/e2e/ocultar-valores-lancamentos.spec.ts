@@ -9,6 +9,7 @@ import { e2eEnv } from './env';
 import { pickCategory, waitHydrated } from './forms';
 import { homePending, openPayment, visibleText } from './home';
 import { login } from './login';
+import { expectNoMoney } from './money';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -16,8 +17,6 @@ let page: Page;
 const eye = (scope: Page | Locator, name: 'Ocultar valores' | 'Mostrar valores') =>
   scope.getByRole('button', { name, exact: true });
 const tag = (field: Locator) => field.evaluate((el) => el.tagName);
-/** nenhum algarismo de dinheiro no que a pessoa vê */
-const noMoney = async (scope: Locator) => expect(await visibleText(scope)).not.toMatch(/\d,\d{2}/);
 
 async function setHidden(hidden: boolean) {
   await page.goto('/');
@@ -67,7 +66,7 @@ test('campo novo: mostra ao digitar, oculta ao sair, revela só por ação e gra
   expect(await tag(value)).toBe('BUTTON');
   await expect(value).toHaveAccessibleName('Valor');
   await expect(value).toHaveAccessibleDescription('valor oculto, ative para mostrar e editar');
-  await noMoney(page.locator('main'));
+  await expectNoMoney(page.locator('main'));
 
   // foco e dígito não revelam
   await value.focus();
@@ -94,7 +93,7 @@ test('campo novo: mostra ao digitar, oculta ao sair, revela só por ação e gra
   await expect(row).toContainText('R$ ••••');
   await row.click();
   await expect(page.getByRole('heading', { name: 'Compra com valor oculto' })).toBeVisible();
-  await noMoney(page.locator('main'));
+  await expectNoMoney(page.locator('main'));
   await eye(page, 'Mostrar valores').click();
   await expect(page.locator('main')).toContainText(/R\$\s12\.345,67/);
 
@@ -111,6 +110,31 @@ test('campo novo: mostra ao digitar, oculta ao sair, revela só por ação e gra
   await expect(page.getByRole('link', { name: /valor oculto, editada/ })).toContainText('12.345,67');
 });
 
+test('digitar antes de o React assumir a página não grava um valor 100 vezes maior', async () => {
+  await setHidden(true);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const scripts = /\/_next\/static\/.*\.js/;
+  await page.route(scripts, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto('/lancamentos/novo', { waitUntil: 'commit' });
+  const value = page.getByLabel('Valor', { exact: true });
+  await value.pressSequentially('9990');
+  await expect(value).toHaveValue('9990'); // sem o React, ainda sem a máscara de centavos
+  await expect(value).not.toHaveAttribute('data-hydrated', 'true');
+
+  release();
+  await waitHydrated(value);
+  await expect(value).toHaveValue('');
+  await value.pressSequentially('9990');
+  await expect(value).toHaveValue('99,90');
+  await page.getByLabel('Descrição').focus();
+  expect(await tag(value)).toBe('BUTTON');
+  await page.unroute(scripts);
+});
+
 test('painel "Paguei": o olho fica ao lado do X, e o aporte sugerido vai inteiro com a máscara na tela', async () => {
   const before = await balance();
   await post('Saldo para o teste de ocultar', 100_000, 'Receita', true);
@@ -121,7 +145,7 @@ test('painel "Paguei": o olho fica ao lado do X, e o aporte sugerido vai inteiro
   const dialog = await openPayment(page, await homePending(page, 'Conta paga no escuro'));
   const paid = dialog.getByLabel('Valor pago');
   expect(await tag(paid)).toBe('BUTTON'); // abrir o painel põe o foco no campo e não revela
-  await noMoney(dialog);
+  await expectNoMoney(dialog);
 
   // o olho do painel: mesmo estado, anunciado, ao lado do X e sem cobrir o título
   const boxes = await Promise.all(
@@ -152,7 +176,7 @@ test('painel "Paguei": o olho fica ao lado do X, e o aporte sugerido vai inteiro
   const alert = dialog.getByRole('alert');
   await expect(alert).toContainText('R$ ••••');
   await expect(alert).not.toHaveClass(/text-destructive/);
-  await noMoney(dialog);
+  await expectNoMoney(dialog);
   // o texto original não mudou: mostrar traz o valor de volta
   await eye(dialog, 'Mostrar valores').click();
   await expect(alert).toContainText('123,45');
@@ -167,6 +191,21 @@ test('painel "Paguei": o olho fica ao lado do X, e o aporte sugerido vai inteiro
   expect(await balance()).toBe(0);
   await page.goto('/lancamentos');
   await expect(page.getByRole('link', { name: /Aporte · Conta paga no escuro/ })).toContainText('123,45');
+
+  // a confirmação que mostra valor tem o próprio olho: ela cobre o do cabeçalho
+  await eye(page, 'Ocultar valores').click();
+  await page
+    .getByRole('link', { name: /Conta paga no escuro/ })
+    .filter({ hasNotText: 'Aporte' })
+    .click();
+  await page.getByRole('button', { name: 'Estornar baixa' }).click();
+  const revert = page.getByRole('alertdialog');
+  await expect(revert).toContainText('com o valor estimado (R$ ••••');
+  await expectNoMoney(revert);
+  await eye(revert, 'Mostrar valores').click();
+  await expect(revert).toContainText(/estimado \(R\$\s\d/);
+  await revert.getByRole('button', { name: 'Voltar' }).click();
+  await expect(revert).toBeHidden();
 
   if (before > 0) await post('Devolve o saldo do teste de ocultar', before, 'Receita', true);
   expect(await balance()).toBe(before);

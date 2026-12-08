@@ -105,10 +105,10 @@ const MONEY =
 
 /**
  * Troca pela máscara cada valor com "R$" de um texto pronto (erro do servidor, aviso). Datas, porcentagens e quantidades
- * ficam. O mínimo fixo das parcelas ("pelo menos R$ 0,01") é regra do app, não valor da pessoa, e também fica.
+ * ficam. O mínimo fixo das parcelas ("ter pelo menos R$ 0,01") é regra do app, não valor da pessoa, e também fica.
  */
 export function maskMoneyText(text: string): string {
   return text.replace(MONEY, (found, at: number) =>
-    /^R\$\s?0,01$/.test(found) && /pelo menos\s$/.test(text.slice(0, at)) ? found : MASK,
+    /^R\$\s?0,01$/.test(found) && /(?:ter|receber) pelo menos\s$/.test(text.slice(0, at)) ? found : MASK,
   );
 }
