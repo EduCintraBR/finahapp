@@ -13,7 +13,7 @@ import pending from './hide-values-pending.json';
 const FORMATTERS = new Set(['formatBRL', 'compactBRL', 'centsToDecimalString', 'formatDecimalBR']);
 
 /** Total de escapes na criação da lista. Ao migrar telas, baixe junto; aumentar é o que este teste impede. */
-const PENDING_CEILING = 104;
+const PENDING_CEILING = 65;
 
 /** Ficam para sempre: texto fixo do app ou a própria saída do dinheiro. Cada um com o motivo. */
 const PERMANENT: Record<string, { count: number; why: string }> = {

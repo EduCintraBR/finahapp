@@ -1,10 +1,12 @@
+'use client';
+
 import Link from 'next/link';
 import { ChevronRight } from 'lucide-react';
 import { Amount } from '@/components/money/amount';
+import { useMoney } from '@/components/money/hide-values';
 import { Figure, FigureGrid } from '@/components/ui/figure';
 import type { CashSummary } from '@/db/queries/reports';
 import { formatMonthLabel, type ISODate } from '@/domain/dates';
-import { formatBRL } from '@/domain/money';
 import { cn } from '@/lib/utils';
 
 const END_LABEL: Record<CashSummary['endOfMonthKind'], string> = {
@@ -13,15 +15,13 @@ const END_LABEL: Record<CashSummary['endOfMonthKind'], string> = {
   estimated: 'Estimado no fim do mês',
 };
 
-/** "R$ 3.482,17" → "3.482,17": o "R$" do número herói vai num corpo menor, em tinta 2. */
-const digits = (cents: number) => formatBRL(Math.abs(cents)).replace(/^R\$\s*/, '');
-
 /**
  * A 1ª tela da Início (U3, DESIGN.md §6): o saldo como número herói (sem card e sem degradê), o previsto do fim do
  * mês com o que ainda muda até lá e os quatro números do mês numa grade com fio, entradas à esquerda e saídas à
  * direita: o que já aconteceu (Entrou, Saiu) e o que ainda vai acontecer (A receber, A pagar; D72: com os
  * atrasados). No mês atual: o saldo de agora e para onde ele vai. Em outro mês: o saldo no fim daquele mês (real,
  * se já passou; estimado, se é futuro) e o de hoje em segundo plano. Nenhuma conta aqui: tudo vem do servidor.
+ * Com os valores ocultos, o saldo e a variação "até lá" perdem também o sinal e a cor.
  */
 export function HomeSummary({
   month,
@@ -45,7 +45,10 @@ export function HomeSummary({
   suffix?: string;
 }) {
   const main = isCurrentMonth ? balanceCents : summary.endOfMonthCents;
-  const negative = main < 0;
+  const { hidden, brl } = useMoney();
+  const negative = !hidden && main < 0;
+  // "R$ 3.482,17" em duas peças: o "R$" do número herói vai num corpo menor, em tinta 2
+  const [symbol, digits] = brl(Math.abs(main)).split(/\s/);
   const delta = summary.endOfMonthCents - balanceCents;
   const previsto = `/resumo/previsto${suffix}`;
   return (
@@ -69,17 +72,23 @@ export function HomeSummary({
             negative && 'text-destructive',
           )}
         >
-          {negative && '− '}
-          <span
-            className={cn(
-              'align-[0.55em] text-[0.45em] font-medium tracking-normal',
-              !negative && 'text-muted-foreground',
-            )}
-          >
-            R$
-          </span>
-          {'\u00a0'}
-          {digits(main)}
+          {hidden ? (
+            <Amount cents={main} />
+          ) : (
+            <>
+              {negative && '− '}
+              <span
+                className={cn(
+                  'align-[0.55em] text-[0.45em] font-medium tracking-normal',
+                  !negative && 'text-muted-foreground',
+                )}
+              >
+                {symbol}
+              </span>
+              {'\u00a0'}
+              {digits}
+            </>
+          )}
         </p>
         {/* D94: abre o previsto dia a dia (como chegamos nesse número, menor saldo, cartão) */}
         <Link
@@ -98,10 +107,10 @@ export function HomeSummary({
                 balance
                 className="text-figure-m font-semibold tracking-[-0.01em] [font-stretch:105%]"
               />
-              {isCurrentMonth && delta !== 0 && (
+              {isCurrentMonth && (hidden || delta !== 0) && (
                 <span className="text-meta whitespace-nowrap text-muted-foreground tabular-nums">
-                  {delta > 0 ? '+ ' : '− '}
-                  {formatBRL(Math.abs(delta))} até lá
+                  {!hidden && (delta > 0 ? '+ ' : '− ')}
+                  <Amount cents={Math.abs(delta)} /> até lá
                 </span>
               )}
             </span>

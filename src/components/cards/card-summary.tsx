@@ -1,13 +1,11 @@
 import Link from 'next/link';
 import { CreditCard, ShoppingBag } from 'lucide-react';
+import { LimitMeter } from '@/components/cards/limit-meter';
 import { Amount } from '@/components/money/amount';
-import { Meter } from '@/components/ui/meter';
 import { Tag, type TagTone } from '@/components/ui/tag';
 import type { CardMonthView, CardSummary, InvoiceSummary } from '@/db/queries/cards';
 import { INVOICE_STATE_LABEL } from '@/domain/card/invoices';
 import { formatDateBR, formatMonthLabel, formatMonthShort, type ISODate } from '@/domain/dates';
-import { formatBRL } from '@/domain/money';
-import { cn } from '@/lib/utils';
 
 const STATE_TONE: Record<InvoiceSummary['state'], TagTone> = {
   OPEN: 'open',
@@ -38,31 +36,12 @@ export function LimitBar({ s }: { s: CardSummary }) {
       </div>
     );
   }
-  const used = Math.max(0, s.committedCents);
-  const pct =
-    s.limitTotalCents > 0 ? Math.round((Math.min(used, s.limitTotalCents) * 100) / s.limitTotalCents) : 0;
-  const over = s.availableCents < 0;
-  const credit = s.availableCents > s.limitTotalCents;
   return (
-    <div className="space-y-2">
-      <Meter
-        value={used}
-        max={s.limitTotalCents}
-        over={over}
-        label={`Limite usado: ${pct}%, disponível ${formatBRL(s.availableCents)} de ${formatBRL(s.limitTotalCents)}`}
-      />
-      <div className="flex flex-wrap justify-between gap-x-3 gap-y-0.5 text-meta text-muted-foreground">
-        <span>
-          Disponível{' '}
-          <Amount
-            cents={s.availableCents}
-            className={cn('font-semibold text-foreground', over && 'text-destructive')}
-          />
-          {credit && <span className="ml-1 text-income">(crédito na fatura)</span>}
-        </span>
-        <span className="tabular-nums">de {formatBRL(s.limitTotalCents)}</span>
-      </div>
-    </div>
+    <LimitMeter
+      usedCents={Math.max(0, s.committedCents)}
+      limitCents={s.limitTotalCents}
+      availableCents={s.availableCents}
+    />
   );
 }
 
@@ -121,8 +100,8 @@ export function CardSummaryCard({ s, href, today }: { s: CardMonthView; href: st
           />
           {shown.paidCents > 0 && shown.state !== 'PAID' && (
             <div className="text-meta text-muted-foreground">
-              {shown.state === 'OPEN' ? 'Adiantado' : 'Pago'} {formatBRL(shown.paidCents)}, falta pagar{' '}
-              {formatBRL(shown.remainingCents)}
+              {shown.state === 'OPEN' ? 'Adiantado' : 'Pago'} <Amount cents={shown.paidCents} />, falta pagar{' '}
+              <Amount cents={shown.remainingCents} />
             </div>
           )}
         </div>
@@ -174,8 +153,7 @@ export function CardSummaryCard({ s, href, today }: { s: CardMonthView; href: st
                 {formatMonthShort(u.referenceMonth)} {u.state === 'OVERDUE' ? 'atrasada' : 'fechada'}
               </Tag>
               <span className="whitespace-nowrap">
-                falta pagar{' '}
-                <strong className="font-semibold text-foreground">{formatBRL(u.remainingCents)}</strong>,
+                falta pagar <Amount cents={u.remainingCents} className="font-semibold text-foreground" />,
               </span>
               {u.dueDate === today ? (
                 <Tag tone="today">Vence hoje</Tag>

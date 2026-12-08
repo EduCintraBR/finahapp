@@ -4,12 +4,12 @@ import { useActionState, useState } from 'react';
 import { anticipateAction, editPurchaseAction, refundAction } from '@/app/(app)/cartoes/actions';
 import { CategoryPicker } from '@/components/categories/category-picker';
 import { Field, FormError, MoneyInput, NativeSelect } from '@/components/forms/fields';
+import { Amount } from '@/components/money/amount';
 import { Button } from '@/components/ui/button';
 import { useActionDone } from '@/components/ui/sheet-action';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import type { CategoryOption, UserOption } from '@/db/queries/lookups';
-import { formatBRL, formatDecimalBR } from '@/domain/money';
 import { cn } from '@/lib/utils';
 
 export type InvoiceOption = { id: string; label: string; open: boolean };
@@ -62,12 +62,12 @@ export function AnticipationForm({
             <span className="flex-1">
               {o.number}/{count}, {o.monthLabel}
             </span>
-            <span className="tabular-nums">{formatBRL(o.amountCents)}</span>
+            <Amount cents={o.amountCents} />
           </label>
         ))}
       </fieldset>
       <p className="text-sm">
-        Valor bruto: <span className="font-medium tabular-nums">{formatBRL(gross)}</span>
+        Valor bruto: <Amount cents={gross} className="font-medium" />
       </p>
       <div className="grid grid-cols-2 gap-3">
         <Field label="Valor pago" htmlFor="ant-paid" hint="O que o banco cobrou, já com desconto">
@@ -76,7 +76,7 @@ export function AnticipationForm({
             name="paid"
             required
             key={gross}
-            defaultValue={gross > 0 ? formatDecimalBR(gross) : ''}
+            defaultCents={gross > 0 ? gross : undefined}
           />
         </Field>
         <Field label="Data" htmlFor="ant-date">
@@ -274,7 +274,7 @@ export function PurchaseEditForm({
           <MoneyInput
             id="pe-original"
             name="originalAmount"
-            defaultValue={defaults.originalCents != null ? formatDecimalBR(defaults.originalCents) : ''}
+            defaultCents={defaults.originalCents ?? undefined}
           />
         </Field>
       )}
@@ -284,12 +284,7 @@ export function PurchaseEditForm({
           htmlFor="pe-amount"
           hint="As parcelas são refeitas; o resto do arredondamento vai na 1ª."
         >
-          <MoneyInput
-            id="pe-amount"
-            name="amount"
-            required
-            defaultValue={formatDecimalBR(defaults.amountCents)}
-          />
+          <MoneyInput id="pe-amount" name="amount" required defaultCents={defaults.amountCents} />
         </Field>
       ) : (
         <p className="text-sm text-muted-foreground">
