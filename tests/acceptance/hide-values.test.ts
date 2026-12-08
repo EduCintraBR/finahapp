@@ -13,14 +13,17 @@ import pending from './hide-values-pending.json';
 const FORMATTERS = new Set(['formatBRL', 'compactBRL', 'centsToDecimalString', 'formatDecimalBR']);
 
 /** Total de escapes na criação da lista. Ao migrar telas, baixe junto; aumentar é o que este teste impede. */
-const PENDING_CEILING = 121;
+const PENDING_CEILING = 65;
 
 /** Ficam para sempre: texto fixo do app ou a própria saída do dinheiro. Cada um com o motivo. */
 const PERMANENT: Record<string, { count: number; why: string }> = {
   'src/components/benefits/benefit-forms.tsx': { count: 1, why: 'exemplo fixo na ajuda do formulário' },
   'src/components/charts/compact.ts': { count: 1, why: 'a definição do compactBRL, usada pelo useMoney()' },
   'src/components/dashboard/cash-forecast.tsx': { count: 1, why: 'mínimo fixo da parcela ("R$ 0,01")' },
-  'src/components/forms/money-input.tsx': { count: 1, why: 'prefixo "R$" do campo, sem valor' },
+  'src/components/forms/money-input.tsx': {
+    count: 2,
+    why: 'o próprio campo: prefixo "R$" e texto inicial do `defaultCents`, que ele mesmo oculta',
+  },
 };
 
 /** Cada lugar que escreve dinheiro por conta própria: "linha: trecho". */
@@ -28,7 +31,8 @@ function moneyEscapes(code: string, file = 'x.tsx'): string[] {
   const source = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true);
   const found: string[] = [];
   const visit = (node: ts.Node) => {
-    if (ts.isImportDeclaration(node)) return; // conta o uso, não o import
+    // conta o uso, não o import; com apelido o uso não aparece pelo nome, então conta o import
+    if (ts.isImportSpecifier(node) && !(node.propertyName && FORMATTERS.has(node.propertyName.text))) return;
     const hit = ts.isIdentifier(node)
       ? FORMATTERS.has(node.text)
       : ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddleOrTemplateTail(node)
@@ -61,6 +65,7 @@ describe('dinheiro só sai para a tela por src/components/money', () => {
     expect(one('const a = <p>R$ {x}</p>;')).toBe(1);
     expect(one('const a = <p aria-label="R$ 5">oi</p>;')).toBe(1);
     expect(one("// formatBRL e R$\n/* R$ */\nimport { formatBRL } from '@/domain/money';")).toBe(0);
+    expect(one("import { formatBRL as fx } from '@/domain/money'; fx(1);")).toBe(1);
     expect(one('const a = <Amount cents={1} />;')).toBe(0);
   });
 

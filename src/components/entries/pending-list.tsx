@@ -6,8 +6,8 @@ import { Tag } from '@/components/ui/tag';
 import type { EntryRow } from '@/db/queries/entries';
 import { dueHighlight } from '@/domain/account/rules';
 import { formatDateBR, type ISODate } from '@/domain/dates';
-import { formatDecimalBR } from '@/domain/money';
-import { ConfirmPaymentDialog, type PayWithWallet } from './confirm-payment-dialog';
+import { ConfirmPaymentDialog } from './confirm-payment-dialog';
+import type { WalletOption } from './wallet-options';
 
 /**
  * Situação do vencimento na linha do pendente (DESIGN.md §8): atrasada em `Tag` vermelha cheia, "Vence hoje" em `Tag`
@@ -48,7 +48,7 @@ export function PendingList({
 }: {
   entries: EntryRow[];
   today: ISODate;
-  wallets?: PayWithWallet[];
+  wallets?: WalletOption[];
   limit?: number;
 }) {
   if (entries.length === 0) {
@@ -72,7 +72,7 @@ export function PendingList({
           version={e.version}
           description={e.description}
           income={e.kind === 'INCOME'}
-          amountText={formatDecimalBR(e.amountCents)}
+          amountCents={e.amountCents}
           today={today}
           wallets={e.loanId === null ? wallets : []}
         />

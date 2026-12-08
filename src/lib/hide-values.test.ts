@@ -169,6 +169,9 @@ describe('maskMoneyText', () => {
     ])
       expect(maskMoneyText(text)).toBe(text);
     expect(maskMoneyText('Faltam R$ 0,01.')).toBe(`Faltam ${MASK}.`);
+    expect(maskMoneyText('O aporte precisa cobrir pelo menos R$ 0,01.')).toBe(
+      `O aporte precisa cobrir pelo menos ${MASK}.`,
+    );
     expect(maskMoneyText('Pague pelo menos R$ 0,015 ou R$ 10,00')).not.toMatch(/\d/);
   });
 });

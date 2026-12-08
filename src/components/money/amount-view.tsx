@@ -12,7 +12,7 @@ const isValueColor = (c: string) => /(?:^|:)!?text-(?:income|expense|destructive
  * Valor em BRL (DESIGN.md §4, semântica do dinheiro). `direction` põe o sinal: entrada (+, verde) ou saída (−, tinta;
  * o vermelho é só de atraso e negativo). `pending` é só visual: previsto/pendente em tinta 2 com sublinhado tracejado,
  * sempre com o sinal. `balance` marca um saldo: negativo fica em perigo. Nenhuma conta muda aqui.
- * Com os valores ocultos, sai sempre a mesma máscara: sem sinal, cor de valor nem tracejado.
+ * Com os valores ocultos, sai sempre a mesma máscara: sem sinal, cor de valor nem tracejado. O previsto só guarda a tinta 2.
  */
 export function Amount({
   cents,
@@ -33,7 +33,14 @@ export function Amount({
   if (hidden) {
     const neutral = className?.split(/\s+/).filter((c) => !isValueColor(c));
     return (
-      <span data-testid={testId} className={cn('whitespace-nowrap tabular-nums select-none', neutral)}>
+      <span
+        data-testid={testId}
+        className={cn(
+          'whitespace-nowrap tabular-nums select-none',
+          pending && 'text-muted-foreground',
+          neutral,
+        )}
+      >
         <span aria-hidden="true">{MASK}</span>
         <span className="sr-only">{MASK_LABEL}</span>
       </span>

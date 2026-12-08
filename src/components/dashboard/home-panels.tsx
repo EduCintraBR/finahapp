@@ -1,20 +1,18 @@
+import { Fragment } from 'react';
 import Link from 'next/link';
 import { ChevronRight, CreditCard, Landmark, ShoppingBag, Utensils } from 'lucide-react';
-import { LEVEL_LABEL } from '@/components/budgets/budget-bar';
+import { AvailableLimit } from '@/components/cards/limit-meter';
 import { CategoryIcon } from '@/components/categories/category-icon';
 import { entryMarks } from '@/components/entries/entry-marks';
 import { Amount, directionOf } from '@/components/money/amount';
 import { ListRow } from '@/components/ui/list-row';
-import { Meter } from '@/components/ui/meter';
 import { Tag } from '@/components/ui/tag';
 import type { BenefitCardView } from '@/db/queries/benefits';
-import type { BudgetLine } from '@/db/queries/budgets';
 import type { CardMonthView } from '@/db/queries/cards';
 import type { EntryRow } from '@/db/queries/entries';
 import type { LoanView } from '@/db/queries/loans';
 import { INVOICE_STATE_LABEL } from '@/domain/card/invoices';
 import { formatDateBR, formatMonthShort, type ISODate } from '@/domain/dates';
-import { formatBRL } from '@/domain/money';
 import { cn } from '@/lib/utils';
 
 /**
@@ -110,11 +108,7 @@ export function CardRow({
                   ),
                 ]
             : [idle ? 'nenhuma fatura em aberto' : `sem fatura em ${formatMonthShort(s.viewMonth)}`]),
-          s.availableCents !== null && (
-            <span key="limit" className={cn('whitespace-nowrap', s.availableCents < 0 && 'text-destructive')}>
-              disponível {formatBRL(s.availableCents)}
-            </span>
-          ),
+          s.availableCents !== null && <AvailableLimit key="limit" cents={s.availableCents} />,
         ]}
         value={
           <Amount
@@ -135,7 +129,9 @@ export function CardRow({
             <Tag tone={unpaid.state === 'OVERDUE' ? 'late' : 'neutral'}>
               {formatMonthShort(unpaid.referenceMonth)} {unpaid.state === 'OVERDUE' ? 'atrasada' : 'fechada'}
             </Tag>
-            <span className="whitespace-nowrap">falta pagar {formatBRL(unpaid.remainingCents)},</span>
+            <span className="whitespace-nowrap">
+              falta pagar <Amount cents={unpaid.remainingCents} />,
+            </span>
             {unpaid.dueDate === today ? (
               <Tag tone="today">Vence hoje</Tag>
             ) : (
@@ -151,48 +147,6 @@ export function CardRow({
   );
 }
 
-/**
- * Um orçamento na Início (D79): nome, a situação em `Tag` quando foge do normal ("Perto do limite" sem amarelo; o
- * "Passou" em vermelho, como a barra), o gasto e o limite com centavos, quanto falta ou passou e o `Meter` quadrado.
- */
-export function BudgetRow({ line, href }: { line: BudgetLine; href: string }) {
-  const over = line.level === 'over';
-  return (
-    <li>
-      <Link
-        href={href}
-        className="flex flex-col gap-2 px-4 py-3 transition-[background-color] duration-120 ease-concreto hover:bg-accent focus-visible:outline-offset-[-2px]"
-      >
-        <span className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-          <span className="flex min-w-0 items-center gap-2">
-            <span className="truncate font-[550]">{line.name}</span>
-            {line.level !== 'ok' && <Tag tone={over ? 'late' : 'neutral'}>{LEVEL_LABEL[line.level]}</Tag>}
-          </span>
-          <span className="text-meta text-muted-foreground">
-            <Amount cents={line.spentCents} className="text-foreground" /> de{' '}
-            <Amount cents={line.limitCents} />,{' '}
-            {over ? (
-              <span className="font-medium text-destructive">
-                passou <Amount cents={-line.remainingCents} />
-              </span>
-            ) : (
-              <>
-                falta <Amount cents={line.remainingCents} className="text-foreground" />
-              </>
-            )}
-          </span>
-        </span>
-        <Meter
-          value={line.spentCents}
-          max={line.limitCents}
-          over={over}
-          label={`${formatBRL(line.spentCents)} de ${formatBRL(line.limitCents)}, ${line.percent}%`}
-        />
-      </Link>
-    </li>
-  );
-}
-
 /** Cartão de benefícios numa linha: saldo total e o de cada carteira. */
 export function BenefitRow({ c, href }: { c: BenefitCardView; href: string }) {
   return (
@@ -201,7 +155,18 @@ export function BenefitRow({ c, href }: { c: BenefitCardView; href: string }) {
       icon={<Utensils />}
       title={c.name}
       detail={[
-        c.wallets.map((w) => `${w.name} ${formatBRL(w.balanceCents)}`).join(', ') || c.issuer,
+        c.wallets.length > 0 ? (
+          <span key="wallets">
+            {c.wallets.map((w, i) => (
+              <Fragment key={w.id}>
+                {i > 0 && ', '}
+                {w.name} <Amount cents={w.balanceCents} />
+              </Fragment>
+            ))}
+          </span>
+        ) : (
+          c.issuer
+        ),
         c.ended
           ? 'encerrado'
           : c.endMonth

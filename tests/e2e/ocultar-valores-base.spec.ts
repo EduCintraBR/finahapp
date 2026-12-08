@@ -122,7 +122,7 @@ test('atalho V: alterna fora de campo; dentro de campo é texto; com painel aber
 });
 
 for (const width of [360, 375])
-  test(`o cabeçalho cabe em ${width}px: alvos de 44px sem encostar, o olho na ponta direita`, async ({
+  test(`o cabeçalho cabe em ${width}px: alvos de 44px sem sobrepor, o olho na ponta direita`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 812 });

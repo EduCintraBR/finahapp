@@ -1,7 +1,13 @@
+'use client';
+
+import { useMoney } from '@/components/money/hide-values';
 import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
 
-/** Campo com rótulo; `error` (em vermelho) substitui a dica. */
+/**
+ * Campo com rótulo; `error` (em vermelho) substitui a dica. Com os valores ocultos, a dica e o erro saem com a máscara no
+ * lugar do valor, só ao exibir: o texto recebido não muda. Erro que traz valor perde o vermelho.
+ */
 export function Field({
   label,
   htmlFor,
@@ -17,16 +23,17 @@ export function Field({
   className?: string;
   children: React.ReactNode;
 }) {
+  const { text } = useMoney();
   return (
     <div className={cn('space-y-1.5', className)}>
       <Label htmlFor={htmlFor}>{label}</Label>
       {children}
       {error ? (
-        <p role="alert" className="text-xs font-medium text-destructive">
-          {error}
+        <p role="alert" className={cn('text-xs font-medium', text(error) === error && 'text-destructive')}>
+          {text(error)}
         </p>
       ) : (
-        hint && <p className="text-xs text-muted-foreground">{hint}</p>
+        hint && <p className="text-xs text-muted-foreground">{text(hint)}</p>
       )}
     </div>
   );
@@ -48,11 +55,20 @@ export function NativeSelect({ className, ...props }: React.ComponentProps<'sele
   );
 }
 
+/** Erro do formulário. Com os valores ocultos, vale a mesma regra do `Field`. */
 export function FormError({ message }: { message?: string | null }) {
+  const { text } = useMoney();
   if (!message) return null;
+  const shown = text(message);
   return (
-    <p role="alert" className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
-      {message}
+    <p
+      role="alert"
+      className={cn(
+        'rounded-md px-3 py-2 text-sm',
+        shown === message ? 'bg-destructive/10 text-destructive' : 'bg-muted text-foreground',
+      )}
+    >
+      {shown}
     </p>
   );
 }

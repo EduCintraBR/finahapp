@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useMoney } from '@/components/money/hide-values';
 
 type Toast = { id: number; message: string };
 
@@ -13,8 +14,12 @@ export function toast(message: string) {
   for (const l of listeners) l(t);
 }
 
-/** Onde os avisos aparecem: logo acima da barra inferior no celular; no canto de baixo no desktop. */
+/**
+ * Onde os avisos aparecem: logo acima da barra inferior no celular; no canto de baixo no desktop. O texto fica guardado como
+ * veio e é mascarado ao exibir: ocultar os valores vale também para o aviso já aberto.
+ */
 export function Toaster() {
+  const { text } = useMoney();
   const [items, setItems] = useState<Toast[]>([]);
   useEffect(() => {
     const add = (t: Toast) => {
@@ -36,7 +41,7 @@ export function Toaster() {
           key={t.id}
           className="pointer-events-auto max-w-sm animate-in rounded-lg bg-foreground px-4 py-2.5 text-sm text-background shadow-overlay fade-in-0 slide-in-from-bottom-2"
         >
-          {t.message}
+          {text(t.message)}
         </div>
       ))}
     </div>

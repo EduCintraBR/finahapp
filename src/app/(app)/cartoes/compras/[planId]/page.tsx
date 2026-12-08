@@ -14,7 +14,6 @@ import { listCategories, listUsers } from '@/db/queries/lookups';
 import { INVOICE_STATE_LABEL } from '@/domain/card/invoices';
 import { formatPercent } from '@/domain/card/store-credit';
 import { compareDates, formatDateBR, formatMonthLabel, today } from '@/domain/dates';
-import { formatBRL } from '@/domain/money';
 import { cn } from '@/lib/utils';
 import { deletePurchaseAction } from '../../actions';
 
@@ -111,10 +110,12 @@ export default async function PlanPage({ params }: PageProps<'/cartoes/compras/[
                   className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1.5 border-t pt-3 text-sm"
                 >
                   <dt className="text-muted-foreground">Valor da compra</dt>
-                  <dd className="text-right tabular-nums">{formatBRL(plan.originalAmountCents)}</dd>
+                  <dd className="text-right">
+                    <Amount cents={plan.originalAmountCents} />
+                  </dd>
                   <dt className="text-muted-foreground">Acréscimo (juros)</dt>
                   <dd className="text-right tabular-nums">
-                    {formatBRL(d.interest.extraCents)}, {formatPercent(d.interest.percent)}
+                    <Amount cents={d.interest.extraCents} />, {formatPercent(d.interest.percent)}
                   </dd>
                   {d.interest.monthlyRate !== null && (
                     <>
@@ -131,7 +132,7 @@ export default async function PlanPage({ params }: PageProps<'/cartoes/compras/[
             {/* ações em botões de ≥ 44px que abrem painel */}
             <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-1">
               {active && plan.installmentCount > 1 && (
-                <SheetAction label="Antecipar parcelas" className={actionClass}>
+                <SheetAction label="Antecipar parcelas" money className={actionClass}>
                   <AnticipationForm
                     planId={planId}
                     count={plan.installmentCount}
@@ -142,11 +143,16 @@ export default async function PlanPage({ params }: PageProps<'/cartoes/compras/[
                 </SheetAction>
               )}
               {plan.status !== 'CANCELLED' && (
-                <SheetAction label="Estorno / devolução" className={actionClass}>
+                <SheetAction label="Estorno / devolução" money className={actionClass}>
                   <RefundForm planId={planId} invoices={invoiceOptions} today={hoje} />
                 </SheetAction>
               )}
-              <SheetAction label="Editar" title="Editar compra" className={actionClass}>
+              <SheetAction
+                label="Editar"
+                title="Editar compra"
+                money={deletable || card.kind === 'STORE_CREDIT'}
+                className={actionClass}
+              >
                 <div className="space-y-4">
                   <PurchaseEditForm
                     planId={planId}
@@ -191,16 +197,16 @@ export default async function PlanPage({ params }: PageProps<'/cartoes/compras/[
                   {d.anticipations.map((a) => (
                     <p key={a.id}>
                       {formatDateBR(a.anticipationDate)}, antecipou {a.installmentsCount} parcela(s): bruto{' '}
-                      {formatBRL(a.grossAmountCents)}, pago {formatBRL(a.paidAmountCents)} (
+                      <Amount cents={a.grossAmountCents} />, pago <Amount cents={a.paidAmountCents} /> (
                       {a.settlement === 'ON_INVOICE' ? 'na fatura' : 'avulso'}), economia{' '}
-                      <span className="font-medium text-income">{formatBRL(a.discountCents)}</span>
+                      <Amount cents={a.discountCents} className="font-medium text-income" />
                     </p>
                   ))}
                   {d.refunds.map((r) => (
                     <p key={r.id}>
                       {formatDateBR(r.refundDate)},{' '}
                       {r.mode === 'CANCEL_PURCHASE' ? 'compra cancelada' : 'estorno'} de{' '}
-                      {formatBRL(r.amountCents)}
+                      <Amount cents={r.amountCents} />
                       {r.reason && `, ${r.reason}`}
                     </p>
                   ))}

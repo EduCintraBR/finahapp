@@ -2,8 +2,8 @@
 
 import { type FormEvent, useCallback, useState } from 'react';
 import { Field, MoneyInput } from '@/components/forms/fields';
+import { Amount } from '@/components/money/amount';
 import { Input } from '@/components/ui/input';
-import { formatBRL, formatDecimalBR } from '@/domain/money';
 
 /**
  * Aporte (D69): aparece quando o pagamento deixaria a conta sem saldo. O usuário diz quanto entrou e de onde veio;
@@ -42,7 +42,7 @@ export function FundingFields({
       className="min-w-0 space-y-3 rounded-lg border border-warning bg-warning/10 p-3 focus-within:border-foreground"
     >
       <p role={announce ? 'alert' : undefined} className="text-sm font-medium">
-        Saldo insuficiente: faltam {formatBRL(shortCents)} na conta.
+        Saldo insuficiente: faltam <Amount cents={shortCents} /> na conta.
       </p>
       <p className="text-xs text-muted-foreground">
         Registre de onde veio o dinheiro que cobre a diferença. Ele entra no saldo como um aporte (fora das
@@ -54,7 +54,7 @@ export function FundingFields({
           id={`${idPrefix}-fundingAmount`}
           name="fundingAmount"
           required
-          defaultValue={formatDecimalBR(shortCents)}
+          defaultCents={shortCents}
         />
       </Field>
       <Field
