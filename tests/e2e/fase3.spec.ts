@@ -141,7 +141,7 @@ test('cancelar a compra toda (Modo B): o que já foi pago volta como crédito', 
 test('assinatura no cartão vira compra no dia da cobrança', async () => {
   await page.goto('/fixos/novo');
   await page.getByLabel('Descrição').fill('Streaming');
-  await page.getByLabel('Valor').fill('55,90');
+  await page.getByLabel(/^Valor/).fill('55,90');
   await page.getByLabel('Dia do vencimento').fill(String(Number(today().slice(8))));
   await pickCategory(page, 'Assinaturas');
   await page.getByLabel('Meio').selectOption({ label: 'Cartão de crédito' });

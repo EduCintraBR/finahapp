@@ -35,9 +35,9 @@ test('cada card da Home abre o detalhe do mês com o mesmo total', async () => {
     ['Despesa agendada resumo', 'Despesa', '80,00', future],
   ] as const) {
     await page.goto('/lancamentos/novo');
-    await waitHydrated(page.getByLabel('Valor'));
+    await waitHydrated(page.getByLabel(/^Valor/));
     await page.getByRole('radio', { name: kind }).click();
-    await page.getByLabel('Valor').fill(amount.replace(',', ''));
+    await page.getByLabel(/^Valor/).fill(amount.replace(',', ''));
     await page.getByLabel('Descrição').fill(desc);
     await pickCategory(page, kind === 'Receita' ? 'Salário CLT' : 'Mercado');
     await page.locator('#date').fill(date);
@@ -69,9 +69,9 @@ test('cada card da Home abre o detalhe do mês com o mesmo total', async () => {
 
 test('o detalhe do mês seguinte mostra o fixo mensal como despesa prevista, que leva ao fixo', async () => {
   await page.goto('/fixos/novo');
-  await waitHydrated(page.getByLabel('Valor'));
+  await waitHydrated(page.getByLabel(/^Valor/));
   await page.getByLabel('Descrição').fill('Internet resumo');
-  await page.getByLabel('Valor').fill('9990');
+  await page.getByLabel(/^Valor/).fill('9990');
   await page.getByLabel('Dia do vencimento').fill('15');
   await pickCategory(page, 'Contas da casa');
   await page.getByRole('button', { name: 'Cadastrar' }).click();

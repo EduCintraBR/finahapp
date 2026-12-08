@@ -81,8 +81,8 @@ test('depois de lançar na conta, volta para a lista do mês da data (não para 
   // o mês que vem (agendado): o mês passado pode ser antes do saldo inicial do banco do E2E (1º dia do mês)
   const firstOfNextMonth = addMonths(monthStart(today()), 1);
   await page.goto('/lancamentos/novo');
-  await waitHydrated(page.getByLabel('Valor'));
-  await page.getByLabel('Valor').fill('15,00');
+  await waitHydrated(page.getByLabel(/^Valor/));
+  await page.getByLabel(/^Valor/).fill('15,00');
   await page.getByLabel('Descrição').fill('Lançado no mês que vem');
   await pickCategory(page, 'Mercado');
   await page.locator('#date').fill(firstOfNextMonth);
@@ -94,8 +94,8 @@ test('depois de lançar na conta, volta para a lista do mês da data (não para 
 
   // no mês atual, a lista fica sem parâmetro
   await page.goto('/lancamentos/novo');
-  await waitHydrated(page.getByLabel('Valor'));
-  await page.getByLabel('Valor').fill('7,00');
+  await waitHydrated(page.getByLabel(/^Valor/));
+  await page.getByLabel(/^Valor/).fill('7,00');
   await page.getByLabel('Descrição').fill('Lançado hoje');
   await pickCategory(page, 'Mercado');
   await page.getByRole('button', { name: 'Lançar' }).click();
@@ -138,7 +138,7 @@ test('seletor de mês: Início e Cartões mostram o mês escolhido, com cartão 
 test('excluir um fixo: confirma, volta para a lista e o fixo some', async ({ page }) => {
   await page.goto('/fixos/novo');
   await page.getByLabel('Descrição').fill('Fixo para excluir');
-  await page.getByLabel('Valor').fill('10,00');
+  await page.getByLabel(/^Valor/).fill('10,00');
   await page.getByLabel('Dia do vencimento').fill('28');
   await pickCategory(page, 'Contas da casa');
   await page.getByRole('button', { name: 'Cadastrar' }).click();
@@ -163,9 +163,9 @@ test('receita com data futura fica agendada: não entra no saldo atual, mostra o
 
   const future = addDays(today(), 10);
   await page.goto('/lancamentos/novo');
-  await waitHydrated(page.getByLabel('Valor'));
+  await waitHydrated(page.getByLabel(/^Valor/));
   await page.getByRole('radio', { name: 'Receita' }).click();
-  await page.getByLabel('Valor').fill('50000');
+  await page.getByLabel(/^Valor/).fill('50000');
   await page.getByLabel('Descrição').fill('Freela agendado');
   await pickCategory(page, 'Salário CLT');
   await page.locator('#date').fill(future);
@@ -181,7 +181,7 @@ test('receita com data futura fica agendada: não entra no saldo atual, mostra o
   // uma receita de hoje, ao contrário, conta na hora
   await page.goto('/lancamentos/novo');
   await page.getByRole('radio', { name: 'Receita' }).click();
-  await page.getByLabel('Valor').fill('10000');
+  await page.getByLabel(/^Valor/).fill('10000');
   await page.getByLabel('Descrição').fill('Receita de hoje');
   await pickCategory(page, 'Salário CLT');
   await page.getByLabel('Recebi').check();

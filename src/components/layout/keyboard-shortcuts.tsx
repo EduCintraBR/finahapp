@@ -24,7 +24,7 @@ function overlayOpen(): boolean {
   );
 }
 
-export type Shortcut = 'new-entry' | 'search' | 'month-prev' | 'month-next';
+export type Shortcut = 'new-entry' | 'search' | 'month-prev' | 'month-next' | 'hide-values';
 
 /**
  * Qual atalho a tecla pede (DESIGN.md §10), ou nada. Usa `e.key` (o caractere), então `[` e `]` valem no teclado
@@ -50,6 +50,9 @@ export function shortcutFor(
       return 'month-prev';
     case ']':
       return 'month-next';
+    case 'v':
+    case 'V':
+      return 'hide-values';
     default:
       return null;
   }
@@ -70,8 +73,8 @@ function focusSearchWhenReady(tries = 50) {
 /**
  * Atalhos do teclado físico (iPad com teclado, notebook, desktop), num listener só, no shell:
  * `N` novo lançamento (abre o painel do +; na Casa, a entrada de estoque), `/` busca em Lançamentos, `[` / `]` mês
- * anterior / próximo (nas telas com seletor de mês) e `Esc` fecha sheet, dialog e menu (Radix). Com um painel aberto,
- * só o Esc vale.
+ * anterior / próximo (nas telas com seletor de mês), `V` oculta ou mostra os valores e `Esc` fecha sheet, dialog e menu
+ * (Radix). Com um painel aberto, só o Esc vale.
  */
 export function KeyboardShortcuts() {
   const router = useRouter();
@@ -93,11 +96,11 @@ export function KeyboardShortcuts() {
         if (pathname !== '/lancamentos') router.push(withMonth('/lancamentos', params));
         focusSearchWhenReady();
       } else {
-        // as setas do seletor de mês existem só nas telas que dependem do mês
-        const arrow = document.querySelector<HTMLAnchorElement>(`a[data-shortcut="${shortcut}"]`);
-        if (!arrow) return;
+        // o olho do cabeçalho e as setas do mês (estas existem só nas telas que dependem do mês)
+        const control = document.querySelector<HTMLElement>(`[data-shortcut="${shortcut}"]`);
+        if (!control) return;
         e.preventDefault();
-        arrow.click();
+        control.click();
       }
     };
     document.addEventListener('keydown', onKeyDown);

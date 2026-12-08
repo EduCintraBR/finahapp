@@ -62,7 +62,7 @@ test('importar o mês anterior ao início: mostra o recuo, confirma, ignora em l
   // Dia 21 do mês passado (já dentro do controle recuado): 7 dias da linha, fora da sugestão automática (até 3 dias)
   // e dentro da lista de candidatos (até 15 dias), em qualquer mês, inclusive depois de fevereiro e no dia 1º.
   await page.goto('/lancamentos/novo');
-  await page.getByLabel('Valor').fill('2.000,00');
+  await page.getByLabel(/^Valor/).fill('2.000,00');
   await page.getByLabel('Descrição').fill('Aluguel já lançado');
   await pickCategory(page, 'Moradia');
   await page.locator('#date').fill(addDays(newStart, 20));

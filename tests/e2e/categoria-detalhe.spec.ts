@@ -17,8 +17,8 @@ test('abrir a categoria pela pizza e por Relatórios, e trocar a categoria de um
 }) => {
   // um gasto novo em Mercado, no mês atual
   await page.goto('/lancamentos/novo');
-  await waitHydrated(page.getByLabel('Valor'));
-  await page.getByLabel('Valor').fill('12,34');
+  await waitHydrated(page.getByLabel(/^Valor/));
+  await page.getByLabel(/^Valor/).fill('12,34');
   await page.getByLabel('Descrição').fill('Detalhe da categoria');
   await pickCategory(page, 'Mercado');
   await page.getByRole('button', { name: 'Lançar' }).click();

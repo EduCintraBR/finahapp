@@ -44,9 +44,9 @@ test.afterAll(async () => page.close());
 test('paga hoje, com desconto, uma conta que vence no mês que vem', async () => {
   // saldo de sobra para a conta não pedir aporte
   await page.goto('/lancamentos/novo');
-  await waitHydrated(page.getByLabel('Valor'));
+  await waitHydrated(page.getByLabel(/^Valor/));
   await page.getByRole('radio', { name: 'Receita' }).click();
-  await page.getByLabel('Valor').fill('100000');
+  await page.getByLabel(/^Valor/).fill('100000');
   await page.getByLabel('Descrição').fill('Receita para antecipar');
   await pickCategory(page, 'Salário CLT');
   await page.getByLabel('Recebi').check();
@@ -55,8 +55,8 @@ test('paga hoje, com desconto, uma conta que vence no mês que vem', async () =>
 
   const payableBefore = await nextMonthPayable();
   await page.goto('/lancamentos/novo');
-  await waitHydrated(page.getByLabel('Valor'));
-  await page.getByLabel('Valor').fill('21780');
+  await waitHydrated(page.getByLabel(/^Valor/));
+  await page.getByLabel(/^Valor/).fill('21780');
   await page.getByLabel('Descrição').fill('Parcela antecipada');
   await pickCategory(page, 'Contas da casa');
   await page.locator('#date').fill(nextMonth);
