@@ -61,8 +61,17 @@ export function useMoney() {
   );
 }
 
-/** O olho do cabeçalho. O ícone mostra o estado e o rótulo diz a ação; o atalho `V` clica aqui pelo `data-shortcut`. */
-export function HideValuesToggle() {
+/**
+ * O olho. O ícone mostra o estado e o rótulo diz a ação. No cabeçalho, o atalho `V` clica aqui pelo `data-shortcut`; dentro
+ * de uma janela (`inDialog`) os atalhos estão desligados, então o botão não anuncia nenhum.
+ */
+export function HideValuesToggle({
+  inDialog = false,
+  className,
+}: {
+  inDialog?: boolean;
+  className?: string;
+}) {
   const { hidden } = useMoney();
   const label = hidden ? 'Mostrar valores' : 'Ocultar valores';
   const Icon = hidden ? EyeOff : Eye;
@@ -72,10 +81,14 @@ export function HideValuesToggle() {
       variant="ghost"
       size="icon"
       aria-label={label}
-      aria-keyshortcuts="V"
-      title={`${label} (V)`}
-      data-shortcut="hide-values"
-      className={cn('border border-transparent text-foreground', hidden && 'border-rule-strong bg-card')}
+      aria-keyshortcuts={inDialog ? undefined : 'V'}
+      title={inDialog ? label : `${label} (V)`}
+      data-shortcut={inDialog ? undefined : 'hide-values'}
+      className={cn(
+        'border border-transparent text-foreground',
+        hidden && 'border-rule-strong bg-card',
+        className,
+      )}
       onClick={() => {
         if (!setHideValues(!hidden) && !hidden)
           toast('Valores ocultos só até recarregar. Este navegador não guardou a escolha.');
