@@ -38,7 +38,7 @@ export function ActionButton({
   label: string;
   pendingLabel?: string;
   variant?: 'outline' | 'destructive' | 'default' | 'secondary';
-  confirm?: { title: string; description: string; confirmLabel: string };
+  confirm?: { title: string; description: React.ReactNode; confirmLabel: string };
   /** com confirmação: o gatilho vira um botão só de ícone (ex.: lixeira numa linha); o rótulo é o nome acessível */
   icon?: React.ReactNode;
   /** com `icon`: mostra o rótulo ao lado do ícone (ex.: "Desfazer" numa linha, UX-12), com alvo de 44px */

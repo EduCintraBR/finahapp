@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useEffectEvent, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -21,11 +21,14 @@ const CloseSheet = createContext<(() => void) | null>(null);
  */
 export function useActionDone(state: { ok: boolean } | null, message?: string) {
   const close = useContext(CloseSheet);
-  useEffect(() => {
-    if (!state?.ok) return;
+  // só a resposta nova conta: a mensagem pode mudar sozinha (o valor vira máscara ao ocultar) e não é outro aviso
+  const done = useEffectEvent(() => {
     close?.();
     if (message) toast(message);
-  }, [state, close, message]);
+  });
+  useEffect(() => {
+    if (state?.ok) done();
+  }, [state]);
 }
 
 /**

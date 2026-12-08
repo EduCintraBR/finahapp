@@ -4,6 +4,7 @@ import { type FormEvent, startTransition, useActionState, useState } from 'react
 import { confirmPaymentAction } from '@/app/(app)/lancamentos/actions';
 import { Field, FormError, MoneyInput, NativeSelect } from '@/components/forms/fields';
 import { FundingFields } from '@/components/forms/funding-fields';
+import { Amount } from '@/components/money/amount';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -16,9 +17,8 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { formatDateBR } from '@/domain/dates';
-
-/** Carteira do cartão de benefícios que pode pagar a conta; `label` já traz o saldo. */
-export type PayWithWallet = { id: string; label: string };
+import { type Cents, tryParseBRL } from '@/domain/money';
+import { type WalletOption, WalletOptions } from './wallet-options';
 
 /**
  * "Confirmar pagamento" (baixa): data e valor reais, pré-preenchidos com hoje e o estimado. Despesa pode ser paga
@@ -31,7 +31,7 @@ export function ConfirmPaymentDialog({
   version,
   description,
   income,
-  amountText,
+  amountCents,
   today,
   trigger,
   wallets = [],
@@ -40,14 +40,14 @@ export function ConfirmPaymentDialog({
   version: number;
   description: string;
   income: boolean;
-  amountText: string;
+  amountCents: Cents;
   today: string;
   trigger?: React.ReactNode;
-  wallets?: PayWithWallet[];
+  wallets?: WalletOption[];
 }) {
   const [open, setOpen] = useState(false);
-  // controlados: o formulário não pode zerar o que foi digitado quando o servidor pede o aporte
-  const [amount, setAmount] = useState(amountText);
+  // guardados aqui: fechar e abrir o painel, ou o servidor pedir o aporte, não perde o que foi digitado
+  const [amount, setAmount] = useState<string>();
   const [date, setDate] = useState(today);
   const [walletId, setWalletId] = useState('');
   const [editing, setEditing] = useState(false);
@@ -68,6 +68,8 @@ export function ConfirmPaymentDialog({
   const short = !income && !walletId && state && !state.ok ? state.details?.fundingShortCents : undefined;
   // 2º passo: o servidor disse quanto falta na conta
   const funding = short !== undefined && !editing;
+  const typed = amount === undefined ? null : tryParseBRL(amount);
+  const paidCents = typed?.ok ? typed.value : amountCents;
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -78,13 +80,18 @@ export function ConfirmPaymentDialog({
           </Button>
         )}
       </DialogTrigger>
-      <DialogContent>
+      <DialogContent money>
         <DialogHeader>
           <DialogTitle>
             {funding ? 'Falta saldo na conta' : income ? 'Confirmar recebimento' : 'Confirmar pagamento'}
           </DialogTitle>
           <DialogDescription>
-            {funding ? `${description}: R$ ${amount} em ${formatDateBR(date)}` : description}
+            {description}
+            {funding && (
+              <>
+                : <Amount cents={paidCents} /> em {formatDateBR(date)}
+              </>
+            )}
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="space-y-4">
@@ -96,7 +103,8 @@ export function ConfirmPaymentDialog({
                 id={`amount-${id}`}
                 name="amount"
                 required
-                value={amount}
+                defaultValue={amount}
+                defaultCents={amountCents}
                 onChange={(e) => setAmount(e.target.value)}
               />
             </Field>
@@ -127,11 +135,7 @@ export function ConfirmPaymentDialog({
                   onChange={(e) => setWalletId(e.target.value)}
                 >
                   <option value="">Conta bancária</option>
-                  {wallets.map((w) => (
-                    <option key={w.id} value={w.id}>
-                      {w.label}
-                    </option>
-                  ))}
+                  <WalletOptions wallets={wallets} />
                 </NativeSelect>
               </Field>
             )}

@@ -13,14 +13,17 @@ import pending from './hide-values-pending.json';
 const FORMATTERS = new Set(['formatBRL', 'compactBRL', 'centsToDecimalString', 'formatDecimalBR']);
 
 /** Total de escapes na criação da lista. Ao migrar telas, baixe junto; aumentar é o que este teste impede. */
-const PENDING_CEILING = 121;
+const PENDING_CEILING = 104;
 
 /** Ficam para sempre: texto fixo do app ou a própria saída do dinheiro. Cada um com o motivo. */
 const PERMANENT: Record<string, { count: number; why: string }> = {
   'src/components/benefits/benefit-forms.tsx': { count: 1, why: 'exemplo fixo na ajuda do formulário' },
   'src/components/charts/compact.ts': { count: 1, why: 'a definição do compactBRL, usada pelo useMoney()' },
   'src/components/dashboard/cash-forecast.tsx': { count: 1, why: 'mínimo fixo da parcela ("R$ 0,01")' },
-  'src/components/forms/money-input.tsx': { count: 1, why: 'prefixo "R$" do campo, sem valor' },
+  'src/components/forms/money-input.tsx': {
+    count: 2,
+    why: 'o próprio campo: prefixo "R$" e texto inicial do `defaultCents`, que ele mesmo oculta',
+  },
 };
 
 /** Cada lugar que escreve dinheiro por conta própria: "linha: trecho". */

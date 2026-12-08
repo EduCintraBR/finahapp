@@ -20,7 +20,6 @@ import { paymentAdjustment } from '@/domain/account/early-payment';
 import { isScheduled } from '@/domain/account/rules';
 import { isPlainBenefitSpend } from '@/domain/benefits/spend';
 import { formatDateBR, monthStart, today } from '@/domain/dates';
-import { formatBRL, formatDecimalBR } from '@/domain/money';
 import { KIND_LABEL, PAYMENT_METHOD_LABEL } from '@/lib/labels';
 import { cn } from '@/lib/utils';
 
@@ -107,7 +106,8 @@ export function EntryDetailView({
   const walletOptions = plainWalletSpend
     ? (benefitCard?.wallets ?? []).map((w) => ({
         id: w.id,
-        label: `${w.name}, saldo ${formatBRL(w.balanceCents)}`,
+        label: w.name,
+        balanceCents: w.balanceCents,
       }))
     : [];
   const isPayment = entry.anticipatesId !== null;
@@ -329,21 +329,25 @@ export function EntryDetailView({
           {entry.estimatedAmountCents !== null && entry.estimatedAmountCents !== entry.amountCents && (
             <>
               <dt className="text-muted-foreground">{isPayment ? 'Previsto' : 'Estimado'}</dt>
-              <dd>{formatBRL(entry.estimatedAmountCents)}</dd>
+              <dd>
+                <Amount cents={entry.estimatedAmountCents} />
+              </dd>
             </>
           )}
           {adjustment && adjustment.discountCents > 0 && (
             <>
               <dt className="text-muted-foreground">Desconto</dt>
-              <dd data-testid="entry-discount" className="font-medium text-income">
-                {formatBRL(adjustment.discountCents)}
+              <dd data-testid="entry-discount">
+                <Amount cents={adjustment.discountCents} className="font-medium text-income" />
               </dd>
             </>
           )}
           {adjustment && adjustment.surchargeCents > 0 && (
             <>
               <dt className="text-muted-foreground">Acréscimo</dt>
-              <dd data-testid="entry-surcharge">{formatBRL(adjustment.surchargeCents)}</dd>
+              <dd data-testid="entry-surcharge">
+                <Amount cents={adjustment.surchargeCents} />
+              </dd>
             </>
           )}
           {link?.role === 'payment' && (
@@ -371,7 +375,7 @@ export function EntryDetailView({
                   className="font-medium underline decoration-rule-strong underline-offset-4"
                 >
                   {link.other.postedDate ? formatDateBR(link.other.postedDate) : ''},{' '}
-                  {formatBRL(link.other.amountCents)}, ver pagamento
+                  <Amount cents={link.other.amountCents} />, ver pagamento
                 </Link>
                 <span className="mt-0.5 block text-meta text-muted-foreground">
                   Fica de registro: não entra nas somas de{' '}
@@ -406,7 +410,7 @@ export function EntryDetailView({
             version={entry.version}
             description={entry.description}
             income={income}
-            amountText={formatDecimalBR(entry.amountCents)}
+            amountCents={entry.amountCents}
             today={hoje}
             wallets={wallets}
             trigger={
@@ -423,11 +427,18 @@ export function EntryDetailView({
             label="Estornar baixa"
             confirm={{
               title: 'Estornar a baixa?',
-              description: `O lançamento volta a ficar ${income ? 'a receber' : 'a pagar'}${
-                entry.estimatedAmountCents !== null
-                  ? ` com o valor estimado (${formatBRL(entry.estimatedAmountCents)})`
-                  : ''
-              } e sai do saldo.`,
+              description: (
+                <>
+                  O lançamento volta a ficar {income ? 'a receber' : 'a pagar'}
+                  {entry.estimatedAmountCents !== null && (
+                    <>
+                      {' '}
+                      com o valor estimado (<Amount cents={entry.estimatedAmountCents} />)
+                    </>
+                  )}{' '}
+                  e sai do saldo.
+                </>
+              ),
               confirmLabel: 'Estornar',
             }}
           />
@@ -454,6 +465,7 @@ export function EntryDetailView({
             key={`${entry.id}:${entry.version}`}
             label="Editar"
             title="Editar lançamento"
+            money
             icon={<Pencil aria-hidden />}
           >
             <EntryForm
@@ -467,7 +479,7 @@ export function EntryDetailView({
                 id: entry.id,
                 version: entry.version,
                 kind: entry.kind as 'INCOME' | 'EXPENSE',
-                amountText: formatDecimalBR(entry.amountCents),
+                amountCents: entry.amountCents,
                 description: entry.description,
                 categoryId: entry.categoryId ?? '',
                 paymentMethod: entry.paymentMethod,
