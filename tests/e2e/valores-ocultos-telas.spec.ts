@@ -134,14 +134,15 @@ test('Ajustes: a chave é o mesmo estado do olho e o saldo inicial fica oculto',
   await open('/ajustes', false);
   const setting = page.getByRole('switch', { name: 'Ocultar valores' });
   await expect(setting).not.toBeChecked();
-  // historico.spec.ts muda o saldo inicial do banco compartilhado: este teste grava o seu
+  // historico.spec.ts muda o saldo inicial do banco compartilhado: este teste grava o seu, alto o bastante para as
+  // parcelas pagas adiante não dependerem do que as outras specs gastaram
   await waitHydrated(page.getByLabel('Saldo inicial'));
-  await page.getByLabel('Saldo inicial').fill('123456');
+  await page.getByLabel('Saldo inicial').fill('10000056');
   await page.getByRole('button', { name: 'Salvar saldo inicial' }).click();
   await expect(page.getByText('Saldo inicial atualizado.')).toBeVisible();
   await page.reload();
   await ready();
-  await expect(page.getByLabel('Saldo inicial')).toHaveValue('1.234,56');
+  await expect(page.getByLabel('Saldo inicial')).toHaveValue('100.000,56');
   await setting.check();
   await expect(eye(page, 'Mostrar valores')).toBeVisible();
   expect(await tag(page.getByLabel('Saldo inicial'))).toBe('BUTTON');
@@ -158,7 +159,7 @@ test('Ajustes: a chave é o mesmo estado do olho e o saldo inicial fica oculto',
   await eye(page, 'Mostrar valores').click();
   await expect(setting).not.toBeChecked();
   await page.reload();
-  await expect(page.getByLabel('Saldo inicial')).toHaveValue('1.234,56');
+  await expect(page.getByLabel('Saldo inicial')).toHaveValue('100.000,56');
 });
 
 test('nenhuma tela mostra valor, e o gráfico de valores dá lugar ao aviso', async () => {
@@ -222,7 +223,11 @@ test('previsto: sem simulação não há veredito de saldo; com ela, a frase fic
 });
 
 test('conferir saldo: o saldo do app e a diferença saem com a máscara', async () => {
+  // uma conferência por dia, e fase2.spec.ts já registra a de hoje: esta fica no dia do saldo inicial
+  await page.goto('/ajustes');
+  const date = await page.getByLabel('Em', { exact: true }).inputValue();
   await open('/conta/conferencia', true);
+  await page.getByLabel('Data', { exact: true }).fill(date);
   await page.getByLabel('Saldo no banco').fill('123');
   await page.getByRole('button', { name: 'Ver saldo do app nessa data' }).click();
   await expect(page.getByText(/^Saldo do app em/)).toBeVisible();
