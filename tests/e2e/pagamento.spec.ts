@@ -33,8 +33,8 @@ const kpiAmount = async (slug: string) => cents(await visibleText(page.getByTest
 
 async function newExpense(description: string, amountCents: number, opts: { paid: boolean; date?: string }) {
   await page.goto('/lancamentos/novo');
-  await waitHydrated(page.getByLabel('Valor'));
-  await page.getByLabel('Valor').fill(String(amountCents));
+  await waitHydrated(page.getByLabel(/^Valor/));
+  await page.getByLabel(/^Valor/).fill(String(amountCents));
   await page.getByLabel('Descrição').fill(description);
   await pickCategory(page, 'Contas da casa');
   if (opts.date) await page.locator('#date').fill(opts.date);
@@ -85,9 +85,9 @@ test('receita sem "Recebi" fica a receber e atrasada, e só entra no saldo na ba
   const before = await balance();
   const opening = monthStart(today());
   await page.goto('/lancamentos/novo');
-  await waitHydrated(page.getByLabel('Valor'));
+  await waitHydrated(page.getByLabel(/^Valor/));
   await page.getByRole('radio', { name: 'Receita' }).click();
-  await page.getByLabel('Valor').fill('25000');
+  await page.getByLabel(/^Valor/).fill('25000');
   await page.getByLabel('Descrição').fill('Freela a receber');
   await pickCategory(page, 'Salário CLT');
   await page.locator('#date').fill(opening);
@@ -141,9 +141,9 @@ test('despesa paga: na edição, desmarcar "Já paguei" e salvar a devolve para 
 
 test('receita recebida: na edição, desmarcar "Recebi" e salvar a devolve para "a receber" (D93)', async () => {
   await page.goto('/lancamentos/novo');
-  await waitHydrated(page.getByLabel('Valor'));
+  await waitHydrated(page.getByLabel(/^Valor/));
   await page.getByRole('radio', { name: 'Receita' }).click();
-  await page.getByLabel('Valor').fill('8000');
+  await page.getByLabel(/^Valor/).fill('8000');
   await page.getByLabel('Descrição').fill('Venda recebida');
   await pickCategory(page, 'Salário CLT');
   await page.getByLabel('Recebi').check();

@@ -14,8 +14,9 @@ import { isMonthRoute } from './nav-items';
  * 44×44 que não encolhem; os atalhos `[` e `]` (keyboard-shortcuts.tsx) clicam nelas pelo `data-shortcut`.
  * `currentMonth` vem do servidor (today() em America/Sao_Paulo), nunca do relógio do aparelho.
  * Fora do mês atual, a volta fica à vista (sem amarelo): abaixo de 768px o mês vira um link de 2 linhas nos 44px
- * ("Novembro de 2026" e, embaixo, "voltar para dezembro"); a partir de 768px, um botão quieto ao lado da seta. A troca
- * de mês é anunciada por um `role="status"` invisível, não pelo link.
+ * ("Nov 2026" e, embaixo, "voltar para dez."); a partir de 768px, um botão quieto ao lado da seta. A troca
+ * de mês é anunciada por um `role="status"` invisível, não pelo link. Abaixo de 768px o mês vai abreviado, para as setas
+ * caberem com 44px ao lado do perfil e do olho; o leitor de tela sempre ouve o nome por extenso.
  */
 export function MonthSelector({ currentMonth, className }: { currentMonth: ISODate; className?: string }) {
   const pathname = usePathname();
@@ -35,8 +36,12 @@ export function MonthSelector({ currentMonth, className }: { currentMonth: ISODa
 
   const isCurrent = selected === currentMonth;
   const label = formatMonthLabel(selected);
-  const back = `Voltar para ${formatMonthLabel(currentMonth).split(' ')[0]}`;
+  const currentName = formatMonthLabel(currentMonth).split(' ')[0]!;
+  const back = `Voltar para ${currentName}`;
   const monthText = <span className="inline-block first-letter:uppercase">{label}</span>;
+  const shortText = (
+    <span className="inline-block first-letter:uppercase">{`${label.slice(0, 3)} ${label.slice(-4)}`}</span>
+  );
 
   return (
     <div className={cn('flex flex-none items-center', className)}>
@@ -47,7 +52,10 @@ export function MonthSelector({ currentMonth, className }: { currentMonth: ISODa
       </Button>
       {isCurrent ? (
         <span className="flex min-h-11 items-center px-1 text-base font-semibold whitespace-nowrap">
-          {monthText}
+          <span aria-hidden className="md:hidden">
+            {shortText}
+          </span>
+          <span className="max-md:sr-only">{monthText}</span>
         </span>
       ) : (
         <>
@@ -57,9 +65,9 @@ export function MonthSelector({ currentMonth, className }: { currentMonth: ISODa
             aria-label={`${label.charAt(0).toUpperCase()}${label.slice(1)}. ${back}`}
             className="flex min-h-11 flex-col items-center justify-center rounded-md px-1 leading-tight whitespace-nowrap focus-visible:outline-offset-[-2px] md:hidden"
           >
-            <span className="text-base font-semibold">{monthText}</span>
+            <span className="text-base font-semibold">{shortText}</span>
             <span className="text-xs text-muted-foreground underline underline-offset-2">
-              {back.toLowerCase()}
+              voltar para {currentName.slice(0, 3)}.
             </span>
           </Link>
           <span className="hidden min-h-11 items-center px-1 text-base font-semibold whitespace-nowrap md:flex">

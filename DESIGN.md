@@ -94,6 +94,7 @@ Semântica do dinheiro:
 - **Atrasado e saldo negativo:** `text-destructive`.
 - **"Vence hoje":** tag amarela cheia (`bg-accent-fill text-accent-fill-foreground`).
 - **Aviso** (`--warning-text`) é tinta: o alerta vem do texto e da tag, não de texto amarelo.
+- **Valores ocultos** (o olho do topo): todo valor vira `R$ ••••` (espaço sem quebra, 4 × U+2022), igual para zero, negativo e bilhão; sem sinal, verde, vermelho ou tracejado, com a cor do texto ao redor e o tamanho e o peso do valor. O leitor de tela ouve "valor oculto". Dinheiro só vai à tela por `<Amount>` ou `useMoney()` (`src/components/money`); o ESLint e `tests/acceptance/hide-values.test.ts` cobram, com a lista do que ainda falta migrar.
 - `text-expense` / `bg-expense` ainda marcam perigo em cerca de 30 lugares (atraso, orçamento estourado, saldo negativo). Por isso `--expense` segue igual ao perigo até cada tela trocar para `--destructive`; a despesa em tinta vem só do `<Amount>`.
 - Receita no claro (`#1a6c3e`): 5.4 no chão, 6.1 na folha, 4.9 na superfície de realce `#e0e0da`.
 
@@ -170,7 +171,8 @@ Dados: só o que o Início já carrega (`monthlySpend` e `grossSpend` por catego
 - **Trilho:** rótulo visível sob cada ícone (12px, `wdth 88%`), itens e `+` com ≥ 56px, `safe-area-inset-left`, cabe no iPhone grande deitado (844×390).
 - **Tema:** no celular, o botão de tema sai do topo e vai para o menu do avatar ou para Ajustes (D-UI-6). A partir de 768 continua no topo.
 - **O `+`:** quadrado amarelo de 48px. Abre o painel do `+` como sheet inferior no celular e como dialog a partir de 768×600.
-- **Seletor de mês:** no topo. Centralizado no celular, à esquerda a partir de 768. Setas de 44×44.
+- **Seletor de mês:** no topo. Centralizado no celular, à esquerda a partir de 768. Setas de 44×44. No celular o mês vai abreviado ("Nov 2026"), com o nome por extenso para o leitor de tela.
+- **Olho (ocultar valores):** último controle do topo, na ponta direita, em todos os tamanhos; alvo de 44px, ícone de 20px. Visíveis: `Eye`, "Ocultar valores", sem borda. Ocultos: `EyeOff`, "Mostrar valores", fio forte e fundo de folha. Sem amarelo, sem animação e sem `aria-pressed` (o rótulo já muda). A escolha fica no aparelho (cookie `finah-hide-values`). Janela ou folha que mostra ou pede dinheiro leva `money` no `DialogContent` ou no `SheetAction`: o mesmo olho à esquerda do X, com o título alinhado à esquerda e recuado.
 - **Área (Finanças/Casa):** a marca "f" no topo do celular abre a troca de área (D81). A partir de 768 a troca vai para o trilho e para a sidebar.
 
 ## 8. Componentes base (R0b)
@@ -221,6 +223,7 @@ Dados: só o que o Início já carrega (`monthlySpend` e `grossSpend` por catego
 | `N`       | Novo lançamento (abre o painel do +) |
 | `/`       | Buscar em Lançamentos                |
 | `[` / `]` | Mês anterior / próximo               |
+| `V`       | Ocultar ou mostrar os valores        |
 | `Esc`     | Fechar sheet, dialog ou menu         |
 
 ## 11. Vocabulário (UX-12 e canônico)

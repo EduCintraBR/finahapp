@@ -29,8 +29,8 @@ async function openSheet(button: string, dialog: string) {
 
 async function expense(amount: string, description: string) {
   await page.goto('/lancamentos/novo');
-  await waitHydrated(page.getByLabel('Valor'));
-  await page.getByLabel('Valor').fill(amount);
+  await waitHydrated(page.getByLabel(/^Valor/));
+  await page.getByLabel(/^Valor/).fill(amount);
   await page.getByLabel('Descrição').fill(description);
   await pickCategory(page, CATEGORY);
   await page.getByRole('button', { name: 'Lançar' }).click();

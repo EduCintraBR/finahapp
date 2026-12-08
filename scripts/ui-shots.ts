@@ -35,6 +35,7 @@ import {
   today,
   type ISODate,
 } from '../src/domain/dates';
+import { HIDE_VALUES_COOKIE } from '../src/lib/hide-values';
 import { deriveKey, seal } from '../src/server/auth/secret-box';
 import { base32Encode, totpCode, totpStep } from '../src/server/auth/totp';
 import { createBenefitCard, createBenefitSpend, generateBenefitCredits } from '../src/server/benefits';
@@ -79,6 +80,8 @@ const USER = { email: 'eduardo@shots.test', password: 'senha-shots-eduardo' };
 const [label = 'atual', filter] = process.argv.slice(2);
 /** UI_SHOTS_THEME=light: captura no tema claro (o padrão do app é o escuro) */
 const THEME = process.env.UI_SHOTS_THEME === 'light' ? 'light' : null;
+/** UI_SHOTS_HIDE=1: captura com os valores ocultos (o olho do cabeçalho ligado) */
+const HIDE = process.env.UI_SHOTS_HIDE === '1';
 const OUT = `tmp/ui-shots/${label}`;
 
 const dbUrl = (name: string) => {
@@ -883,6 +886,7 @@ async function prepare(context: BrowserContext) {
     });
   });
   if (THEME) await context.addInitScript((t) => localStorage.setItem('finah-theme', t), THEME);
+  if (HIDE) await context.addCookies([{ name: HIDE_VALUES_COOKIE, value: '1', url: BASE }]);
   const page = await context.newPage();
   const issues: string[] = [];
   page.on('console', (m) => {

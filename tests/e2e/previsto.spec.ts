@@ -26,9 +26,9 @@ test.afterAll(async () => page.close());
 
 test('o previsto da Início abre o detalhe com o mesmo número e a conta de hoje no dia de hoje', async () => {
   await page.goto('/lancamentos/novo');
-  await waitHydrated(page.getByLabel('Valor'));
+  await waitHydrated(page.getByLabel(/^Valor/));
   await page.getByRole('radio', { name: 'Despesa' }).click();
-  await page.getByLabel('Valor').fill('4321');
+  await page.getByLabel(/^Valor/).fill('4321');
   await page.getByLabel('Descrição').fill('Conta do previsto');
   await pickCategory(page, 'Mercado');
   await page.locator('#date').fill(today()); // sem "Já paguei": fica a pagar, vencendo hoje
@@ -89,7 +89,7 @@ test('posso gastar no cartão: folga por cartão e simulação sem gravar nada',
 
   await expect(async () => {
     await page.getByLabel('Cartão', { exact: true }).selectOption({ label: 'Cartão Previsto' });
-    await page.getByLabel('Valor').fill('120000');
+    await page.getByLabel(/^Valor/).fill('120000');
     await page.getByLabel('Parcelas').selectOption({ label: '3x' });
     await expect(page.getByTestId('simulation-result')).toBeVisible({ timeout: 1_000 });
   }).toPass();

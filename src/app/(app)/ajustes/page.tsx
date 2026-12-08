@@ -115,6 +115,7 @@ const SHORTCUTS: [string[], string][] = [
   [['N'], 'Novo lançamento (na Casa, entrada de estoque)'],
   [['/'], 'Buscar em Lançamentos'],
   [['[', ']'], 'Mês anterior e próximo mês'],
+  [['V'], 'Ocultar ou mostrar os valores'],
   [['Esc'], 'Fecha o painel ou a janela aberta'],
 ];
 

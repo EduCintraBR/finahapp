@@ -1,6 +1,9 @@
+import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { AppShell } from '@/components/layout/app-shell';
+import { HideValuesProvider } from '@/components/money/hide-values';
 import { monthStart, today } from '@/domain/dates';
+import { readHideValues } from '@/lib/hide-values';
 import { currentUser } from '@/server/session';
 
 // Tudo aqui depende da sessão e do banco: nunca pré-renderizar no build.
@@ -13,8 +16,10 @@ export default async function AppLayout({ children }: LayoutProps<'/'>) {
   if (!user) redirect('/sair');
 
   return (
-    <AppShell user={{ name: user.name }} currentMonth={monthStart(today())}>
-      {children}
-    </AppShell>
+    <HideValuesProvider initialHidden={readHideValues((await headers()).get('cookie'))}>
+      <AppShell user={{ name: user.name }} currentMonth={monthStart(today())}>
+        {children}
+      </AppShell>
+    </HideValuesProvider>
   );
 }

@@ -41,6 +41,7 @@ export function SheetAction({
   iconOnly = false,
   triggerContent,
   className,
+  money,
   children,
 }: {
   label: string;
@@ -53,6 +54,8 @@ export function SheetAction({
   variant?: 'outline' | 'default' | 'secondary' | 'ghost';
   icon?: React.ReactNode;
   className?: string;
+  /** o painel mostra ou pede dinheiro: leva o olho ao lado do X */
+  money?: boolean;
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -71,7 +74,7 @@ export function SheetAction({
           </Button>
         )}
       </DialogTrigger>
-      <DialogContent>
+      <DialogContent money={money}>
         <DialogHeader>
           <DialogTitle>{title ?? label}</DialogTitle>
           <DialogDescription className={description ? undefined : 'sr-only'}>

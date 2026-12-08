@@ -18,7 +18,7 @@ test('novo lançamento: valor, descrição, categoria, data, "Já paguei" e "Lan
 }) => {
   const navTop = (await page.getByRole('navigation', { name: 'Navegação principal' }).boundingBox())!.y;
   const fields = {
-    valor: page.getByLabel('Valor'),
+    valor: page.getByLabel(/^Valor/),
     descrição: page.getByLabel('Descrição'),
     categoria: page.getByLabel('Categoria', { exact: true }),
     data: page.locator('#date'),
@@ -37,7 +37,7 @@ test('novo lançamento: valor, descrição, categoria, data, "Já paguei" e "Lan
 test('categoria em grade: busca sem acento, um toque escolhe; sem categoria, avisa antes de enviar', async ({
   page,
 }) => {
-  await page.getByLabel('Valor').fill('1234');
+  await page.getByLabel(/^Valor/).fill('1234');
   await page.getByLabel('Descrição').fill('Sem categoria');
 
   // escolher e trocar (a busca ignora acentos)
