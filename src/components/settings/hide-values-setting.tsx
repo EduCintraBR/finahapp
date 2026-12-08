@@ -33,6 +33,10 @@ export function HideValuesSetting() {
         capturas de tela, a miniatura do app na lista de apps abertos e o que as ferramentas do navegador
         mostram.
       </p>
+      <p className="max-w-[65ch] text-xs text-muted-foreground">
+        A escolha fica num cookie deste navegador por até 1 ano desde a última vez que você abriu ou
+        recarregou o app. Para apagar, mostre os valores de novo. O cookie não guarda nenhum valor.
+      </p>
     </div>
   );
 }

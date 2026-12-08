@@ -139,6 +139,7 @@ test('Ajustes: a chave é o mesmo estado do olho e o saldo inicial fica oculto',
   await expect(eye(page, 'Mostrar valores')).toBeVisible();
   expect(await tag(page.getByLabel('Saldo inicial'))).toBe('BUTTON');
   await expect(page.getByText('O que não é escondido:')).toBeVisible();
+  await expect(page.getByText(/^A escolha fica num cookie deste navegador por até 1 ano/)).toBeVisible();
   await noMoney(page.locator('main'), '/ajustes');
   await page.reload();
   await ready();
