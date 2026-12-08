@@ -82,16 +82,18 @@ test('importar a fatura por CSV: escolher o mês, revisar até o fim e não acei
   await expect(page.getByText('Nubank CSV').first()).toBeVisible();
   await page.getByRole('link', { name: 'Importar fatura (OFX)' }).click();
 
-  const month = addMonths(monthStart(today()), 1);
+  // a fatura em que a compra de hoje cai: o cartão fecha no dia 9, então a partir dele já é a do mês seguinte
+  const date = today();
+  const month = Number(date.slice(8)) < 9 ? monthStart(date) : addMonths(monthStart(date), 1);
   const file = {
     name: 'fatura.csv',
     mimeType: 'text/csv',
     buffer: Buffer.from(
       [
         'date,category,title,amount',
-        `${today()},restaurante,Restaurante Exemplo CSV,36.13`,
-        `${today()},saúde,Drogaria Exemplo CSV,39.00`,
-        `${today()},compras,Loja Exemplo CSV,100.00`,
+        `${date},restaurante,Restaurante Exemplo CSV,36.13`,
+        `${date},saúde,Drogaria Exemplo CSV,39.00`,
+        `${date},compras,Loja Exemplo CSV,100.00`,
       ].join('\n'),
     ),
   };
