@@ -203,7 +203,7 @@ export async function benefitCreditsTotal(db: AnyDB, from: ISODate, to: ISODate)
   return centsFromDb(r?.v);
 }
 
-/** Carteiras com saldo, para pagar uma conta com o cartão de benefícios (D69). `label` já traz o saldo. */
+/** Carteiras com saldo, para pagar uma conta com o cartão de benefícios (D69). O saldo vai em centavos: quem mostra é que o oculta. */
 export function payableWallets(
   cards: BenefitCardView[],
 ): { id: string; label: string; balanceCents: Cents }[] {
