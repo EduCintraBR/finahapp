@@ -12,6 +12,8 @@ import {
 } from '@/app/(app)/importacoes/actions';
 import { Field, FormError, NativeSelect } from '@/components/forms/fields';
 import { FilePicker } from '@/components/forms/file-picker';
+import { Amount } from '@/components/money/amount';
+import { useMoney } from '@/components/money/hide-values';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import type { LineCandidate } from '@/db/queries/imports';
@@ -19,7 +21,6 @@ import type { CategoryOption, UserOption } from '@/db/queries/lookups';
 import { CandidatePicker } from './batch-tools';
 import type { AccountBackfillPreview } from '@/server/account-imports';
 import { formatDateBR, formatMonthLabel } from '@/domain/dates';
-import { formatBRL } from '@/domain/money';
 import type { AccountLineKind } from '@/importers/nubank-account';
 
 export function UploadAccountStatementForm() {
@@ -92,10 +93,19 @@ function BackfillConfirm({
         {plan.earlyLines} {plan.earlyLines === 1 ? 'lançamento é' : 'lançamentos são'} anteriores a{' '}
         {formatDateBR(preview.oldDate)}. Para importar, o início do controle recua de{' '}
         <b>{formatDateBR(preview.oldDate)}</b> para <b>{formatDateBR(plan.newDate)}</b>, e o saldo inicial
-        nessa data passa de {formatBRL(preview.oldOpeningCents)} para <b>{formatBRL(plan.newOpeningCents)}</b>
-        {plan.method === 'LEDGER'
-          ? ` (o saldo final do arquivo, ${formatBRL(preview.ledgerCents ?? 0)}, menos o movimento do período).`
-          : ' (o saldo inicial atual menos o movimento do arquivo).'}
+        nessa data passa de <Amount cents={preview.oldOpeningCents} /> para{' '}
+        <b>
+          <Amount cents={plan.newOpeningCents} />
+        </b>
+        {plan.method === 'LEDGER' ? (
+          <>
+            {' '}
+            (o saldo final do arquivo, <Amount cents={preview.ledgerCents ?? 0} />, menos o movimento do
+            período).
+          </>
+        ) : (
+          ' (o saldo inicial atual menos o movimento do arquivo).'
+        )}
       </p>
       {c.status === 'OK' && (
         <p className="flex items-start gap-2 text-income">
@@ -182,6 +192,7 @@ export function AccountLineActions({
   users: UserOption[];
   invoices: InvoiceOption[];
 }) {
+  const { hidden, brl } = useMoney();
   const [accepting, accept, acceptPending] = useActionState(acceptAccountLineAction, null);
   const [ignoring, ignore, ignorePending] = useActionState(ignoreLineAction, null);
   const [creating, create, createPending] = useActionState(createAccountLineAction, null);
@@ -300,7 +311,8 @@ export function AccountLineActions({
                 </option>
                 {invoices.map((i) => (
                   <option key={i.id} value={i.id}>
-                    {i.cardName}, {formatMonthLabel(i.referenceMonth)}, a pagar {formatBRL(i.remainingCents)}
+                    {i.cardName}, {formatMonthLabel(i.referenceMonth)}
+                    {!hidden && `, a pagar ${brl(i.remainingCents)}`}
                   </option>
                 ))}
               </NativeSelect>

@@ -9,7 +9,6 @@ import type { getAccountImportReview } from '@/db/queries/imports';
 import type { LineCandidate } from '@/db/queries/imports';
 import type { CategoryOption, UserOption } from '@/db/queries/lookups';
 import { formatDateBR } from '@/domain/dates';
-import { formatBRL } from '@/domain/money';
 
 type Review = NonNullable<Awaited<ReturnType<typeof getAccountImportReview>>>;
 type Line = Review['lines'][number];
@@ -68,11 +67,17 @@ export function AccountReview({
             )}
             <span>
               Saldo em {formatDateBR(r.batch.periodEnd!)} no app:{' '}
-              <span className="font-medium">{formatBRL(r.appBalanceCents!)}</span>, no arquivo:{' '}
-              <span className="font-medium">{formatBRL(r.fileBalanceCents!)}</span>
-              {diff === 0
-                ? '. Bate centavo a centavo.'
-                : `. Diferença de ${formatBRL(diff)}${pending.length ? ' (revise as linhas pendentes)' : ' (confira o saldo inicial em Ajustes)'}.`}
+              <Amount cents={r.appBalanceCents!} className="font-medium" />, no arquivo:{' '}
+              <Amount cents={r.fileBalanceCents!} className="font-medium" />
+              {diff === 0 ? (
+                '. Bate centavo a centavo.'
+              ) : (
+                <>
+                  . Diferença de <Amount cents={diff} />
+                  {pending.length ? ' (revise as linhas pendentes)' : ' (confira o saldo inicial em Ajustes)'}
+                  .
+                </>
+              )}
             </span>
           </div>
         )}

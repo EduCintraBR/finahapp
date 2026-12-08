@@ -1,12 +1,18 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { ArrowDownRight, ArrowUpRight, CalendarRange, SlidersHorizontal } from 'lucide-react';
+import { CalendarRange, SlidersHorizontal } from 'lucide-react';
 import { CategoryDonut } from '@/components/dashboard/charts';
 import { buildSlices, sliceColor } from '@/components/dashboard/slices';
 import { NativeSelect } from '@/components/forms/fields';
 import { PageHeader } from '@/components/layout/page-header';
 import { Amount } from '@/components/money/amount';
 import { EvolutionChart, type EvolutionPoint } from '@/components/reports/evolution-chart';
+import {
+  AverageHint,
+  CategoryListHint,
+  Delta,
+  PreviousMonthHint,
+} from '@/components/reports/report-comparison';
 import { Button } from '@/components/ui/button';
 import { chipVariants } from '@/components/ui/chip';
 import { Figure, FigureGrid } from '@/components/ui/figure';
@@ -26,11 +32,9 @@ import {
 } from '@/db/queries/reports';
 import { categoryLabel } from '@/domain/categories';
 import { addMonths, formatMonthLabel, monthEnd, parseISODate, toMonthParam } from '@/domain/dates';
-import { formatBRL } from '@/domain/money';
 import { ACCOUNT_PAYMENT_METHODS, PAYMENT_METHOD_LABEL } from '@/lib/labels';
 import { resolveMonth } from '@/lib/month';
 import { filterParams, parseReportFilters } from '@/lib/report-filters';
-import { cn } from '@/lib/utils';
 
 export const metadata: Metadata = { title: 'Relatórios' };
 
@@ -44,26 +48,6 @@ const monthName = (m: string) => formatMonthLabel(m).split(' de ')[0]!;
 const pct = (part: number, whole: number) => (whole > 0 ? Math.round((part * 100) / whole) : 0);
 
 type View = 'mensal' | 'bruto';
-
-/** Variação contra o mês anterior. Gastar mais é ruim (cor de saída); gastar menos, bom (cor de entrada). */
-function Delta({ cents, className }: { cents: number; className?: string }) {
-  if (cents === 0) return <span className={cn('text-muted-foreground', className)}>igual</span>;
-  const up = cents > 0;
-  const Icon = up ? ArrowUpRight : ArrowDownRight;
-  return (
-    <span
-      className={cn(
-        'inline-flex items-center gap-0.5 tabular-nums',
-        up ? 'text-expense' : 'text-income',
-        className,
-      )}
-    >
-      <Icon className="size-3.5" aria-hidden />
-      <span className="sr-only">{up ? 'mais' : 'menos'} </span>
-      {formatBRL(Math.abs(cents))}
-    </span>
-  );
-}
 
 export default async function ReportsPage({ searchParams }: PageProps<'/relatorios'>) {
   const sp = await searchParams;
@@ -109,11 +93,6 @@ export default async function ReportsPage({ searchParams }: PageProps<'/relatori
     .sort((a, b) => b.cents - a.cents);
   const sum = total(byCategory);
   const prevSum = total(prevByCategory);
-  // o percentual vai na linha de apoio: ao lado do valor, era cortado em 375px
-  const prevHint =
-    prevSum > 0 && sum !== prevSum
-      ? `${pct(Math.abs(sum - prevSum), prevSum)}% a ${sum > prevSum ? 'mais' : 'menos'} que ${formatBRL(prevSum)}`
-      : `${formatBRL(prevSum)} no mês anterior`;
   const max = Math.max(1, ...rows.map((r) => r.cents));
   // D75: tocar na fatia ou na categoria abre o detalhe, no mesmo mês, modo e filtros
   const detailHref = (key: string) =>
@@ -272,7 +251,10 @@ export default async function ReportsPage({ searchParams }: PageProps<'/relatori
           >
             <Amount cents={sum} data-testid="report-total" />
           </Figure>
-          <Figure label={`vs ${monthName(prev)}`} hint={prevHint}>
+          <Figure
+            label={`vs ${monthName(prev)}`}
+            hint={<PreviousMonthHint cents={sum} prevCents={prevSum} />}
+          >
             {prevSum !== 0 || sum !== 0 ? (
               <Delta cents={sum - prevSum} />
             ) : (
@@ -281,11 +263,7 @@ export default async function ReportsPage({ searchParams }: PageProps<'/relatori
           </Figure>
           <Figure
             label={`Média${history.length > 0 ? ` de ${history.length} ${history.length > 1 ? 'meses' : 'mês'}` : ''}`}
-            hint={
-              average !== null
-                ? `${sum > average ? 'acima' : sum < average ? 'abaixo' : 'igual'} da média`
-                : undefined
-            }
+            hint={average !== null ? <AverageHint cents={sum} averageCents={average} /> : undefined}
           >
             {average !== null ? (
               <Amount cents={average} />
@@ -308,7 +286,7 @@ export default async function ReportsPage({ searchParams }: PageProps<'/relatori
           <header className="space-y-1 border-b px-4 py-3">
             <h2 className="text-[1.1875rem] font-semibold tracking-[-0.01em]">Por categoria</h2>
             <p className="text-meta text-muted-foreground">
-              {prevSum > 0 ? `Setas: diferença para ${monthName(prev)}.` : 'Onde foi o dinheiro no mês.'}
+              <CategoryListHint previousMonth={prevSum > 0 ? monthName(prev) : null} />
             </p>
           </header>
           {rows.length === 0 ? (

@@ -4,6 +4,7 @@ import { LogOut } from 'lucide-react';
 import { eq } from 'drizzle-orm';
 import { auth, signOut } from '@/auth';
 import { Button } from '@/components/ui/button';
+import { HideValuesSetting } from '@/components/settings/hide-values-setting';
 import { OpeningBalanceForm } from '@/components/settings/opening-balance-form';
 import { ThemeSwitch } from '@/components/theme/theme-controls';
 import { PageHeader } from '@/components/layout/page-header';
@@ -75,6 +76,7 @@ export default async function SettingsPage() {
 
       <Section title="Aparência" description="Vale só para este aparelho. O padrão é o tema escuro.">
         <ThemeSwitch />
+        <HideValuesSetting />
       </Section>
 
       {account && (

@@ -16,7 +16,6 @@ import { listActiveCards } from '@/db/queries/cards';
 import { getTemplate, listOccurrences } from '@/db/queries/entries';
 import { listCategories, listUsers } from '@/db/queries/lookups';
 import { compareDates, formatMonthLabel, monthStart, today, toMonthParam } from '@/domain/dates';
-import { formatDecimalBR } from '@/domain/money';
 import { PAYMENT_METHOD_LABEL, RECURRING_TYPE_LABEL } from '@/lib/labels';
 import { deleteTemplateAction } from '../actions';
 
@@ -115,6 +114,7 @@ export default async function TemplatePage({ params }: PageProps<'/fixos/[id]'>)
                   title="Alterar a partir de um mês"
                   description="Reajuste de aluguel, mudança de vencimento etc. Os meses anteriores ficam como estão."
                   icon={<Pencil aria-hidden />}
+                  money
                 >
                   <TemplateForm
                     categories={categories}
@@ -127,7 +127,7 @@ export default async function TemplatePage({ params }: PageProps<'/fixos/[id]'>)
                       type: t.type,
                       description: t.description,
                       categoryId: t.categoryId,
-                      amountText: formatDecimalBR(t.amountCents),
+                      amountCents: t.amountCents,
                       dayOfMonth: t.dayOfMonth,
                       paymentMethod: t.paymentMethod,
                       creditCardId: t.creditCardId,

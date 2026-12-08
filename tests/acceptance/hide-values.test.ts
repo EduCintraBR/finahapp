@@ -8,12 +8,14 @@
 import { globSync, readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
-import pending from './hide-values-pending.json';
+import pendingJson from './hide-values-pending.json';
+
+const pending: Record<string, number> = pendingJson;
 
 const FORMATTERS = new Set(['formatBRL', 'compactBRL', 'centsToDecimalString', 'formatDecimalBR']);
 
 /** Total de escapes na criação da lista. Ao migrar telas, baixe junto; aumentar é o que este teste impede. */
-const PENDING_CEILING = 65;
+const PENDING_CEILING = 0;
 
 /** Ficam para sempre: texto fixo do app ou a própria saída do dinheiro. Cada um com o motivo. */
 const PERMANENT: Record<string, { count: number; why: string }> = {
@@ -69,11 +71,10 @@ describe('dinheiro só sai para a tela por src/components/money', () => {
 
   it('nenhum arquivo escreve mais dinheiro por conta própria do que o combinado', () => {
     expect(files.length).toBeGreaterThan(100); // a varredura achou o código
-    const allowed = pending as Record<string, number>;
-    const wrong = [...new Set([...files, ...Object.keys(allowed), ...Object.keys(PERMANENT)])].flatMap(
+    const wrong = [...new Set([...files, ...Object.keys(pending), ...Object.keys(PERMANENT)])].flatMap(
       (f) => {
         const found = files.includes(f) ? moneyEscapes(readFileSync(f, 'utf8'), f) : [];
-        const expected = (allowed[f] ?? 0) + (PERMANENT[f]?.count ?? 0);
+        const expected = (pending[f] ?? 0) + (PERMANENT[f]?.count ?? 0);
         if (found.length === expected) return [];
         const todo =
           found.length > expected

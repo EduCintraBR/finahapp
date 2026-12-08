@@ -5,14 +5,13 @@ import { updateOpeningBalanceAction } from '@/app/(app)/ajustes/actions';
 import { Field, FormError, MoneyInput } from '@/components/forms/fields';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { formatDecimalBR } from '@/domain/money';
 
 export function OpeningBalanceForm({ amountCents, date }: { amountCents: number; date: string }) {
   const [state, action, pending] = useActionState(updateOpeningBalanceAction, null);
   return (
     <form action={action} className="grid grid-cols-2 gap-3">
       <Field label="Saldo inicial" htmlFor="ob-amount">
-        <MoneyInput id="ob-amount" name="amount" required defaultValue={formatDecimalBR(amountCents)} />
+        <MoneyInput id="ob-amount" name="amount" required defaultCents={amountCents} />
       </Field>
       <Field label="Em" htmlFor="ob-date">
         <Input id="ob-date" name="date" type="date" required defaultValue={date} />
