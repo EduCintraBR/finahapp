@@ -20,7 +20,7 @@ let budgetUrl = '';
 let templateUrl = '';
 let benefitUrl = '';
 
-const CATEGORY = 'Presentes';
+const CATEGORY = 'Viagens'; // nenhum outro teste usa: o gasto dela é só o deste arquivo
 const eye = (scope: Page | Locator, name: 'Ocultar valores' | 'Mostrar valores') =>
   scope.getByRole('button', { name, exact: true });
 const tag = (field: Locator) => field.evaluate((el) => el.tagName);
@@ -82,7 +82,7 @@ test('prepara os dados, com os valores visíveis', async () => {
   const value = page.getByLabel('Valor', { exact: true });
   await waitHydrated(value);
   await value.fill('23456');
-  await page.getByLabel('Descrição').fill('Presente no escuro');
+  await page.getByLabel('Descrição').fill('Viagem no escuro');
   await pickCategory(page, CATEGORY);
   await page.getByRole('button', { name: 'Lançar' }).click();
   await expect(page).toHaveURL(/\/lancamentos(\?|$)/);
@@ -134,7 +134,14 @@ test('Ajustes: a chave é o mesmo estado do olho e o saldo inicial fica oculto',
   await open('/ajustes', false);
   const setting = page.getByRole('switch', { name: 'Ocultar valores' });
   await expect(setting).not.toBeChecked();
-  await expect(page.getByLabel('Saldo inicial')).toHaveValue('1.000,00');
+  // historico.spec.ts muda o saldo inicial do banco compartilhado: este teste grava o seu
+  await waitHydrated(page.getByLabel('Saldo inicial'));
+  await page.getByLabel('Saldo inicial').fill('123456');
+  await page.getByRole('button', { name: 'Salvar saldo inicial' }).click();
+  await expect(page.getByText('Saldo inicial atualizado.')).toBeVisible();
+  await page.reload();
+  await ready();
+  await expect(page.getByLabel('Saldo inicial')).toHaveValue('1.234,56');
   await setting.check();
   await expect(eye(page, 'Mostrar valores')).toBeVisible();
   expect(await tag(page.getByLabel('Saldo inicial'))).toBe('BUTTON');
@@ -151,7 +158,7 @@ test('Ajustes: a chave é o mesmo estado do olho e o saldo inicial fica oculto',
   await eye(page, 'Mostrar valores').click();
   await expect(setting).not.toBeChecked();
   await page.reload();
-  await expect(page.getByLabel('Saldo inicial')).toHaveValue('1.000,00');
+  await expect(page.getByLabel('Saldo inicial')).toHaveValue('1.234,56');
 });
 
 test('nenhuma tela mostra valor, e o gráfico de valores dá lugar ao aviso', async () => {
