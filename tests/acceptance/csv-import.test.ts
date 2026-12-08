@@ -5,7 +5,10 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { PGlite } from '@electric-sql/pglite';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import ImportReviewPage from '@/app/(app)/importacoes/[batchId]/page';
+import { uploadStatementAction } from '@/app/(app)/importacoes/actions';
 import type { AnyDB } from '@/db/client';
 import { getAccountBalance } from '@/db/queries/balance';
 import { seed, seedConfigFromEnv } from '@/db/seed';
@@ -16,8 +19,22 @@ import {
 } from '@/server/account-imports';
 import { createCard } from '@/server/cards';
 import type { ServiceCtx } from '@/server/context';
-import { createAllNew, importCardStatement } from '@/server/imports';
+import { createAllNew, ignoreLine, importCardStatement } from '@/server/imports';
 import { freshDb } from './helpers';
+
+// A ação do formulário e a tela de revisão rodam de verdade; só a sessão, o banco e a navegação do Next são trocados.
+vi.mock('@/db/client', async (original) => ({
+  ...(await original<typeof import('@/db/client')>()),
+  getDb: () => db,
+}));
+vi.mock('@/server/session', () => ({ getServiceCtx: async () => ctx }));
+vi.mock('next/cache', () => ({ revalidatePath: () => {} }));
+vi.mock('next/navigation', async (original) => ({
+  ...(await original<typeof import('next/navigation')>()),
+  redirect: (url: string) => {
+    throw new Error(`redirect:${url}`);
+  },
+}));
 
 const OCT = readFileSync(join(process.cwd(), 'tests/fixtures/nubank-account.ofx'));
 const enc = (s: string) => new TextEncoder().encode(s);
@@ -29,6 +46,17 @@ let accountId: string;
 let nubank: string;
 
 const q = async <T = Record<string, unknown>>(s: string, p: unknown[] = []) => (await pg.query<T>(s, p)).rows;
+
+/** A tela de revisão como o servidor a monta, só com o texto visível. */
+const reviewText = async (batchId: string) => {
+  const page = await ImportReviewPage({
+    params: Promise.resolve({ batchId }),
+    searchParams: Promise.resolve({}),
+  });
+  return renderToStaticMarkup(page)
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ');
+};
 
 beforeEach(async () => {
   ({ pg, db } = await freshDb());
@@ -79,6 +107,7 @@ describe('CSV do extrato da conta', () => {
       [r.batchId],
     );
     expect(b).toEqual({ format: 'CSV', period_start: null });
+    expect(await reviewText(r.batchId)).toContain('1 linhas, 1 a revisar');
   });
 
   it('recuar o início com CSV: sem saldo no arquivo, parte do saldo atual e avisa que não dá para conferir', async () => {
@@ -154,6 +183,71 @@ describe('CSV da fatura do cartão', () => {
     );
     expect(t!.total).toBe(String(3_613 + 3_900 + 10_000));
   });
+
+  const upload = (referenceMonth: string) => {
+    const fd = new FormData();
+    fd.set('cardId', nubank);
+    fd.set('file', new File([csv], 'fatura.csv', { type: 'text/csv' }));
+    fd.set('referenceMonth', referenceMonth);
+    return uploadStatementAction(null, fd);
+  };
+
+  it('pelo formulário, o mês escolhido ("AAAA-MM") chega à importação', async () => {
+    await expect(upload('2026-11')).rejects.toThrow(/^redirect:\/importacoes\//);
+    expect(
+      await q(
+        `select v.reference_month::text ref, count(l.id)::int lines from import_batches b join invoices v on v.id = b.invoice_id join import_lines l on l.batch_id = b.id group by 1`,
+      ),
+    ).toEqual([{ ref: '2026-11-01', lines: 3 }]);
+  });
+
+  it('a revisão abre sem o período do arquivo, mostra o mês da fatura e vai até o fim', async () => {
+    const { batchId } = await importCardStatement(ctx, {
+      cardId: nubank,
+      fileName: 'f.csv',
+      bytes: enc(csv),
+      referenceMonth: '2026-11-01',
+    });
+    const before = await reviewText(batchId);
+    expect(before).toContain('Mês da fatura: novembro de 2026, 3 linhas, 3 a revisar');
+    expect(before).not.toContain('Período');
+
+    const lines = await q<{ id: string }>(
+      `select id from import_lines where batch_id = $1 order by line_date`,
+      [batchId],
+    );
+    await ignoreLine(ctx, lines[0]!.id);
+    expect(await reviewText(batchId)).toContain('3 linhas, 2 a revisar');
+    expect(await createAllNew(ctx, batchId)).toMatchObject({ created: 2, skipped: [] });
+    expect(await reviewText(batchId)).toContain('3 linhas, 0 a revisar');
+    expect(
+      await q(
+        `select v.reference_month::text ref, sum(ii.amount_cents)::int total from invoice_items ii join invoices v on v.id = ii.invoice_id group by 1`,
+      ),
+    ).toEqual([{ ref: '2026-11-01', total: 13_900 }]);
+  });
+
+  it('com o período no arquivo (OFX), a revisão continua mostrando o período', async () => {
+    const { batchId } = await importCardStatement(ctx, {
+      cardId: nubank,
+      fileName: 'f.ofx',
+      bytes: readFileSync(join(process.cwd(), 'tests/fixtures/nubank-card.ofx')),
+    });
+    expect(await reviewText(batchId)).toMatch(
+      /Período \d{2}\/\d{2}\/\d{4} a \d{2}\/\d{2}\/\d{4}, \d+ linhas/,
+    );
+  });
+
+  it.each(['', '2026-13'])(
+    'pelo formulário, sem um mês válido (%j) pede o mês e não grava nada',
+    async (month) => {
+      expect(await upload(month)).toMatchObject({
+        ok: false,
+        error: expect.stringContaining('escolha o mês da fatura'),
+      });
+      expect(await q(`select id from import_batches`)).toEqual([]);
+    },
+  );
 
   it('reimportar o mesmo CSV é bloqueado; um CSV que se sobrepõe só traz as linhas novas', async () => {
     const opts = { cardId: nubank, referenceMonth: '2026-11-01' as const };
