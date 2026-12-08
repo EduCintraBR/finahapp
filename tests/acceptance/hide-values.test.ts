@@ -31,7 +31,8 @@ function moneyEscapes(code: string, file = 'x.tsx'): string[] {
   const source = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true);
   const found: string[] = [];
   const visit = (node: ts.Node) => {
-    if (ts.isImportDeclaration(node)) return; // conta o uso, não o import
+    // conta o uso, não o import; com apelido o uso não aparece pelo nome, então conta o import
+    if (ts.isImportSpecifier(node) && !(node.propertyName && FORMATTERS.has(node.propertyName.text))) return;
     const hit = ts.isIdentifier(node)
       ? FORMATTERS.has(node.text)
       : ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddleOrTemplateTail(node)
@@ -64,6 +65,7 @@ describe('dinheiro só sai para a tela por src/components/money', () => {
     expect(one('const a = <p>R$ {x}</p>;')).toBe(1);
     expect(one('const a = <p aria-label="R$ 5">oi</p>;')).toBe(1);
     expect(one("// formatBRL e R$\n/* R$ */\nimport { formatBRL } from '@/domain/money';")).toBe(0);
+    expect(one("import { formatBRL as fx } from '@/domain/money'; fx(1);")).toBe(1);
     expect(one('const a = <Amount cents={1} />;')).toBe(0);
   });
 

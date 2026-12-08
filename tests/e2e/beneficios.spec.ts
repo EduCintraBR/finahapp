@@ -115,7 +115,7 @@ test('editar o gasto pelo histórico: o novo valor sai da carteira e volta para 
     await expect(sheet).toBeVisible({ timeout: 1_000 });
   }).toPass();
   await expect(sheet.getByLabel('Carteira')).toContainText('Refeição e alimentação');
-  await sheet.getByLabel('Valor').fill('30,00');
+  await sheet.getByLabel(/^Valor/).fill('30,00');
   await noHorizontalScroll();
   await sheet.getByRole('button', { name: 'Salvar alterações' }).click();
 

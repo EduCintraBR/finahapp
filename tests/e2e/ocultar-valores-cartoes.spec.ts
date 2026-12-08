@@ -45,9 +45,11 @@ async function expectNoMoney(scope: Locator) {
   const said = await scope.evaluate((root) =>
     [root, ...root.querySelectorAll('*')].flatMap((el) => [
       ...[...el.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent ?? ''),
-      ...['aria-label', 'aria-description', 'aria-valuetext', 'title', 'alt', 'placeholder'].map(
+      ...['aria-label', 'aria-description', 'aria-valuetext', 'title', 'alt'].map(
         (a) => el.getAttribute(a) ?? '',
       ),
+      // "0,00" é o exemplo fixo do campo vazio, não um valor da pessoa
+      (el.getAttribute('placeholder') ?? '').replace(/^0,00$/, ''),
     ]),
   );
   expect(said.filter((t) => /\d,\d{2}(?!\d*\s?%)|\d mil\b|R\$\s*[-−]?\d/.test(t))).toEqual([]);
