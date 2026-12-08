@@ -74,8 +74,11 @@ export default async function ImportReviewPage({ params }: PageProps<'/importaco
 
       <section aria-label="Resumo da importação" className="space-y-4 rounded-lg border bg-card p-4 sm:p-5">
         <p className="text-sm text-muted-foreground">
-          Período {formatDateBR(r.batch.periodStart!)} a {formatDateBR(r.batch.periodEnd!)}, {r.lines.length}{' '}
-          linhas, {pending.length} a revisar
+          {/* o CSV não traz o período (e o OFX pode vir sem o início): mostra o mês da fatura escolhida */}
+          {r.batch.periodStart && r.batch.periodEnd
+            ? `Período ${formatDateBR(r.batch.periodStart)} a ${formatDateBR(r.batch.periodEnd)}`
+            : `Mês da fatura: ${monthLabel}`}
+          , {r.lines.length} linhas, {pending.length} a revisar
         </p>
         {diff !== null && (
           <div className="flex items-start gap-2 rounded-md border p-3 text-sm">
