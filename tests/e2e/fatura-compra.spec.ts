@@ -30,8 +30,10 @@ let current: ReturnType<typeof resolveInvoice>; // a fatura que recebe uma compr
 let cardUrl = '';
 let invoiceUrl = '';
 let planUrl = '';
+let buttonsY = 0; // EDU-42: onde ficam os botões na fatura com o bloco do limite
 
 const launch = () => page.getByRole('link', { name: 'Lançar compra' });
+const limitBlock = () => page.getByTestId('invoice-limit');
 const noHorizontalScroll = async () =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
 
@@ -75,6 +77,10 @@ test('fatura atual em aberto: mostra "Adiantar fatura" e "Lançar compra" lado a
   expect(add.height).toBeGreaterThanOrEqual(44);
   expect(add.x + add.width).toBeLessThanOrEqual(375);
   await noHorizontalScroll();
+  // EDU-42: o limite de hoje vem depois dos botões
+  await expect(limitBlock()).toContainText('Limite do cartão hoje');
+  expect((await limitBlock().boundingBox())!.y).toBeGreaterThan(pay.y + pay.height);
+  buttonsY = pay.y;
   // fora de 375px: os dois botões precisam caber dentro do resumo da fatura, sem estourar para fora
   for (const width of [820, 1180]) {
     await page.setViewportSize({ width, height: 900 });
@@ -133,6 +139,10 @@ test('compra à vista lançada da fatura cai nela e volta para ela; total e limi
   await expect(page.getByTestId('invoice-remaining')).toContainText(brl('80,00')); // 30,00 (1/3) + 50,00
   await page.goto(cardUrl);
   await expect(page.getByText(/^Disponível/).first()).toContainText(brl('860,00')); // 1.000 − 90 − 50
+  // EDU-41: a fatura mostra o mesmo número da tela do cartão
+  await page.goto(invoiceUrl);
+  await expect(limitBlock().getByText(/^Disponível/)).toContainText(brl('860,00'));
+  await expect(limitBlock()).toContainText(brl('1.000,00'));
 });
 
 test('compra parcelada lançada da fatura: a 1ª parcela cai nela, as outras nas seguintes', async () => {
@@ -204,6 +214,8 @@ test('fatura futura (2ª parcela), mesmo "Aberta", não oferece "Lançar compra"
   // futura: nem adiantar (D98) nem pagar, e nem lançar compra
   await expect(page.getByRole('button', { name: /^(Adiantar|Pagar) fatura$/ })).toHaveCount(0);
   await expect(launch()).toHaveCount(0);
+  await expect(page.getByRole('main')).toContainText('Total'); // a página já veio
+  await expect(limitBlock()).toHaveCount(0); // EDU-42: fatura futura, sem limite
 });
 
 test('fatura fechada não oferece "Lançar compra" (nem depois de paga)', async () => {
@@ -226,6 +238,7 @@ test('fatura fechada não oferece "Lançar compra" (nem depois de paga)', async 
   await expect(page.getByText(/^(Fechada|Atrasada)$/).first()).toBeVisible();
   await expect(page.getByRole('button', { name: 'Pagar fatura' })).toBeVisible();
   await expect(launch()).toHaveCount(0);
+  await expect(limitBlock()).toContainText('Limite do cartão hoje'); // fechada por pagar: com o limite de hoje
 
   // paga (fica fora dos pendentes dos outros testes) e continua sem o botão
   await page.getByRole('button', { name: 'Pagar fatura' }).click();
@@ -234,6 +247,7 @@ test('fatura fechada não oferece "Lançar compra" (nem depois de paga)', async 
   await expect(dialog).toBeHidden();
   await expect(page.getByText('Paga', { exact: true }).first()).toBeVisible();
   await expect(launch()).toHaveCount(0);
+  await expect(limitBlock()).toHaveCount(0); // paga: sem limite
   await noHorizontalScroll();
 });
 
@@ -243,4 +257,29 @@ test('link antigo para uma fatura que não é a atual cai no formulário normal,
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Novo lançamento');
   await expect(page.getByTestId('invoice-target')).toHaveCount(0);
   await expect(page.getByLabel('Cartão', { exact: true })).not.toHaveAttribute('readonly', '');
+});
+
+test('cartão adicional sem limite: a fatura não mostra limite e os botões ficam no mesmo lugar (EDU-42)', async () => {
+  await page.goto('/cartoes/novo');
+  await page.getByLabel('Nome').fill('Adicional D99');
+  await page.getByLabel('Dia do vencimento').fill(String(rule.dueDay));
+  await page.getByLabel('Cartão adicional de outra pessoa (titular)').check();
+  await page.getByLabel('Titular').fill('Titular D99');
+  await page.getByRole('button', { name: 'Cadastrar cartão' }).click();
+  await expect(page).toHaveURL(/\/cartoes\/[0-9a-f-]{36}$/);
+  const extraUrl = page.url();
+
+  await page.goto(`/lancamentos/novo?tipo=cartao&cartao=${extraUrl.split('/').pop()}`);
+  await pickCategory(page, 'Compras');
+  await page.getByLabel('Valor total da compra').fill('15,00');
+  await page.getByLabel('Descrição').fill('Pão D99');
+  await page.getByRole('button', { name: 'Lançar' }).click();
+  await expect(page).toHaveURL(/\/cartoes\/faturas\/[0-9a-f-]{36}$/);
+  const pay = page.getByRole('button', { name: 'Adiantar fatura' });
+  await expect(pay).toBeVisible();
+  await expect(launch()).toBeVisible();
+  await expect(limitBlock()).toHaveCount(0);
+  await expect(page.getByRole('main')).not.toContainText(/Comprometido|Limite compartilhado/);
+  expect(Math.abs((await pay.boundingBox())!.y - buttonsY)).toBeLessThanOrEqual(2);
+  await noHorizontalScroll();
 });
