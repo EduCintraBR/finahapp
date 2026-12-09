@@ -62,6 +62,8 @@ login() { # login <email> <senha> <nome esperado>
 
 step "Logins"
 [ "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/")" = 307 ] || fail "home sem sessão deveria redirecionar para /login"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/privacy")" = 200 ] || fail "/privacy deveria abrir sem sessão"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/privacy/x")" = 307 ] || fail "/privacy/x sem sessão deveria redirecionar para /login"
 login "$SEED_USER1_EMAIL" "$SEED_USER1_PASSWORD" "$SEED_USER1_NAME"
 login "$SEED_USER2_EMAIL" "$SEED_USER2_PASSWORD" "$SEED_USER2_NAME"
 
