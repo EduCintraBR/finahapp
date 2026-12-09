@@ -264,7 +264,7 @@ test('cartão adicional sem limite: a fatura não mostra limite e os botões fic
   await page.getByLabel('Nome').fill('Adicional D99');
   await page.getByLabel('Dia do vencimento').fill(String(rule.dueDay));
   await page.getByLabel('Cartão adicional de outra pessoa (titular)').check();
-  await page.getByLabel('Titular').fill('Titular D99');
+  await page.getByLabel('Titular', { exact: true }).fill('Titular D99');
   await page.getByRole('button', { name: 'Cadastrar cartão' }).click();
   await expect(page).toHaveURL(/\/cartoes\/[0-9a-f-]{36}$/);
   const extraUrl = page.url();
