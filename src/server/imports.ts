@@ -17,7 +17,16 @@ import {
   transactions,
 } from '@/db/schema';
 import { cardRule, ruleInvoice } from '@/domain/card/invoices';
-import { addMonths, formatDateBR, monthStart, type ISODate } from '@/domain/dates';
+import {
+  addDays,
+  addMonths,
+  compareDates,
+  diffMonths,
+  formatDateBR,
+  formatMonthLabel,
+  monthStart,
+  type ISODate,
+} from '@/domain/dates';
 import { formatBRL, splitInstallments } from '@/domain/money';
 import { assignMatches, type MatchCandidate } from '@/domain/reconciliation/matching';
 import {
@@ -31,7 +40,7 @@ import { readStatement } from '@/importers/statement';
 import type { AnyDB } from '@/db/client';
 import { audit } from './audit';
 import { createCardPurchase, createOnboardingPlan } from './card-purchases';
-import { ensureInvoice, loadCard, type CardRow } from './cards';
+import { ensureInvoice, loadCard, type CardRow, type InvoiceRow } from './cards';
 import { type ServiceCtx, type Tx, UserError } from './context';
 import { payInvoice } from './invoice-ops';
 
@@ -546,7 +555,7 @@ async function createFromLineTx(ctx: ServiceCtx, lineId: string, input: CreateFr
         },
         'MANUAL',
       );
-      matched = { matchedInvoiceItemId: await itemOf(tx, planId, 1, batch.invoiceId!) };
+      matched = { matchedInvoiceItemId: await itemOf(tx, planId, 1, invoice!, ctx.today) };
       await tx
         .update(transactions)
         .set({ source: 'IMPORT' })
@@ -565,7 +574,7 @@ async function createFromLineTx(ctx: ServiceCtx, lineId: string, input: CreateFr
         categoryId: input.categoryId,
         beneficiaryUserId: input.beneficiaryUserId,
       });
-      matched = { matchedInvoiceItemId: await itemOf(tx, planId, k, batch.invoiceId!) };
+      matched = { matchedInvoiceItemId: await itemOf(tx, planId, k, invoice!, ctx.today) };
     } else {
       throw new UserError(
         'Créditos/estornos ainda não são criados pela importação: registre pela tela da compra e ignore a linha.',
@@ -596,17 +605,58 @@ async function txOfPlan(tx: Tx, planId: string) {
 }
 
 /** Item da parcela k do plano; precisa estar na fatura do arquivo (D37). */
-async function itemOf(tx: Tx, planId: string, k: number, invoiceId: string) {
+async function itemOf(tx: Tx, planId: string, k: number, fileInvoice: InvoiceRow, today: ISODate) {
   const [it] = await tx
-    .select({ id: invoiceItems.id, invoiceId: invoiceItems.invoiceId })
+    .select({
+      id: invoiceItems.id,
+      purchaseDate: installmentPlans.purchaseDate,
+      invoice: invoices,
+      // now() é o início da transação: a fatura criada só por esta tentativa some com a recusa
+      invoiceExisted: sql<boolean>`${invoices.createdAt} < now()`,
+    })
     .from(invoiceItems)
+    .innerJoin(installmentPlans, eq(installmentPlans.id, invoiceItems.installmentPlanId))
+    .innerJoin(invoices, eq(invoices.id, invoiceItems.invoiceId))
     .where(and(eq(invoiceItems.installmentPlanId, planId), eq(invoiceItems.installmentNumber, k)));
-  if (!it || it.invoiceId !== invoiceId) {
+  if (!it) throw new UserError('Não foi possível criar esta compra, e nada foi gravado. Tente de novo.');
+  if (it.invoice.id !== fileInvoice.id) {
     throw new UserError(
-      'A compra cairia em outra fatura pela data. Confira os dias de fechamento do cartão (ou as datas da fatura) antes de importar.',
+      otherInvoiceMessage(it.purchaseDate, fileInvoice, it.invoice, it.invoiceExisted, today),
     );
   }
   return it.id;
+}
+
+/** Recusa da D37: em qual fatura a compra cairia, o fechamento usado e o que dá para fazer. Não muda a regra. */
+function otherInvoiceMessage(
+  date: ISODate,
+  file: InvoiceRow,
+  target: InvoiceRow,
+  targetExisted: boolean,
+  today: ISODate,
+): string {
+  const later = compareDates(target.referenceMonth, file.referenceMonth) > 0;
+  // o fechamento que separa as duas faturas é o da mais antiga
+  const boundary = later ? file : target;
+  const fileMonth = formatMonthLabel(file.referenceMonth);
+  const boundaryMonth = formatMonthLabel(boundary.referenceMonth);
+  const closed = compareDates(today, boundary.closingDate) >= 0;
+  const reason =
+    `Pela data (${formatDateBR(date)}), esta compra cai na fatura de ${formatMonthLabel(target.referenceMonth)}, ` +
+    `não na de ${fileMonth}. No app, a fatura de ${boundaryMonth} ${closed ? 'fechou' : 'fecha'} em ${formatDateBR(boundary.closingDate)}.`;
+
+  if (Math.abs(diffMonths(file.referenceMonth, target.referenceMonth)) > 1) {
+    return `${reason} Lance a compra à mão na data certa e escolha-a nesta linha, em "Conciliar com um lançamento que já existe", ou ignore a linha.`;
+  }
+  if (!closed && (later || targetExisted)) {
+    return `${reason} Se o banco usou outro dia, abra essa fatura, toque em "O banco mudou as datas desta fatura?", corrija o fechamento e crie o lançamento de novo.`;
+  }
+  const inside = later ? addDays(file.closingDate, -1) : target.closingDate;
+  return (
+    `${reason} ${closed ? 'Como ela já fechou, essa data não muda mais. ' : ''}` +
+    `Para a compra ficar em ${fileMonth}, lance-a à mão com a data ${formatDateBR(inside)} e escolha-a nesta linha, ` +
+    'em "Conciliar com um lançamento que já existe". Se não quiser lançar, ignore a linha.'
+  );
 }
 
 // ─────────── ações em lote ───────────
