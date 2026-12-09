@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useEffectEvent, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -21,11 +21,14 @@ const CloseSheet = createContext<(() => void) | null>(null);
  */
 export function useActionDone(state: { ok: boolean } | null, message?: string) {
   const close = useContext(CloseSheet);
-  useEffect(() => {
-    if (!state?.ok) return;
+  // só a resposta nova conta: a mensagem pode mudar sozinha (o valor vira máscara ao ocultar) e não é outro aviso
+  const done = useEffectEvent(() => {
     close?.();
     if (message) toast(message);
-  }, [state, close, message]);
+  });
+  useEffect(() => {
+    if (state?.ok) done();
+  }, [state]);
 }
 
 /**
@@ -41,6 +44,7 @@ export function SheetAction({
   iconOnly = false,
   triggerContent,
   className,
+  money,
   children,
 }: {
   label: string;
@@ -53,6 +57,8 @@ export function SheetAction({
   variant?: 'outline' | 'default' | 'secondary' | 'ghost';
   icon?: React.ReactNode;
   className?: string;
+  /** o painel mostra ou pede dinheiro: leva o olho ao lado do X */
+  money?: boolean;
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -71,7 +77,7 @@ export function SheetAction({
           </Button>
         )}
       </DialogTrigger>
-      <DialogContent>
+      <DialogContent money={money}>
         <DialogHeader>
           <DialogTitle>{title ?? label}</DialogTitle>
           <DialogDescription className={description ? undefined : 'sr-only'}>

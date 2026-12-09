@@ -9,7 +9,6 @@ import { getPrimaryAccount } from '@/db/queries/accounts';
 import { getPurchaseTarget, listActiveCards, listCardSummaries } from '@/db/queries/cards';
 import { listCategories, listUsers } from '@/db/queries/lookups';
 import { formatMonthLabel, monthStart, today } from '@/domain/dates';
-import { formatBRL } from '@/domain/money';
 
 export const metadata: Metadata = { title: 'Novo lançamento' };
 
@@ -36,7 +35,7 @@ export default async function NewEntryPage({ searchParams }: PageProps<'/lancame
     : new Map<string, string>();
   // carteiras de cartões de benefícios (inclusive encerrados: o saldo que sobrou ainda pode ser gasto)
   const wallets = benefitCards.flatMap((c) =>
-    c.wallets.map((w) => ({ id: w.id, label: `${c.name}, ${w.name}, saldo ${formatBRL(w.balanceCents)}` })),
+    c.wallets.map((w) => ({ id: w.id, label: `${c.name}, ${w.name}`, balanceCents: w.balanceCents })),
   );
   return (
     <div className="mx-auto max-w-lg space-y-4">

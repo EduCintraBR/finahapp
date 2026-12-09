@@ -8,6 +8,7 @@ import { CategoryPicker } from '@/components/categories/category-picker';
 import { Field, FormError, MoneyInput, NativeSelect } from '@/components/forms/fields';
 import { FundingFields, useFundingRequest } from '@/components/forms/funding-fields';
 import { StickyActions } from '@/components/forms/sticky-actions';
+import { useMoney } from '@/components/money/hide-values';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -15,15 +16,16 @@ import type { CategoryOption, UserOption } from '@/db/queries/lookups';
 import { checkInvoicePurchaseDate } from '@/domain/card/current-invoice';
 import { purchaseInterest, formatPercent } from '@/domain/card/store-credit';
 import { addMonths, formatDateBR, formatMonthLabel } from '@/domain/dates';
-import { formatBRL, splitInstallments, tryParseBRL } from '@/domain/money';
+import { type Cents, splitInstallments, tryParseBRL } from '@/domain/money';
 import { ACCOUNT_PAYMENT_METHODS, PAYMENT_METHOD_LABEL } from '@/lib/labels';
 import { cn } from '@/lib/utils';
+import { type WalletOption, WalletOptions } from './wallet-options';
 
 export type EntryFormDefaults = {
   id: string;
   version: number;
   kind: 'INCOME' | 'EXPENSE';
-  amountText: string;
+  amountCents: Cents;
   description: string;
   categoryId: string;
   paymentMethod: string;
@@ -49,18 +51,18 @@ export type InvoiceTarget = {
   closingDate: string;
   window: { from: string; to: string };
 };
-/** carteira de um cartão de benefícios; `label` já traz o saldo ("Cartão Contas, Multibenefícios, saldo R$ 800,00") */
-export type WalletOption = { id: string; label: string };
+/** como escrever dinheiro nas prévias: o `brl` do `useMoney()`, que obedece ao olho */
+type FormatMoney = (cents: Cents) => string;
 
 /** Prévia das parcelas com a mesma regra do servidor (resto na 1ª). Só exibição. */
-function installmentPreview(amountText: string, count: number): string | null {
+function installmentPreview(amountText: string, count: number, brl: FormatMoney): string | null {
   const r = tryParseBRL(amountText);
   if (!r.ok || r.value <= 0 || !Number.isInteger(count) || count < 2 || count > 72 || r.value < count)
     return null;
   const [first, ...rest] = splitInstallments(r.value, count);
   return first === rest[0]
-    ? `${count}× de ${formatBRL(first!)}`
-    : `1ª de ${formatBRL(first!)} + ${count - 1}× de ${formatBRL(rest[0]!)}`;
+    ? `${count}× de ${brl(first!)}`
+    : `1ª de ${brl(first!)} + ${count - 1}× de ${brl(rest[0]!)}`;
 }
 
 /** D73: acréscimo, % sobre o valor da compra e taxa mensal aproximada (só exibição). */
@@ -70,6 +72,7 @@ function interestPreview(
   count: number,
   purchaseDate: string,
   nextDueDate: string | undefined,
+  brl: FormatMoney,
 ): string | null {
   const original = tryParseBRL(originalText);
   const total = tryParseBRL(totalText);
@@ -83,7 +86,7 @@ function interestPreview(
     dueDate: addMonths(firstDue, i),
   }));
   const r = purchaseInterest(original.value, parcels, purchaseDate);
-  return `Acréscimo de ${formatBRL(r.extraCents)} (${formatPercent(r.percent)}, ~${formatPercent(r.monthlyRate!)} ao mês)`;
+  return `Acréscimo de ${brl(r.extraCents)} (${formatPercent(r.percent)}, ~${formatPercent(r.monthlyRate!)} ao mês)`;
 }
 
 export function EntryForm({
@@ -128,8 +131,10 @@ export function EntryForm({
             ? 'INCOME'
             : 'EXPENSE'),
   );
+  const { brl } = useMoney();
   const [categoryId, setCategoryId] = useState(defaults?.categoryId ?? '');
-  const [amountText, setAmountText] = useState(defaults?.amountText ?? '');
+  // o que foi digitado no valor, para as prévias; o campo guarda o próprio texto
+  const [amountText, setAmountText] = useState('');
   const [installments, setInstallments] = useState('1');
   const [cardId, setCardId] = useState(invoiceTarget?.cardId ?? initialCardId ?? cards[0]?.id ?? '');
   // crediário: o campo grande é o valor da compra; o total com juros vem à parte (vazio = sem juros)
@@ -182,10 +187,10 @@ export function EntryForm({
     setCategoryMissing(false);
   };
   const preview = isCard
-    ? installmentPreview(store && totalText ? totalText : amountText, Number(installments))
+    ? installmentPreview(store && totalText ? totalText : amountText, Number(installments), brl)
     : null;
   const interest = store
-    ? interestPreview(amountText, totalText, Number(installments), date, card?.nextDueDate)
+    ? interestPreview(amountText, totalText, Number(installments), date, card?.nextDueDate, brl)
     : null;
   const income = mode === 'INCOME';
   // despesa ou receita nova pelo app: escolhe se já foi paga/recebida (a edição não mexe nisso)
@@ -290,7 +295,7 @@ export function EntryForm({
           name={store ? 'originalAmount' : 'amount'}
           required
           autoFocus={!defaults}
-          value={amountText}
+          defaultCents={defaults?.amountCents}
           onChange={(e) => setAmountText(e.target.value)}
           className={cn(
             'h-14 pl-12 text-3xl font-semibold tracking-tight md:text-3xl',
@@ -376,11 +381,7 @@ export function EntryForm({
             required
             defaultValue={defaults?.walletId ?? initialWalletId ?? wallets[0]?.id}
           >
-            {wallets.map((w) => (
-              <option key={w.id} value={w.id}>
-                {w.label}
-              </option>
-            ))}
+            <WalletOptions wallets={wallets} />
           </NativeSelect>
         </Field>
       )}

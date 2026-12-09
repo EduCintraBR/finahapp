@@ -5,7 +5,6 @@ import { Field, FormError, MoneyInput } from '@/components/forms/fields';
 import { Amount } from '@/components/money/amount';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { formatBRL } from '@/domain/money';
 import { checkpointAction, previewBalanceAction } from './actions';
 
 /**
@@ -41,7 +40,8 @@ export function CheckpointForm({ today }: { today: string }) {
           </p>
         ) : (
           <p>
-            Diferença de {formatBRL(diff)} registrada, sem ajuste. Procure o lançamento que falta ou sobra.
+            Diferença de <Amount cents={diff} /> registrada, sem ajuste. Procure o lançamento que falta ou
+            sobra.
           </p>
         )}
       </div>

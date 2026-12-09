@@ -47,8 +47,8 @@ test('lançar uma despesa pelo botão + e ver no extrato e no saldo', async () =
     .click();
   await expect(page).toHaveURL(/\/lancamentos\/novo$/);
   await expect(page.getByRole('heading', { name: 'Novo lançamento', level: 1 })).toBeVisible();
-  await waitHydrated(page.getByLabel('Valor'));
-  await page.getByLabel('Valor').fill('123,45');
+  await waitHydrated(page.getByLabel(/^Valor/));
+  await page.getByLabel(/^Valor/).fill('123,45');
   await page.getByLabel('Descrição').fill('Padaria');
   await pickCategory(page, 'Mercado');
   await page.getByLabel('Já paguei').check(); // sem a chave a despesa fica a pagar (D69)
@@ -65,7 +65,7 @@ test('lançar uma despesa pelo botão + e ver no extrato e no saldo', async () =
 
 test('máscara de valor: digita só os números e os centavos entram primeiro', async () => {
   await page.goto('/lancamentos/novo');
-  const valor = page.getByLabel('Valor');
+  const valor = page.getByLabel(/^Valor/);
   await valor.pressSequentially('1');
   await expect(valor).toHaveValue('0,01');
   await valor.pressSequentially('2345');
@@ -84,7 +84,7 @@ test('cadastrar um fixo gera a conta do mês como pendente', async () => {
   const day = Number(today().slice(8));
   await page.goto('/fixos/novo');
   await page.getByLabel('Descrição').fill('Internet');
-  await page.getByLabel('Valor').fill('99,90');
+  await page.getByLabel(/^Valor/).fill('99,90');
   await page.getByLabel('Dia do vencimento').fill(String(day));
   await pickCategory(page, 'Contas da casa');
   await page.getByRole('button', { name: 'Cadastrar' }).click();

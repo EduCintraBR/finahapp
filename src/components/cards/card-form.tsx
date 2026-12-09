@@ -18,7 +18,7 @@ export type CardDefaults = {
   last4: string | null;
   isAdditional: boolean;
   holderName: string | null;
-  limitText: string;
+  limitCents: number | null;
   closingDay: number | null;
   dueDay: number;
   firstDueDays: number | null;
@@ -98,7 +98,7 @@ export function CardForm({
           id="c-limit"
           name="limitTotal"
           required={store || !additional}
-          defaultValue={defaults?.limitText}
+          defaultCents={defaults?.limitCents ?? undefined}
         />
       </Field>
 

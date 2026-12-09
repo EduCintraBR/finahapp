@@ -4,6 +4,7 @@ import { type FormEvent, startTransition, useActionState, useState } from 'react
 import { invoiceDatesAction, payInvoiceAction } from '@/app/(app)/cartoes/actions';
 import { Field, FormError, MoneyInput, NativeSelect } from '@/components/forms/fields';
 import { FundingFields, useFundingRequest } from '@/components/forms/funding-fields';
+import { useMoney } from '@/components/money/hide-values';
 import { Button } from '@/components/ui/button';
 import { useActionDone } from '@/components/ui/sheet-action';
 import {
@@ -17,7 +18,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { addDays, formatDateBR, isISODate } from '@/domain/dates';
-import { formatBRL, tryParseBRL } from '@/domain/money';
+import { tryParseBRL } from '@/domain/money';
 import type { ActionResult } from '@/lib/action-result';
 
 /**
@@ -28,7 +29,7 @@ import type { ActionResult } from '@/lib/action-result';
 export function PayInvoiceDialog({
   invoiceId,
   label,
-  amountText,
+  amountCents,
   today,
   additionalHolder,
   advance,
@@ -36,14 +37,16 @@ export function PayInvoiceDialog({
 }: {
   invoiceId: string;
   label: string;
-  amountText: string;
+  /** valor sugerido: o que falta pagar */
+  amountCents: number;
   today: string;
   additionalHolder: string | null;
   advance?: { remainingCents: number; closingDate: string; openingBalanceDate: string };
   triggerClassName?: string;
 }) {
   const [open, setOpen] = useState(false);
-  const [clientError, setClientError] = useState<string | null>(null);
+  const { brl } = useMoney();
+  const [overRemaining, setOverRemaining] = useState(false);
   const [state, action, pending] = useActionState(async (prev: ActionResult<null> | null, fd: FormData) => {
     const r = await payInvoiceAction(prev, fd);
     if (r.ok) setOpen(false);
@@ -56,15 +59,17 @@ export function PayInvoiceDialog({
     if (advance) {
       const parsed = tryParseBRL(String(fd.get('amount') ?? ''));
       if (parsed.ok && parsed.value > advance.remainingCents) {
-        setClientError(
-          `O adiantamento não pode passar do que falta pagar agora (${formatBRL(advance.remainingCents)}).`,
-        );
+        setOverRemaining(true);
         return;
       }
     }
-    setClientError(null);
+    setOverRemaining(false);
     startTransition(() => action(fd));
   };
+  const clientError =
+    advance && overRemaining
+      ? `O adiantamento não pode passar do que falta pagar agora (${brl(advance.remainingCents)}).`
+      : null;
   const title = advance ? 'Adiantar fatura' : 'Pagar fatura';
   // fechar o painel esquece a resposta: ao reabrir, valor e data voltam ao padrão e a falta antiga não vale (D69)
   const { shown, stale, forget, onFormChange } = useFundingRequest(state);
@@ -73,7 +78,7 @@ export function PayInvoiceDialog({
     setOpen(next);
     if (!next) {
       forget();
-      setClientError(null);
+      setOverRemaining(false);
     }
   };
   return (
@@ -81,7 +86,7 @@ export function PayInvoiceDialog({
       <DialogTrigger asChild>
         <Button className={triggerClassName}>{title}</Button>
       </DialogTrigger>
-      <DialogContent>
+      <DialogContent money>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>
@@ -105,11 +110,11 @@ export function PayInvoiceDialog({
             htmlFor={`pay-${invoiceId}`}
             hint={
               advance
-                ? `Até ${formatBRL(advance.remainingCents)}, o que falta pagar agora. Pode adiantar só uma parte.`
+                ? `Até ${brl(advance.remainingCents)}, o que falta pagar agora. Pode adiantar só uma parte.`
                 : 'Sugestão: o que falta pagar. Pode pagar só uma parte.'
             }
           >
-            <MoneyInput id={`pay-${invoiceId}`} name="amount" required defaultValue={amountText} />
+            <MoneyInput id={`pay-${invoiceId}`} name="amount" required defaultCents={amountCents} />
           </Field>
           <div className="grid grid-cols-2 gap-3">
             <Field label="Data" htmlFor={`paydate-${invoiceId}`}>

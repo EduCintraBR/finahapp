@@ -1,0 +1,56 @@
+'use client';
+
+import { Amount } from '@/components/money/amount';
+import { useMoney } from '@/components/money/hide-values';
+import { Meter } from '@/components/ui/meter';
+import { cn } from '@/lib/utils';
+
+/** "disponível R$ X" na linha do cartão da Início: vermelho se o limite estourou, neutro com os valores ocultos. */
+export function AvailableLimit({ cents }: { cents: number }) {
+  const { hidden } = useMoney();
+  return (
+    <span className={cn('whitespace-nowrap', !hidden && cents < 0 && 'text-destructive')}>
+      disponível <Amount cents={cents} />
+    </span>
+  );
+}
+
+/** Barra do limite usado e, embaixo, o disponível e o total. Oculto, ficam a barra e a porcentagem. */
+export function LimitMeter({
+  usedCents,
+  limitCents,
+  availableCents,
+}: {
+  usedCents: number;
+  limitCents: number;
+  availableCents: number;
+}) {
+  const { hidden, brl } = useMoney();
+  const pct = limitCents > 0 ? Math.round((Math.min(usedCents, limitCents) * 100) / limitCents) : 0;
+  const over = availableCents < 0;
+  return (
+    <div className="space-y-2">
+      <Meter
+        value={usedCents}
+        max={limitCents}
+        over={over}
+        label={`Limite usado: ${pct}%${hidden ? '' : `, disponível ${brl(availableCents)} de ${brl(limitCents)}`}`}
+      />
+      <div className="flex flex-wrap justify-between gap-x-3 gap-y-0.5 text-meta text-muted-foreground">
+        <span>
+          Disponível{' '}
+          <Amount
+            cents={availableCents}
+            className={cn('font-semibold text-foreground', over && 'text-destructive')}
+          />
+          {availableCents > limitCents && (
+            <span className={cn('ml-1', !hidden && 'text-income')}>(crédito na fatura)</span>
+          )}
+        </span>
+        <span>
+          de <Amount cents={limitCents} />
+        </span>
+      </div>
+    </div>
+  );
+}

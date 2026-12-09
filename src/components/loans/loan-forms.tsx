@@ -6,6 +6,7 @@ import { Field, FormError, MoneyInput } from '@/components/forms/fields';
 import { FundingFields, useFundingRequest } from '@/components/forms/funding-fields';
 import { StickyActions } from '@/components/forms/sticky-actions';
 import { Amount } from '@/components/money/amount';
+import { useMoney } from '@/components/money/hide-values';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -14,12 +15,17 @@ import { Textarea } from '@/components/ui/textarea';
 import { toast } from '@/components/ui/toaster';
 import type { LoanInstallmentView } from '@/db/queries/loans';
 import { buildLoanInstallments, MAX_LOAN_INSTALLMENTS } from '@/domain/loans/loans';
-import { formatBRL, formatDecimalBR, tryParseBRL } from '@/domain/money';
+import { tryParseBRL, type Cents } from '@/domain/money';
 import { formatDateBR } from '@/domain/dates';
 import { cn } from '@/lib/utils';
 
 /** Prévia do parcelamento com a mesma regra do servidor (resto na 1ª). Só exibição. */
-function loanPreview(totalText: string, principalText: string, count: number): string | null {
+function loanPreview(
+  totalText: string,
+  principalText: string,
+  count: number,
+  brl: (cents: Cents) => string,
+): string | null {
   const total = tryParseBRL(totalText);
   const principal = tryParseBRL(principalText);
   if (
@@ -35,20 +41,21 @@ function loanPreview(totalText: string, principalText: string, count: number): s
   const [first, ...rest] = buildLoanInstallments(total.value, count, '2026-01-01').map((p) => p.amountCents);
   const parcels =
     rest.length === 0 || first === rest[0]
-      ? `${count}× de ${formatBRL(first!)}`
-      : `1ª de ${formatBRL(first!)} + ${count - 1}× de ${formatBRL(rest[0]!)}`;
+      ? `${count}× de ${brl(first!)}`
+      : `1ª de ${brl(first!)} + ${count - 1}× de ${brl(rest[0]!)}`;
   if (!principal.ok || principal.value <= 0 || total.value < principal.value) return parcels;
   const interest = total.value - principal.value;
   const pct = ((interest * 10000) / principal.value / 100).toFixed(2).replace('.', ',');
-  return `${parcels}, juros embutidos ${formatBRL(interest)} (${pct}% sobre o recebido)`;
+  return `${parcels}, juros embutidos ${brl(interest)} (${pct}% sobre o recebido)`;
 }
 
 export function LoanForm({ today, defaultFirstDue }: { today: string; defaultFirstDue: string }) {
+  const { brl } = useMoney();
   const [state, action, pending] = useActionState(createLoanAction, null);
   const [principal, setPrincipal] = useState('');
   const [total, setTotal] = useState('');
   const [count, setCount] = useState('12');
-  const preview = loanPreview(total, principal, Number(count));
+  const preview = loanPreview(total, principal, Number(count), brl);
 
   return (
     <form action={action} className="space-y-4">
@@ -136,6 +143,7 @@ export function LoanInstallments({
   total: number;
   today: string;
 }) {
+  const { hidden, brl } = useMoney();
   const pendingList = installments.filter((i) => i.paidCents === null);
   const [chosen, setChosen] = useState<string[]>(() => (pendingList[0] ? [pendingList[0].id] : []));
   const [paidText, setPaidText] = useState<string | null>(null); // null = ainda segue a soma das parcelas
@@ -149,9 +157,9 @@ export function LoanInstallments({
         setChosen([]);
         setPaidText(null);
         toast(
-          `Pagamento registrado: ${formatBRL(r.data.paidCents)}${
-            r.data.savingsCents > 0 ? `, economia de ${formatBRL(r.data.savingsCents)}` : ''
-          }${r.data.lateFeesCents > 0 ? `, acréscimo de ${formatBRL(r.data.lateFeesCents)}` : ''}.`,
+          `Pagamento registrado: ${brl(r.data.paidCents)}${
+            r.data.savingsCents > 0 ? `, economia de ${brl(r.data.savingsCents)}` : ''
+          }${r.data.lateFeesCents > 0 ? `, acréscimo de ${brl(r.data.lateFeesCents)}` : ''}.`,
         );
       }
       return r;
@@ -164,9 +172,8 @@ export function LoanInstallments({
   const scheduledSum = pendingList
     .filter((p) => selected.includes(p.id))
     .reduce((s, p) => s + p.scheduledCents, 0);
-  const paidValue = paidText ?? (scheduledSum > 0 ? formatDecimalBR(scheduledSum) : '');
-  const paid = tryParseBRL(paidValue);
-  const diff = paid.ok ? scheduledSum - paid.value : null;
+  const paid = paidText === null ? null : tryParseBRL(paidText);
+  const diff = paid === null ? 0 : paid.ok ? scheduledSum - paid.value : null;
 
   // onSubmit (e não <form action>): o React não limpa o formulário quando o servidor pede o aporte
   const submit = (e: FormEvent<HTMLFormElement>) => {
@@ -246,11 +253,14 @@ export function LoanInstallments({
                   </span>
                   <span className="text-meta text-muted-foreground">{facts}</span>
                   {isPaid && diffPaid !== 0 && (
-                    <span className={cn('text-meta', diffPaid > 0 ? 'text-income' : 'text-destructive')}>
-                      {diffPaid > 0
-                        ? `Desconto de ${formatBRL(diffPaid)}`
-                        : `Acréscimo de ${formatBRL(-diffPaid)}`}
-                      , programado {formatBRL(i.scheduledCents)}
+                    <span
+                      className={cn(
+                        'text-meta',
+                        hidden ? 'text-muted-foreground' : diffPaid > 0 ? 'text-income' : 'text-destructive',
+                      )}
+                    >
+                      {diffPaid > 0 ? 'Desconto' : 'Acréscimo'} de <Amount cents={Math.abs(diffPaid)} />,
+                      programado <Amount cents={i.scheduledCents} />
                     </span>
                   )}
                 </span>
@@ -296,15 +306,19 @@ export function LoanInstallments({
             disabled={selected.length === 0}
             onClick={() => setOpen(true)}
           >
-            {selected.length === 0
-              ? 'Escolha as parcelas que pagou'
-              : `Pagar ${plural(selected.length, 'parcela', 'parcelas')} (${formatBRL(scheduledSum)})`}
+            {selected.length === 0 ? (
+              'Escolha as parcelas que pagou'
+            ) : (
+              <span>
+                Pagar {plural(selected.length, 'parcela', 'parcelas')} (<Amount cents={scheduledSum} />)
+              </span>
+            )}
           </Button>
         </StickyActions>
       )}
 
       <Dialog open={open} onOpenChange={openChange}>
-        <DialogContent>
+        <DialogContent money>
           <DialogHeader>
             <DialogTitle>Pagar parcelas</DialogTitle>
             <DialogDescription>
@@ -313,7 +327,7 @@ export function LoanInstallments({
                 .filter((p) => selected.includes(p.id))
                 .map((p) => `${p.number}/${total}`)
                 .join(', ')}
-              . Programado {formatBRL(scheduledSum)}.
+              . Programado <Amount cents={scheduledSum} />.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={submit} onChange={onFormChange} className="space-y-3">
@@ -327,7 +341,8 @@ export function LoanInstallments({
                   id="lp-paid"
                   name="paid"
                   required
-                  value={paidValue}
+                  defaultValue={paidText ?? undefined}
+                  defaultCents={scheduledSum}
                   onChange={(e) => setPaidText(e.target.value)}
                 />
               </Field>
@@ -336,13 +351,13 @@ export function LoanInstallments({
               </Field>
             </div>
             <p className="text-sm text-muted-foreground" aria-live="polite" data-testid="pay-preview">
-              {diff === null
-                ? `Parcelas escolhidas: ${formatBRL(scheduledSum)}`
-                : diff > 0
-                  ? `Programado ${formatBRL(scheduledSum)}, desconto de ${formatBRL(diff)}`
-                  : diff < 0
-                    ? `Programado ${formatBRL(scheduledSum)}, acréscimo de ${formatBRL(-diff)}`
-                    : `Programado ${formatBRL(scheduledSum)}, sem desconto`}
+              {diff === null ? 'Parcelas escolhidas:' : 'Programado'} <Amount cents={scheduledSum} />
+              {diff === 0 && ', sem desconto'}
+              {diff !== null && diff !== 0 && (
+                <>
+                  , {diff > 0 ? 'desconto' : 'acréscimo'} de <Amount cents={Math.abs(diff)} />
+                </>
+              )}
             </p>
             {fundingShort !== undefined && (
               <FundingFields shortCents={fundingShort} idPrefix="loan" stale={stale} />

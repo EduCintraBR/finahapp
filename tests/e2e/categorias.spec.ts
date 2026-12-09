@@ -69,7 +69,7 @@ test('criar, usar, editar apelidos, arquivar e restaurar uma categoria', async (
 
   // aparece no lançamento
   await page.goto('/lancamentos/novo');
-  await page.getByLabel('Valor').fill('80,00');
+  await page.getByLabel(/^Valor/).fill('80,00');
   await page.getByLabel('Descrição').fill('Ração do Thor');
   await pickCategory(page, 'Pets');
   await page.getByRole('button', { name: 'Lançar' }).click();
@@ -164,7 +164,7 @@ test('subcategoria: + na edição da categoria, aba própria, escolher em 2 pass
 
   // seletor em 2 passos: a categoria abre a segunda grade
   await page.goto('/lancamentos/novo');
-  await page.getByLabel('Valor').fill('32,00');
+  await page.getByLabel(/^Valor/).fill('32,00');
   await page.getByLabel('Descrição').fill('Feira da semana');
   const dialog = page.getByRole('dialog', { name: 'Categoria' });
   await expect(async () => {
@@ -213,7 +213,7 @@ test('criar pelo + do seletor no meio de um lançamento: volta para a escolha co
 }) => {
   const novo = page.getByRole('dialog', { name: 'Nova categoria' });
   await page.goto('/lancamentos/novo');
-  await page.getByLabel('Valor').fill('4590');
+  await page.getByLabel(/^Valor/).fill('4590');
   await page.getByLabel('Descrição').fill('Vermífugo');
   await openPicker(page);
   await picker(page).getByRole('button', { name: 'Nova categoria' }).click();
@@ -231,7 +231,7 @@ test('criar pelo + do seletor no meio de um lançamento: volta para a escolha co
   await picker(page).getByRole('button', { name: 'Farmácia pet', exact: true }).click();
   await expect(picker(page)).toBeHidden();
   await expect(page.getByLabel('Categoria', { exact: true })).toContainText('Saúde › Farmácia pet');
-  await expect(page.getByLabel('Valor')).toHaveValue('45,90');
+  await expect(page.getByLabel(/^Valor/)).toHaveValue('45,90');
   await expect(page.getByLabel('Descrição')).toHaveValue('Vermífugo');
   await page.getByRole('button', { name: 'Lançar' }).click();
   await expect(page.getByRole('link', { name: /Vermífugo/ })).toContainText('Farmácia pet');

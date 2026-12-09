@@ -4,9 +4,11 @@ import { getDb } from '@/db/client';
 import { validSession } from '@/server/auth/session-check';
 import { authConfig, isPublicPath } from './auth.config';
 import { buildCsp } from './lib/csp';
+import { renewHideValues } from './lib/hide-values';
 import { renewSessionOnlyOnPageLoad } from './lib/session-cookie';
 
 const { auth } = NextAuth(authConfig);
+const isHttps = () => (process.env.AUTH_URL ?? '').startsWith('https://');
 
 /**
  * Exige sessão em tudo, exceto as rotas públicas de `isPublicPath`, /sair e os assets estáticos; confere se a sessão
@@ -34,7 +36,7 @@ const guard = auth(async (req, _event: NextFetchEvent) => {
   const nonce = Buffer.from(crypto.randomUUID()).toString('base64');
   const csp = buildCsp(nonce, {
     dev: process.env.NODE_ENV === 'development',
-    https: (process.env.AUTH_URL ?? '').startsWith('https://'),
+    https: isHttps(),
   });
   // o Next lê o CSP da requisição para pôr o nonce nos scripts dele; o layout lê o x-nonce para o script do tema
   const requestHeaders = new Headers(req.headers);
@@ -48,7 +50,7 @@ const guard = auth(async (req, _event: NextFetchEvent) => {
 /** Por fora do `auth`, que acrescenta o cookie de sessão à resposta depois da função acima. */
 export default async function proxy(req: NextRequest, event: NextFetchEvent) {
   const res = await guard(req, event);
-  return res && renewSessionOnlyOnPageLoad(req, res);
+  return res && renewHideValues(req, renewSessionOnlyOnPageLoad(req, res), isHttps());
 }
 
 export const config = {

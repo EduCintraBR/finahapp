@@ -13,8 +13,10 @@ import {
   type TooltipContentProps,
 } from 'recharts';
 import type { NameType, ValueType } from 'recharts/types/component/DefaultTooltipContent';
+import { HiddenChart } from '@/components/money/hidden-chart';
+import { useMoney } from '@/components/money/hide-values';
+import { useAxisMoney } from '@/components/money/use-axis-money';
 import type { BudgetLevel } from '@/domain/budgets/budgets';
-import { formatBRL } from '@/domain/money';
 
 export type BudgetChartPoint = {
   month: string;
@@ -39,16 +41,10 @@ const LEVEL_TEXT: Record<BudgetLevel, string> = {
   over: 'passou',
 };
 
-const compact = new Intl.NumberFormat('pt-BR', {
-  style: 'currency',
-  currency: 'BRL',
-  notation: 'compact',
-  maximumFractionDigits: 1,
-});
-const axisLabel = (cents: number) => compact.format(Math.trunc(cents / 100));
 const cap = (s: string) => (s ? s[0]!.toUpperCase() + s.slice(1) : s);
 
 function ChartTooltip({ active, payload }: TooltipContentProps<ValueType, NameType>) {
+  const { brl } = useMoney();
   const p = active ? (payload?.[0]?.payload as BudgetChartPoint | undefined) : undefined;
   if (!p) return null;
   return (
@@ -56,11 +52,11 @@ function ChartTooltip({ active, payload }: TooltipContentProps<ValueType, NameTy
       <div className="mb-1 font-medium">{cap(p.label)}</div>
       <div className="flex justify-between gap-4">
         <span className="text-muted-foreground">Gasto</span>
-        <span className="font-medium tabular-nums">{formatBRL(p.spentCents)}</span>
+        <span className="font-medium tabular-nums">{brl(p.spentCents)}</span>
       </div>
       <div className="flex justify-between gap-4">
         <span className="text-muted-foreground">Orçamento</span>
-        <span className="tabular-nums">{p.limitCents === null ? 'Sem limite' : formatBRL(p.limitCents)}</span>
+        <span className="tabular-nums">{p.limitCents === null ? 'Sem limite' : brl(p.limitCents)}</span>
       </div>
       {p.level && <div className="mt-1 text-muted-foreground">{LEVEL_TEXT[p.level]}</div>}
     </div>
@@ -72,6 +68,8 @@ function ChartTooltip({ active, payload }: TooltipContentProps<ValueType, NameTy
  * O mês escolhido fica em tinta cheia; os valores exatos ficam no tooltip e na tabela acessível.
  */
 export function BudgetChart({ data, title }: { data: BudgetChartPoint[]; title: string }) {
+  const { hidden, brl } = useMoney();
+  const axisLabel = useAxisMoney();
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-meta text-muted-foreground" aria-hidden>
@@ -85,71 +83,77 @@ export function BudgetChart({ data, title }: { data: BudgetChartPoint[]; title: 
           <span className="w-4 border-t-2 border-dashed border-foreground" /> Orçamento
         </span>
       </div>
-      <div className="h-48 w-full md:h-60" role="img" aria-label={title}>
-        <ResponsiveContainer width="100%" height="100%">
-          <ComposedChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
-            <CartesianGrid vertical={false} stroke="var(--border)" />
-            <XAxis
-              dataKey="label"
-              tickFormatter={monthTick}
-              tickLine={false}
-              axisLine={false}
-              tick={{ fill: 'var(--muted-foreground)', fontSize: 12 }}
-              interval={0}
-            />
-            <YAxis
-              tickFormatter={axisLabel}
-              tickLine={false}
-              axisLine={false}
-              width={68}
-              tick={{ fill: 'var(--muted-foreground)', fontSize: 12 }}
-            />
-            <Tooltip content={ChartTooltip} cursor={{ fill: 'var(--muted)', opacity: 0.4 }} />
-            <Bar dataKey="spentCents" name="Gasto" radius={[2, 2, 0, 0]} isAnimationActive={false}>
-              {data.map((d) => (
-                <Cell key={d.month} fill={barFill(d)} />
-              ))}
-            </Bar>
-            <Line
-              dataKey="limitCents"
-              name="Orçamento"
-              type="linear"
-              stroke="var(--foreground)"
-              strokeWidth={2}
-              strokeDasharray="5 4"
-              connectNulls={false}
-              dot={{ r: 3, fill: 'var(--foreground)', strokeWidth: 0 }}
-              activeDot={false}
-              isAnimationActive={false}
-            />
-          </ComposedChart>
-        </ResponsiveContainer>
-      </div>
-      <details className="text-sm">
-        <summary className="inline-flex min-h-11 cursor-pointer items-center text-meta font-semibold text-muted-foreground underline decoration-rule-strong underline-offset-4">
-          Ver em tabela
-        </summary>
-        <table className="mt-2 w-full text-meta tabular-nums">
-          <thead className="text-muted-foreground">
-            <tr>
-              <th className="py-1.5 text-left font-medium">Mês</th>
-              <th className="py-1.5 text-right font-medium">Gasto</th>
-              <th className="py-1.5 text-right font-medium">Orçamento</th>
-            </tr>
-          </thead>
-          <tbody>
-            {data.map((d) => (
-              <tr key={d.month} className="border-t">
-                <td className="py-1.5">{cap(d.label)}</td>
-                <td className="py-1.5 text-right">{formatBRL(d.spentCents)}</td>
-                <td className="py-1.5 text-right">
-                  {d.limitCents === null ? 'Sem limite' : formatBRL(d.limitCents)}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </details>
+      {hidden ? (
+        <HiddenChart className="h-48 md:h-60" />
+      ) : (
+        <>
+          <div className="h-48 w-full md:h-60" role="img" aria-label={title}>
+            <ResponsiveContainer width="100%" height="100%">
+              <ComposedChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
+                <CartesianGrid vertical={false} stroke="var(--border)" />
+                <XAxis
+                  dataKey="label"
+                  tickFormatter={monthTick}
+                  tickLine={false}
+                  axisLine={false}
+                  tick={{ fill: 'var(--muted-foreground)', fontSize: 12 }}
+                  interval={0}
+                />
+                <YAxis
+                  tickFormatter={axisLabel}
+                  tickLine={false}
+                  axisLine={false}
+                  width={68}
+                  tick={{ fill: 'var(--muted-foreground)', fontSize: 12 }}
+                />
+                <Tooltip content={ChartTooltip} cursor={{ fill: 'var(--muted)', opacity: 0.4 }} />
+                <Bar dataKey="spentCents" name="Gasto" radius={[2, 2, 0, 0]} isAnimationActive={false}>
+                  {data.map((d) => (
+                    <Cell key={d.month} fill={barFill(d)} />
+                  ))}
+                </Bar>
+                <Line
+                  dataKey="limitCents"
+                  name="Orçamento"
+                  type="linear"
+                  stroke="var(--foreground)"
+                  strokeWidth={2}
+                  strokeDasharray="5 4"
+                  connectNulls={false}
+                  dot={{ r: 3, fill: 'var(--foreground)', strokeWidth: 0 }}
+                  activeDot={false}
+                  isAnimationActive={false}
+                />
+              </ComposedChart>
+            </ResponsiveContainer>
+          </div>
+          <details className="text-sm">
+            <summary className="inline-flex min-h-11 cursor-pointer items-center text-meta font-semibold text-muted-foreground underline decoration-rule-strong underline-offset-4">
+              Ver em tabela
+            </summary>
+            <table className="mt-2 w-full text-meta tabular-nums">
+              <thead className="text-muted-foreground">
+                <tr>
+                  <th className="py-1.5 text-left font-medium">Mês</th>
+                  <th className="py-1.5 text-right font-medium">Gasto</th>
+                  <th className="py-1.5 text-right font-medium">Orçamento</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.map((d) => (
+                  <tr key={d.month} className="border-t">
+                    <td className="py-1.5">{cap(d.label)}</td>
+                    <td className="py-1.5 text-right">{brl(d.spentCents)}</td>
+                    <td className="py-1.5 text-right">
+                      {d.limitCents === null ? 'Sem limite' : brl(d.limitCents)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </details>
+        </>
+      )}
     </div>
   );
 }

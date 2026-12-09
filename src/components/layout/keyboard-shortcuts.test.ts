@@ -15,12 +15,14 @@ const key = (k: string, extra: Partial<KeyboardEvent> = {}) =>
   });
 
 describe('atalhos do teclado (DESIGN.md §10)', () => {
-  it('N, /, [ e ] (pelo caractere: vale no ABNT2)', () => {
+  it('N, /, [, ] e V (pelo caractere: vale no ABNT2)', () => {
     expect(key('n')).toBe('new-entry');
     expect(key('N')).toBe('new-entry');
     expect(key('/')).toBe('search');
     expect(key('[')).toBe('month-prev');
     expect(key(']')).toBe('month-next');
+    expect(key('v')).toBe('hide-values');
+    expect(key('V')).toBe('hide-values');
     expect(key('x')).toBeNull();
     expect(key('Escape')).toBeNull(); // o Esc é do Radix
   });
@@ -30,11 +32,14 @@ describe('atalhos do teclado (DESIGN.md §10)', () => {
     expect(key('[', { altKey: true })).toBeNull();
     expect(key('[', { ctrlKey: true, altKey: true })).toBeNull();
     expect(key('/', { metaKey: true })).toBeNull();
+    expect(key('v', { ctrlKey: true })).toBeNull(); // colar
+    expect(key('v', { metaKey: true })).toBeNull();
   });
 
   it('ignora durante a composição de acento e tecla repetida', () => {
     expect(key('n', { isComposing: true })).toBeNull();
     expect(key('n', { keyCode: 229 })).toBeNull();
     expect(key(']', { repeat: true })).toBeNull();
+    expect(key('v', { repeat: true })).toBeNull();
   });
 });

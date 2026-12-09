@@ -15,7 +15,6 @@ import type { CategoryLine } from '@/db/queries/category-detail';
 import type { CategoryOption } from '@/db/queries/lookups';
 import { categoryLabel } from '@/domain/categories';
 import { formatDateBR, type ISODate } from '@/domain/dates';
-import { formatBRL } from '@/domain/money';
 
 /** Onde abrir o lançamento: a compra no cartão tem tela própria; os demais, o detalhe do lançamento. */
 function lineHref(l: CategoryLine): string | null {
@@ -106,7 +105,7 @@ export function CategoryLines({
         ))}
       </div>
       <Dialog open={editing !== null} onOpenChange={(o) => !o && setEditing(null)}>
-        <DialogContent>
+        <DialogContent money>
           {editing && (
             <ChangeForm
               key={editing.key}
@@ -144,8 +143,8 @@ function ChangeForm({
       <DialogHeader>
         <DialogTitle>Trocar categoria</DialogTitle>
         <DialogDescription>
-          {line.description}, {formatBRL(Math.abs(line.amountCents))}. Muda só a categoria: valor e datas
-          ficam como estão.
+          {line.description}, <Amount cents={Math.abs(line.amountCents)} />. Muda só a categoria: valor e
+          datas ficam como estão.
         </DialogDescription>
       </DialogHeader>
       <form action={action} className="grid gap-3">

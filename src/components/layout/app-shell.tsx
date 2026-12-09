@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { Suspense } from 'react';
 import type { ISODate } from '@/domain/dates';
+import { HideValuesToggle } from '@/components/money/hide-values';
 import { Toaster } from '@/components/ui/toaster';
 import { ThemeQuickToggle } from '@/components/theme/theme-controls';
 import { AppNav } from './app-nav';
@@ -36,7 +37,7 @@ export function AppShell({
       </a>
       <header className="sticky top-0 z-30 border-b bg-background pt-safe print:hidden">
         <div className="px-gutter">
-          <div className="mx-auto grid h-14 max-w-[76rem] grid-cols-[2.75rem_minmax(0,1fr)_2.75rem] items-center gap-2 md:grid-cols-[auto_minmax(0,1fr)_auto]">
+          <div className="mx-auto grid h-14 max-w-[76rem] grid-cols-[2.75rem_minmax(0,1fr)_5.5rem] items-center gap-2 md:grid-cols-[auto_minmax(0,1fr)_auto]">
             <div>
               {/* celular: a marca "f" abre a troca de área (D81); a partir de 768px ela fica no pé da navegação */}
               <div className="md:hidden">
@@ -45,19 +46,19 @@ export function AppShell({
               {/* ≥ 1280px: recolhe a sidebar para o trilho (D96) */}
               <SidebarToggle className="-ml-3" />
             </div>
-            {/* o meio existe mesmo nas telas sem seletor de mês: tema e perfil ficam sempre à direita */}
+            {/* o meio existe mesmo nas telas sem seletor de mês: tema, perfil e o olho ficam sempre à direita */}
             <div className="flex min-w-0 justify-center md:justify-start">
               <Suspense fallback={<div className="h-11" />}>
                 <MonthSelector currentMonth={currentMonth} className="md:-ml-3" />
               </Suspense>
             </div>
-            <div className="flex items-center justify-end gap-1">
+            <div className="flex items-center justify-end md:gap-1">
               {/* D-UI-6: no celular o tema sai do topo e fica em Ajustes (pelo perfil, ao lado) */}
               <ThemeQuickToggle className="hidden md:inline-flex" />
               <Link
                 href={NAV_ITEMS.settings.href}
                 aria-label={`${user.name} — ajustes`}
-                className="-mr-1.5 flex size-11 shrink-0 items-center justify-center rounded-md"
+                className="flex size-11 shrink-0 items-center justify-center rounded-md"
               >
                 <span
                   aria-hidden
@@ -66,6 +67,7 @@ export function AppShell({
                   {initial}
                 </span>
               </Link>
+              <HideValuesToggle />
             </div>
           </div>
         </div>

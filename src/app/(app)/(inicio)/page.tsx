@@ -1,11 +1,10 @@
 import Link from 'next/link';
 import { ChevronRight } from 'lucide-react';
 import { auth } from '@/auth';
-import { compactBRL } from '@/components/charts/compact';
 import type { ColumnBar } from '@/components/charts/column-chart';
+import { BudgetRow } from '@/components/dashboard/budget-row';
 import {
   BenefitRow,
-  BudgetRow,
   CardRow,
   HomeSection,
   LoanRow,
@@ -50,7 +49,6 @@ import {
   today,
   toMonthParam,
 } from '@/domain/dates';
-import { formatBRL } from '@/domain/money';
 import { pendingPayableCents } from '@/domain/pending-total';
 import { resolveMonth } from '@/lib/month';
 import { cn } from '@/lib/utils';
@@ -153,7 +151,6 @@ export default async function HomePage({ searchParams }: PageProps<'/'>) {
       label: formatMonthShort(m).split('/')[0]!,
       longLabel: formatMonthLabel(m),
       cents,
-      short: compactBRL(cents),
       selected: m === month,
       future: compareDates(m, current) > 0,
     };
@@ -233,8 +230,7 @@ export default async function HomePage({ searchParams }: PageProps<'/'>) {
             >
               <span>
                 Mais {invoicesDue.length} {invoicesDue.length === 1 ? 'fatura' : 'faturas'},{' '}
-                <strong className="font-semibold text-foreground">{formatBRL(invoicesDueTotal)}</strong>, em
-                Cartões
+                <Amount cents={invoicesDueTotal} className="font-semibold text-foreground" />, em Cartões
               </span>
               <ChevronRight className="size-4 shrink-0" aria-hidden />
             </Link>

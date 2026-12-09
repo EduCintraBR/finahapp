@@ -8,8 +8,8 @@ import { ColumnChart, type ColumnBar } from '@/components/charts/column-chart';
 import { ViewSwitch } from '@/components/charts/view-switch';
 import { openNewEntry } from '@/components/layout/new-entry-sheet';
 import { Amount } from '@/components/money/amount';
+import { useMoney } from '@/components/money/hide-values';
 import { Button } from '@/components/ui/button';
-import { formatBRL } from '@/domain/money';
 
 export type SpendView = {
   totalCents: number;
@@ -49,7 +49,8 @@ export function SpendPanel({
   monthName: string;
 }) {
   const [view, setView] = useState<ViewKey>('mensal');
-  const [said, setSaid] = useState('');
+  const { hidden, brl } = useMoney();
+  const [said, setSaid] = useState({ hidden, text: '' });
   const titleId = useId();
   const views: Record<ViewKey, SpendView> = { mensal: monthly, bruto: gross };
   const shown = views[view];
@@ -59,10 +60,13 @@ export function SpendPanel({
     setView(next);
     const top = views[next].items[0];
     // resumo para leitor de tela: a troca de visão muda a lista inteira
-    setSaid(
-      `${VIEW[next].label}: ${formatBRL(views[next].totalCents)}.` +
-        (top ? ` Maior categoria: ${top.label}, ${formatBRL(top.cents)}.` : ''),
-    );
+    const value = (cents: number, before: string) => (hidden ? '' : `${before}${brl(cents)}`);
+    setSaid({
+      hidden,
+      text:
+        `${VIEW[next].label}${value(views[next].totalCents, ': ')}.` +
+        (top ? ` Maior categoria: ${top.label}${value(top.cents, ', ')}.` : ''),
+    });
   };
 
   const empty = monthly.items.length === 0 && gross.items.length === 0;
@@ -112,7 +116,8 @@ export function SpendPanel({
                 </p>
               )}
               <p aria-live="polite" className="sr-only">
-                {said}
+                {/* o resumo dito com os valores à vista sai da tela quando eles são ocultos */}
+                {said.hidden === hidden && said.text}
               </p>
             </div>
             <ColumnChart

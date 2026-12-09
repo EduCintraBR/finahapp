@@ -26,7 +26,6 @@ import {
   monthStart,
   today,
 } from '@/domain/dates';
-import { formatBRL, formatDecimalBR } from '@/domain/money';
 import { resolveMonth } from '@/lib/month';
 import { cn } from '@/lib/utils';
 import { archiveCardAction } from '../actions';
@@ -147,7 +146,7 @@ export default async function CardPage({ params, searchParams }: PageProps<'/car
                   <PayInvoiceDialog
                     invoiceId={cur.id!}
                     label={`${c.name}, ${formatMonthLabel(cur.referenceMonth)}`}
-                    amountText={formatDecimalBR(cur.remainingCents)}
+                    amountCents={cur.remainingCents}
                     today={hoje}
                     additionalHolder={c.isAdditional ? c.holderName : null}
                     triggerClassName="h-auto min-h-11 w-full py-2 text-center leading-snug whitespace-normal"
@@ -199,10 +198,7 @@ export default async function CardPage({ params, searchParams }: PageProps<'/car
                           </Tag>
                           <span className="whitespace-nowrap">
                             falta pagar{' '}
-                            <strong className="font-semibold text-foreground">
-                              {formatBRL(u.remainingCents)}
-                            </strong>
-                            ,
+                            <Amount cents={u.remainingCents} className="font-semibold text-foreground" />,
                           </span>
                           {u.dueDate === hoje ? (
                             <Tag tone="today">Vence hoje</Tag>
@@ -252,6 +248,7 @@ export default async function CardPage({ params, searchParams }: PageProps<'/car
 
             <SheetAction
               label={store ? 'Editar crediário' : 'Editar cartão'}
+              money
               variant="ghost"
               className="-ml-2 w-auto text-muted-foreground underline decoration-rule-strong underline-offset-4"
             >
@@ -265,7 +262,7 @@ export default async function CardPage({ params, searchParams }: PageProps<'/car
                     last4: c.last4,
                     isAdditional: c.isAdditional,
                     holderName: c.holderName,
-                    limitText: c.limitTotalCents !== null ? formatDecimalBR(c.limitTotalCents) : '',
+                    limitCents: c.limitTotalCents,
                     closingDay: c.closingDay,
                     dueDay: c.dueDay,
                     firstDueDays: c.firstDueDays,
@@ -321,7 +318,9 @@ export default async function CardPage({ params, searchParams }: PageProps<'/car
                       </div>
                       {/* UX-12: "Falta pagar R$ X" na faixa (antes "· falta R$ X") */}
                       {inv.paidCents > 0 && inv.remainingCents > 0 && (
-                        <div>Falta pagar {formatBRL(inv.remainingCents)}</div>
+                        <div>
+                          Falta pagar <Amount cents={inv.remainingCents} />
+                        </div>
                       )}
                     </div>
                     {isCurrent && <div className="text-meta font-semibold text-foreground">Fatura atual</div>}
@@ -371,7 +370,9 @@ export default async function CardPage({ params, searchParams }: PageProps<'/car
                     href={`/cartoes/compras/${p.planId}`}
                     title={p.description}
                     detail={[
-                      `${formatBRL(p.total)} em ${p.count}x`,
+                      <span key="total">
+                        <Amount cents={p.total} /> em {p.count}x
+                      </span>,
                       `faltam ${p.remainingCount}`,
                       p.lastMonth && `até ${formatMonthShort(p.lastMonth)}`,
                       p.source === 'ONBOARDING' && (

@@ -21,7 +21,6 @@ import { getDb } from '@/db/client';
 import { getPrimaryAccount } from '@/db/queries/accounts';
 import { getInvoiceDetail } from '@/db/queries/cards';
 import { compareDates, formatDateBR, formatMonthLabel, parseISODate, today } from '@/domain/dates';
-import { formatDecimalBR } from '@/domain/money';
 import { PAYMENT_METHOD_LABEL } from '@/lib/labels';
 import { cn } from '@/lib/utils';
 import { removePaymentAction } from '../../actions';
@@ -136,7 +135,7 @@ export default async function InvoicePage({ params }: PageProps<'/cartoes/fatura
                     <PayInvoiceDialog
                       invoiceId={invoiceId}
                       label={label}
-                      amountText={formatDecimalBR(inv.remainingCents)}
+                      amountCents={inv.remainingCents}
                       today={hoje}
                       additionalHolder={card.isAdditional ? card.holderName : null}
                       triggerClassName="h-auto min-h-11 w-full py-2 text-center leading-snug whitespace-normal"

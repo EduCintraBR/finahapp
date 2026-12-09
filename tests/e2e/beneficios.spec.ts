@@ -70,7 +70,7 @@ test('gasto no benefício: sai do saldo da carteira, volta para o cartão e não
     .click();
   await expect(page.getByRole('radio', { name: 'Benefício' })).toHaveAttribute('aria-checked', 'true');
   await expect(page.getByLabel('Carteira')).toContainText('Refeição e alimentação');
-  await page.getByLabel('Valor').fill('25,00');
+  await page.getByLabel(/^Valor/).fill('25,00');
   await page.getByLabel('Descrição').fill('Almoço no restaurante');
   await pickCategory(page, 'Alimentação fora');
   await page.getByRole('button', { name: 'Lançar' }).click();
@@ -95,7 +95,7 @@ test('sem saldo suficiente na carteira, não lança', async () => {
     .locator('option', { hasText: 'Refeição e alimentação' })
     .getAttribute('value');
   await page.getByLabel('Carteira').selectOption(wallet!);
-  await page.getByLabel('Valor').fill('5.000,00');
+  await page.getByLabel(/^Valor/).fill('5.000,00');
   await page.getByLabel('Descrição').fill('Compra grande');
   await pickCategory(page, 'Alimentação fora');
   await page.getByRole('button', { name: 'Lançar' }).click();
@@ -115,7 +115,7 @@ test('editar o gasto pelo histórico: o novo valor sai da carteira e volta para 
     await expect(sheet).toBeVisible({ timeout: 1_000 });
   }).toPass();
   await expect(sheet.getByLabel('Carteira')).toContainText('Refeição e alimentação');
-  await sheet.getByLabel('Valor').fill('30,00');
+  await sheet.getByLabel(/^Valor/).fill('30,00');
   await noHorizontalScroll();
   await sheet.getByRole('button', { name: 'Salvar alterações' }).click();
 
