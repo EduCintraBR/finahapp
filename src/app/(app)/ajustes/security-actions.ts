@@ -1,5 +1,6 @@
 'use server';
 
+import { revalidatePath } from 'next/cache';
 import QRCode from 'qrcode';
 import { signOut } from '@/auth';
 import { type ActionResult, fail, ok } from '@/lib/action-result';
@@ -48,10 +49,12 @@ export async function regenerateRecoveryCodesAction(
   _p: ActionResult<string[]> | null,
   fd: FormData,
 ): Promise<ActionResult<string[]>> {
-  return runAction(async () => {
+  const r = await runAction(async () => {
     const ctx = await getServiceCtx();
     return regenerateRecoveryCodes(ctx.db, ctx.userId, code(fd), deps());
   });
+  if (r.ok) revalidatePath('/ajustes'); // contagem e aviso de códigos antigos mudam na hora
+  return r;
 }
 
 export type AuthenticatorChange = { secret: string; qrDataUrl: string } | { done: true };
