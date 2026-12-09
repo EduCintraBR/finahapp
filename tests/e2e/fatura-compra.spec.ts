@@ -30,12 +30,18 @@ let current: ReturnType<typeof resolveInvoice>; // a fatura que recebe uma compr
 let cardUrl = '';
 let invoiceUrl = '';
 let planUrl = '';
-let buttonsY = 0; // EDU-42: onde ficam os botões na fatura com o bloco do limite
 
 const launch = () => page.getByRole('link', { name: 'Lançar compra' });
 const limitBlock = () => page.getByTestId('invoice-limit');
 const noHorizontalScroll = async () =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+/** EDU-42: "Adiantar fatura" fica logo abaixo do quadro "Adiantado | Falta pagar" (o espaço fixo do resumo, 20px),
+ * com ou sem o bloco do limite, que vem depois dos botões. Medida só na página aberta, sem guardar valor. */
+const buttonsRightBelowSummary = async () => {
+  const summary = (await page.getByTestId('invoice-paid').locator('xpath=../..').boundingBox())!;
+  const pay = (await page.getByRole('button', { name: 'Adiantar fatura' }).boundingBox())!;
+  expect(Math.abs(pay.y - (summary.y + summary.height) - 20)).toBeLessThanOrEqual(2);
+};
 
 test.beforeAll(async ({ browser }) => {
   current = resolveInvoice(today(), [], rule);
@@ -80,7 +86,7 @@ test('fatura atual em aberto: mostra "Adiantar fatura" e "Lançar compra" lado a
   // EDU-42: o limite de hoje vem depois dos botões
   await expect(limitBlock()).toContainText('Limite do cartão hoje');
   expect((await limitBlock().boundingBox())!.y).toBeGreaterThan(pay.y + pay.height);
-  buttonsY = pay.y;
+  await buttonsRightBelowSummary();
   // fora de 375px: os dois botões precisam caber dentro do resumo da fatura, sem estourar para fora
   for (const width of [820, 1180]) {
     await page.setViewportSize({ width, height: 900 });
@@ -260,6 +266,8 @@ test('link antigo para uma fatura que não é a atual cai no formulário normal,
 });
 
 test('cartão adicional sem limite: a fatura não mostra limite e os botões ficam no mesmo lugar (EDU-42)', async () => {
+  // mede em 375px, como a fatura com limite do 1º teste; o teste anterior não pode ter deixado outra largura
+  expect(page.viewportSize()).toEqual({ width: 375, height: 812 });
   await page.goto('/cartoes/novo');
   await page.getByLabel('Nome').fill('Adicional D99');
   await page.getByLabel('Dia do vencimento').fill(String(rule.dueDay));
@@ -280,6 +288,6 @@ test('cartão adicional sem limite: a fatura não mostra limite e os botões fic
   await expect(launch()).toBeVisible();
   await expect(limitBlock()).toHaveCount(0);
   await expect(page.getByRole('main')).not.toContainText(/Comprometido|Limite compartilhado/);
-  expect(Math.abs((await pay.boundingBox())!.y - buttonsY)).toBeLessThanOrEqual(2);
+  await buttonsRightBelowSummary(); // o mesmo lugar da fatura com limite do 1º teste
   await noHorizontalScroll();
 });
