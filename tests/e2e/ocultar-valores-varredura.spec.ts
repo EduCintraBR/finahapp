@@ -480,12 +480,10 @@ test.describe('@leitor-de-tela árvore de acessibilidade', () => {
   });
 
   test('o que NÃO dá para provar aqui: fala real de VoiceOver, TalkBack e NVDA (roteiro manual do EDU-8)', () => {
-    test
-      .info()
-      .annotations.push({
-        type: 'sem-prova',
-        description: 'fala real do leitor; só a árvore de acessibilidade é testada',
-      });
+    test.info().annotations.push({
+      type: 'sem-prova',
+      description: 'fala real do leitor; só a árvore de acessibilidade é testada',
+    });
   });
 });
 
@@ -524,12 +522,10 @@ test.describe('@safari-iphone WebKit 375×812 (projeto iphone-webkit)', () => {
     const input = dialog.getByRole('textbox').first();
     await expect(input).toBeFocused();
     await expect(input).toHaveValue(/\d/);
-    test
-      .info()
-      .annotations.push({
-        type: 'sem-prova',
-        description: 'teclado virtual, ITP de 7 dias e gestos do iOS: só no aparelho',
-      });
+    test.info().annotations.push({
+      type: 'sem-prova',
+      description: 'teclado virtual, ITP de 7 dias e gestos do iOS: só no aparelho',
+    });
   });
 });
 
