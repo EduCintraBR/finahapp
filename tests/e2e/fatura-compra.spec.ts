@@ -30,7 +30,6 @@ let current: ReturnType<typeof resolveInvoice>; // a fatura que recebe uma compr
 let cardUrl = '';
 let invoiceUrl = '';
 let planUrl = '';
-let buttonsY = 0; // EDU-42: onde ficam os botões na fatura com o bloco do limite
 
 const launch = () => page.getByRole('link', { name: 'Lançar compra' });
 const limitBlock = () => page.getByTestId('invoice-limit');
@@ -80,7 +79,6 @@ test('fatura atual em aberto: mostra "Adiantar fatura" e "Lançar compra" lado a
   // EDU-42: o limite de hoje vem depois dos botões
   await expect(limitBlock()).toContainText('Limite do cartão hoje');
   expect((await limitBlock().boundingBox())!.y).toBeGreaterThan(pay.y + pay.height);
-  buttonsY = pay.y;
   // fora de 375px: os dois botões precisam caber dentro do resumo da fatura, sem estourar para fora
   for (const width of [820, 1180]) {
     await page.setViewportSize({ width, height: 900 });
@@ -260,6 +258,8 @@ test('link antigo para uma fatura que não é a atual cai no formulário normal,
 });
 
 test('cartão adicional sem limite: a fatura não mostra limite e os botões ficam no mesmo lugar (EDU-42)', async () => {
+  // mede em 375px, como a fatura com limite do 1º teste; o teste anterior não pode ter deixado outra largura
+  expect(page.viewportSize()).toEqual({ width: 375, height: 812 });
   await page.goto('/cartoes/novo');
   await page.getByLabel('Nome').fill('Adicional D99');
   await page.getByLabel('Dia do vencimento').fill(String(rule.dueDay));
@@ -280,6 +280,9 @@ test('cartão adicional sem limite: a fatura não mostra limite e os botões fic
   await expect(launch()).toBeVisible();
   await expect(limitBlock()).toHaveCount(0);
   await expect(page.getByRole('main')).not.toContainText(/Comprometido|Limite compartilhado/);
-  expect(Math.abs((await pay.boundingBox())!.y - buttonsY)).toBeLessThanOrEqual(2);
+  // EDU-42: os botões ficam logo abaixo do quadro "Adiantado | Falta pagar" (o espaço fixo do resumo), com ou sem
+  // o bloco do limite, que vem depois deles (o 1º teste confere essa ordem na fatura com limite)
+  const paidBox = (await page.getByTestId('invoice-paid').locator('xpath=../..').boundingBox())!;
+  expect(Math.abs((await pay.boundingBox())!.y - (paidBox.y + paidBox.height) - 20)).toBeLessThanOrEqual(2);
   await noHorizontalScroll();
 });
