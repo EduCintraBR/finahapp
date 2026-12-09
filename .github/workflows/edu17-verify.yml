@@ -50,3 +50,19 @@ jobs:
             done
             echo "MECANISMO app:$modo -> $falhas falhas em 300"
           done
+      - name: Mecanismo sob pressão (8 pares em paralelo)
+        run: |
+          par() { # par <modo> <i>
+            v="p$1-$2"; v="${v//,/_}"; docker volume create "$v" >/dev/null
+            docker create --name "a$v" -v "$v:/ops-status:$1" finah:local >/dev/null 2>"/tmp/a$v.err" & pa=$!
+            docker create --name "w$v" -v "$v:/ops-status" finah:local >/dev/null 2>"/tmp/w$v.err" & pw=$!
+            r=0; wait "$pa" || r=1; wait "$pw" || r=1
+            if [ "$r" = 1 ]; then echo "FALHA $v"; cat "/tmp/a$v.err" "/tmp/w$v.err"; fi
+            docker rm -f "a$v" "w$v" >/dev/null 2>&1 || true; docker volume rm "$v" >/dev/null 2>&1 || true
+          }
+          export -f par
+          for modo in ro ro,nocopy; do
+            seq 1 2000 | xargs -P 8 -I{} bash -c "par $modo {}" > "/tmp/pressao-$modo.log" 2>&1 || true
+            echo "PRESSAO app:$modo -> $(grep -c '^FALHA' "/tmp/pressao-$modo.log") falhas em 2000"
+            grep -m2 -B1 -A2 'file exists' "/tmp/pressao-$modo.log" || true
+          done
