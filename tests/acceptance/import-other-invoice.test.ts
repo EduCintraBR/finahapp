@@ -203,9 +203,15 @@ describe('compra do arquivo que cairia na fatura anterior', () => {
   it('fatura anterior fechada: o fechamento citado é o dela, e a data sugerida é a primeira do período', async () => {
     const { batchId, lineId } = await send(ctx, csv('2026-10-08'));
     const { line: reason } = await refusal(ctx, batchId, lineId);
-    expect(reason).toContain('cai na fatura de outubro de 2026, não na de novembro de 2026');
-    expect(reason).toContain('a fatura de outubro de 2026 fechou em 09/10/2026');
-    expect(reason).toContain('lance-a à mão neste cartão com a data 09/10/2026');
+    // a fatura de outubro não existe no app: o fechamento vem da regra do cartão
+    expect(reason).toBe(
+      'Pela data (08/10/2026), esta compra cai na fatura de outubro de 2026, não na de novembro de 2026. ' +
+        'Pela regra do cartão, a fatura de outubro de 2026 fechou em 09/10/2026. ' +
+        'Como ela já fechou, essa data não muda mais. ' +
+        'Para a compra ficar em novembro de 2026, lance-a à mão neste cartão com a data 09/10/2026 ' +
+        '(a compra fica com essa data no app, não com a real) e escolha-a nesta linha, ' +
+        'em "Conciliar com um lançamento que já existe". Se ignorar a linha, a compra não entra no app.',
+    );
     await buy(ctx, '2026-10-09');
     await conciliate(batchId, lineId);
     expect(await matchedMonth(lineId)).toBe('2026-11-01');
@@ -216,7 +222,7 @@ describe('compra do arquivo que cairia na fatura anterior', () => {
     await buy(open, '2026-09-20'); // a fatura de outubro já existe no app
     const { batchId, lineId } = await send(open, csv('2026-10-08'));
     const { line: reason } = await refusal(open, batchId, lineId);
-    expect(reason).toContain('a fatura de outubro de 2026 fecha em 09/10/2026');
+    expect(reason).toContain('No app, a fatura de outubro de 2026 fecha em 09/10/2026');
     expect(reason).toContain('corrija o fechamento');
     await fixClosing(open, '2026-10-01', '2026-10-08');
     // a compra de setembro tem o mesmo valor, mas é de outra fatura: não vira sugestão
@@ -228,7 +234,7 @@ describe('compra do arquivo que cairia na fatura anterior', () => {
     const open = at('2026-10-08');
     const { batchId, lineId } = await send(open, csv('2026-10-08'));
     const { line: reason } = await refusal(open, batchId, lineId);
-    expect(reason).toContain('a fatura de outubro de 2026 fecha em 09/10/2026');
+    expect(reason).toContain('Pela regra do cartão, a fatura de outubro de 2026 fecha em 09/10/2026');
     expect(reason).toContain('lance-a à mão neste cartão com a data 09/10/2026');
     expect(reason).not.toMatch(/corrija o fechamento|já fechou/);
   });
@@ -238,12 +244,29 @@ describe('compra do arquivo que cairia na fatura anterior', () => {
     const { line: reason } = await refusal(ctx, batchId, lineId);
     expect(reason).toBe(
       'Pela data (20/08/2026), esta compra cai na fatura de setembro de 2026, não na de novembro de 2026. ' +
-        'No app, a fatura de setembro de 2026 fechou em 09/09/2026. Lance a compra à mão neste cartão, na data certa ' +
+        'Pela regra do cartão, a fatura de setembro de 2026 fechou em 09/09/2026. ' +
+        'Lance a compra à mão neste cartão, na data certa ' +
         '(ela fica na fatura de setembro de 2026), e escolha-a nesta linha, ' +
         'em "Conciliar com um lançamento que já existe". Se ignorar a linha, a compra não entra no app.',
     );
     await buy(ctx, '2026-08-20');
     await conciliate(batchId, lineId);
     expect(await matchedMonth(lineId)).toBe('2026-09-01');
+  });
+});
+
+describe('compra do arquivo a mais de uma fatura depois', () => {
+  it('não cita o fechamento da fatura do arquivo, que não explica o destino', async () => {
+    const { batchId, lineId } = await send(ctx, csv('2027-02-20'));
+    const { list, line: reason } = await refusal(ctx, batchId, lineId);
+    expect(list).toBe(
+      'cai na fatura de março de 2027, não na de novembro de 2026; toque em "Criar lançamento" na linha para ver o que fazer',
+    );
+    expect(reason).toBe(
+      'Pela data (20/02/2027), esta compra cai na fatura de março de 2027, não na de novembro de 2026. ' +
+        'Lance a compra à mão neste cartão, na data certa (ela fica na fatura de março de 2027), ' +
+        'e escolha-a nesta linha, em "Conciliar com um lançamento que já existe". ' +
+        'Se ignorar a linha, a compra não entra no app.',
+    );
   });
 });
