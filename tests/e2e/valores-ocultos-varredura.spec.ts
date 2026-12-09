@@ -46,7 +46,13 @@ const eye = (scope: Page, state: 'hide' | 'show' = 'hide') =>
   scope
     .getByRole('banner')
     .getByRole('button', { name: state === 'hide' ? 'Ocultar valores' : 'Mostrar valores', exact: true });
-const ready = (scope: Page) => expect(scope.locator('html[data-shortcuts="on"]')).toHaveCount(1);
+/** Tela pronta: atalhos ligados (hidratou) e sem o esqueleto "Carregando…" (no CI o /cartoes demora a sair dele). */
+const ready = async (scope: Page) => {
+  await expect(scope.locator('html[data-shortcuts="on"]')).toHaveCount(1);
+  await expect(scope.locator('main [role="status"]', { hasText: 'Carregando' })).toHaveCount(0, {
+    timeout: 30_000,
+  });
+};
 const nav = (scope: Page) => scope.getByRole('navigation', { name: 'Navegação principal' });
 
 async function setHidden(context: BrowserContext, hidden: boolean) {
