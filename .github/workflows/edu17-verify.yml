@@ -37,3 +37,16 @@ jobs:
             bash scripts/compose-smoke.sh
             echo "::endgroup::"
           done
+      - name: Mecanismo (2 create ao mesmo tempo no volume novo)
+        run: |
+          for modo in ro ro,nocopy; do
+            falhas=0
+            for i in $(seq 1 300); do
+              v="race-$i"; docker volume create "$v" >/dev/null
+              docker create --name "a$i" -v "$v:/ops-status:$modo" finah:local >/dev/null 2>"/tmp/a$i.err" & pa=$!
+              docker create --name "w$i" -v "$v:/ops-status" finah:local >/dev/null 2>"/tmp/w$i.err" & pw=$!
+              if ! wait "$pa" || ! wait "$pw"; then falhas=$((falhas+1)); [ "$falhas" -le 2 ] && cat "/tmp/a$i.err" "/tmp/w$i.err"; fi
+              docker rm -f "a$i" "w$i" >/dev/null 2>&1 || true; docker volume rm "$v" >/dev/null 2>&1 || true
+            done
+            echo "MECANISMO app:$modo -> $falhas falhas em 300"
+          done
