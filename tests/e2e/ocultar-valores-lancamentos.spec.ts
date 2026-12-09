@@ -169,13 +169,13 @@ test('painel "Paguei": o olho fica ao lado do X, e o aporte sugerido vai inteiro
   await expect(eye(dialog, 'Mostrar valores')).toBeFocused();
   expect(await tag(paid)).toBe('BUTTON');
 
-  // sem saldo: a frase fica, o valor não, e o aviso com valor perde o vermelho
+  // sem saldo: a frase fica, o valor não, e o aviso continua vermelho
   await dialog.getByRole('button', { name: 'Confirmar' }).click();
   const fields = dialog.getByTestId('funding-fields');
   await expect(fields).toContainText('Saldo insuficiente: faltam R$ ••••');
   const alert = dialog.getByRole('alert');
   await expect(alert).toContainText('R$ ••••');
-  await expect(alert).not.toHaveClass(/text-destructive/);
+  await expect(alert).toHaveClass(/text-destructive/);
   await expectNoMoney(dialog);
   // o texto original não mudou: mostrar traz o valor de volta
   await eye(dialog, 'Mostrar valores').click();

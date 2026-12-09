@@ -142,7 +142,7 @@ export default async function SummaryDetailPage({ params, searchParams }: PagePr
         <Amount
           cents={d.totalCents}
           direction={d.totalCents > 0 ? direction : undefined}
-          pending={ahead && d.totalCents > 0}
+          pending={ahead && 'positive'}
           className="text-figure-l font-[650] tracking-[-0.025em] [font-stretch:112%]"
           data-testid="detail-total"
         />

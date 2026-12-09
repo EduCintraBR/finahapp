@@ -62,14 +62,14 @@ export function EntriesSummary({ summary, suffix = '' }: { summary: CashSummary;
             <Amount
               cents={summary.incomePendingCents}
               direction={summary.incomePendingCents > 0 ? 'in' : undefined}
-              pending={summary.incomePendingCents > 0}
+              pending="positive"
             />
           </Figure>
           <Figure label="A pagar" href={`/resumo/a-pagar${suffix}`} data-testid="kpi-a-pagar">
             <Amount
               cents={summary.outPendingCents}
               direction={summary.outPendingCents > 0 ? 'out' : undefined}
-              pending={summary.outPendingCents > 0}
+              pending="positive"
             />
           </Figure>
         </FigureGrid>

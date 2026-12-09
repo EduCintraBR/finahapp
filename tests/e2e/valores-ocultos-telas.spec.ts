@@ -206,6 +206,30 @@ test('nenhuma tela mostra valor, e o gráfico de valores dá lugar ao aviso', as
   await noMoney(page.locator('main'), 'detalhe da categoria');
 });
 
+test('total previsto: a cor da máscara é a mesma com zero e com valor', async () => {
+  test.slow(); // 18 cargas de página
+  const empty = addMonths(today(), -36).slice(0, 7); // mês sem nenhum lançamento
+  const totals = [
+    { path: '/', id: 'kpi-a-pagar' },
+    { path: '/', id: 'kpi-a-receber' },
+    { path: '/lancamentos', id: 'kpi-a-pagar' },
+    { path: '/lancamentos', id: 'kpi-a-receber' },
+    { path: '/resumo/a-pagar', id: 'detail-total' },
+    { path: '/resumo/a-receber', id: 'detail-total' },
+  ];
+  const amount = (id: string) =>
+    page.getByTestId(id).and(page.locator('span')).or(page.getByTestId(id).locator('span.tabular-nums'));
+  for (const { path, id } of totals) {
+    await open(`${path}?mes=${empty}`, false);
+    await expect(amount(id), path).toHaveText(/^R\$\s0,00$/);
+    await expect(amount(id), path).not.toHaveClass(/text-muted-foreground/);
+    await open(`${path}?mes=${empty}`, true);
+    await expect(amount(id), path).toHaveClass(/text-muted-foreground/);
+    await page.goto(path);
+    await expect(amount(id), path).toHaveClass(/text-muted-foreground/);
+  }
+});
+
 test('previsto: sem simulação não há veredito de saldo; com ela, a frase fica sem o valor', async () => {
   await open('/resumo/previsto', true);
   await expect(page.getByTestId('forecast-negative')).toHaveCount(0);
