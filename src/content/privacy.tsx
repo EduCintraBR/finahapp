@@ -7,7 +7,7 @@ import type { ISODate } from '@/domain/dates';
 
 export const PRIVACY_CONTACT = 'contato@finahapp.com';
 
-export const PRIVACY_UPDATED_AT: ISODate = '2026-12-07';
+export const PRIVACY_UPDATED_AT: ISODate = '2026-12-09';
 
 export const PRIVACY_INTRO =
   'O Finah é um app de controle financeiro de uso privado, feito para um casal. Não tem cadastro aberto: só entra quem recebeu uma conta. Esta página explica, sem enrolação, quais dados o Finah guarda, onde ficam e quem pode ver. Quando falamos do "responsável", é a pessoa que cuida do Finah e do servidor onde ele roda.';
@@ -93,7 +93,9 @@ export const PRIVACY_SECTIONS: { id: string; title: string; body: ReactNode }[] 
     title: 'Cookies e o que fica no seu aparelho',
     body: (
       <>
-        <p>Usamos só os cookies necessários para você entrar e continuar logado:</p>
+        <p>
+          Usamos cookies só para você entrar, continuar logado e, se você quiser, esconder os valores na tela:
+        </p>
         <ul>
           <li>
             <strong>Sessão:</strong> mantém você logado. Dura até 30 dias e se renova quando você abre ou
@@ -105,8 +107,14 @@ export const PRIVACY_SECTIONS: { id: string; title: string; body: ReactNode }[] 
           <li>
             <strong>Endereço de retorno:</strong> ajuda o login a voltar para o Finah.
           </li>
+          <li>
+            <strong>Ocultar valores:</strong> só existe se você escolher esconder os valores. Lembra essa
+            escolha neste navegador por até 1 ano desde a última vez que você abriu ou recarregou o app, mesmo
+            depois que você sai da conta, e é apagado quando você volta a mostrar os valores. Não guarda
+            nenhum valor.
+          </li>
         </ul>
-        <p>Os dois últimos podem ser gravados mesmo antes de você entrar.</p>
+        <p>A proteção do formulário e o endereço de retorno podem ser gravados mesmo antes de você entrar.</p>
         <p>
           Para entrar, além da senha, o Finah exige o código da verificação em duas etapas. Em Ajustes,
           &quot;Sair de todos os aparelhos&quot; encerra as suas sessões abertas.
