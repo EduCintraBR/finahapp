@@ -457,6 +457,7 @@ test.describe('persistência', () => {
   test('"Sair" mantém o cookie; contexto novo com o cookie abre oculto; cookie estranho conta como oculto', async ({
     browser,
   }) => {
+    test.setTimeout(150_000);
     await setHidden(page.context(), false);
     await page.goto('/');
     await ready(page);
@@ -477,7 +478,8 @@ test.describe('persistência', () => {
     await setHidden(page.context(), true);
     await page.goto('/sair').catch(() => undefined);
     expect((await page.context().cookies()).some((c) => c.name === COOKIE && c.value === '1')).toBe(true);
-    await login(page, e2eEnv.users.eduardo);
+    // o WebKit do CI às vezes preenche o formulário antes da hidratação e o email volta vazio: tenta de novo, como no beforeAll
+    await expect(async () => login(page, e2eEnv.users.eduardo)).toPass({ timeout: 90_000 });
   });
 });
 
