@@ -27,9 +27,19 @@ const PATTERNS: Array<[string, RegExp]> = [
 function withoutKnownNonMoney(sample: TextSample, allowedFragments: string[]) {
   let text = sample.text;
   for (const fragment of allowedFragments) text = text.split(fragment).join('');
+  // A árvore do Chromium parte o texto livre por linha (375 px): um pedaço inteiro, em palavras, do texto
+  // permitido também é permitido. Só nos nós de linha da árvore (inlineTextBox/StaticText), nunca no DOM.
+  if (sample.where.startsWith('cdp:')) {
+    const piece = text.trim();
+    for (const fragment of allowedFragments) {
+      if (piece.length >= 8 && ` ${fragment} `.includes(` ${piece} `)) text = '';
+    }
+  }
   // Quantidade e porcentagem não são dinheiro. Placeholder é isento só no atributo exato.
   text = text.replace(/(?<![\d.])\d{1,3}(?:\.\d{3})*,\d{2}\s*(?:kg|g|ml|l|%)(?![\w])/gi, '');
   if (sample.where.endsWith(':placeholder') && text.trim() === '0,00') return '';
+  // No ariaSnapshot o placeholder vem como linha "/placeholder: 0,00" (mesmo texto fixo, sem valor).
+  text = text.replace(/^\s*- \/placeholder: 0,00\s*$/gm, '');
   return text;
 }
 

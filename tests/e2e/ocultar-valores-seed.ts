@@ -4,7 +4,7 @@
  */
 import { and, eq, isNull } from 'drizzle-orm';
 import { createDb } from '../../src/db/client';
-import { categories, transactions, users } from '../../src/db/schema';
+import { bankAccounts, categories, transactions, users } from '../../src/db/schema';
 import { today } from '../../src/domain/dates';
 import { archiveCard, createCard } from '../../src/server/cards';
 import { createCardPurchase, deleteCardPurchase } from '../../src/server/card-purchases';
@@ -21,6 +21,8 @@ export type OcultarIds = {
   invoice: string;
   plan: string;
   entries: string[];
+  /** saldo inicial antes de a conta ficar negativa: a limpeza o devolve */
+  account: { id: string; openingBalanceCents: number };
 };
 
 async function context() {
@@ -67,8 +69,6 @@ export async function seedOcultar(): Promise<OcultarIds> {
       await entry('QA Ocultar Receita', '4.567,89', 'INCOME', true),
       await entry('QA Ocultar Pendente', '4.567,89', 'EXPENSE', false),
       await entry(FREE_TEXT, '310,07', 'EXPENSE', true),
-      // maior que o saldo: a conta fica negativa (sinal e vermelho que a máscara precisa tirar)
-      await entry('QA Ocultar Conta maior que o saldo', '999.999,99', 'EXPENSE', true),
     ];
     const { id: card } = await createCard(
       ctx,
@@ -90,7 +90,21 @@ export async function seedOcultar(): Promise<OcultarIds> {
         date: today(),
       }),
     );
-    return { entry: mercado, card, invoice: purchase.invoiceId, plan: purchase.planId, entries };
+    // o app não deixa pagar além do saldo sem aporte: a conta fica negativa (sinal e vermelho que a máscara precisa tirar)
+    // baixando o saldo inicial, e a limpeza o devolve
+    const [account] = await db.select().from(bankAccounts).limit(1);
+    await db
+      .update(bankAccounts)
+      .set({ openingBalanceCents: account!.openingBalanceCents - 500_000_000 })
+      .where(eq(bankAccounts.id, account!.id));
+    return {
+      entry: mercado,
+      card,
+      invoice: purchase.invoiceId,
+      plan: purchase.planId,
+      entries,
+      account: { id: account!.id, openingBalanceCents: account!.openingBalanceCents },
+    };
   } finally {
     await client.end();
   }
@@ -100,6 +114,10 @@ export async function seedOcultar(): Promise<OcultarIds> {
 export async function cleanupOcultar(ids: OcultarIds) {
   const { db, client, ctx } = await context();
   try {
+    await db
+      .update(bankAccounts)
+      .set({ openingBalanceCents: ids.account.openingBalanceCents })
+      .where(eq(bankAccounts.id, ids.account.id));
     await deleteCardPurchase(ctx, ids.plan).catch((e) => console.warn('limpeza: compra', String(e)));
     await archiveCard(ctx, ids.card).catch((e) => console.warn('limpeza: cartão', String(e)));
     // lançamento criado pelo próprio teste do formulário
