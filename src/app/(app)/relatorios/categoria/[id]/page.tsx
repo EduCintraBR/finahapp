@@ -15,7 +15,6 @@ import { listCategories } from '@/db/queries/lookups';
 import { ADJUSTMENTS_KEY, grossSpend, monthlySpend, NO_CATEGORY_KEY } from '@/db/queries/reports';
 import { categoryLabel } from '@/domain/categories';
 import { formatMonthLabel, monthEnd, toMonthParam } from '@/domain/dates';
-import { formatBRL } from '@/domain/money';
 import { resolveMonth } from '@/lib/month';
 import { filterParams, parseReportFilters, str } from '@/lib/report-filters';
 
@@ -173,7 +172,7 @@ export default async function CategoryDetailPage({
               aria-current={active === c.key ? 'page' : undefined}
               className={chipVariants({ active: active === c.key })}
             >
-              {c.label} <span className="tabular-nums">{formatBRL(c.cents)}</span>
+              {c.label} <Amount cents={c.cents} />
             </Link>
           ))}
         </nav>

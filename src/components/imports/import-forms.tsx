@@ -18,7 +18,6 @@ import type { LineCandidate } from '@/db/queries/imports';
 import type { CategoryOption, UserOption } from '@/db/queries/lookups';
 import { CandidatePicker } from './batch-tools';
 import { formatDateBR } from '@/domain/dates';
-import { formatDecimalBR } from '@/domain/money';
 import { cn } from '@/lib/utils';
 
 export function UploadStatementForm({ cardId, currentMonth }: { cardId: string; currentMonth: string }) {
@@ -195,7 +194,7 @@ export function PendingLineActions({
                     id={`total-${line.id}`}
                     name="total"
                     required
-                    defaultValue={formatDecimalBR(line.amountCents * line.installment!.n)}
+                    defaultCents={line.amountCents * line.installment!.n}
                   />
                 </Field>
               )}

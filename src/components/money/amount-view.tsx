@@ -13,6 +13,7 @@ const isValueColor = (c: string) => /(?:^|:)!?text-(?:income|expense|destructive
  * o vermelho é só de atraso e negativo). `pending` é só visual: previsto/pendente em tinta 2 com sublinhado tracejado,
  * sempre com o sinal. `balance` marca um saldo: negativo fica em perigo. Nenhuma conta muda aqui.
  * Com os valores ocultos, sai sempre a mesma máscara: sem sinal, cor de valor nem tracejado. O previsto só guarda a tinta 2.
+ * `pending="positive"` é para totais: visível, só marca acima de zero; oculto, marca sempre, para a cor não entregar o zero.
  */
 export function Amount({
   cents,
@@ -24,7 +25,7 @@ export function Amount({
 }: {
   cents: Cents;
   direction?: 'in' | 'out';
-  pending?: boolean;
+  pending?: boolean | 'positive';
   balance?: boolean;
   className?: string;
   'data-testid'?: string;
@@ -46,15 +47,16 @@ export function Amount({
       </span>
     );
   }
+  const marked = pending === 'positive' ? cents > 0 : pending;
   return (
     <span
       data-testid={testId}
-      data-pending={pending || undefined}
+      data-pending={marked || undefined}
       className={cn(
         'whitespace-nowrap tabular-nums',
         direction === 'in' && 'text-income',
         direction === 'out' && 'text-foreground',
-        pending &&
+        marked &&
           'text-muted-foreground underline decoration-current decoration-dashed decoration-1 underline-offset-[0.3em]',
         balance && cents < 0 && 'text-destructive',
         className,

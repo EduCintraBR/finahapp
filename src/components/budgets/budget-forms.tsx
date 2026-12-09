@@ -15,7 +15,7 @@ export function BudgetForm({
   month,
   options,
   categoryId,
-  defaultAmountText,
+  defaultAmountCents,
 }: {
   /** mês da tela ("AAAA-MM"): o padrão do "a partir de" */
   month: string;
@@ -23,7 +23,7 @@ export function BudgetForm({
   options?: { id: string; name: string }[];
   /** orçamento existente: a categoria dele ('' = teto) */
   categoryId?: string;
-  defaultAmountText?: string;
+  defaultAmountCents?: number;
 }) {
   const [state, action, pending] = useActionState(setBudgetAction, null);
   useActionDone(state, 'Orçamento salvo.');
@@ -48,7 +48,7 @@ export function BudgetForm({
         <input type="hidden" name="categoryId" value={categoryId ?? ''} />
       )}
       <Field label="Limite por mês" htmlFor="budget-amount" hint="Conta o Gasto Mensal: o que sai no mês.">
-        <MoneyInput id="budget-amount" name="amount" required defaultValue={defaultAmountText} />
+        <MoneyInput id="budget-amount" name="amount" required defaultCents={defaultAmountCents} />
       </Field>
       <Field
         label="Vale a partir de"

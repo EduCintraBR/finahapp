@@ -72,6 +72,7 @@ export default async function BudgetsPage({ searchParams }: PageProps<'/orcament
               description="Um limite por mês para uma categoria, ou o teto de todos os gastos do mês."
               icon={<Plus aria-hidden />}
               variant="default"
+              money
             >
               <BudgetForm month={mes} options={options} />
             </SheetAction>

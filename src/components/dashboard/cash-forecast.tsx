@@ -25,6 +25,9 @@ import type { NameType, ValueType } from 'recharts/types/component/DefaultToolti
 import { dayLabel } from '@/components/dates/day-label';
 import { MoneyInput, NativeSelect } from '@/components/forms/fields';
 import { Amount } from '@/components/money/amount';
+import { HiddenChart } from '@/components/money/hidden-chart';
+import { useMoney } from '@/components/money/hide-values';
+import { useAxisMoney } from '@/components/money/use-axis-money';
 import { Chip } from '@/components/ui/chip';
 import { Label } from '@/components/ui/label';
 import { Tag, type TagTone } from '@/components/ui/tag';
@@ -38,7 +41,7 @@ import {
   monthStart,
   type ISODate,
 } from '@/domain/dates';
-import { formatBRL, tryParseBRL, type Cents } from '@/domain/money';
+import { tryParseBRL, type Cents } from '@/domain/money';
 import {
   firstNegativeFrom,
   firstNegativePoint,
@@ -71,15 +74,8 @@ const shortDate = (d: ISODate) => formatDateBR(d).slice(0, 5);
  * tracejado (cheio = aconteceu) */
 type ChartRow = { date: ISODate; label: string; base: number; past?: number; future?: number; sim?: number };
 
-const compact = new Intl.NumberFormat('pt-BR', {
-  style: 'currency',
-  currency: 'BRL',
-  notation: 'compact',
-  maximumFractionDigits: 1,
-});
-const axisLabel = (cents: number) => compact.format(Math.trunc(cents / 100));
-
 function ChartTooltip({ active, payload }: TooltipContentProps<ValueType, NameType>) {
+  const { brl } = useMoney();
   if (!active || !payload?.length) return null;
   const row = payload[0]!.payload as ChartRow;
   return (
@@ -88,13 +84,13 @@ function ChartTooltip({ active, payload }: TooltipContentProps<ValueType, NameTy
       <div className="flex items-center gap-2">
         <span className="h-0.5 w-3 bg-foreground" aria-hidden />
         <span className="text-muted-foreground">Saldo</span>
-        <span className="ml-auto font-medium tabular-nums">{formatBRL(row.base)}</span>
+        <span className="ml-auto font-medium tabular-nums">{brl(row.base)}</span>
       </div>
       {row.sim !== undefined && (
         <div className="flex items-center gap-2">
           <span className="w-3 border-t-2 border-dotted border-series-2" aria-hidden />
           <span className="text-muted-foreground">Com a simulação</span>
-          <span className="ml-auto font-medium tabular-nums">{formatBRL(row.sim)}</span>
+          <span className="ml-auto font-medium tabular-nums">{brl(row.sim)}</span>
         </div>
       )}
     </div>
@@ -112,6 +108,8 @@ function BalanceChart({
   showToday: boolean;
   simulated: boolean;
 }) {
+  const { hidden } = useMoney();
+  const axisLabel = useAxisMoney();
   const todayLabel = rows.find((r) => r.date === today)?.label;
   return (
     <div className="space-y-2">
@@ -127,85 +125,89 @@ function BalanceChart({
           </span>
         </div>
       )}
-      <div
-        className="h-52 w-full md:h-64"
-        role="img"
-        aria-label="Gráfico do saldo da conta em cada dia do mês"
-      >
-        <ResponsiveContainer width="100%" height="100%">
-          <LineChart data={rows} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
-            <CartesianGrid vertical={false} stroke="var(--border)" />
-            <XAxis
-              dataKey="label"
-              tickLine={false}
-              axisLine={false}
-              tick={{ fill: 'var(--muted-foreground)', fontSize: 11 }}
-              interval="preserveStartEnd"
-              minTickGap={12}
-            />
-            <YAxis
-              tickFormatter={axisLabel}
-              tickLine={false}
-              axisLine={false}
-              width={64}
-              tick={{ fill: 'var(--muted-foreground)', fontSize: 11 }}
-            />
-            <ReferenceLine y={0} stroke="var(--destructive)" strokeDasharray="4 4" strokeOpacity={0.7} />
-            {showToday && todayLabel && (
-              <ReferenceLine
-                x={todayLabel}
-                stroke="var(--muted-foreground)"
-                strokeDasharray="2 3"
-                label={{
-                  value: 'hoje',
-                  position: 'insideTopRight',
-                  fill: 'var(--muted-foreground)',
-                  fontSize: 11,
-                }}
+      {hidden ? (
+        <HiddenChart className="h-52 md:h-64" />
+      ) : (
+        <div
+          className="h-52 w-full md:h-64"
+          role="img"
+          aria-label="Gráfico do saldo da conta em cada dia do mês"
+        >
+          <ResponsiveContainer width="100%" height="100%">
+            <LineChart data={rows} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
+              <CartesianGrid vertical={false} stroke="var(--border)" />
+              <XAxis
+                dataKey="label"
+                tickLine={false}
+                axisLine={false}
+                tick={{ fill: 'var(--muted-foreground)', fontSize: 11 }}
+                interval="preserveStartEnd"
+                minTickGap={12}
               />
-            )}
-            <Tooltip
-              content={ChartTooltip}
-              cursor={{ stroke: 'var(--muted-foreground)', strokeWidth: 1, strokeDasharray: '3 3' }}
-            />
-            {/* em tinta (o amarelo é só do +, da seleção e do "agora"): o que aconteceu contínuo, o previsto tracejado */}
-            <Line
-              type="stepAfter"
-              dataKey="past"
-              name="Saldo"
-              stroke="var(--foreground)"
-              strokeWidth={2}
-              dot={false}
-              activeDot={{ r: 5, fill: 'var(--foreground)', stroke: 'var(--card)', strokeWidth: 2 }}
-              isAnimationActive={false}
-            />
-            <Line
-              type="stepAfter"
-              dataKey="future"
-              name="Saldo previsto"
-              stroke="var(--foreground)"
-              strokeWidth={2}
-              strokeDasharray="6 4"
-              dot={false}
-              activeDot={{ r: 5, fill: 'var(--foreground)', stroke: 'var(--card)', strokeWidth: 2 }}
-              isAnimationActive={false}
-            />
-            {simulated && (
+              <YAxis
+                tickFormatter={axisLabel}
+                tickLine={false}
+                axisLine={false}
+                width={64}
+                tick={{ fill: 'var(--muted-foreground)', fontSize: 11 }}
+              />
+              <ReferenceLine y={0} stroke="var(--destructive)" strokeDasharray="4 4" strokeOpacity={0.7} />
+              {showToday && todayLabel && (
+                <ReferenceLine
+                  x={todayLabel}
+                  stroke="var(--muted-foreground)"
+                  strokeDasharray="2 3"
+                  label={{
+                    value: 'hoje',
+                    position: 'insideTopRight',
+                    fill: 'var(--muted-foreground)',
+                    fontSize: 11,
+                  }}
+                />
+              )}
+              <Tooltip
+                content={ChartTooltip}
+                cursor={{ stroke: 'var(--muted-foreground)', strokeWidth: 1, strokeDasharray: '3 3' }}
+              />
+              {/* em tinta (o amarelo é só do +, da seleção e do "agora"): o que aconteceu contínuo, o previsto tracejado */}
               <Line
                 type="stepAfter"
-                dataKey="sim"
-                name="Com a simulação"
-                stroke="var(--series-2)"
+                dataKey="past"
+                name="Saldo"
+                stroke="var(--foreground)"
                 strokeWidth={2}
-                strokeDasharray="2 3"
                 dot={false}
-                activeDot={{ r: 5, fill: 'var(--series-2)', stroke: 'var(--card)', strokeWidth: 2 }}
+                activeDot={{ r: 5, fill: 'var(--foreground)', stroke: 'var(--card)', strokeWidth: 2 }}
                 isAnimationActive={false}
               />
-            )}
-          </LineChart>
-        </ResponsiveContainer>
-      </div>
+              <Line
+                type="stepAfter"
+                dataKey="future"
+                name="Saldo previsto"
+                stroke="var(--foreground)"
+                strokeWidth={2}
+                strokeDasharray="6 4"
+                dot={false}
+                activeDot={{ r: 5, fill: 'var(--foreground)', stroke: 'var(--card)', strokeWidth: 2 }}
+                isAnimationActive={false}
+              />
+              {simulated && (
+                <Line
+                  type="stepAfter"
+                  dataKey="sim"
+                  name="Com a simulação"
+                  stroke="var(--series-2)"
+                  strokeWidth={2}
+                  strokeDasharray="2 3"
+                  dot={false}
+                  activeDot={{ r: 5, fill: 'var(--series-2)', stroke: 'var(--card)', strokeWidth: 2 }}
+                  isAnimationActive={false}
+                />
+              )}
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+      )}
     </div>
   );
 }
@@ -274,8 +276,9 @@ function FlowRow({ f }: { f: CashFlow }) {
 }
 
 function DayBlock({ day, today }: { day: ForecastDay; today: ISODate }) {
+  const { hidden } = useMoney();
   const isToday = day.date === today;
-  const negative = day.closingCents < 0;
+  const negative = !hidden && day.closingCents < 0;
   return (
     <li
       data-testid="forecast-day"
@@ -359,6 +362,7 @@ function CardRoomList({
   points: BalancePoint[];
   onPick: (id: string) => void;
 }) {
+  const { hidden, brl } = useMoney();
   return (
     <ul className="divide-y">
       {cards.map((c) => {
@@ -380,7 +384,7 @@ function CardRoomList({
                 <span className="block truncate text-sm font-medium">{c.name}</span>
                 <span className="block text-meta text-muted-foreground">
                   Compra hoje cai na fatura de {shortDate(due)}
-                  {c.availableCents !== null && `, limite livre ${formatBRL(c.availableCents)}`}
+                  {!hidden && c.availableCents !== null && `, limite livre ${brl(c.availableCents)}`}
                 </span>
               </span>
               <span className="shrink-0 text-right">
@@ -393,7 +397,7 @@ function CardRoomList({
                     className={cn('text-sm font-semibold', value === 0 && 'text-destructive')}
                   />
                 )}
-                {value === 0 && low && low.closingCents < 0 && (
+                {!hidden && value === 0 && low && low.closingCents < 0 && (
                   <span className="block text-xs text-destructive">
                     já fica negativa em {shortDate(low.date)}
                   </span>
@@ -427,6 +431,7 @@ function SimulationResult({
   amountCents: Cents;
   horizonEnd: ISODate;
 }) {
+  const { hidden } = useMoney();
   const from = charges[0]!.date;
   const neg = firstNegativePoint(simPoints, from);
   const lowSim = lowestPoint(simPoints, from);
@@ -439,10 +444,11 @@ function SimulationResult({
       aria-live="polite"
     >
       {neg ? (
-        <p className="flex gap-2 font-medium text-destructive">
+        <p className={cn('flex gap-2 font-medium', !hidden && 'text-destructive')}>
           <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
           <span>
-            A conta fica negativa em {formatDateBR(neg.date)} ({formatBRL(neg.closingCents)}).
+            A conta fica negativa em {formatDateBR(neg.date)} (<Amount cents={neg.closingCents} />
+            ).
           </span>
         </p>
       ) : (
@@ -455,13 +461,17 @@ function SimulationResult({
         <p className="text-muted-foreground">
           Menor saldo depois da 1ª parcela:{' '}
           <Amount cents={lowSim.closingCents} className="font-medium text-foreground" /> em{' '}
-          {shortDate(lowSim.date)} (sem a compra: {formatBRL(lowBase.closingCents)}).
+          {shortDate(lowSim.date)} (sem a compra: <Amount cents={lowBase.closingCents} />
+          ).
         </p>
       )}
       {overLimit && (
         <p className="flex gap-2 font-medium">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
-          Passa do limite livre do cartão ({formatBRL(card.availableCents!)}).
+          <span>
+            Passa do limite livre do cartão (<Amount cents={card.availableCents!} />
+            ).
+          </span>
         </p>
       )}
       <ul className="space-y-0.5 text-xs">
@@ -501,6 +511,7 @@ export function CashForecastExplorer({
   points: BalancePoint[];
   cards: ForecastCardOption[];
 }) {
+  const { hidden } = useMoney();
   const current = monthStart(today);
   const isPast = compareDates(month, current) < 0;
   const isCurrent = month === current;
@@ -571,16 +582,20 @@ export function CashForecastExplorer({
         <BalanceChart rows={chartRows} today={today} showToday={isCurrent} simulated={Boolean(sim)} />
         {!isPast && (
           <div className="grid gap-2 sm:grid-cols-2">
-            {neg ? (
+            {/* oculto e sem simulação, nenhum dos dois avisos aparece: se só um sumisse, a ausência entregaria o sinal */}
+            {hidden && !sim ? null : neg ? (
               <div
-                className="flex gap-2 rounded-lg border border-destructive px-3 py-2 text-sm text-destructive"
+                className={cn(
+                  'flex gap-2 rounded-lg border px-3 py-2 text-sm',
+                  !hidden && 'border-destructive text-destructive',
+                )}
                 data-testid="forecast-negative"
               >
                 <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
                 <span>
                   <span className="font-medium">Fica negativo em {formatDateBR(neg.date)}</span>
                   <span className="block text-xs">
-                    Saldo previsto no fim do dia: {formatBRL(neg.closingCents)}
+                    Saldo previsto no fim do dia: <Amount cents={neg.closingCents} />
                   </span>
                 </span>
               </div>

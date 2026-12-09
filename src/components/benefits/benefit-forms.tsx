@@ -165,7 +165,7 @@ export function BenefitEditForm({
 }: {
   id: string;
   defaults: { name: string; issuer: string | null; last4: string | null; rule: Rule; day: number | null };
-  wallets: { id: string; name: string; creditText: string }[];
+  wallets: { id: string; name: string; creditCents: number }[];
 }) {
   const [state, action, pending] = useActionState(updateBenefitCardAction, null);
   useActionDone(state, 'Cartão salvo.');
@@ -195,7 +195,7 @@ export function BenefitEditForm({
         <div key={w.id}>
           <input type="hidden" name="walletId" value={w.id} />
           <Field label={`Crédito mensal, ${w.name}`} htmlFor={`e-${w.id}`}>
-            <MoneyInput id={`e-${w.id}`} name="walletCredit" required defaultValue={w.creditText} />
+            <MoneyInput id={`e-${w.id}`} name="walletCredit" required defaultCents={w.creditCents} />
           </Field>
         </div>
       ))}

@@ -144,7 +144,7 @@ export function HomeSummary({
           <Amount
             cents={summary.incomePendingCents}
             direction={summary.incomePendingCents > 0 ? 'in' : undefined}
-            pending={summary.incomePendingCents > 0}
+            pending="positive"
           />
         </Figure>
         <Figure
@@ -162,7 +162,7 @@ export function HomeSummary({
           <Amount
             cents={summary.outPendingCents}
             direction={summary.outPendingCents > 0 ? 'out' : undefined}
-            pending={summary.outPendingCents > 0}
+            pending="positive"
           />
         </Figure>
       </FigureGrid>

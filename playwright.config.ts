@@ -28,6 +28,7 @@ export default defineConfig({
       // a suíte de sempre: iPhone em 375px, Chromium
       name: 'celular',
       testIgnore: 'dispositivos/**',
+      grepInvert: /@capturas/, // as capturas do "Ocultar valores" rodam à parte (playwright.capturas.config.ts)
       use: { ...devices['iPhone 13'], browserName: 'chromium', viewport: { width: 375, height: 812 } },
     },
     {
@@ -40,6 +41,13 @@ export default defineConfig({
         browserName: 'webkit',
         viewport: { width: 820, height: 1180 },
       },
+    },
+    {
+      // "Ocultar valores" (EDU-8): a varredura de telas e os testes de "Voltar", acessibilidade e toque, no motor do Safari
+      name: 'iphone-webkit',
+      testMatch: 'valores-ocultos-varredura.spec.ts',
+      grepInvert: /@capturas/,
+      use: { ...devices['iPhone 13'], browserName: 'webkit', viewport: { width: 375, height: 812 } },
     },
     {
       // @dispositivos (R0c): smoke do shell no desktop em Chromium 1440×900, com mouse e teclado
