@@ -620,12 +620,26 @@ async function itemOf(tx: Tx, planId: string, k: number, fileInvoice: InvoiceRow
     .where(and(eq(invoiceItems.installmentPlanId, planId), eq(invoiceItems.installmentNumber, k)));
   if (!it) throw new UserError('Não foi possível criar esta compra, e nada foi gravado. Tente de novo.');
   if (it.invoice.id !== fileInvoice.id) {
-    throw new UserError(
+    throw new OtherInvoiceError(
       otherInvoiceMessage(it.purchaseDate, fileInvoice, it.invoice, it.invoiceExisted, today),
+      `${otherInvoiceLabel(fileInvoice, it.invoice)}; toque em "Criar lançamento" na linha para ver o que fazer`,
     );
   }
   return it.id;
 }
+
+/** Recusa da D37: a linha mostra `message`; a lista de "Criar as N novas" mostra só `short`. */
+class OtherInvoiceError extends UserError {
+  constructor(
+    message: string,
+    readonly short: string,
+  ) {
+    super(message);
+  }
+}
+
+const otherInvoiceLabel = (file: InvoiceRow, target: InvoiceRow) =>
+  `cai na fatura de ${formatMonthLabel(target.referenceMonth)}, não na de ${formatMonthLabel(file.referenceMonth)}`;
 
 /** Recusa da D37: em qual fatura a compra cairia, o fechamento usado e o que dá para fazer. Não muda a regra. */
 function otherInvoiceMessage(
@@ -642,20 +656,25 @@ function otherInvoiceMessage(
   const boundaryMonth = formatMonthLabel(boundary.referenceMonth);
   const closed = compareDates(today, boundary.closingDate) >= 0;
   const reason =
-    `Pela data (${formatDateBR(date)}), esta compra cai na fatura de ${formatMonthLabel(target.referenceMonth)}, ` +
-    `não na de ${fileMonth}. No app, a fatura de ${boundaryMonth} ${closed ? 'fechou' : 'fecha'} em ${formatDateBR(boundary.closingDate)}.`;
+    `Pela data (${formatDateBR(date)}), esta compra ${otherInvoiceLabel(file, target)}. ` +
+    `No app, a fatura de ${boundaryMonth} ${closed ? 'fechou' : 'fecha'} em ${formatDateBR(boundary.closingDate)}.`;
+  const pick =
+    'escolha-a nesta linha, em "Conciliar com um lançamento que já existe". Se ignorar a linha, a compra não entra no app.';
 
   if (Math.abs(diffMonths(file.referenceMonth, target.referenceMonth)) > 1) {
-    return `${reason} Lance a compra à mão na data certa e escolha-a nesta linha, em "Conciliar com um lançamento que já existe", ou ignore a linha.`;
+    return `${reason} Lance a compra à mão neste cartão, na data certa (ela fica na fatura de ${formatMonthLabel(target.referenceMonth)}), e ${pick}`;
   }
   if (!closed && (later || targetExisted)) {
-    return `${reason} Se o banco usou outro dia, abra essa fatura, toque em "O banco mudou as datas desta fatura?", corrija o fechamento e crie o lançamento de novo.`;
+    return (
+      `${reason} Se o banco fechou essa fatura em outro dia, abra-a em Cartões, toque em ` +
+      '"O banco mudou as datas desta fatura?" e corrija o fechamento. Depois volte a esta linha e crie o lançamento.'
+    );
   }
   const inside = later ? addDays(file.closingDate, -1) : target.closingDate;
   return (
     `${reason} ${closed ? 'Como ela já fechou, essa data não muda mais. ' : ''}` +
-    `Para a compra ficar em ${fileMonth}, lance-a à mão com a data ${formatDateBR(inside)} e escolha-a nesta linha, ` +
-    'em "Conciliar com um lançamento que já existe". Se não quiser lançar, ignore a linha.'
+    `Para a compra ficar em ${fileMonth}, lance-a à mão neste cartão com a data ${formatDateBR(inside)} ` +
+    `(a compra fica com essa data no app, não com a real) e ${pick}`
   );
 }
 
@@ -725,7 +744,11 @@ export async function createAllNew(ctx: ServiceCtx, batchId: string): Promise<Ba
       result.created++;
     } catch (err) {
       if (!(err instanceof UserError)) throw err;
-      result.skipped.push({ lineId: l.id, description: p.description, reason: err.message });
+      result.skipped.push({
+        lineId: l.id,
+        description: p.description,
+        reason: err instanceof OtherInvoiceError ? err.short : err.message,
+      });
     }
   }
   return result;

@@ -9,7 +9,7 @@ import { getBatchCandidates } from '@/db/queries/imports';
 import { seed, seedConfigFromEnv } from '@/db/seed';
 import { createCardPurchase } from '@/server/card-purchases';
 import { createCard, updateInvoiceDates } from '@/server/cards';
-import type { ServiceCtx } from '@/server/context';
+import { type ServiceCtx, UserError } from '@/server/context';
 import { acceptMatch, createAllNew, createFromLine, importCardStatement } from '@/server/imports';
 import { freshDb } from './helpers';
 
@@ -55,14 +55,29 @@ const send = async (c: ServiceCtx, bytes: Uint8Array, format: 'CSV' | 'OFX' = 'C
   return { batchId, lineId: line!.id };
 };
 
-/** Recusa a linha sem gravar nada e devolve o motivo. */
-const refusal = async (c: ServiceCtx, batchId: string) => {
+const create = (c: ServiceCtx, lineId: string, total: number | null = null) =>
+  createFromLine(c, lineId, {
+    description: 'Loja Exemplo',
+    categoryId: category,
+    beneficiaryUserId: null,
+    total,
+    paymentTarget: null,
+  });
+/** Recusa a linha, em lote e uma a uma, sem gravar nada; devolve o texto da lista e o da linha. */
+const refusal = async (c: ServiceCtx, batchId: string, lineId: string) => {
   const before = await dump();
   const r = await createAllNew(c, batchId);
-  expect(r).toMatchObject({ created: 0, skipped: [expect.anything()] });
+  expect(r).toMatchObject({ created: 0, skipped: [{ lineId }] });
+  const err = await create(c, lineId).then(
+    () => null,
+    (e: unknown) => e,
+  );
+  expect(err).toBeInstanceOf(UserError);
   expect(await dump()).toEqual(before);
-  return r.skipped[0]!.reason;
+  return { list: r.skipped[0]!.reason, line: (err as UserError).message };
 };
+const NEXT_IN_LIST =
+  'cai na fatura de dezembro de 2026, não na de novembro de 2026; toque em "Criar lançamento" na linha para ver o que fazer';
 const buy = (c: ServiceCtx, date: string, installments = 1) =>
   createCardPurchase(c, {
     cardId: card,
@@ -136,11 +151,14 @@ describe('compra do arquivo que cairia na fatura seguinte', () => {
     ['OFX', ofx],
   ] as const)('%s, fatura fechada: lançar à mão dentro do período e conciliar', async (format, file) => {
     const { batchId, lineId } = await send(ctx, file('2026-11-09'), format);
-    expect(await refusal(ctx, batchId)).toBe(
+    const { list, line } = await refusal(ctx, batchId, lineId);
+    expect(list).toBe(NEXT_IN_LIST);
+    expect(line).toBe(
       'Pela data (09/11/2026), esta compra cai na fatura de dezembro de 2026, não na de novembro de 2026. ' +
         'No app, a fatura de novembro de 2026 fechou em 09/11/2026. Como ela já fechou, essa data não muda mais. ' +
-        'Para a compra ficar em novembro de 2026, lance-a à mão com a data 08/11/2026 e escolha-a nesta linha, ' +
-        'em "Conciliar com um lançamento que já existe". Se não quiser lançar, ignore a linha.',
+        'Para a compra ficar em novembro de 2026, lance-a à mão neste cartão com a data 08/11/2026 ' +
+        '(a compra fica com essa data no app, não com a real) e escolha-a nesta linha, ' +
+        'em "Conciliar com um lançamento que já existe". Se ignorar a linha, a compra não entra no app.',
     );
     await expect(fixClosing(ctx, '2026-11-01', '2026-11-10')).rejects.toThrow('fatura aberta');
     await buy(ctx, '2026-11-08');
@@ -154,10 +172,13 @@ describe('compra do arquivo que cairia na fatura seguinte', () => {
   ] as const)('%s, fatura aberta: corrigir o fechamento e criar de novo', async (format, file) => {
     const open = at('2026-11-08');
     const { batchId, lineId } = await send(open, file('2026-11-09'), format);
-    expect(await refusal(open, batchId)).toBe(
+    const { list, line } = await refusal(open, batchId, lineId);
+    expect(list).toBe(NEXT_IN_LIST);
+    expect(line).toBe(
       'Pela data (09/11/2026), esta compra cai na fatura de dezembro de 2026, não na de novembro de 2026. ' +
-        'No app, a fatura de novembro de 2026 fecha em 09/11/2026. Se o banco usou outro dia, abra essa fatura, ' +
-        'toque em "O banco mudou as datas desta fatura?", corrija o fechamento e crie o lançamento de novo.',
+        'No app, a fatura de novembro de 2026 fecha em 09/11/2026. Se o banco fechou essa fatura em outro dia, ' +
+        'abra-a em Cartões, toque em "O banco mudou as datas desta fatura?" e corrija o fechamento. ' +
+        'Depois volte a esta linha e crie o lançamento.',
     );
     await fixClosing(open, '2026-11-01', '2026-11-10');
     expect(await createAllNew(open, batchId)).toMatchObject({ created: 1, skipped: [] });
@@ -167,15 +188,9 @@ describe('compra do arquivo que cairia na fatura seguinte', () => {
   it('1ª parcela, criada uma a uma: o mesmo motivo e o mesmo caminho', async () => {
     const { batchId, lineId } = await send(ctx, csv('2026-11-09', 'Loja Exemplo - Parcela 1/3'));
     const before = await dump();
-    await expect(
-      createFromLine(ctx, lineId, {
-        description: 'Loja Exemplo',
-        categoryId: category,
-        beneficiaryUserId: null,
-        total: 12_000,
-        paymentTarget: null,
-      }),
-    ).rejects.toThrow(/fatura de dezembro de 2026.*com a data 08\/11\/2026/);
+    await expect(create(ctx, lineId, 12_000)).rejects.toThrow(
+      /fatura de dezembro de 2026.*com a data 08\/11\/2026/,
+    );
     expect(await dump()).toEqual(before);
     await buy(ctx, '2026-11-08', 3);
     const first = (await getBatchCandidates(db, batchId))[lineId]!.find((c) => c.label.endsWith('(1/3)'))!;
@@ -187,10 +202,10 @@ describe('compra do arquivo que cairia na fatura seguinte', () => {
 describe('compra do arquivo que cairia na fatura anterior', () => {
   it('fatura anterior fechada: o fechamento citado é o dela, e a data sugerida é a primeira do período', async () => {
     const { batchId, lineId } = await send(ctx, csv('2026-10-08'));
-    const reason = await refusal(ctx, batchId);
+    const { line: reason } = await refusal(ctx, batchId, lineId);
     expect(reason).toContain('cai na fatura de outubro de 2026, não na de novembro de 2026');
     expect(reason).toContain('a fatura de outubro de 2026 fechou em 09/10/2026');
-    expect(reason).toContain('lance-a à mão com a data 09/10/2026');
+    expect(reason).toContain('lance-a à mão neste cartão com a data 09/10/2026');
     await buy(ctx, '2026-10-09');
     await conciliate(batchId, lineId);
     expect(await matchedMonth(lineId)).toBe('2026-11-01');
@@ -200,7 +215,7 @@ describe('compra do arquivo que cairia na fatura anterior', () => {
     const open = at('2026-10-08');
     await buy(open, '2026-09-20'); // a fatura de outubro já existe no app
     const { batchId, lineId } = await send(open, csv('2026-10-08'));
-    const reason = await refusal(open, batchId);
+    const { line: reason } = await refusal(open, batchId, lineId);
     expect(reason).toContain('a fatura de outubro de 2026 fecha em 09/10/2026');
     expect(reason).toContain('corrija o fechamento');
     await fixClosing(open, '2026-10-01', '2026-10-08');
@@ -211,19 +226,22 @@ describe('compra do arquivo que cairia na fatura anterior', () => {
 
   it('fatura anterior aberta que ainda não existe no app: não manda abrir uma fatura que não há', async () => {
     const open = at('2026-10-08');
-    const { batchId } = await send(open, csv('2026-10-08'));
-    const reason = await refusal(open, batchId);
+    const { batchId, lineId } = await send(open, csv('2026-10-08'));
+    const { line: reason } = await refusal(open, batchId, lineId);
     expect(reason).toContain('a fatura de outubro de 2026 fecha em 09/10/2026');
-    expect(reason).toContain('lance-a à mão com a data 09/10/2026');
+    expect(reason).toContain('lance-a à mão neste cartão com a data 09/10/2026');
     expect(reason).not.toMatch(/corrija o fechamento|já fechou/);
   });
 
   it('mais de uma fatura de distância: não sugere trocar a data nem o fechamento', async () => {
     const { batchId, lineId } = await send(ctx, csv('2026-08-20'));
-    const reason = await refusal(ctx, batchId);
-    expect(reason).toContain('cai na fatura de setembro de 2026, não na de novembro de 2026');
-    expect(reason).toContain('Lance a compra à mão na data certa');
-    expect(reason).not.toContain('com a data');
+    const { line: reason } = await refusal(ctx, batchId, lineId);
+    expect(reason).toBe(
+      'Pela data (20/08/2026), esta compra cai na fatura de setembro de 2026, não na de novembro de 2026. ' +
+        'No app, a fatura de setembro de 2026 fechou em 09/09/2026. Lance a compra à mão neste cartão, na data certa ' +
+        '(ela fica na fatura de setembro de 2026), e escolha-a nesta linha, ' +
+        'em "Conciliar com um lançamento que já existe". Se ignorar a linha, a compra não entra no app.',
+    );
     await buy(ctx, '2026-08-20');
     await conciliate(batchId, lineId);
     expect(await matchedMonth(lineId)).toBe('2026-09-01');
