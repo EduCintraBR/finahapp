@@ -1,0 +1,39 @@
+# TEMPORÁRIO (EDU-17): roda 20 ciclos rápidos e 5 compose completos. Removido antes do merge.
+name: edu17-verify
+on:
+  push:
+    branches: [ops/edu-17-ops-status-nocopy]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: .env de teste
+        run: |
+          cp .env.example .env
+          sed -i \
+            -e "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=ci$(openssl rand -hex 12)|" \
+            -e "s|^AUTH_SECRET=.*|AUTH_SECRET=$(openssl rand -base64 33)|" \
+            -e "s|^SEED_USER1_EMAIL=.*|SEED_USER1_EMAIL=eduardo@example.com|" \
+            -e "s|^SEED_USER1_PASSWORD=.*|SEED_USER1_PASSWORD=senha-ci-eduardo|" \
+            -e "s|^SEED_USER2_NAME=.*|SEED_USER2_NAME=Esposa|" \
+            -e "s|^SEED_USER2_EMAIL=.*|SEED_USER2_EMAIL=esposa@example.com|" \
+            -e "s|^SEED_USER2_PASSWORD=.*|SEED_USER2_PASSWORD=senha-ci-esposa|" \
+            -e "s|^SEED_OPENING_BALANCE=.*|SEED_OPENING_BALANCE=1.234,56|" \
+            .env
+          echo "OPS_HEALTH_TOKEN=$(openssl rand -hex 32)" >> .env
+      - run: docker compose build app backup
+      - name: 20 ciclos rápidos
+        run: bash scripts/compose-ops-status-race.sh 20
+      - name: 5 compose completos
+        run: |
+          for r in 1 2 3 4 5; do
+            echo "::group::rodada $r"
+            bash scripts/compose-smoke.sh
+            echo "::endgroup::"
+          done
