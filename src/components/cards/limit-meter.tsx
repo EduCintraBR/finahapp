@@ -5,11 +5,21 @@ import { useMoney } from '@/components/money/hide-values';
 import { Meter } from '@/components/ui/meter';
 import { cn } from '@/lib/utils';
 
-/** "disponível R$ X" na linha do cartão da Início: vermelho se o limite estourou, neutro com os valores ocultos. */
+/**
+ * Fato do limite na linha do cartão da Início, em minúscula como os outros fatos. Estourado, "passou do limite em
+ * R$ X": valor sem sinal e em vermelho, e pode quebrar linha (valor longo em 375 px). Oculto, o `Amount` tira o vermelho.
+ */
 export function AvailableLimit({ cents }: { cents: number }) {
-  const { hidden } = useMoney();
+  if (cents < 0) {
+    return (
+      <span>
+        <span className="font-semibold text-foreground">passou do limite em</span>{' '}
+        <Amount cents={-cents} className="font-semibold text-destructive" />
+      </span>
+    );
+  }
   return (
-    <span className={cn('whitespace-nowrap', !hidden && cents < 0 && 'text-destructive')}>
+    <span className="whitespace-nowrap">
       disponível <Amount cents={cents} />
     </span>
   );
