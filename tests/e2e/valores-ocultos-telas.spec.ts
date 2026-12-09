@@ -24,7 +24,13 @@ const CATEGORY = 'Viagens'; // nenhum outro teste usa: o gasto dela é só o des
 const eye = (scope: Page | Locator, name: 'Ocultar valores' | 'Mostrar valores') =>
   scope.getByRole('button', { name, exact: true });
 const tag = (field: Locator) => field.evaluate((el) => el.tagName);
-const ready = () => expect(page.locator('html[data-shortcuts="on"]')).toHaveCount(1);
+// layout hidratado E rota carregada: antes do clique no olho o streaming já terminou (sem esqueleto)
+const ready = async () => {
+  await expect(page.locator('html[data-shortcuts="on"]')).toHaveCount(1);
+  await expect(page.locator('main [role="status"]', { hasText: 'Carregando' })).toHaveCount(0, {
+    timeout: 30_000,
+  });
+};
 
 async function open(path: string, hidden: boolean) {
   await page.goto(path);
@@ -217,8 +223,14 @@ test('total previsto: a cor da máscara é a mesma com zero e com valor', async 
     { path: '/resumo/a-pagar', id: 'detail-total' },
     { path: '/resumo/a-receber', id: 'detail-total' },
   ];
+  // Fora do template do streaming: o Next guarda uma cópia do conteúdo em <div hidden id="S:n"> até
+  // trocá-la pelo esqueleto, e essa cópia (com "R$ 0,00" sem máscara) fazia o seletor achar 2 spans.
+  // Não filtra por visibilidade: em 375px o resumo de /lancamentos fica recolhido (display:none) e o
+  // teste confere o DOM mesmo assim. Dois spans fora do template (duplicata ou vazamento) ainda reprovam.
   const amount = (id: string) =>
-    page.getByTestId(id).and(page.locator('span')).or(page.getByTestId(id).locator('span.tabular-nums'));
+    page.locator(
+      `[data-testid="${id}"]:is(span):not([hidden] *), [data-testid="${id}"] span.tabular-nums:not([hidden] *)`,
+    );
   for (const { path, id } of totals) {
     await open(`${path}?mes=${empty}`, false);
     await expect(amount(id), path).toHaveText(/^R\$\s0,00$/);
