@@ -24,7 +24,13 @@ const CATEGORY = 'Viagens'; // nenhum outro teste usa: o gasto dela é só o des
 const eye = (scope: Page | Locator, name: 'Ocultar valores' | 'Mostrar valores') =>
   scope.getByRole('button', { name, exact: true });
 const tag = (field: Locator) => field.evaluate((el) => el.tagName);
-const ready = () => expect(page.locator('html[data-shortcuts="on"]')).toHaveCount(1);
+// layout hidratado E rota carregada: antes do clique no olho o streaming já terminou (sem esqueleto)
+const ready = async () => {
+  await expect(page.locator('html[data-shortcuts="on"]')).toHaveCount(1);
+  await expect(page.locator('main [role="status"]', { hasText: 'Carregando' })).toHaveCount(0, {
+    timeout: 30_000,
+  });
+};
 
 async function open(path: string, hidden: boolean) {
   await page.goto(path);
