@@ -81,7 +81,7 @@ async function requireFactor(db: AnyDB, userId: string, code: string, deps: MfaD
 /** Novos códigos de recuperação (pede um código do app ou de recuperação); os antigos deixam de valer. */
 export async function regenerateRecoveryCodes(db: AnyDB, userId: string, code: string, deps: MfaDeps) {
   await requireFactor(db, userId, code, deps);
-  return replaceRecoveryCodes(db, userId);
+  return replaceRecoveryCodes(db, userId, deps.recoveryKey);
 }
 
 /** Trocar de autenticador, etapa 1: confere o fator atual e prepara o novo (QR). */
@@ -92,7 +92,7 @@ export async function startAuthenticatorChange(
   deps: MfaDeps,
 ): Promise<Enrollment> {
   const state = await requireFactor(db, userId, code, deps);
-  return startEnrollment(db, state, deps.key, false);
+  return startEnrollment(db, state, deps, false);
 }
 
 /** Trocar de autenticador, etapa 2: o 1º código do app novo confirma a troca. */

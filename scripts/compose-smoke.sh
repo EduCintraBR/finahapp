@@ -37,7 +37,7 @@ step "Seed"
 docker compose run --rm app node dist/seed.mjs
 
 # 2FA obrigatório (D64): ativa o 2FA dos dois usuários de teste com um código de recuperação conhecido
-# (só o sha256 vai para o banco, como no app). O login abaixo usa senha + esse código.
+# (gravado no formato anterior dos códigos, que o app ainda aceita). O login abaixo usa senha + esse código.
 SMOKE_CODE="smok-etst"
 SMOKE_HASH="$(printf '%s' smoketst | sha256sum | cut -d' ' -f1)"
 docker compose exec -T backup psql -v ON_ERROR_STOP=1 -qc \

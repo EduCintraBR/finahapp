@@ -33,6 +33,20 @@ export function open(sealed: string, key: Buffer): string | null {
   }
 }
 
-export function appKey(): Buffer {
-  return deriveKey(process.env.AUTH_SECRET ?? '');
+/**
+ * Chave dos códigos de recuperação (recovery-codes.ts), separada da chave do 2FA: um uso por chave. Trocar o
+ * AUTH_SECRET também invalida os códigos de recuperação (ver docs/GUIA.md).
+ */
+export function deriveRecoveryKey(authSecret: string): Buffer {
+  if (!authSecret) throw new Error('AUTH_SECRET não definido: não dá para gerar os códigos de recuperação.');
+  return Buffer.from(hkdfSync('sha256', authSecret, 'finah', 'recovery-codes', 32));
+}
+
+/** As duas chaves do 2FA a partir de um AUTH_SECRET. */
+export function deriveKeys(authSecret: string): { key: Buffer; recoveryKey: Buffer } {
+  return { key: deriveKey(authSecret), recoveryKey: deriveRecoveryKey(authSecret) };
+}
+
+export function appKeys(): { key: Buffer; recoveryKey: Buffer } {
+  return deriveKeys(process.env.AUTH_SECRET ?? '');
 }

@@ -7,6 +7,7 @@ import {
   type Enrollment,
   mfaColumns,
   type MfaDeps,
+  type MfaKeys,
   startEnrollment,
   verifyActiveFactor,
 } from './mfa';
@@ -64,12 +65,12 @@ export async function beginLogin(
   db: AnyDB,
   limiter: LoginRateLimiter,
   input: LoginInput,
-  key: Buffer,
+  keys: MfaKeys,
 ): Promise<BeginLoginResult> {
   const r = await checkPassword(db, limiter, input);
   if (!r.ok) return r;
   if (r.user.totpEnabledAt) return { ok: true, step: 'code' };
-  return { ok: true, step: 'enroll', enrollment: await startEnrollment(db, r.user, key, true) };
+  return { ok: true, step: 'enroll', enrollment: await startEnrollment(db, r.user, keys, true) };
 }
 
 /**

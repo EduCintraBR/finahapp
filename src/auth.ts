@@ -4,7 +4,7 @@ import { getDb } from '@/db/client';
 import { authConfig } from './auth.config';
 import { authenticate, clientIp } from './server/auth/authenticate';
 import { loginLimiter } from './server/auth/limiter';
-import { appKey } from './server/auth/secret-box';
+import { appKeys } from './server/auth/secret-box';
 
 export class RateLimitedSignin extends CredentialsSignin {
   override code = 'rate_limited';
@@ -25,7 +25,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             code: credentials?.code,
             ip: clientIp(request.headers),
           },
-          { key: appKey(), nowMs: Date.now() },
+          { ...appKeys(), nowMs: Date.now() },
         );
         if (result.ok) return result.user;
         if (result.reason === 'rate_limited') throw new RateLimitedSignin();
