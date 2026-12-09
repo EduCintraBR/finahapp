@@ -30,7 +30,7 @@ const tag = (field: Locator) => field.evaluate((el) => el.tagName);
 const balance = () => page.getByTestId('balance-main');
 const limitText = () =>
   main()
-    .getByText(/^Disponível/)
+    .getByText(/^Passou do limite em R\$/)
     .first();
 
 async function setHidden(hidden: boolean) {
@@ -99,7 +99,11 @@ test('prepara um limite estourado e uma conta maior que o saldo, à vista', asyn
   await expect(balance()).toHaveText(/^−/);
   await expect(balance()).toHaveClass(/text-destructive/);
   await page.goto(cardUrl);
-  await expect(limitText()).toContainText(/-?R\$\s50,00/);
+  await expect(limitText()).toHaveText(/^Passou do limite em R\$\s50,00$/);
+  await expect(limitText().locator('..')).toContainText(/Limite R\$\s100,00/);
+  // EDU-41: a fatura mostra o mesmo estouro, sem sinal
+  await page.goto(invoiceUrl);
+  await expect(page.getByTestId('invoice-limit')).toContainText(/Passou do limite em R\$\s50,00/);
 });
 
 test('nenhum valor, sinal ou cor nas telas; prazo, situação e porcentagem ficam', async () => {
@@ -119,6 +123,13 @@ test('nenhum valor, sinal ou cor nas telas; prazo, situação e porcentagem fica
   await page.goto(cardUrl);
   await expect(main().getByText('Aberta', { exact: true }).first()).toBeVisible();
   await expect(main().getByRole('img', { name: 'Limite usado: 100%', exact: true })).toBeVisible();
+  // o estouro continua dito em palavras, só sem o valor
+  await expect(main()).toContainText('Passou do limite em R$ ••••');
+  await page.goto(invoiceUrl);
+  const limit = page.getByTestId('invoice-limit');
+  await expect(limit).toContainText('Limite do cartão hoje');
+  await expect(limit).toContainText('Passou do limite em R$ ••••');
+  await expect(limit.getByRole('img', { name: 'Limite usado: 100%', exact: true })).toBeVisible();
 });
 
 test('Gastos do mês: as colunas dão lugar ao aviso do mesmo tamanho; nome, barra e % ficam', async () => {
@@ -192,7 +203,7 @@ test('adiantar e editar com a máscara na tela gravam o valor certo', async () =
   await expect(page.getByTestId('invoice-paid')).toContainText(/R\$\s20,50/);
   await expect(page.getByTestId('invoice-remaining')).toContainText(/R\$\s29,50/);
   await page.goto(cardUrl);
-  await expect(limitText().locator('..')).toContainText(/de R\$\s100,00/);
+  await expect(limitText().locator('..')).toContainText(/Limite R\$\s100,00/);
   await page.goto(purchaseUrl);
   await expect(main()).toContainText(/R\$\s150,00/);
 });
@@ -214,6 +225,10 @@ test('apaga o que criou', async () => {
   await card.getByRole('button', { name: 'Arquivar cartão' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Arquivar' }).click();
   await expect(page).toHaveURL(/\/cartoes$/);
+  // EDU-42: a fatura de um cartão arquivado abre, sem o limite
+  await page.goto(invoiceUrl);
+  await expect(page.getByRole('region', { name: 'Resumo da fatura' })).toBeVisible();
+  await expect(page.getByTestId('invoice-limit')).toHaveCount(0);
 
   await page.goto('/lancamentos');
   await page.getByRole('link', { name: new RegExp(BILL) }).click();

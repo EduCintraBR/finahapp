@@ -4,7 +4,8 @@ import { NativeSelect } from './fields';
 /**
  * Mês ("AAAA-MM", o mesmo valor do antigo `type=month`) num select nativo com o nome por extenso em pt-BR
  * ("Outubro de 2026"). O `type=month` cortava o texto no celular ("outubro de 2") e nem existe em todo navegador.
- * As opções vão de `before` meses antes de `around` até `after` meses depois; sem `required`, a 1ª é "—" (vazio).
+ * As opções vão de `before` meses antes de `around` até `after` meses depois; sem `required`, a 1ª é a opção vazia,
+ * com um texto que o leitor de tela consegue ler (`emptyLabel`, por padrão "Sem mês").
  */
 export function MonthField({
   id,
@@ -12,6 +13,7 @@ export function MonthField({
   around,
   defaultValue,
   required,
+  emptyLabel = 'Sem mês',
   before = 24,
   after = 60,
 }: {
@@ -21,6 +23,8 @@ export function MonthField({
   around: string;
   defaultValue?: string;
   required?: boolean;
+  /** texto da opção vazia (só sem `required`), dito pelo leitor de tela: "Sem fim", "Escolha o mês" */
+  emptyLabel?: string;
   before?: number;
   after?: number;
 }) {
@@ -32,7 +36,7 @@ export function MonthField({
   months.sort();
   return (
     <NativeSelect id={id} name={name} required={required} defaultValue={defaultValue ?? ''}>
-      {!required && <option value="">—</option>}
+      {!required && <option value="">{emptyLabel}</option>}
       {months.map((m) => {
         const label = formatMonthLabel(m);
         return (

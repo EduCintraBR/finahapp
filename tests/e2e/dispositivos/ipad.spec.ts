@@ -59,8 +59,12 @@ for (const [label, size] of [
     );
     // sticky com overflow-x: clip: rolando a página, o topo fica no lugar
     await expect(page.getByTestId('balance-main')).toBeVisible();
-    // o banco do E2E tem poucos dados: rola até o fim, o que houver
-    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    // a altura da tela depende dos dados das outras suítes (rodando sozinho, o banco quase não tem lançamentos):
+    // um espaço no fim do main garante a rolagem, com ou sem dados
+    await page.evaluate(() => {
+      document.querySelector('main')!.style.paddingBottom = '200vh';
+      window.scrollTo(0, document.documentElement.scrollHeight);
+    });
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(50);
     expect((await page.locator('header').first().boundingBox())!.y).toBe(0);
     // o trilho é fixo e ocupa a altura toda da janela, também com a página rolada (o corte nas capturas fullPage
