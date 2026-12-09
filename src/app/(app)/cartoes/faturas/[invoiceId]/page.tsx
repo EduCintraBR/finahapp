@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Plus, Undo2 } from 'lucide-react';
 import { auth } from '@/auth';
-import { InvoiceStateBadge } from '@/components/cards/card-summary';
+import { InvoiceStateBadge, LimitBar } from '@/components/cards/card-summary';
 import { buildCycle } from '@/components/cards/cycle';
 import { CycleRuler } from '@/components/cards/cycle-ruler';
 import { InvoiceDatesForm, PayInvoiceDialog } from '@/components/cards/invoice-forms';
@@ -19,7 +19,7 @@ import { EmptyState } from '@/components/ui/states';
 import { Tag } from '@/components/ui/tag';
 import { getDb } from '@/db/client';
 import { getPrimaryAccount } from '@/db/queries/accounts';
-import { getInvoiceDetail } from '@/db/queries/cards';
+import { getInvoiceDetail, listCardSummaries } from '@/db/queries/cards';
 import { compareDates, formatDateBR, formatMonthLabel, parseISODate, today } from '@/domain/dates';
 import { PAYMENT_METHOD_LABEL } from '@/lib/labels';
 import { cn } from '@/lib/utils';
@@ -73,6 +73,9 @@ export default async function InvoicePage({ params }: PageProps<'/cartoes/fatura
   const overpaid = inv.paidCents > inv.totalCents && inv.totalCents >= 0;
   const withYear = (date: string) => parseISODate(date).year !== parseISODate(hoje).year;
   const payAction = canAdvance || canPay;
+  // EDU-41: o limite de hoje (a mesma conta de /cartoes), só onde há o que decidir; cartão arquivado vem vazio
+  const [limit] = payAction || current ? await listCardSummaries(getDb(), hoje, { cardId: card.id }) : [];
+  const showLimit = limit && limit.limitTotalCents !== null && limit.availableCents !== null;
 
   return (
     <div className="mx-auto max-w-2xl space-y-5 lg:max-w-5xl">
@@ -162,6 +165,16 @@ export default async function InvoicePage({ params }: PageProps<'/cartoes/fatura
                       </Link>
                     </Button>
                   )}
+                </div>
+              )}
+
+              {/* EDU-42: depois dos botões, que não mudam de lugar; sem limite cadastrado, nada no lugar */}
+              {showLimit && (
+                <div className="space-y-2 border-t pt-4" data-testid="invoice-limit">
+                  <p className="text-sm text-muted-foreground">
+                    {card.kind === 'STORE_CREDIT' ? 'Limite do crediário hoje' : 'Limite do cartão hoje'}
+                  </p>
+                  <LimitBar s={limit} />
                 </div>
               )}
             </section>

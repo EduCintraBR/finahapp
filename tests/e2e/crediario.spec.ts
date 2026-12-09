@@ -60,6 +60,10 @@ test('compra parcelada com juros: valor da compra, total a pagar e prévia do ac
   await page.getByRole('button', { name: 'Lançar' }).click();
 
   await expect(page).toHaveURL(/\/cartoes\/faturas\//);
+  // EDU-41: o limite de hoje na fatura, com o nome do crediário e o número da tela dele
+  const limit = page.getByTestId('invoice-limit');
+  await expect(limit).toContainText('Limite do crediário hoje');
+  await expect(limit).toContainText(brl('535,00'));
   await page.getByRole('link', { name: /Fone/ }).first().click();
   await expect(page).toHaveURL(/\/cartoes\/compras\//);
   purchaseUrl = page.url();

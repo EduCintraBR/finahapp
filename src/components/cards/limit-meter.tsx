@@ -15,7 +15,10 @@ export function AvailableLimit({ cents }: { cents: number }) {
   );
 }
 
-/** Barra do limite usado e, embaixo, o disponível e o total. Oculto, ficam a barra e a porcentagem. */
+/**
+ * Barra do limite usado e, embaixo, o disponível e o total. Estourado, diz quanto passou (sem sinal) e o limite.
+ * Oculto, ficam a barra, a porcentagem e a frase do estouro; o `Amount` tira o vermelho da máscara.
+ */
 export function LimitMeter({
   usedCents,
   limitCents,
@@ -37,18 +40,21 @@ export function LimitMeter({
         label={`Limite usado: ${pct}%${hidden ? '' : `, disponível ${brl(availableCents)} de ${brl(limitCents)}`}`}
       />
       <div className="flex flex-wrap justify-between gap-x-3 gap-y-0.5 text-meta text-muted-foreground">
+        {over ? (
+          <span>
+            <span className="font-semibold text-foreground">Passou do limite em</span>{' '}
+            <Amount cents={-availableCents} className="font-semibold text-destructive" />
+          </span>
+        ) : (
+          <span>
+            Disponível <Amount cents={availableCents} className="font-semibold text-foreground" />
+            {availableCents > limitCents && (
+              <span className={cn('ml-1', !hidden && 'text-income')}>(crédito na fatura)</span>
+            )}
+          </span>
+        )}
         <span>
-          Disponível{' '}
-          <Amount
-            cents={availableCents}
-            className={cn('font-semibold text-foreground', over && 'text-destructive')}
-          />
-          {availableCents > limitCents && (
-            <span className={cn('ml-1', !hidden && 'text-income')}>(crédito na fatura)</span>
-          )}
-        </span>
-        <span>
-          de <Amount cents={limitCents} />
+          {over ? 'Limite' : 'de'} <Amount cents={limitCents} />
         </span>
       </div>
     </div>
