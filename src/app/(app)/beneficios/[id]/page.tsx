@@ -26,7 +26,6 @@ import {
   today,
   toMonthParam,
 } from '@/domain/dates';
-import { formatDecimalBR } from '@/domain/money';
 import { resolveMonth } from '@/lib/month';
 import { cn } from '@/lib/utils';
 import { ensureOccurrences } from '@/server/ensure-occurrences';
@@ -161,7 +160,12 @@ export default async function BenefitCardPage({ params, searchParams }: PageProp
 
             {/* ações em botões que abrem painel (o vermelho cheio só dentro do "Encerrar") */}
             <div className={cn('grid gap-2', !card.endMonth && 'grid-cols-2')}>
-              <SheetAction label="Editar" title="Editar cartão de benefícios" icon={<Pencil aria-hidden />}>
+              <SheetAction
+                label="Editar"
+                title="Editar cartão de benefícios"
+                icon={<Pencil aria-hidden />}
+                money
+              >
                 <BenefitEditForm
                   id={card.id}
                   defaults={{
@@ -174,7 +178,7 @@ export default async function BenefitCardPage({ params, searchParams }: PageProp
                   wallets={card.wallets.map((w) => ({
                     id: w.id,
                     name: w.name,
-                    creditText: formatDecimalBR(w.monthlyCreditCents),
+                    creditCents: w.monthlyCreditCents,
                   }))}
                 />
               </SheetAction>

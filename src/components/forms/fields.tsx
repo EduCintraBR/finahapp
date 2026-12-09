@@ -6,7 +6,7 @@ import { cn } from '@/lib/utils';
 
 /**
  * Campo com rótulo; `error` (em vermelho) substitui a dica. Com os valores ocultos, a dica e o erro saem com a máscara no
- * lugar do valor, só ao exibir: o texto recebido não muda. Erro que traz valor perde o vermelho.
+ * lugar do valor, só ao exibir: o texto recebido não muda. O vermelho do erro fica: diz que falhou, não quanto.
  */
 export function Field({
   label,
@@ -29,7 +29,7 @@ export function Field({
       <Label htmlFor={htmlFor}>{label}</Label>
       {children}
       {error ? (
-        <p role="alert" className={cn('text-xs font-medium', text(error) === error && 'text-destructive')}>
+        <p role="alert" className="text-xs font-medium text-destructive">
           {text(error)}
         </p>
       ) : (
@@ -59,16 +59,9 @@ export function NativeSelect({ className, ...props }: React.ComponentProps<'sele
 export function FormError({ message }: { message?: string | null }) {
   const { text } = useMoney();
   if (!message) return null;
-  const shown = text(message);
   return (
-    <p
-      role="alert"
-      className={cn(
-        'rounded-md px-3 py-2 text-sm',
-        shown === message ? 'bg-destructive/10 text-destructive' : 'bg-muted text-foreground',
-      )}
-    >
-      {shown}
+    <p role="alert" className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
+      {text(message)}
     </p>
   );
 }

@@ -13,7 +13,6 @@ import { getPrimaryAccount } from '@/db/queries/accounts';
 import { batchKind, getAccountImportReview, getBatchCandidates, getImportReview } from '@/db/queries/imports';
 import { listCategories, listUsers } from '@/db/queries/lookups';
 import { addMonths, formatDateBR, formatMonthLabel } from '@/domain/dates';
-import { formatBRL } from '@/domain/money';
 
 export const metadata: Metadata = { title: 'Revisar importação' };
 
@@ -88,11 +87,16 @@ export default async function ImportReviewPage({ params }: PageProps<'/importaco
               <TriangleAlert className="mt-0.5 size-4 shrink-0 text-expense" aria-hidden />
             )}
             <span>
-              A pagar no app: <span className="font-medium">{formatBRL(r.appRemainingCents)}</span>, no
-              arquivo: <span className="font-medium">{formatBRL(r.fileRemainingCents!)}</span>
-              {diff === 0
-                ? '. Bate centavo a centavo.'
-                : `. Diferença de ${formatBRL(diff)}${pending.length ? ' (revise as linhas pendentes)' : ''}.`}
+              A pagar no app: <Amount cents={r.appRemainingCents} className="font-medium" />, no arquivo:{' '}
+              <Amount cents={r.fileRemainingCents!} className="font-medium" />
+              {diff === 0 ? (
+                '. Bate centavo a centavo.'
+              ) : (
+                <>
+                  . Diferença de <Amount cents={diff} />
+                  {pending.length ? ' (revise as linhas pendentes)' : ''}.
+                </>
+              )}
             </span>
           </div>
         )}

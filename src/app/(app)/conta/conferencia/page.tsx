@@ -8,7 +8,6 @@ import { ListGroup, ListRow } from '@/components/ui/list-row';
 import { getDb } from '@/db/client';
 import { listCheckpoints } from '@/db/queries/entries';
 import { formatDateBR, today } from '@/domain/dates';
-import { formatBRL } from '@/domain/money';
 import { CheckpointForm } from './checkpoint-form';
 
 export const metadata: Metadata = { title: 'Conferir saldo' };
@@ -34,11 +33,17 @@ export default async function CheckpointPage() {
           {history.map((h) => {
             const diff = h.statementCents - h.computedCents;
             const result =
-              diff === 0
-                ? 'Bateu'
-                : h.adjustmentTransactionId
-                  ? `Ajuste de ${formatBRL(diff)}`
-                  : `Diferença de ${formatBRL(diff)} sem ajuste`;
+              diff === 0 ? (
+                'Bateu'
+              ) : h.adjustmentTransactionId ? (
+                <>
+                  Ajuste de <Amount cents={diff} />
+                </>
+              ) : (
+                <>
+                  Diferença de <Amount cents={diff} /> sem ajuste
+                </>
+              );
             return (
               <ListRow
                 key={h.id}
@@ -50,7 +55,11 @@ export default async function CheckpointPage() {
                 }
                 icon={diff === 0 ? <CircleCheck /> : <Scale />}
                 title={formatDateBR(h.date)}
-                detail={[`${result}, por ${h.createdByName}`]}
+                detail={[
+                  <span key="result">
+                    {result}, por {h.createdByName}
+                  </span>,
+                ]}
                 value={<Amount cents={h.statementCents} className="font-medium" />}
               />
             );

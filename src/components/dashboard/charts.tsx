@@ -4,7 +4,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip, type TooltipContentProps } from 'recharts';
 import type { NameType, ValueType } from 'recharts/types/component/DefaultTooltipContent';
-import { formatBRL } from '@/domain/money';
+import { Amount } from '@/components/money/amount';
+import { useMoney } from '@/components/money/hide-values';
 
 /** `href`: para onde ir ao tocar na fatia ou na legenda (detalhe da categoria, D75). */
 export type Slice = { key: string; name: string; cents: number; color: string; href?: string };
@@ -66,7 +67,7 @@ export function CategoryDonut({
         </ResponsiveContainer>
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
           <span className="text-xs text-muted-foreground">{centerLabel}</span>
-          <span className="text-sm font-semibold tabular-nums">{formatBRL(totalCents)}</span>
+          <Amount cents={totalCents} className="text-sm font-semibold" />
         </div>
       </div>
       {legend && (
@@ -87,7 +88,7 @@ export function CategoryDonut({
               <span className="w-9 text-right text-meta text-muted-foreground tabular-nums">
                 {pct(s.cents, totalCents)}%
               </span>
-              <span className="w-24 text-right font-medium tabular-nums">{formatBRL(s.cents)}</span>
+              <Amount cents={s.cents} className="w-24 text-right font-medium" />
             </li>
           ))}
         </ul>
@@ -101,6 +102,7 @@ function DonutTooltip({
   payload,
   total,
 }: TooltipContentProps<ValueType, NameType> & { total: number }) {
+  const { hidden, brl } = useMoney();
   if (!active || !payload?.length) return null;
   const p = payload[0]!;
   const cents = Number(p.value ?? 0);
@@ -108,7 +110,8 @@ function DonutTooltip({
     <div className="rounded-md border bg-popover px-3 py-2 text-meta text-popover-foreground shadow-overlay">
       <div className="font-medium">{String(p.name)}</div>
       <div className="tabular-nums">
-        {formatBRL(cents)}, {pct(cents, total)}%
+        {!hidden && `${brl(cents)}, `}
+        {pct(cents, total)}%
       </div>
     </div>
   );

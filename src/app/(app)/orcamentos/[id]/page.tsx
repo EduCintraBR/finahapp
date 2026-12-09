@@ -12,7 +12,6 @@ import { getDb } from '@/db/client';
 import { budgetHistory, getBudgetRecord } from '@/db/queries/budgets';
 import { amountForMonth, budgetStatus } from '@/domain/budgets/budgets';
 import { formatMonthLabel, toMonthParam } from '@/domain/dates';
-import { formatDecimalBR } from '@/domain/money';
 import { resolveMonth } from '@/lib/month';
 import { ensureOccurrences } from '@/server/ensure-occurrences';
 
@@ -82,11 +81,12 @@ export default async function BudgetPage({ params, searchParams }: PageProps<'/o
           title={record.name}
           description="O novo valor vale a partir do mês escolhido; os meses anteriores não mudam."
           icon={<Pencil aria-hidden />}
+          money
         >
           <BudgetForm
             month={mes}
             categoryId={record.categoryId ?? ''}
-            defaultAmountText={limit === null ? undefined : formatDecimalBR(limit)}
+            defaultAmountCents={limit ?? undefined}
           />
         </SheetAction>
         {limit !== null && (
