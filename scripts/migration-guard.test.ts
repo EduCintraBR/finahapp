@@ -1,0 +1,152 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { checkMigrations, forbiddenCommands, type MigrationFiles } from './migration-guard';
+
+const journal = (...tags: string[]) =>
+  JSON.stringify({
+    version: '7',
+    dialect: 'postgresql',
+    entries: tags.map((tag, idx) => ({ idx, version: '7', when: 1_000 + idx, tag, breakpoints: true })),
+  });
+
+const BASE: MigrationFiles = new Map([
+  ['0000_init.sql', 'CREATE TABLE "a" ("id" uuid PRIMARY KEY);'],
+  ['meta/0000_snapshot.json', '{"id":"s0"}'],
+  ['meta/_journal.json', journal('0000_init')],
+]);
+
+/** A base mais uma migração nova, como um PR que rodou `pnpm db:generate`. */
+const withNew = (sql: string): MigrationFiles =>
+  new Map([
+    ...BASE,
+    ['0001_new.sql', sql],
+    ['meta/0001_snapshot.json', '{"id":"s1"}'],
+    ['meta/_journal.json', journal('0000_init', '0001_new')],
+  ]);
+
+const messages = (head: MigrationFiles) => checkMigrations(BASE, head).map((f) => `${f.file}: ${f.message}`);
+
+describe('migração nova com comando que a versão anterior não aguenta', () => {
+  it.each([
+    ['DROP TABLE', 'DROP TABLE "bot_messages" CASCADE;'],
+    ['DROP COLUMN', 'ALTER TABLE "credit_cards" DROP COLUMN "bot_aliases";'],
+    ['DROP COLUMN', 'ALTER TABLE "users" DROP "telegram_user_id";'],
+    ['DROP TYPE', 'DROP TYPE "public"."bot_message_status";'],
+    ['RENAME', 'ALTER TABLE "invoices" RENAME COLUMN "due_date" TO "due_on";'],
+    ['RENAME', 'ALTER TABLE "invoices" RENAME TO "bills";'],
+    ['mudança de tipo de coluna', 'ALTER TABLE "invoices" ALTER COLUMN "closing_day" SET DATA TYPE bigint;'],
+    ['mudança de tipo de coluna', 'ALTER TABLE "invoices" ALTER "closing_day" TYPE bigint;'],
+    ['SET NOT NULL', 'ALTER TABLE "users" ALTER COLUMN "name" SET NOT NULL;'],
+    ['TRUNCATE', 'TRUNCATE "audit_log";'],
+    ['DELETE', 'DELETE FROM "categories" WHERE "archived_at" IS NOT NULL;'],
+  ])('%s: o CI falha', (command, sql) => {
+    expect(forbiddenCommands(sql)).toEqual([command]);
+    const [finding, ...rest] = messages(withNew(sql));
+    expect(rest).toEqual([]);
+    expect(finding).toContain(`0001_new.sql: tem ${command}.`);
+    expect(finding).toContain('-- destrutiva-aprovada: EDU-<número>');
+  });
+
+  it('a mensagem lista todos os comandos achados no arquivo', () => {
+    const sql = 'DROP TABLE "x";--> statement-breakpoint\nTRUNCATE "y";';
+    expect(messages(withNew(sql))[0]).toContain('tem DROP TABLE, TRUNCATE.');
+  });
+
+  it('com a marca de aprovação citando a issue, passa', () => {
+    const sql =
+      '-- destrutiva-aprovada: EDU-39\nDROP TABLE "bot_messages";--> statement-breakpoint\nDROP TYPE "public"."bot_message_type";';
+    expect(messages(withNew(sql))).toEqual([]);
+  });
+
+  it('marca sem o código da issue não vale', () => {
+    expect(messages(withNew('-- destrutiva-aprovada\nDROP TABLE "bot_messages";'))).toHaveLength(1);
+    expect(messages(withNew('-- destrutiva-aprovada: bot\nDROP TABLE "bot_messages";'))).toHaveLength(1);
+  });
+
+  it('a marca não pode entrar numa migração que já existe', () => {
+    const head = new Map(withNew('DROP TABLE "bot_messages";'));
+    head.set('0000_init.sql', `-- destrutiva-aprovada: EDU-39\n${BASE.get('0000_init.sql')}`);
+    expect(messages(head)).toEqual([
+      '0000_init.sql: migração que já existe na base foi editada',
+      expect.stringContaining('0001_new.sql: tem DROP TABLE.'),
+    ]);
+  });
+});
+
+describe('migração nova comum', () => {
+  it.each([
+    [
+      'tabela, coluna e índice novos',
+      'CREATE TABLE "b" ("id" uuid);--> statement-breakpoint\nALTER TABLE "a" ADD COLUMN "note" text;--> statement-breakpoint\nCREATE INDEX "a_note" ON "a" ("note");',
+    ],
+    ['sem efeito (EDU-19)', 'SELECT 1;'],
+    [
+      'DROP INDEX, DROP CONSTRAINT, DROP NOT NULL e DROP DEFAULT',
+      'DROP INDEX "line_matched_tx";--> statement-breakpoint\nALTER TABLE "a" DROP CONSTRAINT "a_check";--> statement-breakpoint\nALTER TABLE "a" ALTER COLUMN "note" DROP NOT NULL;--> statement-breakpoint\nALTER TABLE "a" ALTER COLUMN "note" DROP DEFAULT;',
+    ],
+    [
+      'ON DELETE de chave estrangeira',
+      'ALTER TABLE "b" ADD CONSTRAINT "b_a_fk" FOREIGN KEY ("a_id") REFERENCES "public"."a"("id") ON DELETE cascade ON UPDATE no action;',
+    ],
+    [
+      'tipo novo e valor novo de enum',
+      'CREATE TYPE "public"."k" AS ENUM(\'X\');--> statement-breakpoint\nALTER TYPE "public"."k" ADD VALUE \'Y\';',
+    ],
+    [
+      'comando proibido só em comentário, texto ou nome',
+      '-- DROP TABLE "a";\n/* TRUNCATE "a"; */\nALTER TABLE "a" ADD COLUMN "rename" text DEFAULT \'delete from a; drop table a\';',
+    ],
+  ])('%s: passa', (_name, sql) => {
+    expect(messages(withNew(sql))).toEqual([]);
+  });
+});
+
+describe('migração que já existe na base', () => {
+  it('editada: o CI falha', () => {
+    const head = new Map(BASE);
+    head.set('0000_init.sql', 'CREATE TABLE "a" ("id" bigint PRIMARY KEY);');
+    expect(messages(head)).toEqual(['0000_init.sql: migração que já existe na base foi editada']);
+  });
+
+  it('apagada: o CI falha', () => {
+    const head = new Map(BASE);
+    head.delete('0000_init.sql');
+    expect(messages(head)).toEqual(['0000_init.sql: migração que já existe na base foi apagada']);
+  });
+
+  it('snapshot editado: o CI falha', () => {
+    const head = new Map(BASE);
+    head.set('meta/0000_snapshot.json', '{"id":"outro"}');
+    expect(messages(head)).toEqual(['meta/0000_snapshot.json: migração que já existe na base foi editada']);
+  });
+
+  it('entrada do diário trocada: o CI falha; entrada nova no fim passa', () => {
+    const head = new Map(BASE);
+    head.set('meta/_journal.json', journal('0000_outra'));
+    expect(messages(head)).toEqual([
+      'meta/_journal.json: entradas que já existem no diário das migrações mudaram',
+    ]);
+    expect(messages(withNew('SELECT 1;'))).toEqual([]);
+  });
+});
+
+describe('o histórico da pasta drizzle/', () => {
+  const dir = join(import.meta.dirname, '..', 'drizzle');
+  const files: MigrationFiles = new Map(
+    readdirSync(dir, { recursive: true, withFileTypes: true })
+      .filter((e) => e.isFile())
+      .map((e) => [
+        relative(dir, join(e.parentPath, e.name)),
+        readFileSync(join(e.parentPath, e.name), 'utf8'),
+      ]),
+  );
+
+  it('sem mudança, passa', () => {
+    expect(checkMigrations(files, files)).toEqual([]);
+  });
+
+  it('nenhuma migração existente seria reprovada nem como nova', () => {
+    expect(checkMigrations(new Map(), files)).toEqual([]);
+  });
+});
