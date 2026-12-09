@@ -42,7 +42,14 @@ export function UploadStatementForm({ cardId, currentMonth }: { cardId: string; 
         htmlFor="ref-month"
         hint="O CSV não informa o período. Use o mês do vencimento: a fatura que vence em 16/11 é a de novembro. No OFX isso é ignorado."
       >
-        <MonthField id="ref-month" name="referenceMonth" around={currentMonth} before={12} after={3} />
+        <MonthField
+          id="ref-month"
+          name="referenceMonth"
+          around={currentMonth}
+          before={12}
+          after={3}
+          emptyLabel="Escolha o mês"
+        />
       </Field>
       <FormError message={state && !state.ok ? state.error : null} />
       <Button type="submit" className="h-11 w-full" disabled={pending}>

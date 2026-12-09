@@ -224,7 +224,7 @@ export function TemplateForm({
             />
           </Field>
           <Field label="Último mês" htmlFor="t-end" hint="Opcional">
-            <MonthField id="t-end" name="endMonth" around={currentMonth} />
+            <MonthField id="t-end" name="endMonth" around={currentMonth} emptyLabel="Sem fim" />
           </Field>
         </div>
       )}
