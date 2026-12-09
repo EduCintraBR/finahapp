@@ -42,6 +42,10 @@ export async function seedOcultar(): Promise<OcultarIds> {
           isNull(categories.parentId),
         ),
       );
+    const [income] = await db
+      .select()
+      .from(categories)
+      .where(and(eq(categories.kind, 'INCOME'), isNull(categories.parentId), isNull(categories.archivedAt)));
     const entry = async (description: string, amount: string, kind: 'EXPENSE' | 'INCOME', paid: boolean) =>
       (
         await createEntry(
@@ -51,7 +55,7 @@ export async function seedOcultar(): Promise<OcultarIds> {
             paid: paid ? 'true' : 'false',
             amount,
             description,
-            categoryId: category!.id,
+            categoryId: (kind === 'INCOME' ? income : category)!.id,
             paymentMethod: 'PIX',
             date: today(),
           }),
