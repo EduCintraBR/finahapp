@@ -247,12 +247,15 @@ test.describe('detector', () => {
     for (const route of [...SCREENS, ...EXTRA_URLS].filter((r) => !(r in NO_MONEY_VISIBLE))) {
       await page.goto(resolve(route));
       await ready(page);
-      let count = 0;
-      // a tela pode navegar sozinha logo após hidratar; repete a leitura até assentar
-      await expect(async () => {
-        count = moneyLeaks(await allRenderedSamples(page, chromium), ALLOWED).length;
-      }, route).toPass({ timeout: 10_000 });
-      if (count === 0) semDinheiro.push(route);
+      // a tela pode navegar sozinha logo após hidratar (ex.: /beneficios redireciona para /cartoes): repete a leitura até assentar
+      try {
+        await expect(async () => {
+          const count = moneyLeaks(await allRenderedSamples(page, chromium), ALLOWED).length;
+          expect(count, route).toBeGreaterThan(0);
+        }).toPass({ timeout: 10_000 });
+      } catch {
+        semDinheiro.push(route);
+      }
     }
     expect(semDinheiro, 'telas sem dinheiro visível: o detector não prova nada nelas').toEqual([]);
   });

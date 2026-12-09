@@ -172,7 +172,8 @@ export async function seedOcultar(): Promise<OcultarIds> {
         (_, t: string, y: string, m: string, d: string) =>
           `<${t}>${addMonths(`${y}-${m}-${d}`, shift).replace(/-/g, '')}`,
       )
-      .replace(/<FITID>1/g, '<FITID>7');
+      // FITID único por execução: o app recusa o mesmo arquivo duas vezes e a spec roda em mais de um projeto no mesmo banco
+      .replace(/<FITID>1/g, `<FITID>7${Date.now()}`);
     const batch = await importAccountStatement(ctx, {
       fileName: 'qa-ocultar-extrato.ofx',
       bytes: new TextEncoder().encode(ofx),
