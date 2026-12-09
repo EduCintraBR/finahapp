@@ -79,6 +79,14 @@ test('Mais: leva às outras seções e fica aceso nelas', async ({ page }) => {
   await noHorizontalScroll(page);
 });
 
+test('Ajustes não mostra os atalhos de teclado no celular (só valem com teclado físico)', async ({
+  page,
+}) => {
+  await page.goto('/ajustes');
+  await expect(page.getByRole('heading', { name: 'Segurança' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Atalhos de teclado' })).toBeHidden();
+});
+
 test('seletor de mês só nas telas que dependem do mês, e o mês escolhido segue pelo Mais', async ({
   page,
 }) => {
