@@ -72,7 +72,9 @@ services:
   app:
     <<: *app
     volumes:
-      - ops_status:/ops-status:ro
+      # `nocopy`: só o worker copia /ops-status da imagem para o volume vazio. Se app e worker copiassem juntos, um
+      # dos dois podia falhar na criação do contêiner com "file exists".
+      - ops_status:/ops-status:ro,nocopy
     # `monitor`: rede só do app com o Uptime Kuma da dev (docker/uptime-kuma). O Kuma não enxerga db, worker nem
     # backup. Na produção a rede existe e fica sem uso.
     networks: [default, monitor]
