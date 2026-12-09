@@ -8,7 +8,7 @@ import { seed, seedConfigFromEnv } from '@/db/seed';
 import { seedCategories } from '@/db/seed-data';
 import { authenticate, beginLogin } from '@/server/auth/authenticate';
 import { LoginRateLimiter } from '@/server/auth/rate-limit';
-import { deriveKey } from '@/server/auth/secret-box';
+import { deriveKeys } from '@/server/auth/secret-box';
 import { validSession } from '@/server/auth/session-check';
 import { totpCode, totpStep } from '@/server/auth/totp';
 import { freshDb } from './helpers';
@@ -106,9 +106,9 @@ describe('seed', () => {
 });
 
 describe('login com 2FA obrigatório (D64)', () => {
-  const key = deriveKey('auth-secret-de-teste');
+  const keys = deriveKeys('auth-secret-de-teste');
   const NOW = 1_800_000_000_000;
-  const deps = (nowMs = NOW) => ({ key, nowMs });
+  const deps = (nowMs = NOW) => ({ ...keys, nowMs });
   const codeAt = (secret: string, nowMs = NOW) => totpCode(secret, totpStep(nowMs));
   const user = async (email: string) =>
     (
@@ -132,7 +132,7 @@ describe('login com 2FA obrigatório (D64)', () => {
 
   /** 1º login: senha → cadastro do autenticador → código confirma. Devolve o segredo e os códigos de recuperação. */
   const enroll = async (limiter: LoginRateLimiter, email: string, password: string) => {
-    const begin = await beginLogin(db, limiter, { email, password, ip: 'x' }, key);
+    const begin = await beginLogin(db, limiter, { email, password, ip: 'x' }, keys);
     if (!begin.ok || begin.step !== 'enroll') throw new Error('esperava cadastro');
     const r = await auth(email, password, codeAt(begin.enrollment.secret), NOW, limiter);
     expect(r.ok).toBe(true);
@@ -143,7 +143,7 @@ describe('login com 2FA obrigatório (D64)', () => {
     await seed(db, seedConfigFromEnv(env));
     const limiter = new LoginRateLimiter();
     const begin = (email: unknown, password: unknown) =>
-      beginLogin(db, limiter, { email, password, ip: 'x' }, key);
+      beginLogin(db, limiter, { email, password, ip: 'x' }, keys);
     const invalid = { ok: false, reason: 'invalid' };
     expect(await begin('eduardo@example.com', 'errada')).toEqual(invalid);
     expect(await begin('ninguem@example.com', 'x')).toEqual(invalid);
@@ -177,7 +177,7 @@ describe('login com 2FA obrigatório (D64)', () => {
         db,
         limiter,
         { email: 'eduardo@example.com', password: 'senha-do-eduardo', ip: 'x' },
-        key,
+        keys,
       ),
     ).toEqual({ ok: true, step: 'code' });
 

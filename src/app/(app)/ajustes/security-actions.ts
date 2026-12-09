@@ -11,12 +11,12 @@ import {
   regenerateRecoveryCodes,
   startAuthenticatorChange,
 } from '@/server/auth/account-security';
-import { appKey } from '@/server/auth/secret-box';
+import { appKeys } from '@/server/auth/secret-box';
 import { runAction } from '@/server/context';
 import { firstIssue } from '@/server/schemas';
 import { getServiceCtx } from '@/server/session';
 
-const deps = () => ({ key: appKey(), nowMs: Date.now() });
+const deps = () => ({ ...appKeys(), nowMs: Date.now() });
 const code = (fd: FormData) => String(fd.get('code') ?? '');
 
 export async function changePasswordAction(

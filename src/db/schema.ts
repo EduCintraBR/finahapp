@@ -105,7 +105,7 @@ export const users = pgTable('users', {
   totpPendingSecret: text('totp_pending_secret'),           // em cadastro (até confirmar o 1º código)
   totpEnabledAt: timestamp('totp_enabled_at', { withTimezone: true }),
   totpLastStep: bigint('totp_last_step', { mode: 'number' }), // último passo de 30 s aceito (sem reuso de código)
-  recoveryCodeHashes: text('recovery_code_hashes').array().notNull().default(sql`'{}'::text[]`), // sha256, uso único
+  recoveryCodeHashes: text('recovery_code_hashes').array().notNull().default(sql`'{}'::text[]`), // uso único; formato em server/auth/recovery-codes.ts
   pendingRecoveryCodeHashes: text('pending_recovery_code_hashes').array().notNull().default(sql`'{}'::text[]`),
   // sobe ao trocar a senha / "sair de todos os aparelhos": sessões com versão antiga deixam de valer
   sessionVersion: integer('session_version').notNull().default(1),

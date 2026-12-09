@@ -15,15 +15,15 @@ import {
 } from '@/server/auth/account-security';
 import { authenticate, beginLogin } from '@/server/auth/authenticate';
 import { LoginRateLimiter } from '@/server/auth/rate-limit';
-import { deriveKey } from '@/server/auth/secret-box';
+import { deriveKeys } from '@/server/auth/secret-box';
 import { validSession } from '@/server/auth/session-check';
 import { totpCode, totpStep } from '@/server/auth/totp';
 import { freshDb } from './helpers';
 
-const key = deriveKey('auth-secret-de-teste');
+const keys = deriveKeys('auth-secret-de-teste');
 const T0 = 1_800_000_000_000;
 const at = (minutes: number) => T0 + minutes * 60_000; // cada etapa num passo de 30 s diferente
-const deps = (nowMs: number) => ({ key, nowMs });
+const deps = (nowMs: number) => ({ ...keys, nowMs });
 const code = (secret: string, nowMs: number) => totpCode(secret, totpStep(nowMs));
 
 let pg: PGlite;
@@ -58,7 +58,7 @@ beforeEach(async () => {
     db,
     new LoginRateLimiter(),
     { email: EMAIL, password: PASSWORD, ip: 'x' },
-    key,
+    keys,
   );
   if (!begin.ok || begin.step !== 'enroll') throw new Error('esperava cadastro');
   ({ secret, recoveryCodes: recovery } = begin.enrollment);
