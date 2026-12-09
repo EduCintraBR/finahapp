@@ -18,6 +18,7 @@ export default function CasaMorePage() {
               href={href}
               icon={<Icon aria-hidden />}
               title={label}
+              chevron
               detail={[description]}
             />
           ))}

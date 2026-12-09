@@ -102,6 +102,21 @@ describe('ListRow', () => {
   it('o link da linha leva o anel de foco para dentro', () => {
     expect(row({ href: '/lancamentos/1' })).toContain('focus-visible:outline-offset-[-2px]');
   });
+
+  it('a seta de navegação só aparece com link e sem valor, escondida do leitor de tela', () => {
+    const arrow = (extra: Record<string, unknown>) =>
+      renderToStaticMarkup(h(ListRow, { title: 'Categorias', ...extra }));
+    const html = arrow({ href: '/categorias', chevron: true });
+    expect(html).toContain('lucide-chevron-right');
+    expect(html).toMatch(
+      /<svg[^>]*aria-hidden="true"[^>]*lucide-chevron-right|lucide-chevron-right[^>]*aria-hidden="true"/,
+    );
+    expect(arrow({ chevron: true })).not.toContain('lucide-chevron-right');
+    expect(arrow({ href: '/categorias', chevron: true, value: 'R$ 1,00' })).not.toContain(
+      'lucide-chevron-right',
+    );
+    expect(arrow({ href: '/categorias' })).not.toContain('lucide-chevron-right');
+  });
 });
 
 describe('ListRowsSkeleton', () => {
