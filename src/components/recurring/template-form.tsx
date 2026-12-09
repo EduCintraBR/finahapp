@@ -19,7 +19,7 @@ export type TemplateDefaults = {
   type: 'FIXED' | 'RECURRING_VARIABLE';
   description: string;
   categoryId: string;
-  amountText: string;
+  amountCents: number;
   dayOfMonth: number;
   paymentMethod: string;
   creditCardId: string | null;
@@ -119,7 +119,7 @@ export function TemplateForm({
 
       <div className="grid grid-cols-2 gap-3">
         <Field label="Valor" htmlFor="t-amount">
-          <MoneyInput id="t-amount" name="amount" required defaultValue={defaults?.amountText} />
+          <MoneyInput id="t-amount" name="amount" required defaultCents={defaults?.amountCents} />
         </Field>
         <Field label="Dia do vencimento" htmlFor="t-day" hint="31 = último dia do mês">
           <Input

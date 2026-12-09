@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { ChevronRight, CreditCard } from 'lucide-react';
 import { CategoryIcon } from '@/components/categories/category-icon';
 import { CashForecastExplorer } from '@/components/dashboard/cash-forecast';
+import { MonthLow } from '@/components/dashboard/month-low';
 import { DueTag } from '@/components/entries/pending-list';
 import { monthSuffix } from '@/components/layout/month-link';
 import { PageHeader } from '@/components/layout/page-header';
@@ -322,16 +323,7 @@ export default async function ForecastPage({ searchParams }: PageProps<'/resumo/
                       <ChevronRight className="size-4" aria-hidden />
                     </span>
                     <Amount cents={m.closingCents} balance className="block text-sm font-semibold" />
-                    {low.date && (
-                      <span
-                        className={cn(
-                          'block text-xs text-muted-foreground',
-                          low.cents < 0 && 'text-destructive',
-                        )}
-                      >
-                        menor em {formatDateBR(low.date).slice(0, 5)}: {formatBRLShort(low.cents)}
-                      </span>
-                    )}
+                    {low.date && <MonthLow cents={low.cents} date={low.date} />}
                   </Link>
                 </li>
               );
@@ -347,15 +339,4 @@ export default async function ForecastPage({ searchParams }: PageProps<'/resumo/
       )}
     </div>
   );
-}
-
-const short = new Intl.NumberFormat('pt-BR', {
-  style: 'currency',
-  currency: 'BRL',
-  notation: 'compact',
-  maximumFractionDigits: 1,
-});
-/** Valor curto só para a faixa dos meses (o exato está no card do mês). */
-function formatBRLShort(cents: Cents) {
-  return short.format(Math.trunc(cents / 100));
 }

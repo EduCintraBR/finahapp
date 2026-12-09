@@ -1,0 +1,61 @@
+'use client';
+
+import { ArrowDownRight, ArrowUpRight } from 'lucide-react';
+import { Amount } from '@/components/money/amount';
+import { useMoney } from '@/components/money/hide-values';
+import type { Cents } from '@/domain/money';
+import { cn } from '@/lib/utils';
+
+/*
+ * Comparações de Relatórios. Com os valores ocultos nenhuma diz a direção (seta, cor, "mais", "acima"), nem quando é
+ * igual: senão o texto ao lado entregaria o que a máscara esconde.
+ */
+
+/** Variação contra o mês anterior. Gastar mais é ruim (cor de saída); gastar menos, bom (cor de entrada). */
+export function Delta({ cents }: { cents: Cents }) {
+  const { hidden } = useMoney();
+  if (hidden) return <Amount cents={cents} />;
+  if (cents === 0) return <span className="text-muted-foreground">igual</span>;
+  const up = cents > 0;
+  const Icon = up ? ArrowUpRight : ArrowDownRight;
+  return (
+    <span className={cn('inline-flex items-center gap-0.5', up ? 'text-expense' : 'text-income')}>
+      <Icon className="size-3.5" aria-hidden />
+      <span className="sr-only">{up ? 'mais' : 'menos'} </span>
+      <Amount cents={Math.abs(cents)} />
+    </span>
+  );
+}
+
+/** Apoio do "vs mês anterior". O percentual vai aqui: ao lado do valor, era cortado em 375px. */
+export function PreviousMonthHint({ cents, prevCents }: { cents: Cents; prevCents: Cents }) {
+  const { hidden } = useMoney();
+  if (hidden || prevCents <= 0 || cents === prevCents)
+    return (
+      <>
+        <Amount cents={prevCents} /> no mês anterior
+      </>
+    );
+  return (
+    <>
+      {Math.round((Math.abs(cents - prevCents) * 100) / prevCents)}% a {cents > prevCents ? 'mais' : 'menos'}{' '}
+      que <Amount cents={prevCents} />
+    </>
+  );
+}
+
+export function AverageHint({ cents, averageCents }: { cents: Cents; averageCents: Cents }) {
+  const { hidden } = useMoney();
+  if (hidden) return null;
+  return <>{cents > averageCents ? 'acima' : cents < averageCents ? 'abaixo' : 'igual'} da média</>;
+}
+
+/** Legenda das setas da lista por categoria; sem setas na tela, volta o texto geral. */
+export function CategoryListHint({ previousMonth }: { previousMonth: string | null }) {
+  const { hidden } = useMoney();
+  return (
+    <>
+      {previousMonth && !hidden ? `Setas: diferença para ${previousMonth}.` : 'Onde foi o dinheiro no mês.'}
+    </>
+  );
+}
