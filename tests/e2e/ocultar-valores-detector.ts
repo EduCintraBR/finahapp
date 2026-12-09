@@ -18,8 +18,9 @@ export const SENTINELS = [
 ];
 
 const PATTERNS: Array<[string, RegExp]> = [
-  ['BRL completo', /[+\-−]?\s*R\$\s*\d[\d.]*,\d{2}/g],
-  ['R$ seguido de dígito', /R\$\s*\d/g],
+  // espaço na mesma linha (NBSP incluso): o "R$" solto de um campo vazio e o 1º dígito da linha seguinte não são um valor
+  ['BRL completo', /[+\-−]?[^\S\r\n]*R\$[^\S\r\n]*\d[\d.]*,\d{2}/g],
+  ['R$ seguido de dígito', /R\$[^\S\r\n]*\d/g],
   ['decimal solto', /(?<![\d.])\d{1,3}(?:\.\d{3})*,\d{2}(?!\d)/g],
   ['compacto', /(?<!\w)\d+(?:,\d)?\s*(?:mil|mi|bi|tri)\b/gi],
 ];
@@ -27,12 +28,12 @@ const PATTERNS: Array<[string, RegExp]> = [
 function withoutKnownNonMoney(sample: TextSample, allowedFragments: string[]) {
   let text = sample.text;
   for (const fragment of allowedFragments) text = text.split(fragment).join('');
-  // A árvore do Chromium parte o texto livre por linha (375 px): um pedaço inteiro, em palavras, do texto
+  // A árvore do Chromium parte o texto livre por linha (375 px): um pedaço (até no meio de uma palavra) do texto
   // permitido também é permitido. Só nos nós de linha da árvore (inlineTextBox/StaticText), nunca no DOM.
   if (sample.where.startsWith('cdp:')) {
     const piece = text.trim();
     for (const fragment of allowedFragments) {
-      if (piece.length >= 8 && ` ${fragment} `.includes(` ${piece} `)) text = '';
+      if (piece.length >= 8 && fragment.includes(piece)) text = '';
     }
   }
   // Quantidade e porcentagem não são dinheiro. Placeholder é isento só no atributo exato.

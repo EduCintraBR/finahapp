@@ -4,8 +4,9 @@
  * vivas e no texto copiado. Depois, os 3 testes exigidos pelo CEO: "Voltar", árvore de acessibilidade e WebKit 375×812.
  * Só dados fictícios (ocultar-valores-seed.ts). Os formatos são provados com o recurso desligado (o detector não é cego).
  *
- * Etapas: SCREENS roda agora (Início, lançamentos, cartões). PENDENTES_B2 é o resto do app: entra em SCREENS quando o
- * #148 (EDU-10) estiver na dev, e o teste de cobertura falha se uma rota nova não estiver em nenhuma lista.
+ * Cobertura: SCREENS varre todas as telas com dinheiro (A, B1 e B2); EXEMPT lista as sem dinheiro, com motivo. O teste de
+ * cobertura falha se uma rota nova não estiver em nenhuma das duas. O arquivo fica depois de valores-ocultos-telas no
+ * alfabeto: o seed do B2 cria empréstimo, orçamento, fixo e benefício, que as outras specs esperam não encontrar.
  * O que isto NÃO prova (VoiceOver/TalkBack/NVDA, Safari e iPhone reais, teclado virtual, limite de 7 dias do cookie
  * no Safari, gesto de voltar do iOS) fica no roteiro manual do EDU-8.
  */
@@ -33,7 +34,9 @@ import { cleanupOcultar, FREE_TEXT, seedOcultar, type OcultarIds } from './ocult
 test.describe.configure({ mode: 'serial' });
 
 const COOKIE = 'finah-hide-values';
-const ALLOWED = [FREE_TEXT]; // exceção deliberada do CEO: texto digitado pela pessoa; só este texto exato
+/** Exemplo fixo do texto de ajuda de /beneficios/novo (benefit-forms.tsx): não é dado da pessoa. Só este trecho exato. */
+const HELP_EXAMPLE = '(ex.: R$ 1.500,00 multibenefícios e R$ 704,00 refeição)';
+const ALLOWED = [FREE_TEXT, HELP_EXAMPLE]; // FREE_TEXT: exceção deliberada do CEO (texto digitado); só os textos exatos
 const CHROMIUM = (name: string) => name === 'chromium';
 
 let page: Page;
@@ -75,13 +78,13 @@ function pageRoutes(dir = APP_DIR, segs: string[] = []): string[] {
   return out.sort();
 }
 
-/** Varridas agora (A + B1). [x] vira o id do seed. */
+/** Toda tela do app com dinheiro (A, B1 e B2). [id], [invoiceId] e [planId] viram o id do seed. */
 const SCREENS = [
   '/',
-  '/lancamentos',
-  '/lancamentos/[id]',
-  '/lancamentos/novo',
-  '/lancamentos/importar',
+  '/ajustes',
+  '/beneficios',
+  '/beneficios/[id]',
+  '/beneficios/novo',
   '/cartoes',
   '/cartoes/novo',
   '/cartoes/[id]',
@@ -89,14 +92,6 @@ const SCREENS = [
   '/cartoes/[id]/importar',
   '/cartoes/faturas/[invoiceId]',
   '/cartoes/compras/[planId]',
-  '/mais',
-];
-/** Dependem do B2 (#148, EDU-10): entram em SCREENS quando ele estiver na dev. Não rodam hoje, e o relatório diz isso. */
-const PENDENTES_B2 = [
-  '/ajustes',
-  '/beneficios',
-  '/beneficios/[id]',
-  '/beneficios/novo',
   '/conta/conferencia',
   '/emprestimos',
   '/emprestimos/[id]',
@@ -105,6 +100,11 @@ const PENDENTES_B2 = [
   '/fixos/[id]',
   '/fixos/novo',
   '/importacoes/[batchId]',
+  '/lancamentos',
+  '/lancamentos/[id]',
+  '/lancamentos/novo',
+  '/lancamentos/importar',
+  '/mais',
   '/orcamentos',
   '/orcamentos/[id]',
   '/relatorios',
@@ -113,7 +113,25 @@ const PENDENTES_B2 = [
   '/resumo/[tipo]',
   '/resumo/previsto',
 ];
-/** Fora do recurso, com motivo. Sem motivo o teste falha. A QA confirma cada uma quando o seed da Casa existir. */
+/**
+ * Telas varridas que não precisam mostrar dinheiro com os valores visíveis: formulário vazio ou menu. O controle exige
+ * dinheiro visível em todas as outras; nestas não afirma nada (o que elas mostram depende das outras specs).
+ */
+const NO_MONEY_VISIBLE: Record<string, string> = {
+  '/beneficios/novo': 'formulário de cadastro vazio',
+  '/cartoes/novo': 'formulário de cadastro vazio',
+  '/cartoes/[id]/em-andamento': 'formulário de parcelamento antigo, vazio',
+  '/cartoes/[id]/importar': 'envio de arquivo, sem linhas',
+  '/conta/conferencia': 'o saldo do app só aparece na prévia e no histórico (teste dedicado nos painéis)',
+  '/emprestimos/novo': 'formulário de cadastro vazio',
+  '/fixos/novo': 'formulário de cadastro vazio',
+  '/lancamentos/importar': 'envio de arquivo, sem linhas',
+  '/lancamentos/novo': 'formulário de lançamento vazio',
+  '/mais': 'menu de atalhos',
+};
+/** Mesmas telas com os outros valores de [tipo] (a rota é uma só, o conteúdo muda). */
+const EXTRA_URLS = ['/resumo/entrou', '/resumo/saiu', '/resumo/a-receber'];
+/** Fora do recurso, com motivo. Sem motivo o teste falha.  */
 const EXEMPT: Record<string, string> = {
   '/ajustes/categorias': 'só nomes e ícones de categoria, sem valor',
   '/categorias': 'só nomes e ícones',
@@ -121,25 +139,30 @@ const EXEMPT: Record<string, string> = {
   '/categorias/nova': 'formulário de nome e ícone',
   '/categorias/subcategorias': 'só nomes de subcategoria, sem valor',
   '/categorias/subcategorias/nova': 'formulário de nome',
-  '/casa': 'estoque da casa: quantidades e locais (conferir com seed da Casa no B2)',
+  '/casa':
+    'estoque da casa: quantidades e locais; sem formatBRL, Amount nem MoneyInput (conferido no código)',
   '/casa/buscar': 'busca por nome de produto',
   '/casa/categorias': 'só nomes',
-  '/casa/compras': 'lista de compras por quantidade (conferir com seed da Casa no B2)',
-  '/casa/entrada': 'entrada de estoque por quantidade (conferir com seed da Casa no B2)',
-  '/casa/estoque': 'estoque por quantidade (conferir com seed da Casa no B2)',
+  '/casa/compras':
+    'lista de compras por quantidade; sem formatBRL, Amount nem MoneyInput (conferido no código)',
+  '/casa/entrada':
+    'entrada de estoque por quantidade; sem formatBRL, Amount nem MoneyInput (conferido no código)',
+  '/casa/estoque': 'estoque por quantidade; sem formatBRL, Amount nem MoneyInput (conferido no código)',
   '/casa/etiquetas': 'só nomes',
   '/casa/locais': 'só nomes',
-  '/casa/lotes/[id]': 'lote por quantidade e validade (conferir com seed da Casa no B2)',
+  '/casa/lotes/[id]':
+    'lote por quantidade e validade; sem formatBRL, Amount nem MoneyInput (conferido no código)',
   '/casa/mais': 'menu',
   '/casa/pessoas': 'só nomes',
-  '/casa/produtos/[id]': 'produto por quantidade (conferir com seed da Casa no B2)',
-  '/casa/produtos/[id]/editar': 'formulário de produto (conferir com seed da Casa no B2)',
-  '/casa/produtos/novo': 'formulário de produto (conferir com seed da Casa no B2)',
+  '/casa/produtos/[id]': 'produto por quantidade; sem formatBRL, Amount nem MoneyInput (conferido no código)',
+  '/casa/produtos/[id]/editar':
+    'formulário de produto; sem formatBRL, Amount nem MoneyInput (conferido no código)',
+  '/casa/produtos/novo': 'formulário de produto; sem formatBRL, Amount nem MoneyInput (conferido no código)',
   '/casa/rodizio': 'rodízio de tarefas',
 };
 
-test('cobertura: toda page.tsx de (app) está em SCREENS, PENDENTES_B2 ou EXEMPT com motivo', () => {
-  const decided = new Set([...SCREENS, ...PENDENTES_B2, ...Object.keys(EXEMPT)]);
+test('cobertura: toda page.tsx de (app) está em SCREENS ou EXEMPT com motivo', () => {
+  const decided = new Set([...SCREENS, ...Object.keys(EXEMPT)]);
   const found = pageRoutes();
   expect(
     found.filter((r) => !decided.has(r)),
@@ -152,14 +175,24 @@ test('cobertura: toda page.tsx de (app) está em SCREENS, PENDENTES_B2 ou EXEMPT
   for (const [route, why] of Object.entries(EXEMPT)) expect(why.length, route).toBeGreaterThan(3);
   test.info().annotations.push({
     type: 'cobertura',
-    description: `varridas ${SCREENS.length}; pendentes do B2 ${PENDENTES_B2.length}; isentas ${Object.keys(EXEMPT).length}`,
+    description: `varridas ${SCREENS.length + EXTRA_URLS.length}; isentas ${Object.keys(EXEMPT).length}`,
   });
 });
 
 function resolve(route: string): string {
   const [, root] = route.split('/');
-  const byRoot: Record<string, string> = { lancamentos: ids.entry, cartoes: ids.card };
+  const byRoot: Record<string, string> = {
+    lancamentos: ids.entry,
+    cartoes: ids.card,
+    beneficios: ids.benefit,
+    emprestimos: ids.loan,
+    fixos: ids.template,
+    orcamentos: ids.budget,
+    relatorios: ids.category,
+  };
   return route
+    .replace('[batchId]', ids.batch)
+    .replace('[tipo]', 'a-pagar')
     .replace('[invoiceId]', ids.invoice)
     .replace('[planId]', ids.plan)
     .replace('[id]', byRoot[root!] ?? 'sem-id');
@@ -204,11 +237,30 @@ test.describe('detector', () => {
     await ready(page);
     expect(await page.locator('main').innerText()).toMatch(/[−-]\s*R\$/);
   });
+
+  /** Controle por rota: com o olho desligado o detector tem que achar dinheiro em toda tela varrida, menos as listadas. */
+  test('controle: com os valores visíveis o detector acha dinheiro em cada tela varrida (menos as sem valor, com motivo)', async ({}, testInfo) => {
+    test.slow();
+    const chromium = CHROMIUM(testInfo.project.use.browserName ?? '');
+    await setHidden(page.context(), false);
+    const semDinheiro: string[] = [];
+    for (const route of [...SCREENS, ...EXTRA_URLS].filter((r) => !(r in NO_MONEY_VISIBLE))) {
+      await page.goto(resolve(route));
+      await ready(page);
+      let count = 0;
+      // a tela pode navegar sozinha logo após hidratar; repete a leitura até assentar
+      await expect(async () => {
+        count = moneyLeaks(await allRenderedSamples(page, chromium), ALLOWED).length;
+      }, route).toPass({ timeout: 10_000 });
+      if (count === 0) semDinheiro.push(route);
+    }
+    expect(semDinheiro, 'telas sem dinheiro visível: o detector não prova nada nelas').toEqual([]);
+  });
 });
 
 // ---------- 3. cada tela, oculta ----------
 test.describe('modo oculto, por rota', () => {
-  for (const route of SCREENS) {
+  for (const route of [...SCREENS, ...EXTRA_URLS]) {
     test(`oculto: ${route}`, async ({}, testInfo) => {
       const chromium = CHROMIUM(testInfo.project.use.browserName ?? '');
       await setHidden(page.context(), true);
@@ -263,24 +315,37 @@ test.describe('modo oculto, por rota', () => {
 
   test('gráficos de valores no tempo viram o bloco "Valores ocultos": sem recharts, sem tabela com número, sem dica com valor', async () => {
     await setHidden(page.context(), true);
-    for (const route of ['/', '/lancamentos']) {
+    const chartRoutes = [
+      '/',
+      '/lancamentos',
+      '/relatorios',
+      '/relatorios/projecao',
+      '/relatorios/categoria/[id]',
+      '/orcamentos/[id]',
+      '/resumo/previsto',
+    ].map(resolve);
+    for (const route of chartRoutes) {
       await page.goto(route);
       await ready(page);
+      // a rosca de categorias fica de propósito (só porcentagens; o total no centro e a legenda saem como máscara)
       expect(
-        await page.locator('.recharts-wrapper, .recharts-surface').count(),
-        `${route}: recharts montado`,
+        await page
+          .locator('.recharts-wrapper')
+          .evaluateAll((els) => els.filter((e) => !e.closest('[aria-label^="Gastos por categoria"]')).length),
+        `${route}: gráfico de valores montado`,
       ).toBe(0);
       expect(
         await page.getByRole('button', { name: /Ver em tabela/ }).count(),
         `${route}: Ver em tabela`,
       ).toBe(0);
-      const hints = await page
+      const labels = await page
         .locator('[title],[aria-label]')
         .evaluateAll((els) =>
-          els
-            .map((e) => `${e.getAttribute('title') ?? ''} ${e.getAttribute('aria-label') ?? ''}`)
-            .filter((t) => /\d,\d{2}|R\$\s*\d/.test(t)),
+          els.map((e) => `${e.getAttribute('title') ?? ''} ${e.getAttribute('aria-label') ?? ''}`),
         );
+      const hints = labels
+        .map((t) => ALLOWED.reduce((text, fragment) => text.split(fragment).join(''), t))
+        .filter((t) => /\d,\d{2}|R\$\s*\d/.test(t));
       expect(hints, `${route}: dica ou rótulo com valor`).toEqual([]);
     }
   });
@@ -340,6 +405,47 @@ test.describe('painéis e formulários', () => {
     expect(bodies.join(' ')).not.toContain('••••');
     expect(bodies.join(' ')).toContain('987,65');
     // o lançamento criado aqui é apagado pelo cleanupOcultar (descrição "QA Ocultar envio")
+  });
+  test('painéis do B2 abertos só pelo botão (orçamento, fixo, benefício, parcela) e prévia da conferência: nenhum valor', async ({}, testInfo) => {
+    test.slow();
+    const chromium = CHROMIUM(testInfo.project.use.browserName ?? '');
+    const sheets: Array<{ route: string; button: string | RegExp; dialog: string }> = [
+      { route: '/orcamentos/[id]', button: 'Mudar o valor', dialog: 'Contas da casa' },
+      { route: '/fixos/[id]', button: 'Editar', dialog: 'Alterar a partir de um mês' },
+      { route: '/beneficios/[id]', button: 'Editar', dialog: 'Editar cartão de benefícios' },
+      { route: '/emprestimos/[id]', button: /^Pagar 1 parcela/, dialog: 'Pagar parcelas' },
+    ];
+    await setHidden(page.context(), true);
+    for (const c of sheets) {
+      await page.goto(resolve(c.route));
+      await ready(page);
+      const sheet = page.getByRole('dialog', { name: c.dialog });
+      await expect(async () => {
+        if (!(await sheet.isVisible()))
+          await page
+            .getByRole('button', { name: c.button, exact: typeof c.button === 'string' })
+            .click({ timeout: 2_000 });
+        await expect(sheet).toBeVisible({ timeout: 1_000 });
+      }, c.route).toPass();
+      expectNoLeaks(await allRenderedSamples(page, chromium), ALLOWED);
+      expect(await maskedFieldsHidden(page), c.route).toEqual([]);
+      await page.keyboard.press('Escape');
+      await expect(sheet).toBeHidden();
+    }
+    // conferência de saldo: a prévia mostra o saldo do app e a diferença; com o olho ligado saem como máscara
+    for (const hidden of [true, false]) {
+      await setHidden(page.context(), hidden);
+      await page.goto('/conta/conferencia');
+      await ready(page);
+      await waitHydrated(page.getByLabel('Saldo no banco'));
+      await page.getByLabel('Saldo no banco').fill('12345');
+      await page.getByRole('button', { name: 'Ver saldo do app nessa data' }).click();
+      await expect(page.getByText(/^Saldo do app em/)).toBeVisible();
+      const leaks = moneyLeaks(await allRenderedSamples(page, chromium), ALLOWED);
+      if (hidden) expect(leaks).toEqual([]);
+      else expect(leaks, 'controle: a prévia com o olho desligado mostra dinheiro').not.toEqual([]);
+    }
+    await setHidden(page.context(), true);
   });
 });
 
@@ -532,6 +638,20 @@ test.describe('@safari-iphone WebKit 375×812 (projeto iphone-webkit)', () => {
 });
 
 // ---------- 7. capturas fictícias (fora do CI): 375/1440 × claro/escuro × oculto/visível ----------
+const CAPTURE_ROUTES = [
+  '/',
+  '/lancamentos',
+  '/cartoes',
+  '/cartoes/faturas/[invoiceId]',
+  '/ajustes',
+  '/orcamentos',
+  '/orcamentos/[id]',
+  '/relatorios',
+  '/emprestimos/[id]',
+  '/fixos/[id]',
+  '/beneficios/[id]',
+  '/resumo/previsto',
+];
 test.describe('@capturas', () => {
   for (const scheme of ['light', 'dark'] as const)
     for (const [w, h] of [
@@ -539,7 +659,7 @@ test.describe('@capturas', () => {
       [1440, 900],
     ] as const)
       for (const hidden of [true, false])
-        for (const route of ['/', '/lancamentos', '/cartoes', '/cartoes/faturas/[invoiceId]']) {
+        for (const route of CAPTURE_ROUTES) {
           test(`@capturas ${route} ${w} ${scheme} ${hidden ? 'oculto' : 'visivel'}`, async () => {
             await page.setViewportSize({ width: w, height: h });
             await page.emulateMedia({ colorScheme: scheme });

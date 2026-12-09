@@ -45,7 +45,7 @@ export default defineConfig({
     {
       // "Ocultar valores" (EDU-8): a varredura de telas e os testes de "Voltar", acessibilidade e toque, no motor do Safari
       name: 'iphone-webkit',
-      testMatch: 'ocultar-valores-varredura.spec.ts',
+      testMatch: 'valores-ocultos-varredura.spec.ts',
       grepInvert: /@capturas/,
       use: { ...devices['iPhone 13'], browserName: 'webkit', viewport: { width: 375, height: 812 } },
     },

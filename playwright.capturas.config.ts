@@ -7,7 +7,7 @@ export default defineConfig({
   projects: [
     {
       name: 'capturas',
-      testMatch: 'ocultar-valores-varredura.spec.ts',
+      testMatch: 'valores-ocultos-varredura.spec.ts',
       grep: /@capturas/,
       use: { ...devices['Desktop Chrome'], browserName: 'chromium' },
     },

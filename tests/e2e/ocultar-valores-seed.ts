@@ -2,10 +2,22 @@
  * Massa fictícia da varredura "Ocultar valores" (EDU-8). Só dados inventados, com o prefixo "QA Ocultar", gravados pelos
  * serviços do próprio app e desfeitos no fim. Valores sentinela: ver SENTINELS em ocultar-valores-detector.ts.
  */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { and, eq, isNull } from 'drizzle-orm';
 import { createDb } from '../../src/db/client';
-import { bankAccounts, categories, transactions, users } from '../../src/db/schema';
-import { today } from '../../src/domain/dates';
+import { bankAccounts, benefitWallets, categories, transactions, users } from '../../src/db/schema';
+import { addMonths, diffMonths, monthStart, today } from '../../src/domain/dates';
+import { importAccountStatement } from '../../src/server/account-imports';
+import {
+  createBenefitCard,
+  createBenefitSpend,
+  deleteBenefitSpend,
+  endBenefitCard,
+} from '../../src/server/benefits';
+import { setBudget, stopBudget } from '../../src/server/budgets';
+import { createLoan, deleteLoan } from '../../src/server/loans';
+import { createTemplate, deleteTemplate } from '../../src/server/recurring';
 import { archiveCard, createCard } from '../../src/server/cards';
 import { createCardPurchase, deleteCardPurchase } from '../../src/server/card-purchases';
 import { createEntry, removeEntry } from '../../src/server/entries';
@@ -21,6 +33,14 @@ export type OcultarIds = {
   invoice: string;
   plan: string;
   entries: string[];
+  /** B2 (EDU-10): uma peça de cada tela de planejamento, relatórios e importação */
+  loan: string;
+  budget: string;
+  template: string;
+  benefit: string;
+  benefitSpend: string;
+  batch: string;
+  category: string;
   /** saldo inicial antes de a conta ficar negativa: a limpeza o devolve */
   account: { id: string; openingBalanceCents: number };
 };
@@ -90,6 +110,73 @@ export async function seedOcultar(): Promise<OcultarIds> {
         date: today(),
       }),
     );
+    // B2: empréstimo, orçamento estourado, fixo, benefício com gasto e extrato importado (tudo fictício)
+    const nextMonth = addMonths(monthStart(today()), 1);
+    const loan = await createLoan(
+      ctx,
+      S.loanInput.parse({
+        name: 'QA Ocultar Empréstimo',
+        principal: '4.000,00',
+        total: '4.567,89',
+        installments: '3',
+        receivedDate: today(),
+        firstDueDate: addMonths(today(), 1),
+      }),
+    );
+    const budget = await setBudget(
+      ctx,
+      S.budgetInput.parse({ categoryId: category!.id, amount: '1.000,00', fromMonth: monthStart(today()) }),
+    );
+    const template = await createTemplate(
+      ctx,
+      S.templateInput.parse({
+        type: 'FIXED',
+        direction: 'EXPENSE',
+        description: 'QA Ocultar Fixo',
+        categoryId: category!.id,
+        amount: '310,07',
+        dayOfMonth: '15',
+        paymentMethod: 'PIX',
+        startMonth: monthStart(today()),
+      }),
+    );
+    const benefit = await createBenefitCard(
+      ctx,
+      S.benefitCardInput.parse({
+        name: 'QA Ocultar Benefício',
+        creditRule: 'DAY_OF_MONTH',
+        creditDay: '5',
+        startMonth: nextMonth,
+        wallets: [{ name: 'QA Ocultar Carteira', monthlyCredit: '999,99', openingBalance: '1.234,56' }],
+      }),
+    );
+    const [wallet] = await db
+      .select()
+      .from(benefitWallets)
+      .where(eq(benefitWallets.benefitCardId, benefit.id));
+    const spend = await createBenefitSpend(
+      ctx,
+      S.benefitSpendInput.parse({
+        walletId: wallet!.id,
+        amount: '310,07',
+        description: 'QA Ocultar gasto do benefício',
+        categoryId: category!.id,
+        date: today(),
+      }),
+    );
+    // outro extrato que o das outras specs: FITID próprio e datas trazidas para perto de hoje
+    const shift = Math.max(0, diffMonths(today(), '2026-10-18'));
+    const ofx = readFileSync(join(process.cwd(), 'tests/fixtures/nubank-account.ofx'), 'utf8')
+      .replace(
+        /<(DTPOSTED|DTSTART|DTEND|DTASOF)>(\d{4})(\d{2})(\d{2})/g,
+        (_, t: string, y: string, m: string, d: string) =>
+          `<${t}>${addMonths(`${y}-${m}-${d}`, shift).replace(/-/g, '')}`,
+      )
+      .replace(/<FITID>1/g, '<FITID>7');
+    const batch = await importAccountStatement(ctx, {
+      fileName: 'qa-ocultar-extrato.ofx',
+      bytes: new TextEncoder().encode(ofx),
+    });
     // o app não deixa pagar além do saldo sem aporte: a conta fica negativa (sinal e vermelho que a máscara precisa tirar)
     // baixando o saldo inicial, e a limpeza o devolve
     const [account] = await db.select().from(bankAccounts).limit(1);
@@ -103,6 +190,13 @@ export async function seedOcultar(): Promise<OcultarIds> {
       invoice: purchase.invoiceId,
       plan: purchase.planId,
       entries,
+      loan: loan.id,
+      budget: budget.id,
+      template: template.id,
+      benefit: benefit.id,
+      benefitSpend: spend.transactionId,
+      batch: batch.batchId,
+      category: category!.id,
       account: { id: account!.id, openingBalanceCents: account!.openingBalanceCents },
     };
   } finally {
@@ -118,6 +212,18 @@ export async function cleanupOcultar(ids: OcultarIds) {
       .update(bankAccounts)
       .set({ openingBalanceCents: ids.account.openingBalanceCents })
       .where(eq(bankAccounts.id, ids.account.id));
+    // B2: o que dá para desfazer sai; o extrato importado e as linhas dele ficam (o app não os apaga)
+    await deleteBenefitSpend(ctx, ids.benefitSpend).catch((e) =>
+      console.warn('limpeza: gasto do benefício', String(e)),
+    );
+    await endBenefitCard(ctx, ids.benefit, monthStart(addMonths(today(), 1))).catch((e) =>
+      console.warn('limpeza: benefício', String(e)),
+    );
+    await deleteTemplate(ctx, ids.template).catch((e) => console.warn('limpeza: fixo', String(e)));
+    await stopBudget(ctx, ids.budget, monthStart(today())).catch((e) =>
+      console.warn('limpeza: orçamento', String(e)),
+    );
+    await deleteLoan(ctx, ids.loan).catch((e) => console.warn('limpeza: empréstimo', String(e)));
     await deleteCardPurchase(ctx, ids.plan).catch((e) => console.warn('limpeza: compra', String(e)));
     await archiveCard(ctx, ids.card).catch((e) => console.warn('limpeza: cartão', String(e)));
     // lançamento criado pelo próprio teste do formulário
