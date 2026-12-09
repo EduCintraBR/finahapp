@@ -655,13 +655,19 @@ function otherInvoiceMessage(
   const fileMonth = formatMonthLabel(file.referenceMonth);
   const boundaryMonth = formatMonthLabel(boundary.referenceMonth);
   const closed = compareDates(today, boundary.closingDate) >= 0;
+  const far = Math.abs(diffMonths(file.referenceMonth, target.referenceMonth)) > 1;
+  // fatura anterior criada só por esta tentativa: o fechamento vem da regra do cartão, não de uma fatura do app
+  const source = !later && !targetExisted ? 'Pela regra do cartão' : 'No app';
+  const label = `Pela data (${formatDateBR(date)}), esta compra ${otherInvoiceLabel(file, target)}.`;
+  // a mais de 1 mês depois, o fechamento da fatura do arquivo não explica o destino: a frase sai
   const reason =
-    `Pela data (${formatDateBR(date)}), esta compra ${otherInvoiceLabel(file, target)}. ` +
-    `No app, a fatura de ${boundaryMonth} ${closed ? 'fechou' : 'fecha'} em ${formatDateBR(boundary.closingDate)}.`;
+    later && far
+      ? label
+      : `${label} ${source}, a fatura de ${boundaryMonth} ${closed ? 'fechou' : 'fecha'} em ${formatDateBR(boundary.closingDate)}.`;
   const pick =
     'escolha-a nesta linha, em "Conciliar com um lançamento que já existe". Se ignorar a linha, a compra não entra no app.';
 
-  if (Math.abs(diffMonths(file.referenceMonth, target.referenceMonth)) > 1) {
+  if (far) {
     return `${reason} Lance a compra à mão neste cartão, na data certa (ela fica na fatura de ${formatMonthLabel(target.referenceMonth)}), e ${pick}`;
   }
   if (!closed && (later || targetExisted)) {
