@@ -205,6 +205,10 @@ test('etiquetas: 1/4 de A4 por embalagem, com QR; dá para pular posições da f
   const sheet1 = page.getByRole('region', { name: 'Folha 1' });
   await expect(sheet1.getByAltText('QR do lote ARR-03')).toHaveCount(1);
   await expect(sheet1).toContainText('ARR-03');
+  // o rótulo da etiqueta: embalagem e conteúdo de cada uma ("garrafa PET de 2,5 kg")
+  const label = sheet1.getByTestId('stock-label');
+  await expect(label).toHaveCount(1);
+  await expect(label.getByText('garrafa PET de 2,5 kg', { exact: true })).toBeVisible();
 
   await page.getByLabel('Quantas etiquetas', { exact: true }).fill('3');
   await page.getByLabel('Começar na posição', { exact: true }).selectOption('3');
