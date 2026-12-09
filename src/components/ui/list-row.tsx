@@ -1,11 +1,13 @@
 import Link from 'next/link';
+import { ChevronRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 /**
  * Linha de lista (DESIGN.md §8): ícone da categoria num quadrado vazado de 32px, título 16px/550, detalhe 13px em tinta
  * 2 com vírgulas (nunca " · "), valor à direita. 64px no toque e 52px com ponteiro fino. Com `href`, a linha inteira
  * é o link; a `action` (ex.: "Paguei") fica fora do link, para não aninhar controles, e leva o valor para o começo
- * da linha de detalhe ("− R$ 890,00 [Atrasada desde 28/11]").
+ * da linha de detalhe ("− R$ 890,00 [Atrasada desde 28/11]"). `chevron` põe a seta de navegação no fim da linha (telas
+ * "Mais"); só vale com `href` e sem `value`.
  */
 export function ListRow({
   icon,
@@ -15,6 +17,7 @@ export function ListRow({
   by,
   href,
   action,
+  chevron,
   className,
   ...props
 }: Omit<React.ComponentProps<'li'>, 'title' | 'value'> & {
@@ -27,6 +30,8 @@ export function ListRow({
   by?: { initial: string; name: string };
   href?: string;
   action?: React.ReactNode;
+  /** seta de navegação no fim da linha; só com `href` e sem `value` */
+  chevron?: boolean;
 }) {
   // Com `action` (ex.: "Paguei"), o valor sai da direita e abre a 2ª linha, antes da situação (esboço UX §7.1): o título
   // fica com a largura toda ao lado da ação e a Tag de atraso não disputa espaço com o valor.
@@ -74,6 +79,9 @@ export function ListRow({
       </span>
       {value !== undefined && !valueInDetail && (
         <span className="shrink-0 text-right text-base">{value}</span>
+      )}
+      {chevron && href && value === undefined && (
+        <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
       )}
     </>
   );

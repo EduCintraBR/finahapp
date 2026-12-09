@@ -25,6 +25,7 @@ export default async function MorePage({ searchParams }: PageProps<'/mais'>) {
               href={withMonth(href, params)}
               icon={<Icon />}
               title={label}
+              chevron
               detail={description ? [description] : undefined}
             />
           ))}
