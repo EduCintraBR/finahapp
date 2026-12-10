@@ -1,7 +1,12 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { checkMigrations, forbiddenCommands, type MigrationFiles } from './migration-guard';
+import {
+  checkMigrations,
+  forbiddenCommands,
+  type MigrationFiles,
+  NOT_NULL_WITHOUT_DEFAULT,
+} from './migration-guard';
 
 const journal = (...tags: string[]) =>
   JSON.stringify({
@@ -55,6 +60,25 @@ describe('migração nova com comando que a versão anterior não aguenta', () =
     ['DROP TABLE', 'UPDATE "a" SET "n" = \'/*\';\nDROP TABLE "b"; -- */'],
     ['DROP TABLE', 'UPDATE "a" SET "n" = E\'\\\'--\';\nDROP TABLE "b";'],
     ['DROP TABLE', 'UPDATE "a" SET "n" = \'a"b\';\nDROP TABLE "b"; -- "'],
+    // CASE ... THEN dentro de um CHECK não esconde o DROP COLUMN seguinte no mesmo ALTER TABLE
+    [
+      'DROP COLUMN',
+      'ALTER TABLE "a" ADD CONSTRAINT "k" CHECK (CASE WHEN "x" THEN true END), DROP COLUMN "b";',
+    ],
+    [
+      'DROP COLUMN',
+      'ALTER TABLE "a" ADD CONSTRAINT "k" CHECK (CASE WHEN "x" THEN true ELSE false END), DROP "b";',
+    ],
+    // coluna nova obrigatória sem valor padrão: a versão anterior não preenche
+    [NOT_NULL_WITHOUT_DEFAULT, 'ALTER TABLE "a" ADD COLUMN "b" integer NOT NULL;'],
+    [NOT_NULL_WITHOUT_DEFAULT, 'ALTER TABLE "a" ADD "b" integer NOT NULL;'],
+    [NOT_NULL_WITHOUT_DEFAULT, 'ALTER TABLE "a" ADD COLUMN IF NOT EXISTS "b" integer NOT NULL;'],
+    [
+      NOT_NULL_WITHOUT_DEFAULT,
+      'ALTER TABLE "a" ADD COLUMN "x" text, ADD COLUMN "b" numeric(10, 2) NOT NULL;',
+    ],
+    [NOT_NULL_WITHOUT_DEFAULT, 'ALTER TABLE "a" ADD COLUMN "b" integer DEFAULT NULL NOT NULL;'],
+    [NOT_NULL_WITHOUT_DEFAULT, 'DO $$ BEGIN ALTER TABLE "a" ADD "b" integer NOT NULL; END $$;'],
   ])('%s: o CI falha', (command, sql) => {
     expect(forbiddenCommands(sql)).toEqual([command]);
     const [finding, ...rest] = messages(withNew(sql));
@@ -66,6 +90,11 @@ describe('migração nova com comando que a versão anterior não aguenta', () =
   it('a mensagem lista todos os comandos achados no arquivo', () => {
     const sql = 'DROP TABLE "x";--> statement-breakpoint\nTRUNCATE "y";';
     expect(messages(withNew(sql))[0]).toContain('tem DROP TABLE, TRUNCATE.');
+  });
+
+  it('coluna nova NOT NULL sem DEFAULT: a mensagem diz como resolver', () => {
+    const [finding] = messages(withNew('ALTER TABLE "a" ADD COLUMN "b" integer NOT NULL;'));
+    expect(finding).toContain('ponha um DEFAULT ou crie a coluna aceitando NULL');
   });
 
   it('com a marca de aprovação citando a issue, passa', () => {
@@ -111,6 +140,23 @@ describe('migração nova comum', () => {
     [
       'bloco DO do drizzle que só cria chave estrangeira',
       'DO $$ BEGIN\n ALTER TABLE "b" ADD CONSTRAINT "b_a_fk" FOREIGN KEY ("a_id") REFERENCES "public"."a"("id") ON DELETE cascade;\nEXCEPTION\n WHEN duplicate_object THEN null;\nEND $$;',
+    ],
+    [
+      'coluna nova NOT NULL com DEFAULT',
+      'ALTER TABLE "a" ADD COLUMN "b" integer DEFAULT 0 NOT NULL;--> statement-breakpoint\nALTER TABLE "a" ADD "c" boolean NOT NULL DEFAULT false, ADD COLUMN "d" timestamp DEFAULT now() NOT NULL;',
+    ],
+    ['tabela nova com coluna NOT NULL', 'CREATE TABLE "b" ("id" uuid PRIMARY KEY, "n" integer NOT NULL);'],
+    [
+      'CHECK com IS NOT NULL',
+      'ALTER TABLE "a" ADD COLUMN "b" integer CHECK ("b" IS NOT NULL);--> statement-breakpoint\nALTER TABLE "a" ADD CONSTRAINT "k" CHECK ("b" IS NOT NULL), ADD CHECK (CASE WHEN "b" IS NOT NULL THEN true END);',
+    ],
+    [
+      'coluna que o banco preenche (serial, identidade, gerada)',
+      'ALTER TABLE "a" ADD COLUMN "s" serial NOT NULL, ADD "t" bigserial NOT NULL;--> statement-breakpoint\nALTER TABLE "a" ADD COLUMN "i" integer GENERATED ALWAYS AS IDENTITY NOT NULL, ADD COLUMN "g" integer GENERATED ALWAYS AS ("s" * 2) STORED NOT NULL;',
+    ],
+    [
+      'CHECK com CASE sem DROP',
+      'ALTER TABLE "a" ADD CONSTRAINT "k" CHECK (CASE WHEN "x" THEN true ELSE false END);',
     ],
     [
       'comando proibido só em comentário, texto ou nome',

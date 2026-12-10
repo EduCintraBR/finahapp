@@ -32,22 +32,64 @@ const ALTER_TABLE_SAFE_DROP = /^(?:CONSTRAINT|NOT NULL|DEFAULT|IDENTITY|EXPRESSI
 // Fim de comando: `;`, a borda de um corpo `$$ ... $$` (DO, função) e o começo de um bloco PL/pgSQL,
 // para um DROP dentro de `DO $$ BEGIN ... END $$` ser olhado como comando próprio.
 const STATEMENT_BREAK = /;|\$\w*\$|\b(?:BEGIN|THEN|ELSE|LOOP)\b/i;
+// Corte só por `;` e pela borda de `$$`: um `CASE WHEN ... THEN` no meio de um ALTER TABLE não parte o comando.
+const BODY_BREAK = /;|\$\w*\$/;
+
+export const NOT_NULL_WITHOUT_DEFAULT = 'ADD COLUMN NOT NULL sem DEFAULT';
+
+const statementsOf = (sql: string, split: RegExp) =>
+  stripSql(sql)
+    .split(split)
+    .map((s) => s.replace(/\s+/g, ' ').trim().toUpperCase())
+    .filter(Boolean);
+
+/** Partes de um comando fora de parênteses, separadas pelas vírgulas desse nível. Parêntese sem par corta o resto. */
+function topLevelParts(s: string): string[] {
+  const parts = [''];
+  let depth = 0;
+  for (const ch of s) {
+    if (ch === '(') depth++;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
+    else if (depth === 0) {
+      if (ch === ',') parts.push('');
+      else parts[parts.length - 1] += ch;
+    }
+  }
+  return parts.map((p) => p.replace(/\s+/g, ' ').trim());
+}
+
+// ADD de coluna (a palavra COLUMN é opcional); ADD de restrição não conta.
+const ADD_COLUMN =
+  /^ADD (?:COLUMN )?(?:IF NOT EXISTS )?(?!(?:CONSTRAINT|PRIMARY KEY|UNIQUE|CHECK|FOREIGN KEY|EXCLUDE)\b)(\S.*)$/;
+// Coluna que o próprio banco preenche: serial, identidade ou coluna gerada.
+const FILLED_BY_DB = /^\S+ (?:SMALL|BIG)?SERIAL[248]?\b|\bGENERATED\b/;
+
+/** Achados de um ALTER TABLE: DROP de coluna e coluna nova obrigatória que a versão anterior não preenche. */
+function alterTableFindings(s: string, found: Set<string>): void {
+  if (!s.startsWith('ALTER TABLE ')) return;
+  for (const rest of s.split(/\bDROP /).slice(1)) {
+    if (!ALTER_TABLE_SAFE_DROP.test(rest)) found.add('DROP COLUMN');
+  }
+  const actions = /^ALTER TABLE (?:IF EXISTS )?(?:ONLY )?\S+ (.*)$/.exec(s);
+  if (!actions) return;
+  for (const part of topLevelParts(actions[1]!)) {
+    const column = ADD_COLUMN.exec(part)?.[1];
+    if (!column || FILLED_BY_DB.test(column)) continue;
+    const notNull = /\bNOT NULL\b/.test(column.replace(/\bIS NOT NULL\b/g, ''));
+    const hasDefault = /\bDEFAULT (?!NULL\b)\S/.test(column);
+    if (notNull && !hasDefault) found.add(NOT_NULL_WITHOUT_DEFAULT);
+  }
+}
 
 /** Comandos que a versão anterior do app pode não aguentar. O texto da lista vai na mensagem do CI. */
 export function forbiddenCommands(sql: string): string[] {
   const found = new Set<string>();
-  const statements = stripSql(sql)
-    .split(STATEMENT_BREAK)
-    .map((s) => s.replace(/\s+/g, ' ').trim().toUpperCase())
-    .filter(Boolean);
-  for (const s of statements) {
+  // 2ª leitura com corte só por `;` e `$$`: pega o ALTER TABLE que o corte em THEN/ELSE partiria ao meio.
+  for (const s of statementsOf(sql, BODY_BREAK)) alterTableFindings(s, found);
+  for (const s of statementsOf(sql, STATEMENT_BREAK)) {
     const drop = /^DROP (MATERIALIZED VIEW|[A-Z]+)\b/.exec(s);
     if (drop && drop[1] !== 'INDEX') found.add(`DROP ${drop[1]}`);
-    if (s.startsWith('ALTER TABLE ')) {
-      for (const rest of s.split(/\bDROP /).slice(1)) {
-        if (!ALTER_TABLE_SAFE_DROP.test(rest)) found.add('DROP COLUMN');
-      }
-    }
+    alterTableFindings(s, found);
     if (/\bRENAME\b/.test(s)) found.add('RENAME');
     if (/\bALTER (?:COLUMN )?\S+ (?:SET DATA )?TYPE\b/.test(s)) found.add('mudança de tipo de coluna');
     if (/\bSET NOT NULL\b/.test(s)) found.add('SET NOT NULL');
@@ -108,7 +150,10 @@ export function checkMigrations(base: MigrationFiles, head: MigrationFiles): Fin
       file: path,
       message:
         `tem ${commands.join(', ')}. Apagar ou mudar do banco vai numa publicação depois da que tirou o uso do código; ` +
-        'com essa publicação já em produção, ponha na migração a linha "-- destrutiva-aprovada: EDU-<número>"',
+        'com essa publicação já em produção, ponha na migração a linha "-- destrutiva-aprovada: EDU-<número>"' +
+        (commands.includes(NOT_NULL_WITHOUT_DEFAULT)
+          ? '. Coluna nova NOT NULL: a versão anterior não preenche a coluna; ponha um DEFAULT ou crie a coluna aceitando NULL'
+          : ''),
     });
   }
 
