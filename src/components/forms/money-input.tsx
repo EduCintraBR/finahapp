@@ -20,8 +20,8 @@ const noopSubscribe = () => () => {};
  * formulário, só sem aparecer: é ele que guarda e envia o valor, e a máscara nunca é enviada. Clique, toque, Enter ou
  * Espaço mostram o valor; foco (Tab, abertura de painel) e dígito não. Sair do campo ou usar o olho oculta de novo.
  *
- * `data-hydrated="true"` só aparece depois que o React assume o campo no navegador (antes disso a máscara não roda
- * e o que for digitado se perde). Os testes E2E esperam por ele antes de preencher o formulário.
+ * `data-hydrated="true"` só aparece depois que o React assume o campo no navegador. Antes disso a máscara não roda, e o
+ * campo fica somente leitura. Os testes E2E esperam por ele antes de preencher o formulário.
  */
 export function MoneyInput({
   className,
@@ -117,6 +117,9 @@ export function MoneyInput({
         // aqui, reenviar manda o que a pessoa escreveu, e não o valor antigo escondido pela máscara
         {...(value === undefined ? { defaultValue: typed ?? initial } : { value })}
         id={masked ? undefined : id}
+        // sem o React a máscara não roda e um <form action> já envia: "9990" iria como R$ 9.990,00. Até assumir, não aceita
+        // digitação; o envio leva o valor inicial (o salvo, já com vírgula) ou vazio, que o servidor recusa quando é obrigatório
+        readOnly={!hydrated || props.readOnly}
         className={cn('pl-9 text-base tabular-nums', className, masked && 'hidden')}
         data-hydrated={hydrated ? 'true' : undefined}
         onFocus={(e) => {

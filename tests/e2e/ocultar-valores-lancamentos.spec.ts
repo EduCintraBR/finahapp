@@ -6,7 +6,7 @@
 import { expect, test, type Locator, type Page, type Request } from '@playwright/test';
 import { today } from '../../src/domain/dates';
 import { e2eEnv } from './env';
-import { pickCategory, waitHydrated } from './forms';
+import { pickCategory, typeInto, waitHydrated, withoutReact } from './forms';
 import { homePending, openPayment, visibleText } from './home';
 import { login } from './login';
 import { expectNoMoney } from './money';
@@ -110,25 +110,6 @@ test('campo novo: mostra ao digitar, oculta ao sair, revela só por ação e gra
   await expect(page.getByRole('link', { name: /valor oculto, editada/ })).toContainText('12.345,67');
 });
 
-/** Segura os scripts do Next: a página chega do servidor, mas o React só assume no `release()`. Solta sempre no fim. */
-async function withoutReact(run: (release: () => void) => Promise<void>) {
-  let release = () => {};
-  const held = new Promise<void>((resolve) => (release = resolve));
-  const scripts = /\/_next\/static\/.*\.js/;
-  await page.route(scripts, async (route) => {
-    await held;
-    // enviar sem o React troca de página: o pedido preso já foi cancelado pelo navegador
-    await route.continue().catch(() => {});
-  });
-  try {
-    await run(release);
-  } finally {
-    // com falha no meio, os scripts presos travariam os testes seguintes deste arquivo
-    release();
-    await page.unroute(scripts);
-  }
-}
-
 /** Abre o formulário sem esperar o React. A página chega em partes (loading.tsx): o campo de valor fica escondido até a
  * parte dele chegar, e digitar antes disso perde as teclas (EDU-55). Espera o campo aparecer, como a pessoa espera. */
 async function openBeforeReact() {
@@ -141,14 +122,17 @@ async function openBeforeReact() {
 
 test('digitar antes de o React assumir a página não grava um valor 100 vezes maior', async () => {
   await setHidden(true);
-  await withoutReact(async (release) => {
+  await withoutReact(page, async (release) => {
     const value = await openBeforeReact();
-    await value.pressSequentially('9990');
-    await expect(value).toHaveValue('9990'); // sem o React, ainda sem a máscara de centavos
+    // sem o React a máscara de centavos não roda: o campo fica somente leitura e o "9990" não entra
+    await expect(value).toHaveAttribute('readonly', '');
+    await typeInto(value, '9990');
+    await expect(value).toHaveValue('');
     await expect(value).not.toHaveAttribute('data-hydrated', 'true');
 
     release();
     await waitHydrated(value);
+    await expect(value).not.toHaveAttribute('readonly');
     await expect(value).toHaveValue('');
     await value.pressSequentially('9990');
     await expect(value).toHaveValue('99,90');
@@ -165,14 +149,14 @@ test('enviar antes de o React assumir a página não grava nada', async () => {
   };
   page.on('request', onRequest);
   try {
-    await withoutReact(async () => {
+    await withoutReact(page, async () => {
       const value = await openBeforeReact();
-      await value.pressSequentially('9990');
+      await typeInto(value, '9990');
       await page.getByLabel('Descrição').pressSequentially(description);
-      await expect(value).toHaveValue('9990');
+      await expect(value).toHaveValue('');
       await expect(value).not.toHaveAttribute('data-hydrated', 'true');
       await page.getByRole('button', { name: 'Lançar' }).click();
-      // sem o React, o navegador só recarrega a página; nenhuma action recebe o "9990"
+      // sem o React, o navegador só recarrega a página; nenhuma action recebe o formulário
       await expect(page).toHaveURL(/\/lancamentos\/novo\?/);
     });
   } finally {
