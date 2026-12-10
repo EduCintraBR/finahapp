@@ -43,7 +43,7 @@ async function post(description: string, cents: number, kind: 'Receita' | 'Despe
   await pickCategory(page, kind === 'Receita' ? 'Salário CLT' : 'Contas da casa');
   await page.locator('#date').fill(today());
   if (done) await page.getByLabel(kind === 'Receita' ? 'Recebi' : 'Já paguei').check();
-  await page.getByRole('button', { name: 'Lançar' }).click();
+  await page.getByRole('button', { name: 'Lançar', exact: true }).click();
   await expect(page).toHaveURL(/\/lancamentos(\?|$)/);
 }
 
@@ -87,7 +87,7 @@ test('campo novo: mostra ao digitar, oculta ao sair, revela só por ação e gra
   expect(await tag(value)).toBe('BUTTON');
 
   await pickCategory(page, 'Contas da casa');
-  await page.getByRole('button', { name: 'Lançar' }).click();
+  await page.getByRole('button', { name: 'Lançar', exact: true }).click();
   await expect(page).toHaveURL(/\/lancamentos(\?|$)/);
   const row = page.getByRole('link', { name: /Compra com valor oculto/ });
   await expect(row).toContainText('R$ ••••');

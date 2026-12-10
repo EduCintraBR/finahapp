@@ -12,7 +12,7 @@
  */
 import { readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type Page, type Request } from '@playwright/test';
 import { today } from '../../src/domain/dates';
 import { e2eEnv } from './env';
 import { pickCategory, waitHydrated } from './forms';
@@ -245,6 +245,32 @@ test.describe('detector', () => {
     expect(moneyLeaks(attr(`${uuid}31007`))).not.toEqual([]); // sem fronteira: não é UUID, a sentinela fica
   });
 
+  test('linha da árvore do Chromium: só é isento o que, no nó de origem, é de um trecho permitido inteiro', () => {
+    const line = (text: string, origin?: string): TextSample[] => [{ where: 'cdp:ax[0]:name', text, origin }];
+    // pedaço igual ao do texto permitido, mas sem o trecho inteiro na origem
+    expect(moneyLeaks(line('R$ 300,00'), ALLOWED)).not.toEqual([]);
+    expect(moneyLeaks(line('R$ 300,00', 'Falta pagar R$ 300,00'), ALLOWED)).not.toEqual([]);
+    expect(moneyLeaks(line('R$ 1.500,00', 'Saldo de R$ 1.500,00'), ALLOWED)).not.toEqual([]);
+    // com o trecho inteiro na origem: o corte pode cair no meio de uma palavra
+    expect(moneyLeaks(line('cela R$ 300,00', FREE_TEXT), ALLOWED)).toEqual([]);
+    expect(moneyLeaks(line('300,00', FREE_TEXT), ALLOWED)).toEqual([]);
+    // no desktop a linha leva o fim do exemplo e o que vem depois dele
+    const help = `Cada carteira ${HELP_EXAMPLE}. Fim.`;
+    expect(moneyLeaks(line('704,00 refeição). Fim.', help), ALLOWED)).toEqual([]);
+    // o que está fora do trecho continua pego, na mesma linha ou repetido na origem
+    expect(moneyLeaks(line('300,00 e 12,00', `${FREE_TEXT} e 12,00`), ALLOWED)).not.toEqual([]);
+    expect(moneyLeaks(line('R$ 300,00', `${FREE_TEXT} e R$ 300,00`), ALLOWED)).not.toEqual([]);
+  });
+
+  test('atributos content (meta) e href também são lidos; arquivo do Next com hash não é valor', async () => {
+    const leaks = async (html: string) => moneyLeaks(await domSamples(page, html));
+    expect(await leaks('<meta name="description" content="Saldo R$ 310,07">')).not.toEqual([]);
+    expect(await leaks('<a href="/lancamentos?valor=31007">x</a>')).not.toEqual([]);
+    expect(await leaks('<a href="/lancamentos?valor=999%2C99">x</a>')).not.toEqual([]);
+    expect(await leaks('<link rel="stylesheet" href="/_next/static/css/a31007.css?v=123456">')).toEqual([]);
+    expect(await leaks('<a href="/lancamentos?mes=2026-12">x</a>')).toEqual([]);
+  });
+
   test('com os valores VISÍVEIS o detector acha cada formato presente nas telas varridas', async ({}, testInfo) => {
     const chromium = CHROMIUM(testInfo.project.use.browserName ?? '');
     await setHidden(page.context(), false);
@@ -425,11 +451,13 @@ test.describe('painéis e formulários', () => {
     await page.getByRole('radio', { name: 'Despesa' }).click();
     await page.locator('#date').fill(today());
     const bodies: string[] = [];
-    page.on('request', (r) => {
+    const keepBody = (r: Request) => {
       if (r.method() === 'POST') bodies.push(r.postData() ?? '');
-    });
-    await page.getByRole('button', { name: 'Lançar' }).click();
+    };
+    page.on('request', keepBody);
+    await page.getByRole('button', { name: 'Lançar', exact: true }).click();
     await expect(page).toHaveURL(/\/lancamentos(\?|$)/);
+    page.off('request', keepBody); // a página é compartilhada pelos testes seguintes
     const amountFields = bodies.flatMap((b) => b.match(/name="[^"]*(?:amount|valor)[^"]*"/gi) ?? []);
     expect(amountFields.length, 'campos de valor no envio').toBe(1);
     expect(bodies.join(' ')).not.toContain('••••');
