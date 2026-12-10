@@ -271,6 +271,12 @@ test.describe('detector', () => {
     expect(await leaks('<a href="/lancamentos?mes=2026-12">x</a>')).toEqual([]);
   });
 
+  test('URL da página: a vírgula codificada também é lida', async () => {
+    await page.evaluate(() => history.replaceState(null, '', '?valor=999%2C99'));
+    const url = (await domSamples(page)).filter((sample) => sample.where === 'document:url');
+    expect(moneyLeaks(url)).not.toEqual([]);
+  });
+
   test('com os valores VISÍVEIS o detector acha cada formato presente nas telas varridas', async ({}, testInfo) => {
     const chromium = CHROMIUM(testInfo.project.use.browserName ?? '');
     await setHidden(page.context(), false);
