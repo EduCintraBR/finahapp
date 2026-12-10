@@ -107,13 +107,15 @@ export async function domSamples(page: Page, html?: string): Promise<TextSample[
         );
       realOf(clone).forEach((el) => el.remove());
       const samples: Array<{ where: string; text: string }> = [];
+      // Num endereço a vírgula costuma vir codificada ("310%2C07").
+      const decodeComma = (url: string) => url.replace(/%2C/gi, ',');
       const add = (where: string, text: string | null | undefined) => {
         if (text?.trim()) samples.push({ where, text });
       };
 
       add('document:title', parsed.title);
       if (source === undefined) {
-        add('document:url', location.href);
+        add('document:url', decodeComma(location.href));
         add('body:innerText', document.body?.innerText);
       }
 
@@ -131,8 +133,7 @@ export async function domSamples(page: Page, html?: string): Promise<TextSample[
               let value = attr.value;
               // O endereço de arquivo do Next leva hash e carimbo de hora, que podem conter uma sentinela por acaso.
               if (attr.name === 'href' && value.startsWith('/_next/static/')) continue;
-              // Num endereço a vírgula costuma vir codificada ("310%2C07").
-              if (attr.name === 'href') value = value.replace(/%2C/gi, ',');
+              if (attr.name === 'href') value = decodeComma(value);
               add(`${prefix}:${el.tagName.toLowerCase()}[${index}]:${attr.name}`, value);
             }
           }
