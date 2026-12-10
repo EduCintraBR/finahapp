@@ -41,6 +41,8 @@ services:
   db:
     image: postgres:16-alpine
     restart: unless-stopped
+    # Log de erro do banco no formato enxuto: tabela e regra bastam para depurar.
+    command: [postgres, -c, log_error_verbosity=terse]
     logging: *logging
     security_opt: [no-new-privileges:true]
     environment:

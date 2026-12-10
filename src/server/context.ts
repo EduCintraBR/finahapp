@@ -1,6 +1,7 @@
 import type { AnyDB } from '@/db/client';
 import type { ISODate } from '@/domain/dates';
 import { type ActionResult, fail, ok } from '@/lib/action-result';
+import { errorCode } from './error-code';
 
 /** Tudo que um serviço precisa: banco, quem está agindo e "hoje" (injetável nos testes). */
 export type ServiceCtx = { db: AnyDB; userId: string; today: ISODate };
@@ -25,7 +26,7 @@ export async function runAction<T>(fn: () => Promise<T>): Promise<ActionResult<T
     return ok(await fn());
   } catch (err) {
     if (err instanceof UserError) return fail(err.message, err.details);
-    console.error('[action] erro inesperado:', err);
+    console.error(`[action] erro inesperado: ${errorCode(err)}`);
     return fail('Não foi possível concluir agora. Tente de novo.');
   }
 }

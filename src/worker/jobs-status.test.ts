@@ -67,6 +67,6 @@ describe('arquivo da última geração do worker', () => {
     expect(status.recurring.ok).toBe(true);
     // Só o código do erro (EEXIST ou ENOTDIR, conforme o sistema), nunca o caminho nem a mensagem.
     expect(errors).toHaveLength(1);
-    expect(errors[0]).toMatch(/^\[worker\] não consegui gravar o status da geração: [A-Z]+$/);
+    expect(errors[0]).toMatch(/^\[worker\] não consegui gravar o status da geração: Error E[A-Z]+$/);
   });
 });
