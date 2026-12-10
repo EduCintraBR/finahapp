@@ -25,8 +25,12 @@ const PATTERNS: Array<[string, RegExp]> = [
   ['compacto', /(?<!\w)\d+(?:,\d)?\s*(?:mil|mi|bi|tri)\b/gi],
 ];
 
+/** UUID completo, com hífens (id em atributo, href ou URL). Nunca "qualquer hexadecimal": apagaria as sentinelas. */
+const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
+
 function withoutKnownNonMoney(sample: TextSample, allowedFragments: string[]) {
-  let text = sample.text;
+  // Um UUID aleatório pode conter uma sentinela ("…-c310077d0b13"). Vira espaço, para os vizinhos não se juntarem.
+  let text = sample.text.replace(UUID, ' ');
   for (const fragment of allowedFragments) text = text.split(fragment).join('');
   // A árvore do Chromium parte o texto livre por linha (375 px): um pedaço (até no meio de uma palavra) do texto
   // permitido também é permitido. Só nos nós de linha da árvore (inlineTextBox/StaticText), nunca no DOM.
