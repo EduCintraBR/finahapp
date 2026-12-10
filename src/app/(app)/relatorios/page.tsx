@@ -262,7 +262,7 @@ export default async function ReportsPage({ searchParams }: PageProps<'/relatori
             className="@container"
           >
             {prevSum !== 0 || sum !== 0 ? (
-              <FitFigure cents={sum - prevSum}>
+              <FitFigure cents={sum - prevSum} icon>
                 <Delta cents={sum - prevSum} />
               </FitFigure>
             ) : (
