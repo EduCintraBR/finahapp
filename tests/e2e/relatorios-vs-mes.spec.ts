@@ -18,8 +18,8 @@ test.describe.configure({ mode: 'serial' });
 
 const COOKIE = 'finah-hide-values';
 const DESCRIPTION = 'QA vs mês 1 milhão';
-/** "R$ 1.234.567,89": 7 dígitos antes da vírgula */
-const MILLIONS = /R\$\s?\d\.\d{3}\.\d{3},\d{2}/;
+/** Valor de 6 ou 7 dígitos (R$ 100.000,00 a R$ 9.999.999,99); no "vs mês" vem depois do "mais"/"menos" do leitor de tela. */
+const BIG_DELTA = /R\$\s?(\d\.)?\d{3}\.\d{3},\d{2}/;
 
 let page: Page;
 let opening: { id: string; date: ISODate } | null = null;
@@ -144,8 +144,8 @@ for (const [name, date] of [
     await removeMillions();
     await postMillion(date());
     await open('dark', false);
-    // o cenário é o pior caso de verdade: 7 dígitos no "vs mês"
-    await expect(figures().nth(1)).toContainText(MILLIONS);
+    // o cenário é o pior caso de verdade: 6 ou 7 dígitos no valor do "vs mês" (não no apoio, que também traz o milhão)
+    await expect(figures().nth(1).locator(':scope > span').nth(1)).toHaveText(BIG_DELTA);
     // e o percentual do apoio (de 2 a 3 dígitos a menos; com o mês anterior pequeno, vários dígitos a mais)
     await expect(figures().nth(1)).toContainText(
       date() === today() ? /% a mais|no mês anterior/ : /\d{2,3}% a menos/,
@@ -154,5 +154,10 @@ for (const [name, date] of [
       for (const hidden of [false, true]) {
         await open(theme, hidden);
         await expectNothingCut();
+        // oculto, nada de tamanho calculado no HTML: o style entregaria a grandeza do valor
+        if (hidden)
+          await expect(
+            page.getByRole('region', { name: 'Resumo do mês' }).locator('[style*="cqi"]'),
+          ).toHaveCount(0);
       }
   });
