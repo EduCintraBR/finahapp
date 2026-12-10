@@ -107,11 +107,20 @@ O endpoint responde:
 | `OPS_HEALTH_TOKEN` não configurado (ou < 32) | 401  | `{"ok": false}`                    |
 
 Payload: `{ ok, worker: { ok, status, ageSeconds, maxAgeSeconds }, backup: { ok, status, offsite, ageSeconds,
-lastOkAgeSeconds, maxAgeSeconds }, jobs: { ok, status, ageSeconds, recurring, benefits } }`. `jobs.status` é `ok`,
-`failed` (a última geração teve erro: 503 até uma execução boa), `invalid` (503) ou `missing` (ainda não rodou desde
-a publicação: **não** é falha, `ok` continua `true`). `worker.status` é `ok`, `stale` ou `missing`; `backup.status` é `ok`, `stale`,
-`error`, `offsite_error`, `missing` ou `invalid`. Os limites padrão são 900 s para o worker e 93600 s (26 h; o backup
-roda todo dia às 03:00) para o backup, ajustáveis por `OPS_WORKER_MAX_AGE_SECONDS` e `OPS_BACKUP_MAX_AGE_SECONDS`.
+lastOkAgeSeconds, maxAgeSeconds }, jobs: { ok, status, ageSeconds, maxAgeSeconds, recurring, benefits } }`.
+`jobs.status` é `ok`, `failed` (a última geração teve erro: 503 até uma execução boa), `stale` (a última geração é mais
+velha que o limite: a geração diária parou; 503), `invalid` (arquivo fora do formato ou que existe mas não pode ser lido; 503) ou `missing` (o arquivo não existe: ainda não rodou desde a publicação; **não** é falha, `ok` continua `true`). Se a
+geração falhou e também está velha, vale `failed`. A idade conta do `timestamp` gravado no arquivo. `worker.status` é
+`ok`, `stale` ou `missing`; `backup.status` é `ok`, `stale`, `error`, `offsite_error`, `missing` ou `invalid`. Os
+limites padrão são 900 s para o worker, 93600 s (26 h; o backup roda todo dia às 03:00) para o backup e 93600 s (26 h;
+a geração roda todo dia às 00:05) para a geração, ajustáveis por `OPS_WORKER_MAX_AGE_SECONDS`,
+`OPS_BACKUP_MAX_AGE_SECONDS` e `OPS_JOBS_MAX_AGE_SECONDS`.
+
+**Recuperar depois de uma falha na geração (`jobs.status` `failed` ou `stale`).** O job não tenta de novo na hora: uma
+falha num fixo ou benefício entra em `failed` e o job termina normalmente. O 503 dura até a próxima geração boa, às
+00:05, ou até o worker reiniciar (ele gera de novo ao subir). Depois de corrigir a causa (por exemplo, o banco que caiu
+por um instante), rode `docker compose restart worker` e confira `GET /api/health/ops`: `jobs.status` volta a `ok`.
+Abrir uma tela do app também gera o que falta, mas não regrava o status do worker.
 
 Como o 503 já marca o monitor como fora, a **Json Query** só confirma o corpo: expressão `ok`, valor esperado `true`.
 Para uma regra explícita, use

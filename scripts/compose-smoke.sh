@@ -109,11 +109,18 @@ ops_health() {
 step "GET /api/health/ops antes do backup (token e worker → volume → app)"
 r="$(ops_health -)"; [ "${r%% *}" = 401 ] || fail "sem token deveria dar 401: $r"
 r="$(ops_health errado)"; [ "${r%% *}" = 401 ] || fail "token errado deveria dar 401: $r"
-r="$(ops_health "$OPS_HEALTH_TOKEN")"
+# O worker dispara a geração de fixos e benefícios ao subir: espera, com limite (~60 s), ela aparecer como ok.
+# Intervalo de 4 s para ficar longe do limite de 30 pedidos por minuto da rota.
+for i in $(seq 1 15); do
+  r="$(ops_health "$OPS_HEALTH_TOKEN")"
+  grep -q '"jobs":{"ok":true,"status":"ok"' <<<"$r" && break
+  [ "$i" = 15 ] && fail "a 1ª geração de fixos e benefícios deveria aparecer como ok (não vale missing): $r"
+  sleep 4
+done
 [ "${r%% *}" = 503 ] || fail "sem backup ainda deveria dar 503: $r"
 echo "$r" | grep -q '"worker":{"ok":true' || fail "o app não viu o heartbeat do worker em /ops-status: $r"
-echo "$r" | grep -q '"status":"missing"' || fail "o backup deveria aparecer como missing antes do 1º backup: $r"
-echo "✓ 401 sem token/token errado; 503 com worker ok e backup ausente"
+echo "$r" | grep -q '"backup":{"ok":false,"status":"missing"' || fail "o backup deveria aparecer como missing antes do 1º backup: $r"
+echo "✓ 401 sem token/token errado; geração ok; 503 com worker ok e backup ausente"
 
 step "Backup e restore num banco limpo"
 docker compose exec -T backup backup.sh
@@ -136,7 +143,7 @@ step "GET /api/health/ops depois do backup"
 r="$(ops_health "$OPS_HEALTH_TOKEN")"
 [ "${r%% *}" = 200 ] || fail "depois do backup deveria dar 200: $r"
 echo "$r" | grep -q '^200 {"ok":true' || fail "payload deveria ter ok:true: $r"
-echo "$r" | grep -q '"jobs":{"ok":true' || fail "a geração de fixos e benefícios deveria estar ok: $r"
+echo "$r" | grep -q '"jobs":{"ok":true,"status":"ok"' || fail "a geração de fixos e benefícios deveria estar ok: $r"
 r="$(ops_health -)"; [ "${r%% *}" = 401 ] || fail "sem token deveria seguir 401: $r"
 echo "✓ 200 com ok:true (worker + backup → volume ops_status → app)"
 
