@@ -15,11 +15,15 @@ import {
 import { createSubscriptionCharge } from './card-purchases';
 import { loadCard } from './cards';
 import { audit } from './audit';
+import { errorCode } from './error-code';
 import { type ServiceCtx, type Tx, UserError } from './context';
 import { getPrimaryAccount } from './entries';
 import type { ChangeFromInput, TemplateInput } from './schemas';
 
 type TemplateRow = typeof recurringTemplates.$inferSelect;
+
+/** Resultado de um gerador: quantos itens criou e quantos deram erro (os outros seguem). */
+export type GenerationResult = { created: number; failed: number };
 
 async function checkRefs(tx: Tx, categoryId: string, kind: 'INCOME' | 'EXPENSE', beneficiary: string | null) {
   const [cat] = await tx
@@ -344,13 +348,16 @@ export async function deleteTemplate(ctx: ServiceCtx, id: string) {
  * mesmo tempo — o índice único (template, mês) garante uma ocorrência por mês.
  *  - template da conta → transaction PENDING no vencimento;
  *  - assinatura no cartão → compra à vista no dia da cobrança (quando o dia chega).
+ * Cada item roda num savepoint: um erro (que não seja a duplicidade esperada) fica só naquele item, é contado em
+ * `failed` e os outros seguem.
  */
-export async function generateOccurrences(db: AnyDB, today: ISODate): Promise<number> {
+export async function generateOccurrences(db: AnyDB, today: ISODate): Promise<GenerationResult> {
   return db.transaction(async (tx) => {
+    const none = { created: 0, failed: 0 };
     const account = await getPrimaryAccount(tx).catch(() => null);
-    if (!account) return 0;
+    if (!account) return none;
     const templates = await tx.select().from(recurringTemplates).where(eq(recurringTemplates.isActive, true));
-    if (templates.length === 0) return 0;
+    if (templates.length === 0) return none;
 
     const existingRows = await tx
       .select({ templateId: transactions.recurringTemplateId, month: transactions.occurrenceMonth })
@@ -367,49 +374,69 @@ export async function generateOccurrences(db: AnyDB, today: ISODate): Promise<nu
     const existing = new Set(existingRows.map((r) => occurrenceKey(r.templateId!, r.month!)));
     const byId = new Map(templates.map((t) => [t.id, t]));
     let created = 0;
+    let failed = 0;
 
     const accountTemplates = templates.filter((t) => t.bankAccountId !== null);
     for (const p of planOccurrences(accountTemplates, existing, account.openingBalanceDate, today)) {
       const t = byId.get(p.templateId)!;
-      const [row] = await tx
-        .insert(transactions)
-        .values({
-          kind: t.direction,
-          status: 'PENDING',
-          description: t.description,
-          amountCents: t.expectedAmountCents,
-          paymentMethod: t.paymentMethod,
-          bankAccountId: t.bankAccountId,
-          categoryId: t.categoryId,
-          transactionDate: p.dueDate,
-          dueDate: p.dueDate,
-          recurringTemplateId: t.id,
-          occurrenceMonth: p.occurrenceMonth,
-          createdByUserId: t.createdByUserId,
-          beneficiaryUserId: t.beneficiaryUserId,
-          source: 'RECURRING',
-        })
-        .onConflictDoNothing()
-        .returning({ id: transactions.id });
-      if (row) {
-        created++;
-        await audit(tx, {
-          userId: null,
-          entity: 'transactions',
-          entityId: row.id,
-          action: 'GENERATE',
-          after: { templateId: t.id, occurrenceMonth: p.occurrenceMonth, dueDate: p.dueDate },
+      try {
+        // savepoint: o erro de um fixo não aborta a transação dos outros
+        const row = await tx.transaction(async (sp) => {
+          const [inserted] = await sp
+            .insert(transactions)
+            .values({
+              kind: t.direction,
+              status: 'PENDING',
+              description: t.description,
+              amountCents: t.expectedAmountCents,
+              paymentMethod: t.paymentMethod,
+              bankAccountId: t.bankAccountId,
+              categoryId: t.categoryId,
+              transactionDate: p.dueDate,
+              dueDate: p.dueDate,
+              recurringTemplateId: t.id,
+              occurrenceMonth: p.occurrenceMonth,
+              createdByUserId: t.createdByUserId,
+              beneficiaryUserId: t.beneficiaryUserId,
+              source: 'RECURRING',
+            })
+            .onConflictDoNothing()
+            .returning({ id: transactions.id });
+          if (inserted) {
+            await audit(sp as unknown as Tx, {
+              userId: null,
+              entity: 'transactions',
+              entityId: inserted.id,
+              action: 'GENERATE',
+              after: { templateId: t.id, occurrenceMonth: p.occurrenceMonth, dueDate: p.dueDate },
+            });
+          }
+          return inserted;
         });
+        if (row) created++;
+      } catch (err) {
+        failed++;
+        console.error(`[ocorrências] fixo ${t.id} não gerado em ${p.occurrenceMonth}: ${errorCode(err)}`);
       }
     }
 
     for (const t of templates.filter((x) => x.creditCardId !== null)) {
-      const card = await loadCard(tx, t.creditCardId!, { allowArchived: true });
+      let card: Awaited<ReturnType<typeof loadCard>>;
+      try {
+        card = await tx.transaction((sp) =>
+          loadCard(sp as unknown as Tx, t.creditCardId!, { allowArchived: true }),
+        );
+      } catch (err) {
+        failed++;
+        console.error(`[ocorrências] assinatura ${t.id}: cartão não carregado: ${errorCode(err)}`);
+        continue;
+      }
       if (card.archivedAt) continue;
       for (const c of cardChargesDue(t, account.openingBalanceDate, today)) {
         if (existing.has(occurrenceKey(t.id, c.month))) continue;
         try {
-          // savepoint: se outra execução gerou ao mesmo tempo, o índice único barra só esta cobrança
+          // savepoint: se outra execução gerou ao mesmo tempo, o índice único barra só esta cobrança;
+          // outro erro fica só nesta cobrança
           await tx.transaction(async (sp) => {
             await createSubscriptionCharge(
               sp as unknown as Tx,
@@ -428,11 +455,13 @@ export async function generateOccurrences(db: AnyDB, today: ISODate): Promise<nu
           });
           created++;
         } catch (err) {
-          if (!String((err as { cause?: unknown })?.cause ?? err).includes('tx_recurring_occurrence'))
-            throw err;
+          if (String((err as { cause?: unknown })?.cause ?? err).includes('tx_recurring_occurrence'))
+            continue;
+          failed++;
+          console.error(`[ocorrências] assinatura ${t.id} não lançada em ${c.month}: ${errorCode(err)}`);
         }
       }
     }
-    return created;
+    return { created, failed };
   });
 }

@@ -180,7 +180,7 @@ describe('fixos e recorrentes', () => {
       ['2027-01-01', '2027-01-31', 'PENDING'],
       ['2027-02-01', '2027-02-28', 'PENDING'],
     ]);
-    expect(await generateOccurrences(db, '2027-02-10')).toBe(0);
+    expect(await generateOccurrences(db, '2027-02-10')).toEqual({ created: 0, failed: 0 });
     await Promise.all([generateOccurrences(db, '2027-02-10'), generateOccurrences(db, '2027-02-10')]);
     expect(await occurrences(id)).toHaveLength(5);
     expect(await balance()).toBe(500_000); // pendente não mexe no saldo
@@ -223,7 +223,7 @@ describe('fixos e recorrentes', () => {
     const { id: tplId } = await createTemplate(ctx, template());
     const [occ] = await occurrences(tplId);
     await removeEntry(ctx, occ!.id, occ!.version);
-    expect(await generateOccurrences(db, ctx.today)).toBe(0);
+    expect(await generateOccurrences(db, ctx.today)).toEqual({ created: 0, failed: 0 });
     expect((await occurrences(tplId)).map((o) => o.status)).toEqual(['CANCELLED']);
   });
 
@@ -261,7 +261,7 @@ describe('fixos e recorrentes', () => {
       [oldId],
     );
     expect(old!.end_month).toBe('2026-10-01');
-    expect(await generateOccurrences(db, '2027-01-05')).toBe(0);
+    expect(await generateOccurrences(db, '2027-01-05')).toEqual({ created: 0, failed: 0 });
   });
 
   it('alterar a partir do próprio início edita no lugar', async () => {
@@ -286,7 +286,7 @@ describe('fixos e recorrentes', () => {
       ['2027-01-01', 'CANCELLED'],
       ['2027-02-01', 'CANCELLED'],
     ]);
-    expect(await generateOccurrences(db, '2027-05-01')).toBe(0);
+    expect(await generateOccurrences(db, '2027-05-01')).toEqual({ created: 0, failed: 0 });
   });
 
   it('excluir o fixo (D63): some com o modelo e as contas não pagas; as pagas ficam e o saldo não muda', async () => {
@@ -309,7 +309,7 @@ describe('fixos e recorrentes', () => {
     expect(await balance()).toBe(saldoAntes);
     expect(nov).toBeDefined();
     // a geração não recria nada
-    expect(await generateOccurrences(db, '2027-05-01')).toBe(0);
+    expect(await generateOccurrences(db, '2027-05-01')).toEqual({ created: 0, failed: 0 });
     // e não dá para excluir duas vezes
     await expect(deleteTemplate(feb, id)).rejects.toThrow('não encontrado');
   });

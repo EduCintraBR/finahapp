@@ -4,6 +4,9 @@
  * Lê apenas metadados operacionais em subpastas isoladas do volume compartilhado `ops_status`:
  * - `WORKER_HEARTBEAT_FILE` (`/ops-status/worker/worker-heartbeat`, mtime/idade em segundos)
  * - `BACKUP_STATUS_FILE` (`/ops-status/backup/backup-status.json`, `{ status, timestamp, offsite, last_ok? }`)
+ * - `WORKER_JOBS_STATUS_FILE` (`/ops-status/worker/worker-jobs.json`, última geração de fixos e benefícios: só
+ *   horário e contagens). Arquivo ausente não é falha (publicação nova antes da primeira execução); última execução
+ *   com erro responde 503.
  *
  * Hardening:
  * - Rate limit em memória por IP (janela deslizante com teto de entradas e limpeza automática).
@@ -19,6 +22,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { clientIp } from '@/server/auth/authenticate';
 import { resolveWorkerHeartbeatFile } from '@/worker/heartbeat';
+import { type JobCount, resolveWorkerJobsStatusFile } from '@/worker/jobs-status';
 
 export const DEFAULT_BACKUP_STATUS_FILE = '/ops-status/backup/backup-status.json';
 export const DEFAULT_WORKER_MAX_AGE_SECONDS = 15 * 60; // 15 min
@@ -109,6 +113,7 @@ export type OpsHealthConfig = {
   token: string | null;
   workerHeartbeatFile: string;
   backupStatusFile: string;
+  workerJobsStatusFile: string;
   workerMaxAgeSeconds: number;
   backupMaxAgeSeconds: number;
 };
@@ -131,10 +136,20 @@ export type BackupHealth = {
   maxAgeSeconds: number;
 };
 
+export type JobsHealth = {
+  ok: boolean;
+  /** `missing`: ainda não rodou desde a publicação (não é falha). */
+  status: 'ok' | 'failed' | 'missing' | 'invalid';
+  ageSeconds: number | null;
+  recurring: JobCount | null;
+  benefits: JobCount | null;
+};
+
 export type OpsHealthPayload = {
   ok: boolean;
   worker: WorkerHealth;
   backup: BackupHealth;
+  jobs: JobsHealth;
 };
 
 function parsePositiveSeconds(raw: string | undefined, fallback: number): number {
@@ -154,6 +169,7 @@ export function opsHealthConfig(
   return {
     token,
     workerHeartbeatFile: resolveWorkerHeartbeatFile(env, dirExists),
+    workerJobsStatusFile: resolveWorkerJobsStatusFile(env, dirExists),
     backupStatusFile: env.BACKUP_STATUS_FILE?.trim() || DEFAULT_BACKUP_STATUS_FILE,
     workerMaxAgeSeconds: parsePositiveSeconds(env.OPS_WORKER_MAX_AGE_SECONDS, DEFAULT_WORKER_MAX_AGE_SECONDS),
     backupMaxAgeSeconds: parsePositiveSeconds(env.OPS_BACKUP_MAX_AGE_SECONDS, DEFAULT_BACKUP_MAX_AGE_SECONDS),
@@ -289,18 +305,68 @@ export async function checkBackupStatus(
   return { ok: true, status: 'ok', offsite: parsed.offsite, ageSeconds, lastOkAgeSeconds, maxAgeSeconds };
 }
 
+function parseJobCount(raw: unknown): JobCount | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const rec = raw as Record<string, unknown>;
+  const count = (v: unknown) => typeof v === 'number' && Number.isInteger(v) && v >= 0;
+  if (typeof rec.ok !== 'boolean' || !count(rec.created) || !count(rec.failed)) return null;
+  return { ok: rec.ok, created: rec.created as number, failed: rec.failed as number };
+}
+
+/** Lê o resultado da última geração do worker. Copia só horário e contagens para a resposta. */
+export async function checkJobsStatus(filePath: string, nowMs: number = Date.now()): Promise<JobsHealth> {
+  let content: string;
+  try {
+    content = await readFile(filePath, 'utf8');
+  } catch {
+    return { ok: true, status: 'missing', ageSeconds: null, recurring: null, benefits: null };
+  }
+  const invalid: JobsHealth = {
+    ok: false,
+    status: 'invalid',
+    ageSeconds: null,
+    recurring: null,
+    benefits: null,
+  };
+  let data: unknown;
+  try {
+    data = JSON.parse(content);
+  } catch {
+    return invalid;
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return invalid;
+  const rec = data as Record<string, unknown>;
+  const recurring = parseJobCount(rec.recurring);
+  const benefits = parseJobCount(rec.benefits);
+  const ts = rec.timestamp;
+  if (!recurring || !benefits || typeof ts !== 'number' || !Number.isFinite(ts) || ts <= 0) return invalid;
+  const ok = recurring.ok && benefits.ok;
+  return {
+    ok,
+    status: ok ? 'ok' : 'failed',
+    ageSeconds: Math.max(0, Math.floor(nowMs / 1000 - ts)),
+    recurring,
+    benefits,
+  };
+}
+
 export async function evaluateOpsHealth(
   cfg: Pick<
     OpsHealthConfig,
-    'workerHeartbeatFile' | 'backupStatusFile' | 'workerMaxAgeSeconds' | 'backupMaxAgeSeconds'
+    | 'workerHeartbeatFile'
+    | 'backupStatusFile'
+    | 'workerJobsStatusFile'
+    | 'workerMaxAgeSeconds'
+    | 'backupMaxAgeSeconds'
   >,
   nowMs: number = Date.now(),
 ): Promise<OpsHealthPayload> {
-  const [worker, backup] = await Promise.all([
+  const [worker, backup, jobs] = await Promise.all([
     checkWorkerHeartbeat(cfg.workerHeartbeatFile, cfg.workerMaxAgeSeconds, nowMs),
     checkBackupStatus(cfg.backupStatusFile, cfg.backupMaxAgeSeconds, nowMs),
+    checkJobsStatus(cfg.workerJobsStatusFile, nowMs),
   ]);
-  return { ok: worker.ok && backup.ok, worker, backup };
+  return { ok: worker.ok && backup.ok && jobs.ok, worker, backup, jobs };
 }
 
 const OPS_RESPONSE_HEADERS = {
