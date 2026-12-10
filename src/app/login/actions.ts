@@ -8,7 +8,7 @@ import { getDb } from '@/db/client';
 import { type ActionResult, fail, ok } from '@/lib/action-result';
 import { beginLogin, clientIp, credentialsSchema } from '@/server/auth/authenticate';
 import { loginLimiter } from '@/server/auth/limiter';
-import { appKey } from '@/server/auth/secret-box';
+import { appKeys } from '@/server/auth/secret-box';
 
 /** Próxima etapa do login, depois da senha certa. */
 export type LoginStep =
@@ -38,7 +38,7 @@ export async function login(
 
   if (!code) {
     const ip = clientIp(await headers());
-    const r = await beginLogin(getDb(), loginLimiter(), { ...parsed.data, ip }, appKey());
+    const r = await beginLogin(getDb(), loginLimiter(), { ...parsed.data, ip }, appKeys());
     if (!r.ok) return fail(r.reason === 'rate_limited' ? RATE_LIMITED : 'Email ou senha incorretos.');
     if (r.step === 'code') return ok({ step: 'code' });
     const qrDataUrl = await QRCode.toDataURL(r.enrollment.otpauthUri, { margin: 1, width: 220 });

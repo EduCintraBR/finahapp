@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
   generateRecoveryCodes,
   hashRecoveryCode,
+  isLegacyRecoveryHash,
+  legacyRecoveryCodeHash,
   looksLikeRecoveryCode,
   normalizeRecoveryCode,
 } from './recovery-codes';
-import { deriveKey, open, seal } from './secret-box';
+import { deriveKey, deriveKeys, deriveRecoveryKey, open, seal } from './secret-box';
 import {
   base32Decode,
   base32Encode,
@@ -91,19 +93,42 @@ describe('cifra do segredo (AES-256-GCM)', () => {
 });
 
 describe('códigos de recuperação', () => {
-  it('gera 10 códigos únicos no formato abcd-efgh, e só os hashes', () => {
-    const { codes, hashes } = generateRecoveryCodes();
+  const rkey = deriveRecoveryKey('um-auth-secret-de-teste');
+
+  it('gera 10 códigos únicos no formato abcd-efgh, e só os valores do formato atual', () => {
+    const { codes, hashes } = generateRecoveryCodes(rkey);
     expect(codes).toHaveLength(10);
     expect(new Set(codes).size).toBe(10);
     for (const c of codes) expect(c).toMatch(/^[a-z2-7]{4}-[a-z2-7]{4}$/);
-    expect(hashes).toEqual(codes.map(hashRecoveryCode));
-    expect(hashes[0]).toMatch(/^[0-9a-f]{64}$/);
+    expect(hashes).toEqual(codes.map((c) => hashRecoveryCode(c, rkey)));
+    for (const h of hashes) {
+      expect(h).toMatch(/^v2:[0-9a-f]{64}$/);
+      expect(isLegacyRecoveryHash(h)).toBe(false);
+    }
   });
 
   it('normaliza maiúsculas, espaços e traço', () => {
-    expect(hashRecoveryCode(' ABCD efgh ')).toBe(hashRecoveryCode('abcd-efgh'));
+    expect(hashRecoveryCode(' ABCD efgh ', rkey)).toBe(hashRecoveryCode('abcd-efgh', rkey));
+    expect(legacyRecoveryCodeHash(' ABCD efgh ')).toBe(legacyRecoveryCodeHash('abcd-efgh'));
     expect(normalizeRecoveryCode('AB-CD')).toBe('abcd');
     expect(looksLikeRecoveryCode('abcd-efgh')).toBe(true);
     expect(looksLikeRecoveryCode('123456')).toBe(false);
+  });
+
+  it('o valor depende da chave; o formato anterior é reconhecido', () => {
+    const other = deriveRecoveryKey('outro-secret');
+    expect(hashRecoveryCode('abcd-efgh', other)).not.toBe(hashRecoveryCode('abcd-efgh', rkey));
+    expect(isLegacyRecoveryHash(legacyRecoveryCodeHash('abcd-efgh'))).toBe(true);
+    expect(hashRecoveryCode('abcd-efgh', rkey)).not.toContain(legacyRecoveryCodeHash('abcd-efgh'));
+  });
+
+  it('chave própria, diferente da do autenticador; sem AUTH_SECRET ou com chave inválida, erro', () => {
+    const { key, recoveryKey } = deriveKeys('um-auth-secret-de-teste');
+    expect(recoveryKey.equals(rkey)).toBe(true);
+    expect(recoveryKey.equals(key)).toBe(false);
+    expect(() => deriveRecoveryKey('')).toThrow('AUTH_SECRET não definido');
+    expect(() => deriveKeys('')).toThrow('AUTH_SECRET não definido');
+    expect(() => hashRecoveryCode('abcd-efgh', Buffer.alloc(0))).toThrow('inválida');
+    expect(() => generateRecoveryCodes(Buffer.alloc(0))).toThrow('inválida');
   });
 });
