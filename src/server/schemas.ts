@@ -204,6 +204,11 @@ export const cardInput = z
     if (c.closingDay === undefined) return issue('closingDay', 'Informe o dia de fechamento.');
     if (c.closingDay === c.dueDay) issue('closingDay', 'Fechamento e vencimento não podem ser no mesmo dia.');
   })
+  // limite em branco só no adicional de terceiro (limite do titular, não rastreado)
+  .refine((c) => c.limitTotal !== null || (c.isAdditional && c.kind !== 'STORE_CREDIT'), {
+    path: ['limitTotal'],
+    error: 'Informe o limite.',
+  })
   .refine((c) => !c.isAdditional || c.holderName !== null, {
     error: 'Informe o titular do cartão adicional.',
   });
