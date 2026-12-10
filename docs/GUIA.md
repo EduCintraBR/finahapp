@@ -170,14 +170,19 @@ Cópia off-site opcional: coloque um `rclone.conf` em `docker/backup/rclone/` e 
 
 **Produção (Google Drive):** `RCLONE_REMOTE=gdrive:finah-backups`, com escopo `drive.file` (o backup só enxerga os arquivos que ele mesmo criou, nunca o resto do Drive). O Drive **não apaga** backups antigos sozinho: de vez em quando, limpe a pasta `finah-backups`.
 
-O acesso precisa de um **client_id próprio** do Google: o compartilhado do rclone [deixa de funcionar durante 2026](https://rclone.org/drive/#making-your-own-client-id). Para criar ou refazer a autorização:
+O acesso usa um **cadastro próprio no Google** (client_id e client secret do dono dos backups), não o compartilhado do rclone, que [deixa de funcionar durante 2026](https://rclone.org/drive/#making-your-own-client-id). Para criar ou refazer a autorização:
 
 1. No [Google Cloud Console](https://console.cloud.google.com/), com a conta que guarda os backups: crie um projeto, ative a **Google Drive API** e configure a tela de consentimento como **External**, só com o escopo `drive.file`.
 2. Publique o app (**Audience → Publish app**). Em "Testing", a autorização vence a cada 7 dias e a cópia para de chegar.
 3. Crie um cliente OAuth do tipo **Desktop app** e guarde o client ID e o client secret no gerenciador de senhas.
 4. Na sua máquina, rode `rclone config` e crie o remoto `gdrive` (tipo `drive`, escopo `drive.file`), colando o ID e o secret quando ele pedir. Não passe o secret na linha de comando: ele ficaria no histórico do terminal.
 5. Na VPS, guarde uma cópia do `/opt/finah/docker/backup/rclone/rclone.conf` atual, troque-o pelo novo (`rclone config file` mostra onde ele está na sua máquina) e rode `chmod 600` nele. Apague o da sua máquina.
-6. Teste com `docker compose exec backup backup.sh`: a saída precisa dizer "cópia cifrada enviada".
+6. Teste na VPS, em `/opt/finah`. A primeira saída precisa dizer "cópia cifrada enviada"; a segunda, `"status":"ok"` e `"offsite":"ok"`:
+   ```bash
+   timeout 300 docker compose exec -T backup backup.sh </dev/null
+   timeout 60 docker compose exec -T backup cat /ops-status/backup/backup-status.json </dev/null
+   ```
+   Use `</dev/null` em todo `docker compose exec -T` digitado à mão: sem ele, no terminal do navegador do painel da VPS, o comando fica esperando o teclado mesmo depois de terminar e parece travado.
 
 Token revogado ou conta trocada: repita a partir do passo 4 (com outra conta, desde o 1). O `rclone.conf` tem segredos: nunca vai para o Git, chat ou e-mail. Com um client_id novo, o rclone pode não enxergar a pasta antiga e criar outra `finah-backups`; não apague a antiga, que guarda backups mais velhos.
 
