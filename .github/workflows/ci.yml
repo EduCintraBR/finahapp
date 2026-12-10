@@ -22,12 +22,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2 # o pai do commit de merge, para o check:migrations
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v4 (versão do pnpm vem de package.json#packageManager)
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # Migração em duas fases (docs/GUIA.md): só no PR. O checkout é o commit de merge;
+      # o 1º pai dele é a ponta da branch de destino, a base exata da comparação.
+      - name: pnpm check:migrations
+        if: github.event_name == 'pull_request'
+        run: pnpm check:migrations HEAD^1
       - run: pnpm typecheck
       - run: pnpm lint
       - run: pnpm format:check

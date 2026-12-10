@@ -24,6 +24,24 @@ Armadilhas comuns no `.env` (o seed e o login falham sem uma mensagem clara):
 
 Antes de considerar uma tarefa pronta: `pnpm typecheck && pnpm lint && pnpm test && pnpm test:acceptance`.
 
+### Migrações em duas fases
+
+Na publicação, o banco é migrado antes de o app novo subir, e voltar o app para a versão anterior não desfaz a migração. Por isso, **a versão anterior do app precisa funcionar com o banco novo**:
+
+1. Primeiro, publique o código que deixou de usar a tabela, a coluna ou o tipo.
+2. Só numa publicação seguinte, tire o item do banco.
+
+Mudanças que quebram a versão anterior: apagar tabela, coluna ou tipo (`DROP`), renomear (`RENAME`), mudar o tipo de uma coluna, `SET NOT NULL`, `TRUNCATE` e `DELETE`. Criar tabela ou coluna, `DROP INDEX`, `DROP CONSTRAINT` e `DROP NOT NULL` não quebram.
+
+O CI roda `pnpm check:migrations` em todo PR (localmente, a base padrão é `origin/dev`). Ele olha só as migrações novas do PR e falha se uma delas tiver um desses comandos, ou se uma migração que já existe na base for editada ou apagada. Quando a primeira fase já está publicada, a migração da segunda fase leva, numa linha só dela, a marca de aprovação com a issue que a autorizou:
+
+```sql
+-- destrutiva-aprovada: EDU-NN
+DROP TABLE "tabela_antiga";
+```
+
+A marca só vale na migração nova do PR; acrescentá-la a uma migração que já existe conta como edição e o CI falha.
+
 Testes de navegador (Playwright, tela de celular): `docker compose up -d db` e depois `pnpm test:e2e`. Eles usam um banco à parte (`finah_e2e`), recriado a cada execução, e nunca tocam nos seus dados. Na primeira vez: `pnpm exec playwright install chromium`.
 
 ## Usando o app
