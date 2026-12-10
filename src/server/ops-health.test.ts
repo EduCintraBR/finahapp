@@ -1,10 +1,11 @@
-import { mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { isPublicPath } from '@/auth.config';
 import {
   DEFAULT_BACKUP_STATUS_FILE,
+  DEFAULT_JOBS_MAX_AGE_SECONDS,
   handleOpsHealthRequest,
   isAuthorizedBearer,
   MIN_OPS_HEALTH_TOKEN_LENGTH,
@@ -192,7 +193,14 @@ describe('avaliação de arquivos em GET /api/health/ops', () => {
         lastOkAgeSeconds: 3600,
         maxAgeSeconds: 93600,
       },
-      jobs: { ok: true, status: 'missing', ageSeconds: null, recurring: null, benefits: null },
+      jobs: {
+        ok: true,
+        status: 'missing',
+        ageSeconds: null,
+        maxAgeSeconds: 93600,
+        recurring: null,
+        benefits: null,
+      },
     });
     const raw = JSON.stringify(body);
     expect(raw).not.toContain(dir);
@@ -425,7 +433,7 @@ describe('última geração de fixos e benefícios em GET /api/health/ops (EDU-3
     return { workerFile, backupFile };
   }
 
-  async function ask(jobsFile: string) {
+  async function ask(jobsFile: string, extraEnv: Record<string, string> = {}) {
     const { workerFile, backupFile } = await healthy();
     return handleOpsHealthRequest(makeReq(`Bearer ${VALID_TOKEN}`), {
       env: {
@@ -433,6 +441,7 @@ describe('última geração de fixos e benefícios em GET /api/health/ops (EDU-3
         WORKER_HEARTBEAT_FILE: workerFile,
         BACKUP_STATUS_FILE: backupFile,
         WORKER_JOBS_STATUS_FILE: jobsFile,
+        ...extraEnv,
       },
       nowMs,
       limiter: freshLimiter(),
@@ -453,6 +462,7 @@ describe('última geração de fixos e benefícios em GET /api/health/ops (EDU-3
       ok: true,
       status: 'missing',
       ageSeconds: null,
+      maxAgeSeconds: DEFAULT_JOBS_MAX_AGE_SECONDS,
       recurring: null,
       benefits: null,
     });
@@ -540,5 +550,81 @@ describe('última geração de fixos e benefícios em GET /api/health/ops (EDU-3
       expect(res.status).toBe(503);
       expect((await res.json()).jobs).toMatchObject({ ok: false, status: 'invalid', recurring: null });
     }
+  });
+
+  async function writeJobs(jobsFile: string, ageSeconds: number, ok = true) {
+    const count = { ok, created: 1, failed: ok ? 0 : 1 };
+    await writeFile(
+      jobsFile,
+      JSON.stringify({
+        timestamp: nowSec - ageSeconds,
+        recurring: count,
+        benefits: { ok: true, created: 0, failed: 0 },
+      }),
+      'utf8',
+    );
+  }
+
+  it('limite de idade padrão de 26 h, ajustável por OPS_JOBS_MAX_AGE_SECONDS', () => {
+    expect(DEFAULT_JOBS_MAX_AGE_SECONDS).toBe(26 * 60 * 60);
+    expect(opsHealthConfig({}).jobsMaxAgeSeconds).toBe(93600);
+    expect(opsHealthConfig({ OPS_JOBS_MAX_AGE_SECONDS: '7200' }).jobsMaxAgeSeconds).toBe(7200);
+    expect(opsHealthConfig({ OPS_JOBS_MAX_AGE_SECONDS: 'x' }).jobsMaxAgeSeconds).toBe(93600);
+  });
+
+  it('última geração com mais de 26 h responde 503 como parada; até 26 h segue 200', async () => {
+    const jobsFile = join(dir, 'worker-jobs.json');
+    await writeJobs(jobsFile, 93600);
+    const limit = await ask(jobsFile);
+    expect(limit.status).toBe(200);
+    expect((await limit.json()).jobs).toMatchObject({
+      ok: true,
+      status: 'ok',
+      ageSeconds: 93600,
+      maxAgeSeconds: 93600,
+    });
+
+    await writeJobs(jobsFile, 93601);
+    const old = await ask(jobsFile);
+    expect(old.status).toBe(503);
+    expect(await old.json()).toMatchObject({
+      ok: false,
+      worker: { ok: true },
+      backup: { ok: true },
+      jobs: { ok: false, status: 'stale', ageSeconds: 93601, maxAgeSeconds: 93600 },
+    });
+  });
+
+  it('o limite de idade segue OPS_JOBS_MAX_AGE_SECONDS e conta do timestamp gravado, não da data do arquivo', async () => {
+    const jobsFile = join(dir, 'worker-jobs.json');
+    await writeJobs(jobsFile, 7201);
+    // arquivo tocado agora: a idade ainda vem do timestamp de dentro dele
+    await utimes(jobsFile, new Date(nowMs), new Date(nowMs));
+    const res = await ask(jobsFile, { OPS_JOBS_MAX_AGE_SECONDS: '7200' });
+    expect(res.status).toBe(503);
+    expect((await res.json()).jobs).toMatchObject({ status: 'stale', ageSeconds: 7201, maxAgeSeconds: 7200 });
+  });
+
+  it('geração com falha e também velha responde failed, não stale', async () => {
+    const jobsFile = join(dir, 'worker-jobs.json');
+    await writeJobs(jobsFile, 200_000, false);
+    const res = await ask(jobsFile);
+    expect(res.status).toBe(503);
+    expect((await res.json()).jobs).toMatchObject({ ok: false, status: 'failed', ageSeconds: 200_000 });
+  });
+
+  it('arquivo de status que existe mas não pode ser lido (EISDIR) responde 503 como inválido', async () => {
+    const jobsFile = join(dir, 'worker-jobs.json');
+    await mkdir(jobsFile);
+    const res = await ask(jobsFile);
+    expect(res.status).toBe(503);
+    expect((await res.json()).jobs).toEqual({
+      ok: false,
+      status: 'invalid',
+      ageSeconds: null,
+      maxAgeSeconds: DEFAULT_JOBS_MAX_AGE_SECONDS,
+      recurring: null,
+      benefits: null,
+    });
   });
 });

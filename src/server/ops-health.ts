@@ -6,7 +6,7 @@
  * - `BACKUP_STATUS_FILE` (`/ops-status/backup/backup-status.json`, `{ status, timestamp, offsite, last_ok? }`)
  * - `WORKER_JOBS_STATUS_FILE` (`/ops-status/worker/worker-jobs.json`, última geração de fixos e benefícios: só
  *   horário e contagens). Arquivo ausente não é falha (publicação nova antes da primeira execução); última execução
- *   com erro responde 503.
+ *   com erro, arquivo ilegível ou geração mais velha que `OPS_JOBS_MAX_AGE_SECONDS` (padrão 26 h) responde 503.
  *
  * Hardening:
  * - Rate limit em memória por IP (janela deslizante com teto de entradas e limpeza automática).
@@ -27,6 +27,7 @@ import { type JobCount, resolveWorkerJobsStatusFile } from '@/worker/jobs-status
 export const DEFAULT_BACKUP_STATUS_FILE = '/ops-status/backup/backup-status.json';
 export const DEFAULT_WORKER_MAX_AGE_SECONDS = 15 * 60; // 15 min
 export const DEFAULT_BACKUP_MAX_AGE_SECONDS = 26 * 60 * 60; // 26 h (janela diária + folga)
+export const DEFAULT_JOBS_MAX_AGE_SECONDS = 26 * 60 * 60; // 26 h (geração diária às 00:05 + folga)
 export const MIN_OPS_HEALTH_TOKEN_LENGTH = 32;
 
 export type OpsHealthRateLimitOptions = {
@@ -116,6 +117,7 @@ export type OpsHealthConfig = {
   workerJobsStatusFile: string;
   workerMaxAgeSeconds: number;
   backupMaxAgeSeconds: number;
+  jobsMaxAgeSeconds: number;
 };
 
 export type WorkerHealth = {
@@ -139,8 +141,9 @@ export type BackupHealth = {
 export type JobsHealth = {
   ok: boolean;
   /** `missing`: ainda não rodou desde a publicação (não é falha). */
-  status: 'ok' | 'failed' | 'missing' | 'invalid';
+  status: 'ok' | 'failed' | 'stale' | 'missing' | 'invalid';
   ageSeconds: number | null;
+  maxAgeSeconds: number;
   recurring: JobCount | null;
   benefits: JobCount | null;
 };
@@ -173,6 +176,7 @@ export function opsHealthConfig(
     backupStatusFile: env.BACKUP_STATUS_FILE?.trim() || DEFAULT_BACKUP_STATUS_FILE,
     workerMaxAgeSeconds: parsePositiveSeconds(env.OPS_WORKER_MAX_AGE_SECONDS, DEFAULT_WORKER_MAX_AGE_SECONDS),
     backupMaxAgeSeconds: parsePositiveSeconds(env.OPS_BACKUP_MAX_AGE_SECONDS, DEFAULT_BACKUP_MAX_AGE_SECONDS),
+    jobsMaxAgeSeconds: parsePositiveSeconds(env.OPS_JOBS_MAX_AGE_SECONDS, DEFAULT_JOBS_MAX_AGE_SECONDS),
   };
 }
 
@@ -313,21 +317,26 @@ function parseJobCount(raw: unknown): JobCount | null {
   return { ok: rec.ok, created: rec.created as number, failed: rec.failed as number };
 }
 
-/** Lê o resultado da última geração do worker. Copia só horário e contagens para a resposta. */
-export async function checkJobsStatus(filePath: string, nowMs: number = Date.now()): Promise<JobsHealth> {
+/**
+ * Lê o resultado da última geração do worker. Copia só horário e contagens para a resposta.
+ * Ordem: `invalid` (ilegível ou fora do formato) > `failed` > `stale` (mais velha que o limite) > `ok`. A idade conta
+ * do `timestamp` gravado no arquivo. Só arquivo inexistente (`ENOENT`) vira `missing`, sem alarme.
+ */
+export async function checkJobsStatus(
+  filePath: string,
+  maxAgeSeconds: number = DEFAULT_JOBS_MAX_AGE_SECONDS,
+  nowMs: number = Date.now(),
+): Promise<JobsHealth> {
+  const empty = { ageSeconds: null, maxAgeSeconds, recurring: null, benefits: null };
+  const invalid: JobsHealth = { ok: false, status: 'invalid', ...empty };
   let content: string;
   try {
     content = await readFile(filePath, 'utf8');
-  } catch {
-    return { ok: true, status: 'missing', ageSeconds: null, recurring: null, benefits: null };
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException | null)?.code === 'ENOENT')
+      return { ok: true, status: 'missing', ...empty };
+    return invalid;
   }
-  const invalid: JobsHealth = {
-    ok: false,
-    status: 'invalid',
-    ageSeconds: null,
-    recurring: null,
-    benefits: null,
-  };
   let data: unknown;
   try {
     data = JSON.parse(content);
@@ -340,14 +349,9 @@ export async function checkJobsStatus(filePath: string, nowMs: number = Date.now
   const benefits = parseJobCount(rec.benefits);
   const ts = rec.timestamp;
   if (!recurring || !benefits || typeof ts !== 'number' || !Number.isFinite(ts) || ts <= 0) return invalid;
-  const ok = recurring.ok && benefits.ok;
-  return {
-    ok,
-    status: ok ? 'ok' : 'failed',
-    ageSeconds: Math.max(0, Math.floor(nowMs / 1000 - ts)),
-    recurring,
-    benefits,
-  };
+  const ageSeconds = Math.max(0, Math.floor(nowMs / 1000 - ts));
+  const status = !(recurring.ok && benefits.ok) ? 'failed' : ageSeconds > maxAgeSeconds ? 'stale' : 'ok';
+  return { ok: status === 'ok', status, ageSeconds, maxAgeSeconds, recurring, benefits };
 }
 
 export async function evaluateOpsHealth(
@@ -358,13 +362,14 @@ export async function evaluateOpsHealth(
     | 'workerJobsStatusFile'
     | 'workerMaxAgeSeconds'
     | 'backupMaxAgeSeconds'
+    | 'jobsMaxAgeSeconds'
   >,
   nowMs: number = Date.now(),
 ): Promise<OpsHealthPayload> {
   const [worker, backup, jobs] = await Promise.all([
     checkWorkerHeartbeat(cfg.workerHeartbeatFile, cfg.workerMaxAgeSeconds, nowMs),
     checkBackupStatus(cfg.backupStatusFile, cfg.backupMaxAgeSeconds, nowMs),
-    checkJobsStatus(cfg.workerJobsStatusFile, nowMs),
+    checkJobsStatus(cfg.workerJobsStatusFile, cfg.jobsMaxAgeSeconds, nowMs),
   ]);
   return { ok: worker.ok && backup.ok && jobs.ok, worker, backup, jobs };
 }
