@@ -136,6 +136,7 @@ step "GET /api/health/ops depois do backup"
 r="$(ops_health "$OPS_HEALTH_TOKEN")"
 [ "${r%% *}" = 200 ] || fail "depois do backup deveria dar 200: $r"
 echo "$r" | grep -q '^200 {"ok":true' || fail "payload deveria ter ok:true: $r"
+echo "$r" | grep -q '"jobs":{"ok":true' || fail "a geração de fixos e benefícios deveria estar ok: $r"
 r="$(ops_health -)"; [ "${r%% *}" = 401 ] || fail "sem token deveria seguir 401: $r"
 echo "✓ 200 com ok:true (worker + backup → volume ops_status → app)"
 

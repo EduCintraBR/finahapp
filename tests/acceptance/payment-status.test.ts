@@ -639,7 +639,7 @@ describe('pagar a conta com a carteira do cartão de benefícios (D69)', () => {
     expect(await wallet()).toBe(140_000);
     await deleteBenefitSpend(ctx, occ!.id);
     expect(await wallet()).toBe(150_000);
-    expect(await generateOccurrences(db, TODAY)).toBe(0); // não voltou como pendente
+    expect(await generateOccurrences(db, TODAY)).toEqual({ created: 0, failed: 0 }); // não voltou como pendente
     expect((await row(occ!.id)).status).toBe('CANCELLED');
   });
 

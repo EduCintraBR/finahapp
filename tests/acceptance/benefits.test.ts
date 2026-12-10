@@ -130,10 +130,10 @@ describe('cadastro', () => {
 
 describe('créditos automáticos (último dia útil)', () => {
   it('cai no último dia útil, uma vez só, e conta como receita fora do saldo da conta', async () => {
-    expect(await generateBenefitCredits(db, '2026-10-29')).toBe(0); // ainda não: 31/10 é sábado → dia 30
-    expect(await generateBenefitCredits(db, '2026-10-30')).toBe(2);
-    expect(await generateBenefitCredits(db, '2026-10-30')).toBe(0); // idempotente
-    expect(await generateBenefitCredits(db, '2026-10-31')).toBe(0);
+    expect(await generateBenefitCredits(db, '2026-10-29')).toEqual({ created: 0, failed: 0 }); // ainda não: 31/10 é sábado → dia 30
+    expect(await generateBenefitCredits(db, '2026-10-30')).toEqual({ created: 2, failed: 0 });
+    expect(await generateBenefitCredits(db, '2026-10-30')).toEqual({ created: 0, failed: 0 }); // idempotente
+    expect(await generateBenefitCredits(db, '2026-10-31')).toEqual({ created: 0, failed: 0 });
 
     const ws = await wallets('2026-10-30');
     expect(ws['Multibenefícios']!.balanceCents).toBe(80_000 + 150_000);
@@ -154,7 +154,7 @@ describe('créditos automáticos (último dia útil)', () => {
   });
 
   it('recupera meses perdidos se o worker ficou fora do ar', async () => {
-    expect(await generateBenefitCredits(db, '2026-12-31')).toBe(6); // out, nov, dez × 2 carteiras
+    expect(await generateBenefitCredits(db, '2026-12-31')).toEqual({ created: 6, failed: 0 }); // out, nov, dez × 2 carteiras
     const ws = await wallets('2026-12-31');
     expect(ws['Refeição e alimentação']!.balanceCents).toBe(3 * 70_400);
   });
@@ -380,7 +380,7 @@ describe('encerrar', () => {
     await spend(multi, 20_000, '2026-10-30');
     await endBenefitCard(ctx, cardId, '2026-10-01');
 
-    expect(await generateBenefitCredits(db, '2026-12-31')).toBe(0); // nenhum crédito depois de outubro
+    expect(await generateBenefitCredits(db, '2026-12-31')).toEqual({ created: 0, failed: 0 }); // nenhum crédito depois de outubro
     const view = (await listBenefitCards(db, '2026-12-31', '2026-12-01'))[0]!;
     expect(view.ended).toBe(true);
     expect(view.nextCreditDate).toBeNull();

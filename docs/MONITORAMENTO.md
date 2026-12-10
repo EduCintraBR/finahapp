@@ -7,11 +7,16 @@ produção não precisa enviar nada nem entrar na tailnet. O app e o worker não
 
 ## O que gera os sinais
 
-| Sinal                      | Quem grava                                                                           | Onde                                                        | Quem lê                                         |
-| -------------------------- | ------------------------------------------------------------------------------------ | ----------------------------------------------------------- | ----------------------------------------------- |
-| Heartbeat do worker        | `worker` (no boot e a cada 5 min; o watchdog encerra o processo se passar de 15 min) | `/ops-status/worker/worker-heartbeat` (volume `ops_status`) | healthcheck do `worker` e `GET /api/health/ops` |
-| Resultado do último backup | `backup.sh` (no fim de cada execução, de forma atômica)                              | `/ops-status/backup/backup-status.json`                     | `GET /api/health/ops`                           |
-| App e banco no ar          | `GET /api/health`                                                                    | —                                                           | Kuma, deploy, smoke                             |
+| Sinal                                | Quem grava                                                                           | Onde                                                        | Quem lê                                         |
+| ------------------------------------ | ------------------------------------------------------------------------------------ | ----------------------------------------------------------- | ----------------------------------------------- |
+| Heartbeat do worker                  | `worker` (no boot e a cada 5 min; o watchdog encerra o processo se passar de 15 min) | `/ops-status/worker/worker-heartbeat` (volume `ops_status`) | healthcheck do `worker` e `GET /api/health/ops` |
+| Resultado do último backup           | `backup.sh` (no fim de cada execução, de forma atômica)                              | `/ops-status/backup/backup-status.json`                     | `GET /api/health/ops`                           |
+| Última geração de fixos e benefícios | `worker` (no fim de cada geração, de forma atômica)                                  | `/ops-status/worker/worker-jobs.json`                       | `GET /api/health/ops`                           |
+| App e banco no ar                    | `GET /api/health`                                                                    | —                                                           | Kuma, deploy, smoke                             |
+
+`worker-jobs.json`: `{"timestamp":<epoch>,"recurring":{"ok","created","failed"},"benefits":{"ok","created","failed"}}`,
+só horário e contagens. Fixos e benefícios rodam de forma independente, e o erro de um item não impede os outros:
+ele entra em `failed`. Se um gerador cair por inteiro, grava `ok: false` e `failed: 1` para ele.
 
 `backup-status.json`: `{"status":"ok"|"error","timestamp":<epoch>,"offsite":"ok"|"skipped"|"error","last_ok":<epoch>|null}`.
 `ok` só depois do off-site quando `RCLONE_REMOTE` está definido; qualquer falha grava `error` (inclusive
@@ -97,12 +102,14 @@ O endpoint responde:
 | Situação                                     | HTTP | Corpo                              |
 | -------------------------------------------- | ---- | ---------------------------------- |
 | Tudo em dia                                  | 200  | payload completo com `"ok": true`  |
-| Worker ou backup vencido/com erro            | 503  | payload completo com `"ok": false` |
+| Worker, backup ou geração com erro           | 503  | payload completo com `"ok": false` |
 | Token errado ou ausente no pedido            | 401  | `{"ok": false}`                    |
 | `OPS_HEALTH_TOKEN` não configurado (ou < 32) | 401  | `{"ok": false}`                    |
 
 Payload: `{ ok, worker: { ok, status, ageSeconds, maxAgeSeconds }, backup: { ok, status, offsite, ageSeconds,
-lastOkAgeSeconds, maxAgeSeconds } }`. `worker.status` é `ok`, `stale` ou `missing`; `backup.status` é `ok`, `stale`,
+lastOkAgeSeconds, maxAgeSeconds }, jobs: { ok, status, ageSeconds, recurring, benefits } }`. `jobs.status` é `ok`,
+`failed` (a última geração teve erro: 503 até uma execução boa), `invalid` (503) ou `missing` (ainda não rodou desde
+a publicação: **não** é falha, `ok` continua `true`). `worker.status` é `ok`, `stale` ou `missing`; `backup.status` é `ok`, `stale`,
 `error`, `offsite_error`, `missing` ou `invalid`. Os limites padrão são 900 s para o worker e 93600 s (26 h; o backup
 roda todo dia às 03:00) para o backup, ajustáveis por `OPS_WORKER_MAX_AGE_SECONDS` e `OPS_BACKUP_MAX_AGE_SECONDS`.
 

@@ -31,6 +31,7 @@ x-app: &app
     # Sinais de vida para a monitoria (volume ops_status): o worker grava o heartbeat, o backup grava o status,
     # e o app só lê (GET /api/health/ops).
     WORKER_HEARTBEAT_FILE: /ops-status/worker/worker-heartbeat
+    WORKER_JOBS_STATUS_FILE: /ops-status/worker/worker-jobs.json
     BACKUP_STATUS_FILE: /ops-status/backup/backup-status.json
   depends_on:
     migrate:

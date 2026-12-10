@@ -340,7 +340,7 @@ describe('fixo e carteira', () => {
     expect((await row(occ!.id)).status).toBe('ANTICIPATED');
     const count = async () => (await q<{ n: string }>(`select count(*)::text as n from transactions`))[0]!.n;
     const before = await count();
-    expect(await generateOccurrences(db, '2026-11-02')).toBe(0);
+    expect(await generateOccurrences(db, '2026-11-02')).toEqual({ created: 0, failed: 0 });
     expect(await count()).toBe(before);
     // o pagamento não carrega o fixo (o par template/mês é único) e conta em outubro
     expect(

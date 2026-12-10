@@ -21,6 +21,7 @@ import { checkExpenseCategory, checkUser } from './card-purchases';
 import { type ServiceCtx, type Tx, UserError } from './context';
 import { getPrimaryAccount, undoAnticipation } from './entries';
 import { walletBalance } from './wallet-balance';
+import type { GenerationResult } from './recurring';
 import type { BenefitCardInput, BenefitCardUpdateInput, BenefitSpendInput } from './schemas';
 
 export const BENEFIT_CATEGORY_NAME = 'Benefícios';
@@ -394,11 +395,12 @@ function isUniqueViolation(err: unknown): boolean {
 
 /**
  * Credita o que já devia ter caído (idempotente: o índice único (carteira, mês) garante um crédito por mês, mesmo
- * com o worker e o app rodando juntos). Cartão encerrado só recebe até o último mês. Devolve quantos créditos fez.
+ * com o worker e o app rodando juntos). Cartão encerrado só recebe até o último mês. Devolve quantos créditos fez e
+ * quantos deram erro: cada crédito tem transação própria, então um erro não impede os outros.
  */
-export async function generateBenefitCredits(db: AnyDB, today: ISODate): Promise<number> {
+export async function generateBenefitCredits(db: AnyDB, today: ISODate): Promise<GenerationResult> {
   const cards = await db.select().from(benefitCards);
-  if (cards.length === 0) return 0;
+  if (cards.length === 0) return { created: 0, failed: 0 };
   const wallets = await db
     .select()
     .from(benefitWallets)
@@ -414,6 +416,7 @@ export async function generateBenefitCredits(db: AnyDB, today: ISODate): Promise
     .from(transactions)
     .where(and(isNotNull(transactions.benefitCreditMonth), isNull(transactions.deletedAt)));
   let created = 0;
+  let failed = 0;
   for (const card of cards) {
     const schedule = scheduleOf(card);
     for (const wallet of wallets.filter((w) => w.benefitCardId === card.id)) {
@@ -448,10 +451,12 @@ export async function generateBenefitCredits(db: AnyDB, today: ISODate): Promise
           });
           created++;
         } catch (err) {
-          if (!isUniqueViolation(err)) throw err; // outro processo creditou no mesmo instante
+          if (isUniqueViolation(err)) continue; // outro processo creditou no mesmo instante
+          failed++; // o erro fica só neste crédito; os outros seguem
+          console.error(`[benefícios] crédito da carteira ${wallet.id} não lançado em ${month}:`, err);
         }
       }
     }
   }
-  return created;
+  return { created, failed };
 }

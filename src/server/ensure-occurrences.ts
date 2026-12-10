@@ -11,6 +11,7 @@ import { generateOccurrences } from './recurring';
 export async function ensureOccurrences(): Promise<void> {
   // Só com uma requisição de verdade: nunca escrever no banco durante o `next build`.
   await connection();
+  // Cada gerador já isola o erro de um item; aqui só garante que a falha geral de um não impede o outro.
   try {
     await generateOccurrences(getDb(), today());
   } catch (err) {
