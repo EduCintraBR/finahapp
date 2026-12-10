@@ -59,3 +59,25 @@ export function CategoryListHint({ previousMonth }: { previousMonth: string | nu
     </>
   );
 }
+
+/**
+ * Parte de cada categoria no total do mês. Com os valores ocultos, uma categoria com total negativo (estorno maior que o
+ * gasto) mostra 0%: o sinal diria que ela devolveu mais do que gastou.
+ */
+export function CategoryShare({ percent }: { percent: number }) {
+  const { hidden } = useMoney();
+  return <>{hidden ? Math.max(0, percent) : percent}%</>;
+}
+
+/** Marcador da categoria. Visível, fica cinza sem gasto no mês; oculto, tem sempre a cor da fatia, que não depende do valor. */
+export function CategoryDot({ color, spent }: { color: string; spent: boolean }) {
+  const { hidden } = useMoney();
+  return (
+    <span
+      className="size-2.5 shrink-0 rounded-[2px]"
+      style={{ background: spent || hidden ? color : 'var(--muted-foreground)' }}
+      aria-hidden
+      data-testid="category-dot"
+    />
+  );
+}

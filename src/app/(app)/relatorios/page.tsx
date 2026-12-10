@@ -9,7 +9,9 @@ import { Amount } from '@/components/money/amount';
 import { EvolutionChart, type EvolutionPoint } from '@/components/reports/evolution-chart';
 import {
   AverageHint,
+  CategoryDot,
   CategoryListHint,
+  CategoryShare,
   Delta,
   PreviousMonthHint,
 } from '@/components/reports/report-comparison';
@@ -307,11 +309,7 @@ export default async function ReportsPage({ searchParams }: PageProps<'/relatori
                 {rows.map((r, i) => (
                   <li key={r.key} className="relative flex min-h-12 flex-col justify-center gap-1.5">
                     <div className="flex items-center gap-2 text-sm">
-                      <span
-                        className="size-2.5 shrink-0 rounded-[2px]"
-                        style={{ background: r.cents > 0 ? sliceColor(i) : 'var(--muted-foreground)' }}
-                        aria-hidden
-                      />
+                      <CategoryDot color={sliceColor(i)} spent={r.cents > 0} />
                       <Link
                         href={detailHref(r.key)}
                         className="min-w-0 flex-1 font-medium underline-offset-4 after:absolute after:inset-0 after:content-[''] hover:underline focus-visible:outline-offset-[-2px]"
@@ -331,7 +329,7 @@ export default async function ReportsPage({ searchParams }: PageProps<'/relatori
                         />
                       </div>
                       <span className="w-9 text-right text-meta text-muted-foreground tabular-nums">
-                        {sum > 0 ? `${pct(r.cents, sum)}%` : ''}
+                        {sum > 0 && <CategoryShare percent={pct(r.cents, sum)} />}
                       </span>
                       {prevSum > 0 && (
                         <span className="w-28 text-right text-meta">

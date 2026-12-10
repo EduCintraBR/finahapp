@@ -1,21 +1,13 @@
 /**
  * "Ocultar valores": dinheiro só chega à tela por `src/components/money` (`<Amount>` e `useMoney()`), que obedecem ao olho do
  * cabeçalho. Este teste lê o código de `src/app` e `src/components` e conta o que escapa: os formatadores, o `Intl` com
- * moeda e o "R$" escrito à mão (comentários não contam). O que já escapava antes do recurso está em
- * hide-values-pending.json, por arquivo e por quantidade, e só pode diminuir: migrou, baixe o número; nunca aumente.
- * O ESLint (eslint.config.mjs) usa a mesma lista e avisa já no editor.
+ * moeda e o "R$" escrito à mão (comentários não contam). Só as exceções de `PERMANENT` podem escapar, cada uma com o
+ * motivo. O ESLint (eslint.config.mjs) barra os formatadores e o `Intl` com moeda já no editor.
  */
 import { globSync, readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
-import pendingJson from './hide-values-pending.json';
-
-const pending: Record<string, number> = pendingJson;
-
 const FORMATTERS = new Set(['formatBRL', 'compactBRL', 'centsToDecimalString', 'formatDecimalBR']);
-
-/** Total de escapes na criação da lista. Ao migrar telas, baixe junto; aumentar é o que este teste impede. */
-const PENDING_CEILING = 0;
 
 /** Ficam para sempre: texto fixo do app ou a própria saída do dinheiro. Cada um com o motivo. */
 const PERMANENT: Record<string, { count: number; why: string }> = {
@@ -73,24 +65,14 @@ describe('dinheiro só sai para a tela por src/components/money', () => {
 
   it('nenhum arquivo escreve mais dinheiro por conta própria do que o combinado', () => {
     expect(files.length).toBeGreaterThan(100); // a varredura achou o código
-    const wrong = [...new Set([...files, ...Object.keys(pending), ...Object.keys(PERMANENT)])].flatMap(
-      (f) => {
-        const found = files.includes(f) ? moneyEscapes(readFileSync(f, 'utf8'), f) : [];
-        const expected = (pending[f] ?? 0) + (PERMANENT[f]?.count ?? 0);
-        if (found.length === expected) return [];
-        const todo =
-          found.length > expected
-            ? 'use <Amount> ou useMoney()'
-            : 'migrou: baixe o número em hide-values-pending.json (ou tire o arquivo) e o PENDING_CEILING';
-        return [`${f}: ${found.length}, esperado ${expected} (${todo})\n  ${found.join('\n  ')}`];
-      },
-    );
+    const wrong = [...new Set([...files, ...Object.keys(PERMANENT)])].flatMap((f) => {
+      const found = files.includes(f) ? moneyEscapes(readFileSync(f, 'utf8'), f) : [];
+      const expected = PERMANENT[f]?.count ?? 0;
+      if (found.length === expected) return [];
+      const todo =
+        found.length > expected ? 'use <Amount> ou useMoney()' : 'saiu: baixe o número em PERMANENT';
+      return [`${f}: ${found.length}, esperado ${expected} (${todo})\n  ${found.join('\n  ')}`];
+    });
     expect(wrong.join('\n')).toBe('');
-  });
-
-  it('a lista do que falta migrar só diminui', () => {
-    const total = Object.values(pending).reduce((a, b) => a + b, 0);
-    expect(total).toBe(PENDING_CEILING);
-    expect(Object.values(pending).every((n) => n > 0)).toBe(true);
   });
 });
