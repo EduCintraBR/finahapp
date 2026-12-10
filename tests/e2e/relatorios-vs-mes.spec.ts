@@ -53,7 +53,6 @@ const postMillion = (date: ISODate) =>
       ctx,
       S.entryInput.parse({
         kind: 'EXPENSE',
-        paid: 'true',
         amount: '1.000.000,00',
         description: DESCRIPTION,
         categoryId: category!.id,
