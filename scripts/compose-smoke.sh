@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Smoke test da stack Docker do zero, cobrindo os critérios de pronto da Fase 1:
 #   sobe tudo → seed → os dois logins funcionam → manifest/ícones do PWA → worker no ar
-#   → backup → restore num banco limpo com as mesmas contagens.
+#   → backup → restore num banco limpo com as mesmas contagens (do dump local e da cópia cifrada).
 #
 # Uso: scripts/compose-smoke.sh            (precisa de um .env; o CI gera um de teste)
 #      KEEP=1 scripts/compose-smoke.sh     (não derruba a stack no final)
@@ -140,10 +140,26 @@ r="$(ops_health -)"; [ "${r%% *}" = 401 ] || fail "sem token deveria seguir 401:
 echo "✓ 200 com ok:true (worker + backup → volume ops_status → app)"
 
 step "Cópia off-site: envio certo e envio que falha (age e rclone de verdade, sem sair do container)"
-key="$(docker compose exec -T backup sh -c 'age-keygen 2>/dev/null | age-keygen -y')"
+# Chaves de teste: nascem aqui, só dentro do contêiner, e são apagadas depois do restore. Nunca vão para o log.
+docker compose exec -T backup sh -c 'umask 077; age-keygen -o /tmp/chave-teste 2>/dev/null && age-keygen -o /tmp/chave-errada 2>/dev/null'
+key="$(docker compose exec -T backup age-keygen -y /tmp/chave-teste)"
 offsite_backup() { docker compose exec -T -e BACKUP_AGE_RECIPIENT="$key" -e RCLONE_REMOTE="$1" backup backup.sh; }
 offsite_backup /tmp/offsite-smoke || fail "o backup com cópia off-site deveria terminar bem"
-docker compose exec -T backup sh -c 'ls /tmp/offsite-smoke/daily/finah-*.dump.age' >/dev/null || fail "a cópia cifrada não chegou ao destino"
+enc="$(docker compose exec -T backup sh -c 'ls /tmp/offsite-smoke/daily/finah-*.dump.age')" || fail "a cópia cifrada não chegou ao destino"
+
+# Restaura o arquivo que chegou ao destino, com o mesmo restore.sh do uso real.
+restore_cifrado() { docker compose exec -T -e AGE_IDENTITY="$1" backup restore.sh "$enc" finah_restore_cifrado; }
+saida="$(restore_cifrado /tmp/chave-errada 2>&1)" && fail "a cópia cifrada abriu com a chave errada"
+echo "$saida" | grep -q 'no identity matched' || fail "com a chave errada o restore falhou por outro motivo: $saida"
+bancos="$(docker compose exec -T backup psql -d postgres -tAc "select count(*) from pg_database where datname = 'finah_restore_cifrado'")"
+[ "$bancos" = 0 ] || fail "com a chave errada nenhum banco deveria ser criado"
+restore_cifrado /tmp/chave-teste || fail "a cópia cifrada não restaurou com as mesmas contagens"
+usuarios="$(docker compose exec -T backup psql -d finah_restore_cifrado -tAc 'select count(*) from users')"
+[ "$usuarios" = 2 ] || fail "os dados do seed não voltaram da cópia cifrada"
+docker compose exec -T backup psql -d postgres -qc 'drop database finah_restore_cifrado'
+docker compose exec -T backup rm -f /tmp/chave-teste /tmp/chave-errada
+echo "✓ cópia cifrada restaurada com as mesmas contagens; chave errada não abre"
+
 code=0; offsite_backup remoto-inexistente:backups || code=$?
 [ "$code" = 75 ] || fail "falha só no envio deveria sair com 75 (o deploy depende disso): $code"
 r="$(ops_health "$OPS_HEALTH_TOKEN")"
