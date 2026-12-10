@@ -31,9 +31,9 @@ Na publicação, o banco é migrado antes de o app novo subir, e voltar o app pa
 1. Primeiro, publique o código que deixou de usar a tabela, a coluna ou o tipo.
 2. Só numa publicação seguinte, tire o item do banco.
 
-Mudanças que quebram a versão anterior: apagar tabela, coluna ou tipo (`DROP`), renomear (`RENAME`), mudar o tipo de uma coluna, `SET NOT NULL`, `TRUNCATE` e `DELETE`. Criar tabela ou coluna, `DROP INDEX`, `DROP CONSTRAINT` e `DROP NOT NULL` não quebram.
+Mudanças que quebram a versão anterior: apagar tabela, coluna ou tipo (`DROP`), renomear (`RENAME`), mudar o tipo de uma coluna, `SET NOT NULL`, coluna nova `NOT NULL` sem `DEFAULT` (a versão anterior não preenche; `DEFAULT NULL` não conta), `TRUNCATE` e `DELETE`. Criar tabela ou coluna que aceita NULL ou tem `DEFAULT` (ou que o banco preenche: `serial`, identidade, gerada), `DROP INDEX`, `DROP CONSTRAINT` e `DROP NOT NULL` não quebram.
 
-O CI roda `pnpm check:migrations` em todo PR (localmente, a base padrão é `origin/dev`). Ele olha só as migrações novas do PR e falha se uma delas tiver um desses comandos, ou se uma migração que já existe na base for editada ou apagada. Quando a primeira fase já está publicada, a migração da segunda fase leva, numa linha só dela, a marca de aprovação com a issue que a autorizou:
+O CI roda `pnpm check:migrations` em todo PR (localmente, a base padrão é `origin/dev`). A comparação é com o ponto em que a branch saiu da base (`git merge-base`), então uma branch atrás da `dev` não acusa as migrações novas da `dev`; sem esse ponto (histórico raso demais), a verificação falha com mensagem, nunca passa calada. Ele olha só as migrações novas do PR e falha se uma delas tiver um desses comandos, ou se uma migração que já existe na base for editada ou apagada. Quando a primeira fase já está publicada, a migração da segunda fase leva, numa linha só dela, a marca de aprovação com a issue que a autorizou:
 
 ```sql
 -- destrutiva-aprovada: EDU-NN
