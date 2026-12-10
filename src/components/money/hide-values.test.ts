@@ -44,6 +44,17 @@ describe('Amount com os valores ocultos', () => {
       expect(amount(props), JSON.stringify(props)).toBe(muted);
   });
 
+  it('pending="positive": oculto marca igual qualquer total; visível é o antigo pending={cents > 0}', () => {
+    const muted = amount({ cents: 1, pending: true });
+    expect(muted).toContain('text-muted-foreground');
+    for (const cents of [0, 1, 999_999_999_999, -500]) {
+      expect(amount({ cents, pending: 'positive' }), String(cents)).toBe(muted);
+      const visible = render(false, h(Amount, { cents, pending: 'positive' }));
+      expect(visible, String(cents)).toBe(render(false, h(Amount, { cents, pending: cents > 0 })));
+      expect(visible.includes('data-pending'), String(cents)).toBe(cents > 0);
+    }
+  });
+
   it('guarda tamanho, peso, tinta 2 e o data-testid', () => {
     const html = amount({
       cents: -500,

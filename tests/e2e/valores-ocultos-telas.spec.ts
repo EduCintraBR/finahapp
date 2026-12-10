@@ -11,6 +11,7 @@ import { addMonths, diffMonths, today } from '../../src/domain/dates';
 import { e2eEnv } from './env';
 import { pickCategory, waitHydrated } from './forms';
 import { login } from './login';
+import { expectNoMoney } from './money';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -40,20 +41,14 @@ async function open(path: string, hidden: boolean) {
   await expect(eye(page, hidden ? 'Mostrar valores' : 'Ocultar valores')).toBeVisible();
 }
 
-/** nenhum valor em reais no texto à vista, nos rótulos do leitor de tela nem nas opções dos seletores */
+/** `expectNoMoney` e mais o texto à vista linha a linha, que pega o valor partido em dois elementos. */
 async function noMoney(scope: Locator, where: string) {
-  const found = await scope.evaluate((root: HTMLElement) => {
-    const labels = [...root.querySelectorAll('*')].flatMap((el) =>
-      ['aria-label', 'aria-valuetext', 'aria-description', 'title', 'alt'].map(
-        (a) => el.getAttribute(a) ?? '',
-      ),
-    );
-    const options = [...root.querySelectorAll('option')].map((o) => o.textContent ?? '');
-    return [...root.innerText.split('\n'), ...labels, ...options].filter((t) =>
-      /R\$\s*[-−]?\d|\d,\d{2}(?![\d%])/.test(t),
-    );
-  });
-  expect(found, where).toEqual([]);
+  await test.step(where, () => expectNoMoney(scope));
+  const lines = (await scope.innerText()).split('\n');
+  expect(
+    lines.filter((t) => /R\$\s*[-−]?\d|\d,\d{2}(?![\d%])/.test(t)),
+    where,
+  ).toEqual([]);
 }
 
 /** Abre um painel; repete o toque até a página hidratar. */
@@ -90,7 +85,7 @@ test('prepara os dados, com os valores visíveis', async () => {
   await value.fill('23456');
   await page.getByLabel('Descrição').fill('Viagem no escuro');
   await pickCategory(page, CATEGORY);
-  await page.getByRole('button', { name: 'Lançar' }).click();
+  await page.getByRole('button', { name: 'Lançar', exact: true }).click();
   await expect(page).toHaveURL(/\/lancamentos(\?|$)/);
 
   await page.goto('/orcamentos');
@@ -194,7 +189,9 @@ test('nenhuma tela mostra valor, e o gráfico de valores dá lugar ao aviso', as
     await noMoney(main, path);
     // /orcamentos só tem gráfico com teto do mês, que orcamentos.spec.ts deixa cadastrado
     if (chart) await expect(page.locator('[data-slot=hidden-chart]'), path).toHaveCount(1);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth), path).toBeLessThanOrEqual(375);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), path).toBeLessThanOrEqual(
+      page.viewportSize()!.width,
+    );
   }
 
   // orçamento estourado: a palavra e a porcentagem ficam, sem os reais

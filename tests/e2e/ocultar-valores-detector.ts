@@ -1,6 +1,7 @@
 import { expect, type Page } from '@playwright/test';
 
-export type TextSample = { where: string; text: string };
+/** `origin`: nas linhas da árvore do Chromium (InlineTextBox), o texto inteiro do nó de onde a linha saiu. */
+export type TextSample = { where: string; text: string; origin?: string };
 
 /** Sentinela sem centavos soltos de 0/±1: esses dariam falso positivo em ids e contagens. */
 export const SENTINELS = [
@@ -28,18 +29,36 @@ const PATTERNS: Array<[string, RegExp]> = [
 /** UUID completo, com hífens (id em atributo, href ou URL). Nunca "qualquer hexadecimal": apagaria as sentinelas. */
 const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
 
+/** Posições de `part` em `whole`, inclusive sobrepostas. */
+function positions(whole: string, part: string) {
+  const found: number[] = [];
+  if (part) for (let at = whole.indexOf(part); at >= 0; at = whole.indexOf(part, at + 1)) found.push(at);
+  return found;
+}
+
+/**
+ * A árvore do Chromium parte o texto por linha, e o corte pode cair no meio de um trecho permitido. Numa linha, só são
+ * isentos os caracteres que, no texto inteiro do nó de origem, estão dentro de um trecho permitido INTEIRO. Linha que
+ * aparece mais de uma vez na origem só isenta o que for permitido em todas as ocorrências. Sem origem, nada é isento.
+ */
+function withoutAllowedPartOfLine({ text, origin }: TextSample, allowedFragments: string[]) {
+  const starts = origin ? positions(origin, text) : [];
+  if (!origin || !starts.length) return text;
+  const allowed = new Set<number>();
+  for (const fragment of allowedFragments)
+    for (const at of positions(origin, fragment))
+      for (let i = at; i < at + fragment.length; i++) allowed.add(i);
+  return text
+    .split('')
+    .map((char, i) => (starts.every((start) => allowed.has(start + i)) ? ' ' : char))
+    .join('');
+}
+
 function withoutKnownNonMoney(sample: TextSample, allowedFragments: string[]) {
+  let text = withoutAllowedPartOfLine(sample, allowedFragments);
   // Um UUID aleatório pode conter uma sentinela ("…-c310077d0b13"). Vira espaço, para os vizinhos não se juntarem.
-  let text = sample.text.replace(UUID, ' ');
+  text = text.replace(UUID, ' ');
   for (const fragment of allowedFragments) text = text.split(fragment).join('');
-  // A árvore do Chromium parte o texto livre por linha (375 px): um pedaço (até no meio de uma palavra) do texto
-  // permitido também é permitido. Só nos nós de linha da árvore (inlineTextBox/StaticText), nunca no DOM.
-  if (sample.where.startsWith('cdp:')) {
-    const piece = text.trim();
-    for (const fragment of allowedFragments) {
-      if (piece.length >= 8 && fragment.includes(piece)) text = '';
-    }
-  }
   // Quantidade e porcentagem não são dinheiro. Placeholder é isento só no atributo exato.
   text = text.replace(/(?<![\d.])\d{1,3}(?:\.\d{3})*,\d{2}\s*(?:kg|g|ml|l|%)(?![\w])/gi, '');
   if (sample.where.endsWith(':placeholder') && text.trim() === '0,00') return '';
@@ -107,9 +126,15 @@ export async function domSamples(page: Page, html?: string): Promise<TextSample[
             if (
               attr.name.startsWith('aria-') ||
               attr.name.startsWith('data-') ||
-              ['title', 'alt', 'placeholder', 'value'].includes(attr.name)
-            )
-              add(`${prefix}:${el.tagName.toLowerCase()}[${index}]:${attr.name}`, attr.value);
+              ['title', 'alt', 'placeholder', 'value', 'content', 'href'].includes(attr.name)
+            ) {
+              let value = attr.value;
+              // O endereço de arquivo do Next leva hash e carimbo de hora, que podem conter uma sentinela por acaso.
+              if (attr.name === 'href' && value.startsWith('/_next/static/')) continue;
+              // Num endereço a vírgula costuma vir codificada ("310%2C07").
+              if (attr.name === 'href') value = value.replace(/%2C/gi, ',');
+              add(`${prefix}:${el.tagName.toLowerCase()}[${index}]:${attr.name}`, value);
+            }
           }
           if (el.tagName === 'OPTION') add(`${prefix}:option[${index}]`, el.textContent);
           if (el.tagName.toLowerCase() === 'text') add(`svg:text[${index}]`, el.textContent);
@@ -144,13 +169,27 @@ export async function chromiumAxSamples(page: Page): Promise<TextSample[]> {
   const cdp = await page.context().newCDPSession(page);
   try {
     type AXValue = { value?: unknown };
-    type AXNode = { name?: AXValue; description?: AXValue; value?: AXValue | string };
+    type AXNode = {
+      nodeId: string;
+      parentId?: string;
+      role?: AXValue;
+      name?: AXValue;
+      description?: AXValue;
+      value?: AXValue | string;
+    };
     const { nodes } = (await cdp.send('Accessibility.getFullAXTree')) as { nodes: AXNode[] };
+    const byId = new Map(nodes.map((node) => [node.nodeId, node]));
     const samples: TextSample[] = [];
     const add = (node: AXNode, index: number, key: 'name' | 'description' | 'value', raw: unknown) => {
       const value = typeof raw === 'string' ? raw : (raw as AXValue | undefined)?.value;
-      if (typeof value === 'string' && value.trim())
-        samples.push({ where: `cdp:ax[${index}]:${key}`, text: value });
+      if (typeof value !== 'string' || !value.trim()) return;
+      const parent = node.role?.value === 'InlineTextBox' ? byId.get(node.parentId ?? '') : undefined;
+      const origin = parent?.name?.value;
+      samples.push({
+        where: `cdp:ax[${index}]:${key}`,
+        text: value,
+        origin: typeof origin === 'string' ? origin : undefined,
+      });
     };
     nodes.forEach((node, index) => {
       add(node, index, 'name', node.name);

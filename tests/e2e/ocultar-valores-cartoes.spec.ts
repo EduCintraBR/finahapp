@@ -75,7 +75,7 @@ test('prepara um limite estourado e uma conta maior que o saldo, à vista', asyn
   await page.getByLabel('Valor total da compra').fill('15000');
   await page.getByLabel('Parcelas').fill('3');
   await page.getByLabel('Descrição').fill('Compra do teste de ocultar');
-  await page.getByRole('button', { name: 'Lançar' }).click();
+  await page.getByRole('button', { name: 'Lançar', exact: true }).click();
   await expect(page).toHaveURL(/\/cartoes\/faturas\/[0-9a-f-]{36}$/);
   invoiceUrl = page.url();
   await page
@@ -91,7 +91,7 @@ test('prepara um limite estourado e uma conta maior que o saldo, à vista', asyn
   await page.getByLabel('Descrição').fill(BILL);
   await pickCategory(page, 'Contas da casa');
   await page.locator('#date').fill(today());
-  await page.getByRole('button', { name: 'Lançar' }).click();
+  await page.getByRole('button', { name: 'Lançar', exact: true }).click();
   await expect(page).toHaveURL(/\/lancamentos(\?|$)/);
 
   // com os valores à vista, o sinal e o vermelho estão lá: o teste seguinte prova que eles saem
@@ -113,7 +113,9 @@ test('nenhum valor, sinal ou cor nas telas; prazo, situação e porcentagem fica
     await ready();
     await expect(main().getByText('R$ ••••', { exact: true }).first(), url).toBeVisible();
     await test.step(url, () => expectNoMoney(main()));
-    expect(await page.evaluate(() => document.documentElement.scrollWidth), url).toBeLessThanOrEqual(375);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), url).toBeLessThanOrEqual(
+      page.viewportSize()!.width,
+    );
   }
 
   await page.goto(nextMonth);
