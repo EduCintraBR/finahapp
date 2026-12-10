@@ -224,6 +224,27 @@ test.describe('detector', () => {
     expect(moneyLeaks(at(FREE_TEXT), ALLOWED)).toEqual([]);
   });
 
+  test('UUID: sentinela dentro do id não é valor; valor fora dele, mesmo no mesmo texto, continua pego', () => {
+    const uuid = '68bc72e6-9226-47c1-8eec-c310077d0b13'; // o id do falso positivo (tem "31007")
+    const attr = (text: string): TextSample[] => [{ where: 'dom:a[0]:data-entry-id', text }];
+    expect(moneyLeaks(attr(uuid))).toEqual([]);
+    expect(moneyLeaks(attr(uuid.toUpperCase()))).toEqual([]);
+    for (const id of [
+      'a7f31007-2c4b-4d8e-9f10-6b2e4c8d1a3f',
+      '0b9e2f4a-1c3d-4e5f-8a7b-123456c9d0e1',
+      'c1d2e3f4-a5b6-4c7d-8e9f-0a456789b1c2',
+      '99999999-e29b-41d4-a716-446655440000',
+    ])
+      expect(moneyLeaks(attr(id))).toEqual([]);
+    expect(
+      moneyLeaks([{ where: 'document:url', text: `http://localhost:3100/lancamentos/${uuid}?mes=2026-12` }]),
+    ).toEqual([]);
+    expect(moneyLeaks(attr(`${uuid} 31007`))).not.toEqual([]);
+    expect(moneyLeaks(attr(`${uuid} R$ 310,07`))).not.toEqual([]);
+    expect(moneyLeaks(attr(`${uuid}-31007`))).not.toEqual([]);
+    expect(moneyLeaks(attr(`${uuid}31007`))).not.toEqual([]); // sem fronteira: não é UUID, a sentinela fica
+  });
+
   test('com os valores VISÍVEIS o detector acha cada formato presente nas telas varridas', async ({}, testInfo) => {
     const chromium = CHROMIUM(testInfo.project.use.browserName ?? '');
     await setHidden(page.context(), false);
