@@ -79,6 +79,17 @@ describe('migração nova com comando que a versão anterior não aguenta', () =
     ],
     [NOT_NULL_WITHOUT_DEFAULT, 'ALTER TABLE "a" ADD COLUMN "b" integer DEFAULT NULL NOT NULL;'],
     [NOT_NULL_WITHOUT_DEFAULT, 'DO $$ BEGIN ALTER TABLE "a" ADD "b" integer NOT NULL; END $$;'],
+    // parênteses em outro trecho da linha não contam como DEFAULT
+    [NOT_NULL_WITHOUT_DEFAULT, 'ALTER TABLE "a" ADD COLUMN "b" numeric(10, 2) NOT NULL CHECK ("b" > 0);'],
+    [
+      NOT_NULL_WITHOUT_DEFAULT,
+      'ALTER TABLE "a" ADD "b" uuid CHECK ("b" IS NOT NULL) NOT NULL REFERENCES "public"."c"("id");',
+    ],
+    // DEFAULT NULL entre parênteses continua sem valor
+    [NOT_NULL_WITHOUT_DEFAULT, 'ALTER TABLE "a" ADD COLUMN "b" integer DEFAULT (NULL) NOT NULL;'],
+    [NOT_NULL_WITHOUT_DEFAULT, 'ALTER TABLE "a" ADD COLUMN "b" text DEFAULT (NULL::text) NOT NULL;'],
+    // PRIMARY KEY obriga valor mesmo sem NOT NULL
+    [NOT_NULL_WITHOUT_DEFAULT, 'ALTER TABLE "a" ADD COLUMN "b" uuid PRIMARY KEY;'],
   ])('%s: o CI falha', (command, sql) => {
     expect(forbiddenCommands(sql)).toEqual([command]);
     const [finding, ...rest] = messages(withNew(sql));
@@ -144,6 +155,14 @@ describe('migração nova comum', () => {
     [
       'coluna nova NOT NULL com DEFAULT',
       'ALTER TABLE "a" ADD COLUMN "b" integer DEFAULT 0 NOT NULL;--> statement-breakpoint\nALTER TABLE "a" ADD "c" boolean NOT NULL DEFAULT false, ADD COLUMN "d" timestamp DEFAULT now() NOT NULL;',
+    ],
+    [
+      'coluna nova NOT NULL com DEFAULT entre parênteses',
+      'ALTER TABLE "a" ADD COLUMN "b" integer DEFAULT (0) NOT NULL;--> statement-breakpoint\nALTER TABLE "a" ADD "c" timestamp NOT NULL DEFAULT (now()), ADD COLUMN "d" numeric(10, 2) NOT NULL DEFAULT(0);',
+    ],
+    [
+      'coluna nova PRIMARY KEY com DEFAULT, serial ou identidade',
+      'ALTER TABLE "a" ADD COLUMN "b" uuid PRIMARY KEY DEFAULT gen_random_uuid();--> statement-breakpoint\nALTER TABLE "c" ADD COLUMN "s" serial PRIMARY KEY;--> statement-breakpoint\nALTER TABLE "d" ADD "i" integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY;',
     ],
     ['tabela nova com coluna NOT NULL', 'CREATE TABLE "b" ("id" uuid PRIMARY KEY, "n" integer NOT NULL);'],
     [
