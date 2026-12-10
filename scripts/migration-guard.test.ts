@@ -40,6 +40,21 @@ describe('migração nova com comando que a versão anterior não aguenta', () =
     ['SET NOT NULL', 'ALTER TABLE "users" ALTER COLUMN "name" SET NOT NULL;'],
     ['TRUNCATE', 'TRUNCATE "audit_log";'],
     ['DELETE', 'DELETE FROM "categories" WHERE "archived_at" IS NOT NULL;'],
+    // vários DROP no mesmo ALTER TABLE: olha todos, não só o 1º
+    ['DROP COLUMN', 'ALTER TABLE "users" DROP CONSTRAINT "c", DROP COLUMN "name";'],
+    [
+      'DROP COLUMN',
+      'ALTER TABLE "users" ALTER COLUMN "n" DROP NOT NULL, ALTER COLUMN "n" DROP DEFAULT, DROP "name";',
+    ],
+    // dentro de um bloco DO
+    ['DROP TABLE', 'DO $$ BEGIN DROP TABLE "b"; END $$;'],
+    ['DROP COLUMN', 'DO $$ BEGIN IF true THEN ALTER TABLE "a" DROP COLUMN "x"; END IF; END $$;'],
+    ['TRUNCATE', 'DO $x$ BEGIN TRUNCATE "a"; END $x$;'],
+    // `--`, `/*` ou aspas dentro de um texto não escondem o comando seguinte
+    ['DROP TABLE', 'UPDATE "a" SET "n" = \'--\';\nDROP TABLE "b";'],
+    ['DROP TABLE', 'UPDATE "a" SET "n" = \'/*\';\nDROP TABLE "b"; -- */'],
+    ['DROP TABLE', 'UPDATE "a" SET "n" = E\'\\\'--\';\nDROP TABLE "b";'],
+    ['DROP TABLE', 'UPDATE "a" SET "n" = \'a"b\';\nDROP TABLE "b"; -- "'],
   ])('%s: o CI falha', (command, sql) => {
     expect(forbiddenCommands(sql)).toEqual([command]);
     const [finding, ...rest] = messages(withNew(sql));
@@ -92,6 +107,10 @@ describe('migração nova comum', () => {
     [
       'tipo novo e valor novo de enum',
       'CREATE TYPE "public"."k" AS ENUM(\'X\');--> statement-breakpoint\nALTER TYPE "public"."k" ADD VALUE \'Y\';',
+    ],
+    [
+      'bloco DO do drizzle que só cria chave estrangeira',
+      'DO $$ BEGIN\n ALTER TABLE "b" ADD CONSTRAINT "b_a_fk" FOREIGN KEY ("a_id") REFERENCES "public"."a"("id") ON DELETE cascade;\nEXCEPTION\n WHEN duplicate_object THEN null;\nEND $$;',
     ],
     [
       'comando proibido só em comentário, texto ou nome',

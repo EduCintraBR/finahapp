@@ -14,31 +14,38 @@ const JOURNAL = 'meta/_journal.json';
 const isSnapshot = (path: string) => /^meta\/\d+_snapshot\.json$/.test(path);
 const isMigration = (path: string) => /^[^/]+\.sql$/.test(path);
 
+// Uma só varredura, da esquerda para a direita: assim `--` dentro de um texto não vira comentário,
+// e aspas dentro de um comentário não viram texto. Ordem: comentário de bloco, de linha, texto com
+// escape (E'...'), texto, nome entre aspas.
+const SQL_TOKENS = /\/\*[\s\S]*?\*\/|--[^\n]*|\b[Ee]'(?:[^'\\]|\\[\s\S]|'')*'|'(?:[^']|'')*'|"(?:[^"]|"")*"/g;
+
 /** Tira comentários e troca textos e nomes entre aspas, para um nome como "rename" não contar como comando. */
 function stripSql(sql: string): string {
-  return sql
-    .replace(/\/\*[\s\S]*?\*\//g, ' ')
-    .replace(/--[^\n]*/g, ' ')
-    .replace(/'(?:[^']|'')*'/g, "''")
-    .replace(/"(?:[^"]|"")*"/g, '"_"');
+  return sql.replace(SQL_TOKENS, (t) =>
+    t.startsWith('"') ? '"_"' : t.startsWith('/*') || t.startsWith('--') ? ' ' : "''",
+  );
 }
 
 // DROP de outra coisa que não estas, dentro de ALTER TABLE, apaga coluna (a palavra COLUMN é opcional).
 const ALTER_TABLE_SAFE_DROP = /^(?:CONSTRAINT|NOT NULL|DEFAULT|IDENTITY|EXPRESSION)\b/;
 
+// Fim de comando: `;`, a borda de um corpo `$$ ... $$` (DO, função) e o começo de um bloco PL/pgSQL,
+// para um DROP dentro de `DO $$ BEGIN ... END $$` ser olhado como comando próprio.
+const STATEMENT_BREAK = /;|\$\w*\$|\b(?:BEGIN|THEN|ELSE|LOOP)\b/i;
+
 /** Comandos que a versão anterior do app pode não aguentar. O texto da lista vai na mensagem do CI. */
 export function forbiddenCommands(sql: string): string[] {
   const found = new Set<string>();
   const statements = stripSql(sql)
-    .split(';')
+    .split(STATEMENT_BREAK)
     .map((s) => s.replace(/\s+/g, ' ').trim().toUpperCase())
     .filter(Boolean);
   for (const s of statements) {
     const drop = /^DROP (MATERIALIZED VIEW|[A-Z]+)\b/.exec(s);
     if (drop && drop[1] !== 'INDEX') found.add(`DROP ${drop[1]}`);
     if (s.startsWith('ALTER TABLE ')) {
-      for (const m of s.matchAll(/\bDROP (.*)$/g)) {
-        if (!ALTER_TABLE_SAFE_DROP.test(m[1]!)) found.add('DROP COLUMN');
+      for (const rest of s.split(/\bDROP /).slice(1)) {
+        if (!ALTER_TABLE_SAFE_DROP.test(rest)) found.add('DROP COLUMN');
       }
     }
     if (/\bRENAME\b/.test(s)) found.add('RENAME');
