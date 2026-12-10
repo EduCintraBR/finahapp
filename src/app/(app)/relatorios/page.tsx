@@ -13,6 +13,7 @@ import {
   CategoryListHint,
   CategoryShare,
   Delta,
+  FitFigure,
   PreviousMonthHint,
 } from '@/components/reports/report-comparison';
 import { Button } from '@/components/ui/button';
@@ -249,16 +250,21 @@ export default async function ReportsPage({ searchParams }: PageProps<'/relatori
                 </>
               ) : undefined
             }
-            className="col-span-2 @[40rem]:col-span-1"
+            className="@container col-span-2 @[40rem]:col-span-1"
           >
-            <Amount cents={sum} data-testid="report-total" />
+            <FitFigure cents={sum}>
+              <Amount cents={sum} data-testid="report-total" />
+            </FitFigure>
           </Figure>
           <Figure
             label={`vs ${monthName(prev)}`}
             hint={<PreviousMonthHint cents={sum} prevCents={prevSum} />}
+            className="@container"
           >
             {prevSum !== 0 || sum !== 0 ? (
-              <Delta cents={sum - prevSum} />
+              <FitFigure cents={sum - prevSum}>
+                <Delta cents={sum - prevSum} />
+              </FitFigure>
             ) : (
               <span className="text-sm font-normal text-muted-foreground [font-stretch:100%]">&mdash;</span>
             )}
@@ -266,9 +272,12 @@ export default async function ReportsPage({ searchParams }: PageProps<'/relatori
           <Figure
             label={`Média${history.length > 0 ? ` de ${history.length} ${history.length > 1 ? 'meses' : 'mês'}` : ''}`}
             hint={average !== null ? <AverageHint cents={sum} averageCents={average} /> : undefined}
+            className="@container"
           >
             {average !== null ? (
-              <Amount cents={average} />
+              <FitFigure cents={average}>
+                <Amount cents={average} />
+              </FitFigure>
             ) : (
               <span className="text-sm font-normal text-muted-foreground [font-stretch:100%]">
                 sem histórico

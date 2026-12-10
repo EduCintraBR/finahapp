@@ -50,6 +50,17 @@ export function AverageHint({ cents, averageCents }: { cents: Cents; averageCent
   return <>{cents > averageCents ? 'acima' : cents < averageCents ? 'abaixo' : 'igual'} da média</>;
 }
 
+/**
+ * Valor de um número do resumo (EDU-53). A partir de R$ 1 milhão a fonte acompanha a largura do cartão (o `Figure` leva
+ * `@container`), com piso legível de 14 px: o valor sai inteiro, sem reticências. Oculto, a máscara fica no tamanho de
+ * sempre, para o tamanho não entregar que o valor é grande.
+ */
+export function FitFigure({ cents, children }: { cents: Cents; children: React.ReactNode }) {
+  const { hidden } = useMoney();
+  if (hidden || Math.abs(cents) < 100_000_000) return <>{children}</>;
+  return <span className="text-[length:clamp(0.875rem,11cqi,1.25rem)]">{children}</span>;
+}
+
 /** Legenda das setas da lista por categoria; sem setas na tela, volta o texto geral. */
 export function CategoryListHint({ previousMonth }: { previousMonth: string | null }) {
   const { hidden } = useMoney();
