@@ -104,7 +104,7 @@ Gráficos: no Início **não há cor por categoria** (seção 6, Início): barra
 | ------ | --------- | --------- |
 | 1      | `#d49b38` | `#9c7300` |
 | 2      | `#6aa6e8` | `#2f6fb8` |
-| 3      | `#e0785a` | `#c2502c` |
+| 3      | `#aa6896` | `#7a345a` |
 | 4      | `#8fcf9f` | `#2f8a52` |
 | 5      | `#c9a0dc` | `#8a5aa6` |
 | Outras | `#76726a` | `#7f796c` |

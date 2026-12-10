@@ -128,6 +128,28 @@ test('atalhos: [ e ] trocam o mês; / vai à busca de Lançamentos; dentro do ca
   await expect(panel()).toHaveCount(0);
 });
 
+test('Ajustes lista os atalhos de teclado, e o V da lista oculta e mostra os valores ali mesmo', async () => {
+  await page.goto('/ajustes');
+  const section = page.getByRole('region', { name: 'Atalhos de teclado' });
+  await expect(section).toBeVisible();
+  await expect(section.locator('kbd')).toHaveText(['N', '/', '[', ']', 'V', 'Esc']);
+  await expect(section.locator('dd')).toHaveText([
+    'Novo lançamento (na Casa, entrada de estoque)',
+    'Buscar em Lançamentos',
+    'Mês anterior e próximo mês',
+    'Ocultar ou mostrar os valores',
+    'Fecha o painel ou a janela aberta',
+  ]);
+
+  const eye = page.locator('[data-shortcut="hide-values"]');
+  await expect(page.locator('html[data-shortcuts="on"]')).toHaveCount(1);
+  await expect(eye).toHaveAttribute('aria-label', 'Ocultar valores');
+  await page.keyboard.press('v');
+  await expect(eye).toHaveAttribute('aria-label', 'Mostrar valores');
+  await page.keyboard.press('v'); // volta ao normal: o cookie vale para o resto da suíte
+  await expect(eye).toHaveAttribute('aria-label', 'Ocultar valores');
+});
+
 test.describe('D-UI-8: lista e detalhe lado a lado', () => {
   let rows: SplitEntry[] = [];
   const pane = () => page.getByRole('complementary', { name: 'Detalhe do lançamento' });

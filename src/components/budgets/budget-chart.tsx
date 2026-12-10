@@ -103,7 +103,7 @@ export function BudgetChart({ data, title }: { data: BudgetChartPoint[]; title: 
                   tickFormatter={axisLabel}
                   tickLine={false}
                   axisLine={false}
-                  width={68}
+                  width="auto"
                   tick={{ fill: 'var(--muted-foreground)', fontSize: 12 }}
                 />
                 <Tooltip content={ChartTooltip} cursor={{ fill: 'var(--muted)', opacity: 0.4 }} />

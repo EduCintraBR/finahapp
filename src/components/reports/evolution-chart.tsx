@@ -96,7 +96,7 @@ export function EvolutionChart({
                   dataKey="label"
                   tickLine={false}
                   axisLine={false}
-                  tick={{ fill: 'var(--muted-foreground)', fontSize: 11 }}
+                  tick={{ fill: 'var(--muted-foreground)', fontSize: 12 }}
                   interval="preserveStartEnd"
                   minTickGap={8}
                 />
@@ -104,8 +104,8 @@ export function EvolutionChart({
                   tickFormatter={axisLabel}
                   tickLine={false}
                   axisLine={false}
-                  width={64}
-                  tick={{ fill: 'var(--muted-foreground)', fontSize: 11 }}
+                  width="auto"
+                  tick={{ fill: 'var(--muted-foreground)', fontSize: 12 }}
                 />
                 <Tooltip
                   content={ChartTooltip}
