@@ -122,6 +122,30 @@ echo "$r" | grep -q '"worker":{"ok":true' || fail "o app não viu o heartbeat do
 echo "$r" | grep -q '"backup":{"ok":false,"status":"missing"' || fail "o backup deveria aparecer como missing antes do 1º backup: $r"
 echo "✓ 401 sem token/token errado; geração ok; 503 com worker ok e backup ausente"
 
+step "Log de erro do banco no formato enxuto (terse)"
+# Uma regra que já existe (valor > 0) recusa uma linha fictícia com um marcador. O marcador vai como parâmetro
+# (\bind), fora do texto do SQL. Nada é gravado, então as contagens do backup não mudam.
+[ "$(docker compose exec -T backup psql -tAc 'show log_error_verbosity')" = terse ] \
+  || fail "o banco deveria subir com log_error_verbosity=terse"
+marker="MARCADOR-FICTICIO-$$"
+docker compose exec -T backup psql -q >/dev/null 2>&1 <<SQL || true
+insert into recurring_templates
+  (type, direction, description, category_id, expected_amount_cents, day_of_month, payment_method,
+   bank_account_id, start_month, created_by_user_id)
+values ('FIXED', 'EXPENSE', \$1, gen_random_uuid(), -1, 10, 'BOLETO', gen_random_uuid(), '2026-10-01',
+        gen_random_uuid()) \\bind '$marker' \\g
+SQL
+# Prova positiva antes da negativa: o erro tem que estar no log antes de procurar o marcador.
+# (log lido para uma variável: com pipefail, `logs | grep -q` pode falhar por SIGPIPE mesmo achando)
+for i in $(seq 1 40); do
+  dblog="$(docker compose logs db 2>&1 || true)"
+  grep -q 'recurring_amount_positive' <<<"$dblog" && break
+  [ "$i" = 40 ] && fail "o nome da regra recusada não apareceu no log do banco"
+  sleep 0.5
+done
+grep -q -- "$marker" <<<"$dblog" && fail "o log do banco deveria estar no formato enxuto (o marcador apareceu)"
+echo "✓ log do banco enxuto: só a regra recusada (terse)"
+
 step "Backup e restore num banco limpo"
 docker compose exec -T backup backup.sh
 docker compose exec -T backup restore.sh latest finah_restore_check

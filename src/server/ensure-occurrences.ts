@@ -4,6 +4,7 @@ import { getDb } from '@/db/client';
 import { today, type ISODate } from '@/domain/dates';
 import { generateBenefitCredits } from './benefits';
 import { runOncePerDay } from './daily-generation';
+import { errorCode } from './error-code';
 import { generateOccurrences } from './recurring';
 
 /**
@@ -24,13 +25,13 @@ export function ensureOccurrencesOn(db: AnyDB, day: ISODate): Promise<void> {
     try {
       failed += (await generateOccurrences(db, day)).failed;
     } catch (err) {
-      console.error('[ocorrências] falha ao gerar:', err);
+      console.error(`[ocorrências] falha ao gerar: ${errorCode(err)}`);
       failed++;
     }
     try {
       failed += (await generateBenefitCredits(db, day)).failed; // créditos dos cartões de benefícios (D65)
     } catch (err) {
-      console.error('[benefícios] falha ao creditar:', err);
+      console.error(`[benefícios] falha ao creditar: ${errorCode(err)}`);
       failed++;
     }
     return failed;

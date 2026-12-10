@@ -1,10 +1,25 @@
 /**
- * Código do erro para log (SQLSTATE do Postgres, código do Node ou nome do erro), nunca a mensagem: a mensagem do
- * Drizzle traz os parâmetros da query, como descrição e valor.
+ * Resumo padronizado do erro para log: nome, código (SQLSTATE do Postgres ou código do Node) e a regra do banco que
+ * recusou a linha. A mensagem fica de fora.
+ *
+ * A regra vem de `constraint_name` (postgres.js, produção) ou `constraint` (PGlite, testes). Cada parte só entra se
+ * tiver formato de identificador, então nenhum texto livre passa.
  */
 export function errorCode(err: unknown): string {
-  const e = err as { code?: unknown; cause?: { code?: unknown }; name?: unknown } | null;
-  const code = e?.cause?.code ?? e?.code;
-  if (typeof code === 'string' && /^[A-Z0-9_]{1,32}$/.test(code)) return code;
-  return typeof e?.name === 'string' && /^\w{1,64}$/.test(e.name) ? e.name : 'desconhecido';
+  const e = err as ErrorLike | null;
+  const cause = e?.cause;
+  const name = pick(e?.name, /^\w{1,64}$/);
+  const code = pick(cause?.code ?? e?.code, /^[A-Z0-9_]{1,32}$/);
+  const rule = pick(
+    cause?.constraint_name ?? cause?.constraint ?? e?.constraint_name ?? e?.constraint,
+    /^\w{1,63}$/,
+  );
+  const parts = [name, code, rule && `regra ${rule}`].filter(Boolean);
+  return parts.length > 0 ? parts.join(' ') : 'desconhecido';
 }
+
+type ErrorFields = { name?: unknown; code?: unknown; constraint_name?: unknown; constraint?: unknown };
+type ErrorLike = ErrorFields & { cause?: ErrorFields };
+
+const pick = (value: unknown, format: RegExp): string | null =>
+  typeof value === 'string' && format.test(value) ? value : null;
