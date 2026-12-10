@@ -138,6 +138,7 @@ Ambos **Nubank**:
   - No início de cada mês, o worker materializa ocorrências do mês como transactions `PENDING`, com `due_date` = dia do template.
   - A geração é idempotente: a unicidade é por (template, mês).
   - A geração também é disparada ao abrir o mês no app, caso o worker não tenha rodado.
+    No app, ela roda no máximo uma vez por dia (data de São Paulo), e o dia só conta como feito sem nenhuma falha; mudar o saldo inicial ou o cartão de benefícios faz gerar o que falta no mesmo dia (EDU-36).
 - **Baixa ("Confirmar pagamento"):**
   - O usuário informa a data real e o valor real (pré-preenchido com o estimado).
   - A transaction vira `POSTED` e o estimado fica guardado em `estimated_amount_cents` para análise de desvio.

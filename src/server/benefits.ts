@@ -20,6 +20,7 @@ import { audit } from './audit';
 import { errorCode } from './error-code';
 import { checkExpenseCategory, checkUser } from './card-purchases';
 import { type ServiceCtx, type Tx, UserError } from './context';
+import { invalidateDailyGeneration } from './daily-generation';
 import { getPrimaryAccount, undoAnticipation } from './entries';
 import { walletBalance } from './wallet-balance';
 import type { GenerationResult } from './recurring';
@@ -154,7 +155,7 @@ export async function createBenefitCard(ctx: ServiceCtx, input: BenefitCardInput
  * caíram; os que já foram creditados não mudam (são fatos).
  */
 export async function updateBenefitCard(ctx: ServiceCtx, id: string, input: BenefitCardUpdateInput) {
-  return ctx.db.transaction(async (tx) => {
+  await ctx.db.transaction(async (tx) => {
     const before = await loadCard(tx, id);
     const wallets = await tx.select().from(benefitWallets).where(eq(benefitWallets.benefitCardId, id));
     const ids = new Set(wallets.map((w) => w.id));
@@ -186,6 +187,7 @@ export async function updateBenefitCard(ctx: ServiceCtx, id: string, input: Bene
       after: { card: after, wallets: input.wallets },
     });
   });
+  invalidateDailyGeneration(); // a regra ou o valor mudou: créditos que faltam saem no mesmo dia (EDU-36)
 }
 
 /**

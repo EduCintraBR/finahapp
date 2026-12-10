@@ -9,13 +9,14 @@ import { formatDateBR } from '@/domain/dates';
 import type { Cents } from '@/domain/money';
 import { audit } from './audit';
 import { type ServiceCtx, UserError } from './context';
+import { invalidateDailyGeneration } from './daily-generation';
 import { getPrimaryAccount } from './entries';
 
 export async function updateOpeningBalance(
   ctx: ServiceCtx,
   input: { amount: Cents; date: ISODate; reason?: string },
 ) {
-  return ctx.db.transaction(async (tx) => {
+  await ctx.db.transaction(async (tx) => {
     const account = await getPrimaryAccount(tx);
     const [before] = await tx
       .select()
@@ -62,4 +63,6 @@ export async function updateOpeningBalance(
       },
     });
   });
+  // O início do controle pode ter recuado: os fixos dos meses novos saem no mesmo dia (EDU-36)
+  invalidateDailyGeneration();
 }
