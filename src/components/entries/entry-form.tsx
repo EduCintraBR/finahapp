@@ -18,6 +18,7 @@ import { purchaseInterest, formatPercent } from '@/domain/card/store-credit';
 import { addMonths, formatDateBR, formatMonthLabel } from '@/domain/dates';
 import { type Cents, splitInstallments, tryParseBRL } from '@/domain/money';
 import { ACCOUNT_PAYMENT_METHODS, PAYMENT_METHOD_LABEL } from '@/lib/labels';
+import { useHydrated } from '@/lib/use-hydrated';
 import { cn } from '@/lib/utils';
 import { type WalletOption, WalletOptions } from './wallet-options';
 
@@ -168,6 +169,8 @@ export function EntryForm({
   const state = isCard ? cardState : isBenefit ? benefitState : shownEntry;
   const hideError = !isCard && !isBenefit && entryStale;
   const pending = isCard ? cardPending : isBenefit ? benefitPending : entryPending;
+  // o envio é pelo onSubmit: antes de o React assumir, o botão não envia
+  const hydrated = useHydrated();
   const modes: Mode[] = editMode
     ? [editMode]
     : invoiceTarget
@@ -567,13 +570,13 @@ export function EntryForm({
       <FormError message={!hideError && !shortageError && state && !state.ok ? state.error : null} />
 
       {defaults ? (
-        <Button type="submit" className="h-11 w-full" disabled={pending}>
+        <Button type="submit" className="h-11 w-full" disabled={pending || !hydrated}>
           {pending ? 'Salvando…' : 'Salvar alterações'}
         </Button>
       ) : (
         // lançar novo: o botão fica sempre à vista, acima da barra inferior e do teclado
         <StickyActions>
-          <Button type="submit" className="h-11" disabled={pending}>
+          <Button type="submit" className="h-11" disabled={pending || !hydrated}>
             {pending ? 'Salvando…' : 'Lançar'}
           </Button>
         </StickyActions>

@@ -1,14 +1,13 @@
 'use client';
 
-import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useMoney } from '@/components/money/hide-values';
 import { Input } from '@/components/ui/input';
 import { formatDecimalBR, maskMoneyInput, type Cents } from '@/domain/money';
 import { MASK_DIGITS } from '@/lib/hide-values';
+import { useHydrated } from '@/lib/use-hydrated';
 import { cn } from '@/lib/utils';
-
-const noopSubscribe = () => () => {};
 
 /**
  * Valor em reais com máscara de centavos primeiro (digitar 1234 mostra "12,34"), como nos apps de banco: não precisa
@@ -35,11 +34,7 @@ export function MoneyInput({
   onBlur,
   ...props
 }: Omit<React.ComponentProps<'input'>, 'type'> & { prefixClassName?: string; defaultCents?: Cents }) {
-  const hydrated = useSyncExternalStore(
-    noopSubscribe,
-    () => true,
-    () => false,
-  );
+  const hydrated = useHydrated();
   const { hidden } = useMoney();
   const box = useRef<HTMLDivElement>(null);
   const helpId = useId();

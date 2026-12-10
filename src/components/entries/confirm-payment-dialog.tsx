@@ -18,6 +18,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { formatDateBR } from '@/domain/dates';
 import { type Cents, tryParseBRL } from '@/domain/money';
+import { useHydrated } from '@/lib/use-hydrated';
 import { type WalletOption, WalletOptions } from './wallet-options';
 
 /**
@@ -59,6 +60,8 @@ export function ConfirmPaymentDialog({
     },
     null,
   );
+  // o envio é pelo onSubmit: antes de o React assumir, o botão não envia
+  const hydrated = useHydrated();
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
@@ -159,7 +162,7 @@ export function ConfirmPaymentDialog({
                 Voltar
               </Button>
             )}
-            <Button type="submit" className="h-11 w-full sm:w-auto" disabled={pending}>
+            <Button type="submit" className="h-11 w-full sm:w-auto" disabled={pending || !hydrated}>
               {pending ? 'Confirmando…' : 'Confirmar'}
             </Button>
           </DialogFooter>
