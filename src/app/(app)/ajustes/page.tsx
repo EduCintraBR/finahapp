@@ -10,7 +10,8 @@ import { ThemeSwitch } from '@/components/theme/theme-controls';
 import { PageHeader } from '@/components/layout/page-header';
 import { SheetAction } from '@/components/ui/sheet-action';
 import { getDb } from '@/db/client';
-import { bankAccounts, users } from '@/db/schema';
+import { bankAccounts } from '@/db/schema';
+import { recoveryCodesSummary } from '@/server/auth/mfa';
 import {
   ChangeAuthenticatorForm,
   ChangePasswordForm,
@@ -28,19 +29,14 @@ export const dynamic = 'force-dynamic';
 export default async function SettingsPage() {
   const session = await auth();
   const [account] = await getDb().select().from(bankAccounts).where(eq(bankAccounts.isPrimary, true));
-  const [mfa] = session?.user?.id
-    ? await getDb()
-        .select({ enabledAt: users.totpEnabledAt, codes: users.recoveryCodeHashes })
-        .from(users)
-        .where(eq(users.id, session.user.id))
-    : [];
+  const mfa = session?.user?.id ? await recoveryCodesSummary(getDb(), session.user.id) : null;
 
   async function logout() {
     'use server';
     await signOut({ redirectTo: '/login' });
   }
 
-  const codes = mfa?.codes.length ?? 0;
+  const codes = mfa?.count ?? 0;
   return (
     <div className="mx-auto max-w-3xl space-y-5">
       <PageHeader title="Ajustes" />
@@ -59,6 +55,14 @@ export default async function SettingsPage() {
           mfa?.enabledAt ? ` desde ${formatDateTimeBR(mfa.enabledAt)}` : ''
         }, ${codes === 1 ? '1 código' : `${codes} códigos`} de recuperação sobrando.`}
       >
+        {mfa?.legacy && (
+          <p
+            className="rounded-md border border-rule-strong p-3 text-sm break-words"
+            data-testid="recovery-codes-notice"
+          >
+            {RECOVERY_CODES_NOTICE}
+          </p>
+        )}
         {/* cada ação abre um painel (antes: blocos <details> com triângulo) */}
         <div className="grid gap-3">
           <SheetAction label="Trocar senha" className="sm:w-full">
@@ -112,6 +116,10 @@ export default async function SettingsPage() {
     </div>
   );
 }
+
+/** Enquanto houver código de recuperação no formato anterior (texto revisado pela UX). */
+const RECOVERY_CODES_NOTICE =
+  'Para ter mais proteção, gere novos códigos de recuperação e guarde-os. Os atuais funcionam até lá; depois, deixam de valer.';
 
 const SHORTCUTS: [string[], string][] = [
   [['N'], 'Novo lançamento (na Casa, entrada de estoque)'],

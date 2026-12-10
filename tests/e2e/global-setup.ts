@@ -6,7 +6,7 @@ import { seed, seedConfigFromEnv } from '../../src/db/seed';
 import { monthStart, today } from '../../src/domain/dates';
 import { users } from '../../src/db/schema';
 import { hashRecoveryCode } from '../../src/server/auth/recovery-codes';
-import { deriveKey, seal } from '../../src/server/auth/secret-box';
+import { deriveKey, deriveRecoveryKey, seal } from '../../src/server/auth/secret-box';
 import { totpCode, totpStep } from '../../src/server/auth/totp';
 import { eq } from 'drizzle-orm';
 import { E2E_DB, e2eEnv } from './env';
@@ -44,7 +44,9 @@ export default async function globalSetup() {
       .set({
         totpSecret: seal(E2E_TOTP_SECRET, deriveKey(e2eEnv.authSecret)),
         totpEnabledAt: new Date(),
-        recoveryCodeHashes: RECOVERY_POOL.map(hashRecoveryCode),
+        recoveryCodeHashes: RECOVERY_POOL.map((c) =>
+          hashRecoveryCode(c, deriveRecoveryKey(e2eEnv.authSecret)),
+        ),
       })
       .where(eq(users.email, eduardo.email));
   } finally {
