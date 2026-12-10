@@ -66,7 +66,7 @@ export function CategoryDonut({
           </PieChart>
         </ResponsiveContainer>
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
-          <span className="text-xs text-muted-foreground">{centerLabel}</span>
+          <span className="text-meta text-muted-foreground">{centerLabel}</span>
           <Amount cents={totalCents} className="text-sm font-semibold" />
         </div>
       </div>

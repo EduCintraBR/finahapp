@@ -140,7 +140,7 @@ function BalanceChart({
                 dataKey="label"
                 tickLine={false}
                 axisLine={false}
-                tick={{ fill: 'var(--muted-foreground)', fontSize: 11 }}
+                tick={{ fill: 'var(--muted-foreground)', fontSize: 12 }}
                 interval="preserveStartEnd"
                 minTickGap={12}
               />
@@ -148,8 +148,8 @@ function BalanceChart({
                 tickFormatter={axisLabel}
                 tickLine={false}
                 axisLine={false}
-                width={64}
-                tick={{ fill: 'var(--muted-foreground)', fontSize: 11 }}
+                width="auto"
+                tick={{ fill: 'var(--muted-foreground)', fontSize: 12 }}
               />
               <ReferenceLine y={0} stroke="var(--destructive)" strokeDasharray="4 4" strokeOpacity={0.7} />
               {showToday && todayLabel && (
@@ -161,7 +161,7 @@ function BalanceChart({
                     value: 'hoje',
                     position: 'insideTopRight',
                     fill: 'var(--muted-foreground)',
-                    fontSize: 11,
+                    fontSize: 12,
                   }}
                 />
               )}

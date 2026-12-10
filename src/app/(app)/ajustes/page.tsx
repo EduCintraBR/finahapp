@@ -19,11 +19,10 @@ import {
   RecoveryCodesForm,
 } from '@/components/settings/security-forms';
 import { cn } from '@/lib/utils';
+import { securitySummary } from './security-summary';
 
 export const metadata: Metadata = { title: 'Ajustes' };
 
-const formatDateTimeBR = (d: Date) =>
-  new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeZone: 'America/Sao_Paulo' }).format(d);
 export const dynamic = 'force-dynamic';
 
 export default async function SettingsPage() {
@@ -51,9 +50,9 @@ export default async function SettingsPage() {
 
       <Section
         title="Segurança"
-        description={`Verificação em duas etapas ativa${
-          mfa?.enabledAt ? ` desde ${formatDateTimeBR(mfa.enabledAt)}` : ''
-        }, ${codes === 1 ? '1 código' : `${codes} códigos`} de recuperação sobrando.`}
+        description={securitySummary(codes, mfa?.enabledAt)}
+        // sem códigos é aviso (tinta 1, sem vermelho: não é erro)
+        emphasis={codes === 0}
       >
         {mfa?.legacy && (
           <p
@@ -68,7 +67,11 @@ export default async function SettingsPage() {
           <SheetAction label="Trocar senha" className="sm:w-full">
             <ChangePasswordForm />
           </SheetAction>
-          <SheetAction label="Novos códigos de recuperação" className="sm:w-full">
+          <SheetAction
+            label="Novos códigos de recuperação"
+            variant={codes === 0 ? 'default' : 'outline'}
+            className="sm:w-full"
+          >
             <RecoveryCodesForm />
           </SheetAction>
           <SheetAction label="Trocar de app autenticador" className="sm:w-full">
@@ -129,15 +132,20 @@ const SHORTCUTS: [string[], string][] = [
   [['Esc'], 'Fecha o painel ou a janela aberta'],
 ];
 
-/** Folha de uma seção dos Ajustes: título em frase, descrição curta e o conteúdo (sem sombra, fio de 1px). */
+/**
+ * Folha de uma seção dos Ajustes: título em frase, descrição curta e o conteúdo (sem sombra, fio de 1px).
+ * `emphasis` põe a descrição em tinta 1 quando ela é um aviso.
+ */
 function Section({
   title,
   description,
+  emphasis = false,
   className,
   children,
 }: {
   title: string;
   description?: string;
+  emphasis?: boolean;
   className?: string;
   children: React.ReactNode;
 }) {
@@ -145,7 +153,11 @@ function Section({
     <section aria-label={title} className={cn('space-y-4 rounded-lg border bg-card p-4 sm:p-5', className)}>
       <div className="space-y-1">
         <h2 className="text-[1.1875rem] font-semibold tracking-[-0.01em] break-words">{title}</h2>
-        {description && <p className="text-sm break-words text-muted-foreground">{description}</p>}
+        {description && (
+          <p className={cn('text-sm break-words', emphasis ? 'text-foreground' : 'text-muted-foreground')}>
+            {description}
+          </p>
+        )}
       </div>
       {children}
     </section>
