@@ -117,8 +117,18 @@ deploy() {
   compose ps --format '{{.Name}} {{.Status}}' || return 1
 }
 
+# Só depois de publicar com sucesso: apaga imagens sem etiqueta e cache de build com mais de 7 dias.
+# `finah-dev:local` e `finah-dev:previous` têm etiqueta e ficam. Nunca `-a` nem `--volumes`.
+# Saída descartada (o log do Actions é público); falha ou demora só avisa, sem voltar a versão.
+limpar_docker() {
+  timeout 300 docker image prune -f >/dev/null 2>&1 || log "aviso: a limpeza de imagens não terminou"
+  timeout 300 docker builder prune -f --filter until=168h >/dev/null 2>&1 ||
+    log "aviso: a limpeza do cache de build não terminou"
+}
+
 if deploy; then
   log "ok: $sha no ar"
+  limpar_docker
 else
   rollback
   exit 1
