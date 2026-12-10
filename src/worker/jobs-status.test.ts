@@ -34,7 +34,7 @@ describe('arquivo da última geração do worker', () => {
     const file = join(dir, 'sub', 'worker-jobs.json');
     let benefitsRan = false;
     const status = await runGenerationJob({
-      recurring: () => Promise.reject(new Error('banco fora')),
+      recurring: () => Promise.reject(Object.assign(new Error('Fixo Fictício 10000'), { code: '57P01' })),
       benefits: async () => {
         benefitsRan = true;
         return { created: 2, failed: 0 };
@@ -65,6 +65,8 @@ describe('arquivo da última geração do worker', () => {
       error: (msg) => errors.push(msg),
     });
     expect(status.recurring.ok).toBe(true);
-    expect(errors).toEqual(['[worker] não consegui gravar o status da geração']);
+    // Só o código do erro (EEXIST ou ENOTDIR, conforme o sistema), nunca o caminho nem a mensagem.
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatch(/^\[worker\] não consegui gravar o status da geração: [A-Z]+$/);
   });
 });

@@ -15,6 +15,7 @@ import {
 import { createSubscriptionCharge } from './card-purchases';
 import { loadCard } from './cards';
 import { audit } from './audit';
+import { errorCode } from './error-code';
 import { type ServiceCtx, type Tx, UserError } from './context';
 import { getPrimaryAccount } from './entries';
 import type { ChangeFromInput, TemplateInput } from './schemas';
@@ -415,7 +416,7 @@ export async function generateOccurrences(db: AnyDB, today: ISODate): Promise<Ge
         if (row) created++;
       } catch (err) {
         failed++;
-        console.error(`[ocorrências] fixo ${t.id} não gerado em ${p.occurrenceMonth}:`, err);
+        console.error(`[ocorrências] fixo ${t.id} não gerado em ${p.occurrenceMonth}: ${errorCode(err)}`);
       }
     }
 
@@ -427,7 +428,7 @@ export async function generateOccurrences(db: AnyDB, today: ISODate): Promise<Ge
         );
       } catch (err) {
         failed++;
-        console.error(`[ocorrências] assinatura ${t.id}: cartão não carregado:`, err);
+        console.error(`[ocorrências] assinatura ${t.id}: cartão não carregado: ${errorCode(err)}`);
         continue;
       }
       if (card.archivedAt) continue;
@@ -457,7 +458,7 @@ export async function generateOccurrences(db: AnyDB, today: ISODate): Promise<Ge
           if (String((err as { cause?: unknown })?.cause ?? err).includes('tx_recurring_occurrence'))
             continue;
           failed++;
-          console.error(`[ocorrências] assinatura ${t.id} não lançada em ${c.month}:`, err);
+          console.error(`[ocorrências] assinatura ${t.id} não lançada em ${c.month}: ${errorCode(err)}`);
         }
       }
     }

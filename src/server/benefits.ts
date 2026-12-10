@@ -17,6 +17,7 @@ import { isPlainBenefitSpend, spendEditLimit } from '@/domain/benefits/spend';
 import { addMonths, compareDates, formatMonthLabel, monthStart, type ISODate } from '@/domain/dates';
 import { formatBRL } from '@/domain/money';
 import { audit } from './audit';
+import { errorCode } from './error-code';
 import { checkExpenseCategory, checkUser } from './card-purchases';
 import { type ServiceCtx, type Tx, UserError } from './context';
 import { getPrimaryAccount, undoAnticipation } from './entries';
@@ -453,7 +454,9 @@ export async function generateBenefitCredits(db: AnyDB, today: ISODate): Promise
         } catch (err) {
           if (isUniqueViolation(err)) continue; // outro processo creditou no mesmo instante
           failed++; // o erro fica só neste crédito; os outros seguem
-          console.error(`[benefícios] crédito da carteira ${wallet.id} não lançado em ${month}:`, err);
+          console.error(
+            `[benefícios] crédito da carteira ${wallet.id} não lançado em ${month}: ${errorCode(err)}`,
+          );
         }
       }
     }

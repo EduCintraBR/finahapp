@@ -4,13 +4,14 @@
  * - Arquivo: default `/ops-status/worker/worker-jobs.json` quando `/ops-status/worker` existir (mesma subpasta do
  *   sinal de vida), com fallback `/tmp/finah-worker-jobs.json` em ambiente local/testes (ou caminho explícito em
  *   `WORKER_JOBS_STATUS_FILE`). Gravado atomicamente (arquivo temporário + rename).
- * - Conteúdo: só horário e contagens. Nunca nome, valor ou texto de erro.
+ * - Conteúdo: só horário e contagens. Nunca nome, valor ou texto de erro (nem no log, que leva só o código).
  * - Os dois geradores rodam de forma independente: uma falha inteira nos fixos não impede os benefícios.
  */
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
+import { errorCode } from '@/server/error-code';
 import type { GenerationResult } from '@/server/recurring';
 import { DEFAULT_OPS_WORKER_DIR } from './heartbeat';
 
@@ -52,14 +53,14 @@ async function runOne(
   label: string,
   generate: () => Promise<GenerationResult>,
   log: (msg: string) => void,
-  error: (msg: string, err?: unknown) => void,
+  error: (msg: string) => void,
 ): Promise<JobCount> {
   try {
     const { created, failed } = await generate();
     log(`[worker] ${label}: ${created} gerados, ${failed} com erro`);
     return { ok: failed === 0, created, failed };
   } catch (err) {
-    error(`[worker] ${label}: falha geral`, err);
+    error(`[worker] ${label}: falha geral: ${errorCode(err)}`);
     return { ok: false, created: 0, failed: 1 };
   }
 }
@@ -70,7 +71,7 @@ export type GenerationJobDeps = {
   statusFile: string;
   now?: () => number;
   log?: (msg: string) => void;
-  error?: (msg: string, err?: unknown) => void;
+  error?: (msg: string) => void;
 };
 
 /** Roda fixos e depois benefícios, cada um protegido, e grava o resultado. Nunca lança. */
@@ -87,7 +88,7 @@ export async function runGenerationJob(deps: GenerationJobDeps): Promise<JobsSta
   try {
     await writeJobsStatusFile(deps.statusFile, status);
   } catch (err) {
-    error('[worker] não consegui gravar o status da geração', err);
+    error(`[worker] não consegui gravar o status da geração: ${errorCode(err)}`);
   }
   return status;
 }
