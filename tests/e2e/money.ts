@@ -2,8 +2,9 @@ import { expect, type Locator } from '@playwright/test';
 
 /** Tudo o que a tela diz, para quem vê e para o leitor de tela. Porcentagem com casas decimais não é dinheiro. */
 export async function expectNoMoney(scope: Locator) {
+  // <script> e <style> não são ditos pela tela: o Next deixa dados internos neles ("93,444", "minmax(0,22rem)")
   const said = await scope.evaluate((root) =>
-    [root, ...root.querySelectorAll('*')].flatMap((el) => [
+    [root, ...root.querySelectorAll(':not(script, style)')].flatMap((el) => [
       ...[...el.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent ?? ''),
       ...['aria-label', 'aria-description', 'aria-valuetext', 'title', 'alt'].map(
         (a) => el.getAttribute(a) ?? '',

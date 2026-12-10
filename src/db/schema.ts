@@ -84,21 +84,12 @@ export const importLineStatus = pgEnum('import_line_status', [
   'PENDING_REVIEW', 'MATCHED', 'CREATED', 'IGNORED',
 ]);
 
-/** @deprecated: sai no T3 */
-export const botMessageType = pgEnum('bot_message_type', ['TEXT', 'VOICE', 'COMMAND']);
-/** @deprecated: sai no T3 */
-export const botMessageStatus = pgEnum('bot_message_status', [
-  'RECEIVED', 'PARSED', 'AWAITING_CONFIRMATION', 'CREATED', 'REJECTED', 'UNDONE', 'FAILED',
-]);
-
 // ─────────────────────────── users ───────────────────────────
 export const users = pgTable('users', {
   id: pk(),
   name: varchar('name', { length: 80 }).notNull(),
   email: varchar('email', { length: 160 }).notNull().unique(),
   passwordHash: text('password_hash').notNull(),           // argon2id
-  /** @deprecated: sai no T3 */
-  telegramUserId: bigint('telegram_user_id', { mode: 'number' }).unique(),
   color: varchar('color', { length: 16 }),                 // badge "Ele/Ela" na UI
   // 2FA (TOTP, D64): segredos cifrados com AES-256-GCM (chave derivada do AUTH_SECRET); nunca em texto puro
   totpSecret: text('totp_secret'),                          // autenticador ativo
@@ -182,8 +173,6 @@ export const creditCards = pgTable('credit_cards', {
   firstDueDays: smallint('first_due_days'),          // crediário: prazo da 1ª fatura (ex.: 40 dias)
   closeBeforeDays: smallint('close_before_days'),    // crediário: fecha N dias antes do vencimento
   paymentAccountId: uuid('payment_account_id').notNull().references(() => bankAccounts.id),
-  /** @deprecated: sai no T3 */
-  botAliases: text('bot_aliases').array().notNull().default(sql`'{}'::text[]`),
   archivedAt: timestamp('archived_at', { withTimezone: true }),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
@@ -797,25 +786,6 @@ export const stockChecks = pgTable('stock_checks', {
   createdByUserId: uuid('created_by_user_id').notNull().references(() => users.id),
   createdAt: createdAt(),
 }, (t) => [index('stock_checks_lot').on(t.lotId)]);
-
-// ─────────────────────────── bot (@deprecated: sai no T3) ───────────────────────────
-/** @deprecated: sai no T3 */
-export const botMessages = pgTable('bot_messages', {
-  id: pk(),
-  telegramUpdateId: bigint('telegram_update_id', { mode: 'number' }).notNull().unique(), // idempotência (Telegram reenvia)
-  telegramChatId: bigint('telegram_chat_id', { mode: 'number' }).notNull(),
-  userId: uuid('user_id').notNull().references(() => users.id),
-  messageType: botMessageType('message_type').notNull(),
-  rawText: text('raw_text'),
-  transcription: text('transcription'),
-  parsedPayload: jsonb('parsed_payload'),   // saída estruturada do LLM (validada por Zod)
-  confidence: smallint('confidence'),       // 0–100
-  status: botMessageStatus('status').notNull().default('RECEIVED'),
-  transactionId: uuid('transaction_id').references(() => transactions.id),
-  errorMessage: text('error_message'),
-  createdAt: createdAt(),
-  updatedAt: updatedAt(),
-}, (t) => [index('bot_user_created').on(t.userId, t.createdAt)]);
 
 // ─────────────────────────── audit ───────────────────────────
 export const auditLog = pgTable('audit_log', {

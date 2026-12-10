@@ -180,7 +180,7 @@ export async function seedOcultar(): Promise<OcultarIds> {
     });
     // o app não deixa pagar além do saldo sem aporte: a conta fica negativa (sinal e vermelho que a máscara precisa tirar)
     // baixando o saldo inicial, e a limpeza o devolve
-    const [account] = await db.select().from(bankAccounts).limit(1);
+    const [account] = await db.select().from(bankAccounts).where(eq(bankAccounts.isPrimary, true));
     await db
       .update(bankAccounts)
       .set({ openingBalanceCents: account!.openingBalanceCents - 500_000_000 })

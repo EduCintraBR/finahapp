@@ -11,7 +11,10 @@ O `deploy-dev.yml` roda num runner da GitHub (`ubuntu-latest`), entra na tailnet
    `.env*`, `backups/`, `docker/backup/rclone/` e a trava `.deploy.lock` têm exclusão explícita, mesmo que o
    `.gitignore` mude), `docker compose -p finah-dev up -d --build`, espera `127.0.0.1:3001/api/health` e todos os
    healthchecks dos containers;
-4. se algo falhar, volta o commit e a imagem anteriores (o banco não volta: migrações só andam para frente).
+4. se algo falhar, volta o commit e a imagem anteriores (o banco não volta: migrações só andam para frente);
+5. se der certo, limpa o Docker para o disco não encher: imagens sem etiqueta (`docker image prune -f`) e cache de
+   build com mais de 7 dias (`docker builder prune -f --filter until=168h`). A imagem atual e a `finah-dev:previous`
+   ficam. Se a limpeza falhar, só avisa no log.
 
 O log do GitHub Actions é **público** (repo público): o script só mostra estado e código de saída dos containers,
 nunca `docker compose logs`. Para investigar uma falha, entre no servidor e rode
@@ -140,7 +143,12 @@ sudo systemctl reload ssh
 nenhuma variável do cliente chega ao script.
 
 Se o `scripts/deploy-dev-remote.sh` mudar num PR futuro, reinstale a cópia com o mesmo `install` (o merge não a
-atualiza sozinho). No 1º deploy, o script transforma `/opt/finah-dev` num checkout git; `.env`, `backups/` e o
+atualiza sozinho), a partir do commit já mergeado na `dev`. Antes, confira com `sudo docker image ls finah-dev` que
+`finah-dev:local` e `finah-dev:previous` existem: a limpeza só preserva imagens com etiqueta, então se as duas não
+aparecerem, pare. Depois, o `sha256sum /usr/local/bin/finah-dev-deploy` tem que ser igual ao
+`sha256sum scripts/deploy-dev-remote.sh` da `dev`.
+
+No 1º deploy, o script transforma `/opt/finah-dev` num checkout git; `.env`, `backups/` e o
 `rclone.conf` ficam onde estão, e o que sobrou do `rsync` e não está no commit (ex.: arquivos que um PR apagou do
 git) é removido antes do build. O log do Actions mostra só quantos arquivos saíram, não os nomes.
 

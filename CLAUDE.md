@@ -26,6 +26,7 @@ Leia antes de qualquer tarefa de domínio: `docs/SPEC.md` (regras e decisões) e
 - `pnpm test:e2e` (Playwright/Chromium em 375px contra `next dev :3100` com `NEXT_DIST_DIR=.next-e2e`, que roda ao lado do `pnpm dev` do dia a dia, e o banco **separado** `finah_e2e`; precisa de `docker compose up -d db`)
 - `pnpm ui:shots [nome] [filtro]` (capturas de todas as telas no celular (375, 390, 430), no iPad (820×1180, 1180×820) e no desktop (1280, 1440) em `tmp/ui-shots/<nome>/<tamanho>/`; `UI_SHOTS_SIZES=375,820,1180,1440` limita os tamanhos; contra o banco **separado** `finah_shots` com dados fictícios e `next dev :3200`; o filtro também vale para os painéis abertos; `UI_SHOTS_THEME=light` captura no tema claro; `UI_SHOTS_HIDE=1` captura com os valores ocultos; precisa de `docker compose up -d db`)
 - `pnpm db:generate` (drizzle-kit generate) · `pnpm db:migrate` · `pnpm db:seed` · `pnpm worker` (lêem o `.env`)
+- `pnpm check:migrations [base]` (compara `drizzle/` com a base, padrão `origin/dev`: migração existente editada/apagada ou migração nova destrutiva sem `-- destrutiva-aprovada: EDU-NN` falha; roda no CI em todo PR)
 - `docker compose up -d --build` (db, migrate one-shot, app, worker, backup; caddy com `--profile vps`)
 - `docker compose run --rm app node dist/seed.mjs` · `docker compose exec backup backup.sh` · `docker compose exec backup restore.sh latest`
 - `bash scripts/compose-smoke.sh` (stack do zero → seed → 2 logins → PWA → worker → backup/restore; roda no CI)
@@ -94,7 +95,8 @@ Implementações de referência em SQL em `tests/acceptance/card-ledger.test.ts`
 ## Fluxo de trabalho
 
 - **Regra de domínio nova ou alterada → teste primeiro em `src/domain/`**. Para dinheiro, inclua property test (fast-check) do invariante de soma.
-- Mudou o schema → `pnpm db:generate`, revise o SQL gerado, nunca edite migração já aplicada.
+- Mudou o schema → `pnpm db:generate`, revise o SQL gerado, nunca edite nem apague migração que já está na `dev`.
+- **Migração em duas fases:** a versão anterior do app tem que funcionar com o banco novo. Primeiro publique o código que não usa mais a tabela/coluna/tipo; só numa publicação seguinte tire o item do banco. `DROP` de tabela, coluna ou tipo, `RENAME`, mudança de tipo de coluna, `SET NOT NULL`, `TRUNCATE` e `DELETE` numa migração nova exigem a linha `-- destrutiva-aprovada: EDU-NN` (a issue que aprovou a 2ª fase); o CI roda `pnpm check:migrations` e barra sem ela. Detalhes em docs/GUIA.md.
 - Antes de dizer que terminou: `pnpm typecheck && pnpm lint && pnpm test && pnpm test:acceptance` (e `pnpm test:e2e` se mexeu em tela).
 - Páginas autenticadas ficam em `src/app/(app)/` (segmento `force-dynamic`): nada ali pode rodar no `next build`.
 - Front-end: usou classe nova do tema (ou token novo, que vai sempre no `@theme` do `globals.css`)? Rode `pnpm build` ou `pnpm test` e versione o `src/lib/cn-tables.ts` reescrito (o `cn-tables.test.ts` falha se ficar velho). O `force-dynamic` do `(app)/layout.tsx` fica.
