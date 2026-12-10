@@ -18,6 +18,7 @@ import { buildLoanInstallments, MAX_LOAN_INSTALLMENTS } from '@/domain/loans/loa
 import { tryParseBRL, type Cents } from '@/domain/money';
 import { formatDateBR } from '@/domain/dates';
 import { cn } from '@/lib/utils';
+import { useHydrated } from '@/lib/use-hydrated';
 
 /** Prévia do parcelamento com a mesma regra do servidor (resto na 1ª). Só exibição. */
 function loanPreview(
@@ -175,7 +176,9 @@ export function LoanInstallments({
   const paid = paidText === null ? null : tryParseBRL(paidText);
   const diff = paid === null ? 0 : paid.ok ? scheduledSum - paid.value : null;
 
-  // onSubmit (e não <form action>): o React não limpa o formulário quando o servidor pede o aporte
+  // onSubmit (e não <form action>): o React não limpa o formulário quando o servidor pede o aporte. Antes de o React
+  // assumir, o botão não envia
+  const hydrated = useHydrated();
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
@@ -363,7 +366,11 @@ export function LoanInstallments({
               <FundingFields shortCents={fundingShort} idPrefix="loan" stale={stale} />
             )}
             <FormError message={!stale && shown && !shown.ok ? shown.error : null} />
-            <Button type="submit" disabled={pending || selected.length === 0} className="h-11 w-full">
+            <Button
+              type="submit"
+              disabled={pending || !hydrated || selected.length === 0}
+              className="h-11 w-full"
+            >
               {pending ? 'Registrando…' : 'Registrar pagamento'}
             </Button>
           </form>
