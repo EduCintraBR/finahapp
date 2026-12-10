@@ -45,8 +45,8 @@ export type OcultarIds = {
   benefitSpend: string;
   batch: string;
   category: string;
-  /** saldo inicial antes de a conta ficar negativa: a limpeza o devolve */
-  account: { id: string; openingBalanceCents: number };
+  /** saldo e início do controle antes da semente: a limpeza os devolve */
+  account: { id: string; openingBalanceCents: number; openingBalanceDate: string };
 };
 
 async function context() {
@@ -114,6 +114,15 @@ export async function seedOcultar(): Promise<OcultarIds> {
         date: today(),
       }),
     );
+    // a compra estornada é do mês passado: recua o início do controle até o dia 1º dele (a limpeza devolve), para a
+    // spec rodar sozinha, sem depender de outra spec que já tenha recuado
+    const [account] = await db.select().from(bankAccounts).where(eq(bankAccounts.isPrimary, true));
+    const lastMonth = monthStart(addMonths(today(), -1));
+    if (account!.openingBalanceDate > lastMonth)
+      await db
+        .update(bankAccounts)
+        .set({ openingBalanceDate: lastMonth })
+        .where(eq(bankAccounts.id, account!.id));
     // categoria com total negativo no mês (percentual e cor em /relatorios); o projeto WebKit reaproveita a da 1ª rodada
     const [refundCategory] = await db
       .select()
@@ -213,7 +222,6 @@ export async function seedOcultar(): Promise<OcultarIds> {
     });
     // o app não deixa pagar além do saldo sem aporte: a conta fica negativa (sinal e vermelho que a máscara precisa tirar)
     // baixando o saldo inicial, e a limpeza o devolve
-    const [account] = await db.select().from(bankAccounts).where(eq(bankAccounts.isPrimary, true));
     await db
       .update(bankAccounts)
       .set({ openingBalanceCents: account!.openingBalanceCents - 500_000_000 })
@@ -231,7 +239,11 @@ export async function seedOcultar(): Promise<OcultarIds> {
       benefitSpend: spend.transactionId,
       batch: batch.batchId,
       category: category!.id,
-      account: { id: account!.id, openingBalanceCents: account!.openingBalanceCents },
+      account: {
+        id: account!.id,
+        openingBalanceCents: account!.openingBalanceCents,
+        openingBalanceDate: account!.openingBalanceDate,
+      },
     };
   } finally {
     await client.end();
@@ -244,7 +256,10 @@ export async function cleanupOcultar(ids: OcultarIds) {
   try {
     await db
       .update(bankAccounts)
-      .set({ openingBalanceCents: ids.account.openingBalanceCents })
+      .set({
+        openingBalanceCents: ids.account.openingBalanceCents,
+        openingBalanceDate: ids.account.openingBalanceDate,
+      })
       .where(eq(bankAccounts.id, ids.account.id));
     // B2: o que dá para desfazer sai; o extrato importado e a compra estornada ficam (o app não os apaga)
     await deleteBenefitSpend(ctx, ids.benefitSpend).catch((e) =>

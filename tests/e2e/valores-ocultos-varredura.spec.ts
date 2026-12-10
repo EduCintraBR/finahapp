@@ -402,7 +402,7 @@ test.describe('modo oculto, por rota', () => {
     await setHidden(page.context(), true);
     await page.goto('/relatorios?visao=bruto');
     await ready(page);
-    await expect(row()).toContainText('0%');
+    await expect(row()).toContainText(/(^|\D)0%/);
     expect(await page.locator('main').innerText(), 'percentual negativo').not.toMatch(/[−-]\d+%/);
     expect(await dotIsGray(), 'marcador oculto').toBe(false);
   });
