@@ -1,0 +1,927 @@
+#!/usr/bin/env bash
+# Ensaio da fase 0 (EDU-79 / F0-E) numa cópia do último dump em projeto Compose separado.
+# Roda na VPS como root (acesso dos agentes é lista fechada). Nunca toca na produção nem no Drive.
+#
+# Etapas:
+#   0. Trava contra produção (para antes de qualquer escrita se apontar para o projeto real)
+#   1. Sobe versão atual com cópia do último dump e mede contagens + hash dos totais
+#   2. Aplica fase 0, confere igualdade e coleta as provas da Cibersecurity (seção 5)
+#   3. Login com 2FA, DML de lançamento/importação como finah_app, geração diária, backup local e ensaio
+#   4. Volta só a imagem anterior com Compose novo, mede tempo e roda smoke
+#   5. Volta imagem e Compose anteriores, mede tempo e roda smoke
+#   6. Reaplica fase 0 (idempotência) e roda smoke
+#   7. Apaga o projeto separado, volumes, imagens efêmeras e pasta temporária (sempre, inclusive em erro)
+#
+# Saída: apenas igual/diferente, contagens, tempos, flags de papéis e pass/fail.
+# Nenhum valor financeiro, nome real, e-mail real, senha, chave nem endereço interno vai para stdout/stderr.
+set -euo pipefail
+umask 077
+
+# ─────────────────────────── parâmetros e padrões ───────────────────────────
+PROD_DIR="${PROD_DIR:-/opt/finah}"
+NEW_DIR="${NEW_DIR:-}"
+DUMP_FILE="${DUMP_FILE:-}"
+OLD_IMAGE="${OLD_IMAGE:-finah:local}"
+NEW_IMAGE="${NEW_IMAGE:-}"
+PROJECT="${ENS_PROJECT:-${COMPOSE_PROJECT_NAME:-finah-ensaio-f0}}"
+WORK_DIR_ARG="${WORK_DIR:-}"
+ENS_BACKUP_DIR_ARG="${ENS_BACKUP_DIR:-}"
+ENS_APP_PORT="${ENS_APP_PORT:-13000}"
+ENS_DB_PORT="${ENS_DB_PORT:-15432}"
+NGINX_CONF="${NGINX_CONF:-/etc/nginx/sites-available/finah}"
+SKIP_BUILD="${SKIP_BUILD:-0}"
+WAIT_TRIES="${WAIT_TRIES:-60}"
+WAIT_SLEEP="${WAIT_SLEEP:-2}"
+
+usage() {
+  cat <<'EOF'
+Uso: sudo bash scripts/ensaio-fase-0.sh --new-dir <pasta-fase-0> [opções]
+
+Opções:
+  --prod-dir <dir>       Pasta da produção, somente leitura (padrão: /opt/finah)
+  --new-dir <dir>        Pasta com o código/Compose da fase 0 (obrigatório)
+  --dump <arquivo>       Dump de origem, somente leitura (padrão: último .dump em <prod-dir>/backups/daily)
+  --old-image <img:tag>  Imagem da versão atual (padrão: finah:local)
+  --new-image <img:tag>  Imagem da fase 0 (se vazia, constrói de --new-dir como <project>-app:new)
+  --project <nome>       Projeto Compose isolado (padrão: finah-ensaio-f0)
+  --work-dir <dir>       Pasta temporária isolada (padrão: /tmp/finah-ensaio-f0.XXXXXX)
+  --app-port <porta>     Porta 127.0.0.1 do app no ensaio (padrão: 13000)
+  --db-port <porta>      Porta 127.0.0.1 do Postgres no ensaio (padrão: 15432)
+  --nginx-conf <arq>     Arquivo nginx para hash antes/depois (padrão: /etc/nginx/sites-available/finah)
+  --skip-build           Não constrói imagens (usa --old-image, --new-image e imagem de backup existente)
+  -h, --help             Mostra esta ajuda
+EOF
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --prod-dir) PROD_DIR="${2:?faltou valor para --prod-dir}"; shift 2 ;;
+    --new-dir) NEW_DIR="${2:?faltou valor para --new-dir}"; shift 2 ;;
+    --dump) DUMP_FILE="${2:?faltou valor para --dump}"; shift 2 ;;
+    --old-image) OLD_IMAGE="${2:?faltou valor para --old-image}"; shift 2 ;;
+    --new-image) NEW_IMAGE="${2:?faltou valor para --new-image}"; shift 2 ;;
+    --project) PROJECT="${2:?faltou valor para --project}"; shift 2 ;;
+    --work-dir) WORK_DIR_ARG="${2:?faltou valor para --work-dir}"; shift 2 ;;
+    --app-port) ENS_APP_PORT="${2:?faltou valor para --app-port}"; shift 2 ;;
+    --db-port) ENS_DB_PORT="${2:?faltou valor para --db-port}"; shift 2 ;;
+    --nginx-conf) NGINX_CONF="${2:?faltou valor para --nginx-conf}"; shift 2 ;;
+    --skip-build) SKIP_BUILD=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "[ensaio-f0] opção desconhecida: $1" >&2; usage >&2; exit 2 ;;
+  esac
+done
+
+say() { printf '[ensaio-f0] %s\n' "$*"; }
+block() { printf '[ensaio-f0] TRAVA: %s\n' "$*" >&2; exit 2; }
+fail() { printf '[ensaio-f0] FALHA: %s\n' "$*" >&2; exit 1; }
+
+norm_project() {
+  printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed -E 's/^[[:space:]]+|[[:space:]]+$//g'
+}
+
+canon_path() {
+  if command -v realpath >/dev/null 2>&1; then
+    realpath -m -- "$1"
+  else
+    python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$1"
+  fi
+}
+
+is_same_or_inside() {
+  local target base
+  target="$(canon_path "$1")"
+  base="$(canon_path "$2")"
+  [ "$target" = "$base" ] || [[ "$target" == "$base/"* ]]
+}
+
+compose_declared_name() {
+  local file="$1"
+  [ -f "$file" ] || return 0
+  awk '/^[[:space:]]*name:[[:space:]]*/ {
+    sub(/^[[:space:]]*name:[[:space:]]*/, "");
+    sub(/[[:space:]]*(#.*)?$/, "");
+    gsub(/^["'\'']|["'\'']$/, "");
+    print;
+    exit
+  }' "$file"
+}
+
+read_port_from_env() {
+  local envf="$1" key="$2"
+  [ -r "$envf" ] || return 0
+  { grep -E "^${key}=" "$envf" 2>/dev/null || true; } | tail -n 1 | cut -d= -f2- | sed -E 's/^"(.*)"$/\1/; s/^'\''(.*)'\''$/\1/' | tr -d '[:space:]'
+}
+
+# ─────────────────────────── 0. TRAVA CONTRA PRODUÇÃO ───────────────────────────
+# Executa ANTES de criar qualquer arquivo, pasta, volume ou contêiner.
+guard_not_production() {
+  local norm prod_canon new_canon prod_declared running_proj cid cproj cdir prod_app_port prod_db_port
+  norm="$(norm_project "$PROJECT")"
+  [ -n "$norm" ] || block "nome do projeto Compose vazio"
+  [[ "$norm" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || block "nome do projeto Compose inválido: $norm"
+  PROJECT="$norm"
+
+  case "$PROJECT" in
+    finah|finah-prod|finah_prod|finah-dev|finah_dev|production|prod)
+      block "recusado rodar contra o projeto reservado/produção ($PROJECT)"
+      ;;
+  esac
+
+  [ -n "$NEW_DIR" ] || block "informe --new-dir com a pasta da fase 0"
+  [ -f "$PROD_DIR/docker-compose.yml" ] || block "docker-compose.yml não encontrado em --prod-dir"
+  [ -f "$NEW_DIR/docker-compose.yml" ] || block "docker-compose.yml não encontrado em --new-dir"
+
+  prod_canon="$(canon_path "$PROD_DIR")"
+  new_canon="$(canon_path "$NEW_DIR")"
+
+  prod_declared="$(norm_project "$(compose_declared_name "$PROD_DIR/docker-compose.yml")")"
+  if [ -n "$prod_declared" ] && [ "$PROJECT" = "$prod_declared" ]; then
+    block "projeto ($PROJECT) coincide com o name: do docker-compose.yml de produção"
+  fi
+
+  if command -v docker >/dev/null 2>&1; then
+    while IFS=$'\t' read -r cid cproj cdir; do
+      [ -n "$cid" ] || continue
+      cproj="$(norm_project "$cproj")"
+      if [ -n "$cdir" ]; then
+        if is_same_or_inside "$cdir" "$prod_canon" || is_same_or_inside "$cdir" "/opt/finah"; then
+          [ "$PROJECT" != "$cproj" ] || block "projeto ($PROJECT) corresponde a contêiner ativo da produção"
+        fi
+      fi
+    done < <(docker ps -a --format '{{.ID}}	{{.Label "com.docker.compose.project"}}	{{.Label "com.docker.compose.project.working_dir"}}' 2>/dev/null || true)
+
+    running_proj="$(docker ps -a -q --filter "label=com.docker.compose.project=${PROJECT}" 2>/dev/null || true)"
+    [ -z "$running_proj" ] || block "projeto ($PROJECT) já possui contêineres existentes; escolha outro nome de ensaio"
+  fi
+
+  if [ -n "$WORK_DIR_ARG" ]; then
+    local wcanon
+    wcanon="$(canon_path "$WORK_DIR_ARG")"
+    case "$wcanon" in
+      /|/opt|/opt/finah|/etc|/var|/root|/home)
+        block "work-dir recusado por apontar para diretório do sistema/produção"
+        ;;
+    esac
+    if is_same_or_inside "$wcanon" "$prod_canon" || is_same_or_inside "$wcanon" "/opt/finah"; then
+      block "work-dir não pode apontar para a pasta de produção nem ficar dentro dela"
+    fi
+    if is_same_or_inside "$wcanon" "$new_canon"; then
+      block "work-dir não pode apontar para --new-dir nem ficar dentro dele"
+    fi
+  fi
+
+  if [ -n "$ENS_BACKUP_DIR_ARG" ]; then
+    if is_same_or_inside "$ENS_BACKUP_DIR_ARG" "$prod_canon" || is_same_or_inside "$ENS_BACKUP_DIR_ARG" "/opt/finah"; then
+      block "pasta de backups do ensaio não pode apontar para a produção"
+    fi
+  fi
+
+  [[ "$ENS_APP_PORT" =~ ^[0-9]+$ ]] && [ "$ENS_APP_PORT" -ge 1024 ] && [ "$ENS_APP_PORT" -le 65535 ] \
+    || block "porta do app inválida: $ENS_APP_PORT"
+  [[ "$ENS_DB_PORT" =~ ^[0-9]+$ ]] && [ "$ENS_DB_PORT" -ge 1024 ] && [ "$ENS_DB_PORT" -le 65535 ] \
+    || block "porta do banco inválida: $ENS_DB_PORT"
+  [ "$ENS_APP_PORT" != "$ENS_DB_PORT" ] || block "portas do app e do banco não podem ser iguais"
+
+  case "$ENS_APP_PORT" in 80|443|3000|3001|5432|5433) block "porta do app reservada/produção ($ENS_APP_PORT)" ;; esac
+  case "$ENS_DB_PORT" in 80|443|3000|3001|5432|5433) block "porta do banco reservada/produção ($ENS_DB_PORT)" ;; esac
+
+  prod_app_port="$(read_port_from_env "$PROD_DIR/.env" APP_PORT)"
+  prod_db_port="$(read_port_from_env "$PROD_DIR/.env" DB_PORT)"
+  if [ -n "$prod_app_port" ] && { [ "$ENS_APP_PORT" = "$prod_app_port" ] || [ "$ENS_DB_PORT" = "$prod_app_port" ]; }; then
+    block "porta colide com APP_PORT da produção"
+  fi
+  if [ -n "$prod_db_port" ] && { [ "$ENS_APP_PORT" = "$prod_db_port" ] || [ "$ENS_DB_PORT" = "$prod_db_port" ]; }; then
+    block "porta colide com DB_PORT da produção"
+  fi
+
+  if [ -z "$DUMP_FILE" ]; then
+    DUMP_FILE="$(ls -1t "$PROD_DIR/backups/daily"/finah-*.dump 2>/dev/null | head -n 1 || true)"
+  fi
+  [ -n "$DUMP_FILE" ] && [ -f "$DUMP_FILE" ] && [ -r "$DUMP_FILE" ] \
+    || block "dump de origem não encontrado ou ilegível"
+
+  if [ "$SKIP_BUILD" = 1 ] && [ -z "$NEW_IMAGE" ]; then
+    block "com --skip-build informe --new-image"
+  fi
+}
+
+guard_not_production
+say "trava_producao: pass (projeto=$PROJECT app_port=$ENS_APP_PORT db_port=$ENS_DB_PORT)"
+
+# ─────────────────────────── ambiente isolado ───────────────────────────
+WORK_DIR=""
+ACTIVE_COMPOSE_SUBDIR="compose-old"
+EPHEMERAL_IMAGES=()
+RESULT_OK=0
+
+cleanup() {
+  local code=$?
+  local clean_ok=1
+  if [ -n "$WORK_DIR" ] && [ -d "$WORK_DIR" ]; then
+    local cdir="$WORK_DIR/$ACTIVE_COMPOSE_SUBDIR"
+    if [ -f "$cdir/docker-compose.yml" ] && [ -f "$WORK_DIR/compose.override.yml" ] && [ -f "$WORK_DIR/.env" ]; then
+      docker compose -p "$PROJECT" --project-directory "$cdir" \
+        -f "$cdir/docker-compose.yml" -f "$WORK_DIR/compose.override.yml" \
+        --env-file "$WORK_DIR/.env" down -v --remove-orphans >/dev/null 2>&1 || clean_ok=0
+    fi
+    for img in "${EPHEMERAL_IMAGES[@]:-}"; do
+      [ -n "$img" ] || continue
+      docker image rm -f "$img" >/dev/null 2>&1 || true
+    done
+    rm -rf "$WORK_DIR" || clean_ok=0
+  fi
+
+  local left_c left_v
+  left_c="$(docker ps -a -q --filter "label=com.docker.compose.project=${PROJECT}" 2>/dev/null | wc -l | tr -d '[:space:]')"
+  left_v="$(docker volume ls -q --filter "label=com.docker.compose.project=${PROJECT}" 2>/dev/null | wc -l | tr -d '[:space:]')"
+  if [ "${left_c:-0}" != "0" ] || [ "${left_v:-0}" != "0" ] || [ "$clean_ok" != "1" ]; then
+    say "passo 7 (limpeza projeto separado): fail (containers=${left_c:-?} volumes=${left_v:-?})"
+    code=1
+  else
+    say "passo 7 (limpeza projeto separado): pass (containers=0 volumes=0)"
+  fi
+
+  if [ "$code" -eq 0 ] && [ "$RESULT_OK" -eq 1 ]; then
+    say "RESULTADO: PASS"
+  else
+    say "RESULTADO: FAIL"
+    [ "$code" -ne 0 ] || code=1
+  fi
+  exit "$code"
+}
+
+if [ -n "$WORK_DIR_ARG" ]; then
+  WORK_DIR="$(canon_path "$WORK_DIR_ARG")"
+  mkdir -p "$WORK_DIR"
+else
+  WORK_DIR="$(mktemp -d /tmp/finah-ensaio-f0.XXXXXX)"
+fi
+chmod 700 "$WORK_DIR"
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+ENS_BACKUP_DIR="${ENS_BACKUP_DIR_ARG:-$WORK_DIR/backups}"
+mkdir -p "$ENS_BACKUP_DIR" "$WORK_DIR/rclone" "$WORK_DIR/compose-old" "$WORK_DIR/compose-new"
+chmod 700 "$ENS_BACKUP_DIR" "$WORK_DIR/rclone" "$WORK_DIR/compose-old" "$WORK_DIR/compose-new"
+
+# Cópia do dump: o arquivo original da produção nunca é alterado.
+cp -- "$DUMP_FILE" "$WORK_DIR/origem.dump"
+chmod 600 "$WORK_DIR/origem.dump"
+cp -- "$PROD_DIR/docker-compose.yml" "$WORK_DIR/compose-old/docker-compose.yml"
+cp -- "$NEW_DIR/docker-compose.yml" "$WORK_DIR/compose-new/docker-compose.yml"
+
+# Senhas efêmeras só para o ensaio (letras e números no Postgres; nunca impressas).
+rand_alnum() { openssl rand -hex 24; }
+ENS_PG_USER="finah"
+ENS_PG_DB="finah"
+ENS_PG_PASS="$(rand_alnum)"
+ENS_APP_PASS="$(rand_alnum)"
+ENS_PROV_PASS="$(rand_alnum)"
+ENS_AUTH_SECRET="$(openssl rand -base64 33 | tr -d '\n')"
+ENS_OPS_TOKEN="$(openssl rand -hex 32)"
+ENS_LOGIN_EMAIL="ensaio-f0@finah.invalid"
+ENS_LOGIN_NAME="Ensaio F0"
+ENS_LOGIN_PASS="$(rand_alnum)"
+
+OLD_BACKUP_IMAGE="${ENS_OLD_BACKUP_IMAGE:-${PROJECT}-backup:old}"
+NEW_BACKUP_IMAGE="${ENS_NEW_BACKUP_IMAGE:-${PROJECT}-backup:new}"
+if [ -z "$NEW_IMAGE" ]; then
+  NEW_IMAGE="${PROJECT}-app:new"
+fi
+
+write_rehearsal_env() {
+  local app_img="$1" bk_img="$2"
+  cat > "$WORK_DIR/.env" <<EOF
+POSTGRES_USER=${ENS_PG_USER}
+POSTGRES_PASSWORD=${ENS_PG_PASS}
+POSTGRES_DB=${ENS_PG_DB}
+FINAH_APP_DB_PASSWORD=${ENS_APP_PASS}
+FINAH_PROVISIONER_DB_PASSWORD=${ENS_PROV_PASS}
+AUTH_SECRET=${ENS_AUTH_SECRET}
+OPS_HEALTH_TOKEN=${ENS_OPS_TOKEN}
+APP_BIND=127.0.0.1
+APP_PORT=${ENS_APP_PORT}
+DB_PORT=${ENS_DB_PORT}
+BACKUP_DIR=${ENS_BACKUP_DIR}
+RCLONE_CONFIG_DIR=${WORK_DIR}/rclone
+RCLONE_REMOTE=
+BACKUP_AGE_RECIPIENT=
+FINAH_IMAGE=${app_img}
+ENS_BACKUP_IMAGE=${bk_img}
+EOF
+  chmod 600 "$WORK_DIR/.env"
+  cp "$WORK_DIR/.env" "$WORK_DIR/compose-old/.env"
+  cp "$WORK_DIR/.env" "$WORK_DIR/compose-new/.env"
+  chmod 600 "$WORK_DIR/compose-old/.env" "$WORK_DIR/compose-new/.env"
+}
+
+cat > "$WORK_DIR/compose.override.yml" <<EOF
+name: ${PROJECT}
+services:
+  backup:
+    image: \${ENS_BACKUP_IMAGE}
+EOF
+
+write_rehearsal_env "$OLD_IMAGE" "$OLD_BACKUP_IMAGE"
+
+dc() {
+  local subdir="$1"; shift
+  docker compose -p "$PROJECT" \
+    --project-directory "$WORK_DIR/$subdir" \
+    -f "$WORK_DIR/$subdir/docker-compose.yml" \
+    -f "$WORK_DIR/compose.override.yml" \
+    --env-file "$WORK_DIR/.env" "$@"
+}
+
+verify_rendered_isolation() {
+  local subdir="$1" cfg rendered_name
+  cfg="$(dc "$subdir" config 2>/dev/null)" || fail "docker compose config falhou em $subdir"
+  rendered_name="$(printf '%s\n' "$cfg" | awk '/^name:[[:space:]]*/ { print $2; exit }')"
+  [ "$rendered_name" = "$PROJECT" ] || fail "projeto renderizado ($rendered_name) difere de $PROJECT"
+  if printf '%s\n' "$cfg" | grep -Eq 'RCLONE_REMOTE:[[:space:]]*[^[:space:]"]+'; then
+    fail "RCLONE_REMOTE não está vazio no ensaio"
+  fi
+}
+
+verify_rendered_isolation compose-old
+verify_rendered_isolation compose-new
+
+# ─────────────────────────── auxiliares ───────────────────────────
+BASE="http://127.0.0.1:${ENS_APP_PORT}"
+JAR="$WORK_DIR/cookies.jar"
+
+masked_host_ports() {
+  if ! command -v ss >/dev/null 2>&1; then
+    echo "ss-ausente"
+    return 0
+  fi
+  # Mascara qualquer IP que não seja loopback/wildcard para nunca expor endereço interno ou público.
+  ss -ltnH 2>/dev/null | awk -v p1="$ENS_APP_PORT" -v p2="$ENS_DB_PORT" '
+    {
+      addr = $4
+      sub(/^.*:/, "", addr)
+      port = addr
+      host = $4
+      sub(/:[^:]+$/, "", host)
+      if ((host == "127.0.0.1" || host == "[::1]") && (port == p1 || port == p2)) next
+      if (host == "127.0.0.1" || host == "[::1]" || host == "*" || host == "0.0.0.0" || host == "[::]") scope = host
+      else scope = "ext"
+      print "tcp " scope ":" port
+    }
+  ' | sort -u
+}
+
+extract_compose_ports() {
+  local subdir="$1"
+  dc "$subdir" config 2>/dev/null | awk '
+    /^[a-zA-Z0-9_-]+:/ { svc=""; in_ports=0; next }
+    /^  [a-zA-Z0-9_-]+:/ { svc=$1; sub(/:$/, "", svc); in_ports=0; next }
+    /^    ports:/ { in_ports=1; next }
+    in_ports && /^    [a-zA-Z0-9_-]+:/ { in_ports=0 }
+    in_ports { print svc " " $0 }
+  ' | sed -E 's/[[:space:]]+/ /g' | sort
+}
+
+file_sha256_or_absent() {
+  if [ -r "$1" ]; then
+    sha256sum "$1" | awk '{ print $1 }'
+  else
+    echo "ausente"
+  fi
+}
+
+wait_db_healthy() {
+  local subdir="$1" i cid st
+  for i in $(seq 1 "$WAIT_TRIES"); do
+    cid="$(dc "$subdir" ps -q db 2>/dev/null || true)"
+    st="$( [ -n "$cid" ] && docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$cid" 2>/dev/null || true )"
+    [ "$st" = healthy ] && return 0
+    sleep "$WAIT_SLEEP"
+  done
+  fail "db não ficou saudável a tempo"
+}
+
+wait_stack_ready() {
+  local subdir="$1" i code bad r
+  for i in $(seq 1 "$WAIT_TRIES"); do
+    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$BASE/api/health" || true)"
+    [ "$code" = 200 ] && break
+    [ "$i" = "$WAIT_TRIES" ] && fail "app não respondeu 200 em /api/health (ultimo=$code)"
+    sleep "$WAIT_SLEEP"
+  done
+
+  for i in $(seq 1 "$WAIT_TRIES"); do
+    bad="$(dc "$subdir" ps --format '{{.Service}} {{.State}} {{.Health}}' 2>/dev/null \
+      | awk '$1 != "migrate" && ($2 != "running" || $3 == "starting" || $3 == "unhealthy")')"
+    [ -z "$bad" ] && break
+    [ "$i" = "$WAIT_TRIES" ] && fail "containers não ficaram saudáveis: $bad"
+    sleep "$WAIT_SLEEP"
+  done
+
+  for i in $(seq 1 "$WAIT_TRIES"); do
+    r="$(curl -s --max-time 5 -H "Authorization: Bearer $ENS_OPS_TOKEN" "$BASE/api/health/ops" || true)"
+    if grep -q '"worker":{"ok":true' <<<"$r" && grep -q '"jobs":{"ok":true,"status":"ok"' <<<"$r"; then
+      return 0
+    fi
+    [ "$i" = "$WAIT_TRIES" ] && fail "worker ou geração diária não ficou ok em /api/health/ops"
+    sleep "$WAIT_SLEEP"
+  done
+}
+
+measure_counts() {
+  local subdir="$1" out="$2"
+  dc "$subdir" exec -T backup psql -X -q -tA -v ON_ERROR_STOP=1 2>/dev/null <<'SQL' | sort > "$out"
+select format('select %L || count(*) from only %I.%I', n.nspname || '.' || c.relname || ' ', n.nspname, c.relname)
+from pg_catalog.pg_class c
+join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+where c.relkind = 'r'
+  and c.relpersistence <> 't'
+  and n.nspname !~ '^pg_'
+  and n.nspname not in ('information_schema', 'pgboss')
+order by n.nspname, c.relname
+\gexec
+SQL
+}
+
+measure_totals_hash() {
+  local subdir="$1" cut_date="$2" counts_file="$3"
+  {
+    cat "$counts_file"
+    dc "$subdir" exec -T backup psql -X -q -tA -v ON_ERROR_STOP=1 -v data="$cut_date" 2>/dev/null <<'SQL'
+select set_config('finah.data_corte', :'data', false) as ignorado \gset
+select 'conta ' || a.id || ' ' || (a.opening_balance_cents + coalesce(sum(case
+    when t.kind in ('INCOME','TRANSFER_IN','ADJUSTMENT_IN') then t.amount_cents else -t.amount_cents end), 0))
+from public.bank_accounts a
+left join public.transactions t on t.bank_account_id = a.id and t.status = 'POSTED' and t.deleted_at is null
+  and t.posted_date <= current_setting('finah.data_corte')::date
+group by a.id
+union all
+select 'carteira ' || w.id || ' ' || coalesce(sum(case when t.kind = 'INCOME' then t.amount_cents else -t.amount_cents end), 0)
+from public.benefit_wallets w
+left join public.transactions t on t.benefit_wallet_id = w.id and t.status = 'POSTED' and t.deleted_at is null
+group by w.id
+union all
+select 'tx_sum ' || kind::text || ' ' || status::text || ' ' || coalesce(sum(amount_cents), 0)
+from public.transactions
+where deleted_at is null
+group by kind, status
+order by 1;
+SQL
+  } | sha256sum | awk '{ print $1 }'
+}
+
+smoke_login() {
+  local code="$1" csrf sess http_home http_lanc
+  rm -f "$JAR"
+  [ "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/")" = 307 ] \
+    || fail "home sem sessão deveria responder 307"
+  csrf="$(curl -fsS -c "$JAR" -b "$JAR" "$BASE/api/auth/csrf" | sed -E 's/.*"csrfToken":"([^"]+)".*/\1/')"
+  [ -n "$csrf" ] || fail "não obtive csrfToken"
+  # Sem 2FA: precisa recusar.
+  curl -fsS -o /dev/null -c "$JAR" -b "$JAR" -X POST "$BASE/api/auth/callback/credentials" \
+    --data-urlencode "csrfToken=$csrf" \
+    --data-urlencode "email=$ENS_LOGIN_EMAIL" \
+    --data-urlencode "password=$ENS_LOGIN_PASS" \
+    --data-urlencode "callbackUrl=$BASE/"
+  sess="$(curl -fsS -b "$JAR" "$BASE/api/auth/session")"
+  if grep -q '"name"' <<<"$sess"; then
+    fail "login sem código 2FA não deveria criar sessão"
+  fi
+  # Com 2FA (código de recuperação de uso único do usuário sintético): precisa aceitar.
+  curl -fsS -o /dev/null -c "$JAR" -b "$JAR" -X POST "$BASE/api/auth/callback/credentials" \
+    --data-urlencode "csrfToken=$csrf" \
+    --data-urlencode "email=$ENS_LOGIN_EMAIL" \
+    --data-urlencode "password=$ENS_LOGIN_PASS" \
+    --data-urlencode "code=$code" \
+    --data-urlencode "callbackUrl=$BASE/"
+  sess="$(curl -fsS -b "$JAR" "$BASE/api/auth/session")"
+  grep -q "\"name\":\"$ENS_LOGIN_NAME\"" <<<"$sess" || fail "login com 2FA falhou"
+  http_home="$(curl -s -o /dev/null -w '%{http_code}' -b "$JAR" "$BASE/")"
+  http_lanc="$(curl -s -o /dev/null -w '%{http_code}' -b "$JAR" "$BASE/lancamentos")"
+  [ "$http_home" = 200 ] || fail "home não respondeu 200 após login (http=$http_home)"
+  [ "$http_lanc" = 200 ] || fail "/lancamentos não respondeu 200 após login (http=$http_lanc)"
+}
+
+check_pg_stat_activity_no_super() {
+  local subdir="$1" out super_conns app_conns
+  # Garante atividade recente do app antes da leitura.
+  curl -fsS "$BASE/api/health" >/dev/null 2>&1 || true
+  out="$(dc "$subdir" exec -T backup psql -X -q -tA -d postgres -v ON_ERROR_STOP=1 -c "
+    select usename || '|' || coalesce(nullif(application_name, ''), '(vazio)') || '|' || count(*)
+    from pg_stat_activity
+    where datname = '${ENS_PG_DB}'
+    group by 1, 2
+    order by 1, 2
+  " 2>/dev/null)"
+  super_conns="$(printf '%s\n' "$out" | awk -F'|' -v u="$ENS_PG_USER" '$1 == u { s += $3 } END { print s + 0 }')"
+  app_conns="$(printf '%s\n' "$out" | awk -F'|' '$1 == "finah_app" { s += $3 } END { print s + 0 }')"
+  while IFS='|' read -r u appn cnt; do
+    [ -n "$u" ] || continue
+    say "  pg_stat_activity: user=${u} app=${appn} count=${cnt}"
+  done <<<"$out"
+  if [ "$super_conns" -eq 0 ] && [ "$app_conns" -ge 1 ]; then
+    say "prova_4_pg_stat_activity: pass (finah_app=${app_conns} super=${super_conns})"
+  else
+    say "prova_4_pg_stat_activity: fail (finah_app=${app_conns} super=${super_conns})"
+    return 1
+  fi
+}
+
+# ─────────────────────────── preparação de imagens ───────────────────────────
+if [ "$SKIP_BUILD" != 1 ]; then
+  if docker image inspect finah-backup:local >/dev/null 2>&1; then
+    docker tag finah-backup:local "$OLD_BACKUP_IMAGE"
+    EPHEMERAL_IMAGES+=("$OLD_BACKUP_IMAGE")
+  else
+    docker build -q -t "$OLD_BACKUP_IMAGE" "$PROD_DIR/docker/backup" >/dev/null
+    EPHEMERAL_IMAGES+=("$OLD_BACKUP_IMAGE")
+  fi
+  if ! docker image inspect "$NEW_IMAGE" >/dev/null 2>&1; then
+    docker build -q -t "$NEW_IMAGE" "$NEW_DIR" >/dev/null
+    EPHEMERAL_IMAGES+=("$NEW_IMAGE")
+  fi
+  docker build -q -t "$NEW_BACKUP_IMAGE" "$NEW_DIR/docker/backup" >/dev/null
+  EPHEMERAL_IMAGES+=("$NEW_BACKUP_IMAGE")
+fi
+
+# Baseline de exposição antes de subir qualquer contêiner do ensaio.
+PORTS_ANTES="$WORK_DIR/ports_antes"
+masked_host_ports > "$PORTS_ANTES"
+NGINX_SHA_ANTES="$(file_sha256_or_absent "$NGINX_CONF")"
+COMPOSE_PORTS_OLD="$WORK_DIR/compose_ports_old"
+COMPOSE_PORTS_NEW="$WORK_DIR/compose_ports_new"
+extract_compose_ports compose-old > "$COMPOSE_PORTS_OLD"
+extract_compose_ports compose-new > "$COMPOSE_PORTS_NEW"
+
+# ─────────────────────────── PASSO 1: versão atual ───────────────────────────
+say "passo 1: subindo versão atual com cópia do dump"
+ACTIVE_COMPOSE_SUBDIR="compose-old"
+write_rehearsal_env "$OLD_IMAGE" "$OLD_BACKUP_IMAGE"
+dc compose-old up -d --no-build db backup >/dev/null
+wait_db_healthy compose-old
+
+# Restaura a cópia do dump no banco isolado do projeto separado.
+dc compose-old exec -T backup sh -ec \
+  'PGOPTIONS="-c log_min_messages=panic -c log_min_error_statement=panic" pg_restore --no-owner --no-privileges --exit-on-error --dbname="$PGDATABASE"' \
+  < "$WORK_DIR/origem.dump" >/dev/null 2>&1 || fail "pg_restore da cópia do dump falhou"
+
+dc compose-old up -d --no-build --remove-orphans >/dev/null
+wait_stack_ready compose-old
+
+PG_HBA_ANTES="$(dc compose-old exec -T db sh -ec 'sha256sum "$PGDATA/pg_hba.conf" | awk "{print \$1}"' 2>/dev/null)"
+CUT_DATE="$(TZ=America/Sao_Paulo date +%F)"
+COUNTS_ANTES="$WORK_DIR/counts_antes"
+measure_counts compose-old "$COUNTS_ANTES"
+HASH_ANTES="$(measure_totals_hash compose-old "$CUT_DATE" "$COUNTS_ANTES")"
+NUM_TABELAS_ANTES="$(wc -l < "$COUNTS_ANTES" | tr -d '[:space:]')"
+[ "${NUM_TABELAS_ANTES:-0}" -ge 1 ] || fail "nenhuma tabela medida na versão atual"
+say "passo 1 (versao atual): pass (tabelas=${NUM_TABELAS_ANTES})"
+
+# ─────────────────────────── PASSO 2: aplica fase 0 + provas ───────────────────────────
+say "passo 2: aplicando fase 0 e conferindo igualdade e provas da Cibersecurity"
+ACTIVE_COMPOSE_SUBDIR="compose-new"
+write_rehearsal_env "$NEW_IMAGE" "$NEW_BACKUP_IMAGE"
+dc compose-new up -d --no-build --remove-orphans >/dev/null
+wait_stack_ready compose-new
+
+# Confere que o migrate terminou com código 0.
+MIGRATE_CID="$(dc compose-new ps -a -q migrate 2>/dev/null | head -n 1 || true)"
+MIGRATE_EXIT="$( [ -n "$MIGRATE_CID" ] && docker inspect -f '{{.State.ExitCode}}' "$MIGRATE_CID" 2>/dev/null || echo "missing" )"
+[ "$MIGRATE_EXIT" = 0 ] || fail "migrate não terminou com exit=0 (exit=$MIGRATE_EXIT)"
+say "migrate_exit: pass (exit=0)"
+
+COUNTS_DEPOIS="$WORK_DIR/counts_depois"
+measure_counts compose-new "$COUNTS_DEPOIS"
+HASH_DEPOIS="$(measure_totals_hash compose-new "$CUT_DATE" "$COUNTS_DEPOIS")"
+
+if diff -u "$COUNTS_ANTES" "$COUNTS_DEPOIS" >/dev/null 2>&1; then
+  say "contagens_tabelas: igual (${NUM_TABELAS_ANTES} tabelas)"
+else
+  say "contagens_tabelas: diferente"
+  awk '
+    NR == FNR { a[$1] = $2; next }
+    { b[$1] = $2 }
+    END {
+      for (t in a) if (!(t in b) || a[t] != b[t]) printf "[ensaio-f0]   dif %s antes=%s depois=%s\n", t, a[t], (t in b ? b[t] : "ausente")
+      for (t in b) if (!(t in a)) printf "[ensaio-f0]   dif %s antes=ausente depois=%s\n", t, b[t]
+    }
+  ' "$COUNTS_ANTES" "$COUNTS_DEPOIS"
+  fail "contagens diferiram após aplicar fase 0"
+fi
+
+if [ "$HASH_ANTES" = "$HASH_DEPOIS" ]; then
+  say "hash_totais: igual"
+else
+  say "hash_totais: diferente"
+  fail "hash de saldos/totais diferiu após aplicar fase 0"
+fi
+
+# Prova 2: pg_roles e privilégios CONNECT.
+ROLES_OUT="$(dc compose-new exec -T backup psql -X -q -tA -v ON_ERROR_STOP=1 -c "
+  select rolname || '|' || rolcanlogin || '|' || rolsuper || '|' || rolcreatedb || '|' || rolcreaterole || '|' || rolbypassrls || '|' || rolreplication
+  from pg_roles
+  where rolname in ('finah_app', 'finah_provisioner', 'finah_admin')
+  order by rolname
+" 2>/dev/null)"
+PUBLIC_CONN="$(dc compose-new exec -T backup psql -X -q -tA -v ON_ERROR_STOP=1 -c "select has_database_privilege('public', current_database(), 'CONNECT')" 2>/dev/null)"
+ADMIN_CONN="$(dc compose-new exec -T backup psql -X -q -tA -v ON_ERROR_STOP=1 -c "select has_database_privilege('finah_admin', current_database(), 'CONNECT')" 2>/dev/null)"
+
+PROVA2_OK=1
+grep -qx 'finah_app|t|f|f|f|f|f' <<<"$ROLES_OUT" || PROVA2_OK=0
+grep -qx 'finah_provisioner|t|f|t|f|f|f' <<<"$ROLES_OUT" || PROVA2_OK=0
+grep -qx 'finah_admin|f|f|f|f|f|f' <<<"$ROLES_OUT" || PROVA2_OK=0
+[ "$PUBLIC_CONN" = f ] || PROVA2_OK=0
+[ "$ADMIN_CONN" = f ] || PROVA2_OK=0
+while IFS='|' read -r rn rlog rsup rcdb rcrl rbyp rrep; do
+  [ -n "$rn" ] || continue
+  say "  pg_roles: ${rn} login=${rlog} super=${rsup} createdb=${rcdb} createrole=${rcrl} bypassrls=${rbyp} repl=${rrep}"
+done <<<"$ROLES_OUT"
+say "  db_connect: public=${PUBLIC_CONN} finah_admin=${ADMIN_CONN}"
+[ "$PROVA2_OK" = 1 ] || fail "prova 2 (pg_roles/CONNECT) falhou"
+say "prova_2_pg_roles: pass"
+
+# Prova 3: donos, permissões e recusas reais conectado como finah_app.
+OWN_APP_PUB="$(dc compose-new exec -T backup psql -X -q -tA -v ON_ERROR_STOP=1 -c "
+  select
+    (select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace join pg_roles r on r.oid = c.relowner
+      where n.nspname in ('public', 'drizzle') and r.rolname = 'finah_app')
+  + (select count(*) from pg_namespace n join pg_roles r on r.oid = n.nspowner
+      where n.nspname in ('public', 'drizzle') and r.rolname = 'finah_app')
+  + (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace join pg_roles r on r.oid = p.proowner
+      where n.nspname in ('public', 'drizzle') and r.rolname = 'finah_app')
+" 2>/dev/null)"
+PGBOSS_OWNER="$(dc compose-new exec -T backup psql -X -q -tA -v ON_ERROR_STOP=1 -c "
+  select coalesce((select r.rolname from pg_namespace n join pg_roles r on r.oid = n.nspowner where n.nspname = 'pgboss'), 'ausente')
+" 2>/dev/null)"
+PUBLIC_GRANTS="$(dc compose-new exec -T backup psql -X -q -tA -v ON_ERROR_STOP=1 -c "
+  select count(*) from information_schema.role_table_grants
+  where grantee = 'PUBLIC' and table_schema not in ('pg_catalog', 'information_schema')
+" 2>/dev/null)"
+APP_EXTRA_GRANTS="$(dc compose-new exec -T backup psql -X -q -tA -v ON_ERROR_STOP=1 -c "
+  select count(*) from information_schema.role_table_grants
+  where grantee = 'finah_app' and table_schema in ('public', 'drizzle')
+    and privilege_type not in ('SELECT', 'INSERT', 'UPDATE', 'DELETE')
+" 2>/dev/null)"
+AUDIT_EXTRA_GRANTS="$(dc compose-new exec -T backup psql -X -q -tA -v ON_ERROR_STOP=1 -c "
+  select count(*) from information_schema.role_table_grants
+  where grantee = 'finah_app' and table_schema = 'public' and table_name = 'audit_log'
+    and privilege_type not in ('SELECT', 'INSERT')
+" 2>/dev/null)"
+
+# Testes negativos reais como finah_app.
+app_sql_must_fail() {
+  local label="$1" sql="$2"
+  if dc compose-new exec -T -e PGUSER=finah_app -e PGPASSWORD="$ENS_APP_PASS" backup \
+      psql -X -q -v ON_ERROR_STOP=1 -c "$sql" >/dev/null 2>&1; then
+    say "  negativo_${label}: fail (era esperado recusar)"
+    return 1
+  fi
+  say "  negativo_${label}: pass (recusado)"
+}
+
+PROVA3_OK=1
+[ "$OWN_APP_PUB" = 0 ] || PROVA3_OK=0
+[ "$PGBOSS_OWNER" = finah_app ] || PROVA3_OK=0
+[ "$PUBLIC_GRANTS" = 0 ] || PROVA3_OK=0
+[ "$APP_EXTRA_GRANTS" = 0 ] || PROVA3_OK=0
+[ "$AUDIT_EXTRA_GRANTS" = 0 ] || PROVA3_OK=0
+say "  donos_permissoes: finah_app_em_public_drizzle=${OWN_APP_PUB} pgboss_owner=${PGBOSS_OWNER} grants_public=${PUBLIC_GRANTS} grants_extras_app=${APP_EXTRA_GRANTS} grants_extras_audit=${AUDIT_EXTRA_GRANTS}"
+app_sql_must_fail create_table 'create table public._ensaio_f0_proibido (id int)' || PROVA3_OK=0
+app_sql_must_fail drop_transactions 'drop table public.transactions' || PROVA3_OK=0
+app_sql_must_fail update_audit_log 'update public.audit_log set action = action where false' || PROVA3_OK=0
+app_sql_must_fail delete_audit_log 'delete from public.audit_log where false' || PROVA3_OK=0
+[ "$PROVA3_OK" = 1 ] || fail "prova 3 (donos/permissões/recusas) falhou"
+say "prova_3_donos_permissoes: pass"
+
+# Prova 4: pg_stat_activity + ausência de credenciais privilegiadas em app e worker.
+check_pg_stat_activity_no_super compose-new || fail "prova 4 (pg_stat_activity) falhou"
+ENV_LEAK=0
+for svc in app worker; do
+  cid="$(dc compose-new ps -q "$svc" 2>/dev/null | head -n 1 || true)"
+  [ -n "$cid" ] || fail "container $svc não encontrado"
+  env_dump="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$cid" 2>/dev/null)"
+  if grep -Fq -- "$ENS_PG_PASS" <<<"$env_dump" || grep -Fq -- "$ENS_PROV_PASS" <<<"$env_dump"; then
+    say "  env_${svc}: fail (credencial privilegiada presente)"
+    ENV_LEAK=1
+  elif ! grep -Eq '^DATABASE_URL=postgres(ql)?://finah_app:' <<<"$env_dump"; then
+    say "  env_${svc}: fail (DATABASE_URL não usa finah_app)"
+    ENV_LEAK=1
+  else
+    say "  env_${svc}: pass (finah_app; sem superusuário nem provisioner)"
+  fi
+done
+[ "$ENV_LEAK" = 0 ] || fail "prova 4 (ambiente app/worker) falhou"
+say "prova_4_env_containers: pass"
+
+# Prova 7: password_encryption, log_statement e ausência de senhas nos logs.
+PWD_ENC="$(dc compose-new exec -T backup psql -X -q -tA -v ON_ERROR_STOP=1 -c "show password_encryption" 2>/dev/null)"
+LOG_STMT="$(dc compose-new exec -T backup psql -X -q -tA -v ON_ERROR_STOP=1 -c "show log_statement" 2>/dev/null)"
+LOGS_ALL="$(dc compose-new logs db migrate app worker 2>&1 || true)"
+PROVA7_OK=1
+[ "$PWD_ENC" = scram-sha-256 ] || PROVA7_OK=0
+case "$LOG_STMT" in ddl|all) PROVA7_OK=0 ;; esac
+if grep -Eqi '(create|alter)[[:space:]]+role.*password' <<<"$LOGS_ALL"; then
+  say "  logs_create_role_password: fail (encontrado)"
+  PROVA7_OK=0
+else
+  say "  logs_create_role_password: pass (0 ocorrencias)"
+fi
+if grep -Fq -- "$ENS_PG_PASS" <<<"$LOGS_ALL" || grep -Fq -- "$ENS_APP_PASS" <<<"$LOGS_ALL" || grep -Fq -- "$ENS_PROV_PASS" <<<"$LOGS_ALL"; then
+  say "  logs_senhas_ensaio: fail (encontrada)"
+  PROVA7_OK=0
+else
+  say "  logs_senhas_ensaio: pass (0 ocorrencias)"
+fi
+say "  postgres_config: password_encryption=${PWD_ENC} log_statement=${LOG_STMT}"
+[ "$PROVA7_OK" = 1 ] || fail "prova 7 (senhas e logs) falhou"
+say "prova_7_senhas_logs: pass"
+
+# Prova 8: nada novo exposto (portas do host, compose config, db loopback, nginx, pg_hba).
+PORTS_DEPOIS="$WORK_DIR/ports_depois"
+masked_host_ports > "$PORTS_DEPOIS"
+NGINX_SHA_DEPOIS="$(file_sha256_or_absent "$NGINX_CONF")"
+PG_HBA_DEPOIS="$(dc compose-new exec -T db sh -ec 'sha256sum "$PGDATA/pg_hba.conf" | awk "{print \$1}"' 2>/dev/null)"
+PROVA8_OK=1
+if diff -u "$PORTS_ANTES" "$PORTS_DEPOIS" >/dev/null 2>&1; then
+  say "  portas_host: igual"
+else
+  say "  portas_host: diferente"
+  PROVA8_OK=0
+fi
+if diff -u "$COMPOSE_PORTS_OLD" "$COMPOSE_PORTS_NEW" >/dev/null 2>&1; then
+  say "  compose_ports: igual"
+else
+  say "  compose_ports: diferente"
+  PROVA8_OK=0
+fi
+DB_PORT_MAP="$(dc compose-new port db 5432 2>/dev/null || true)"
+if [[ "$DB_PORT_MAP" == "127.0.0.1:${ENS_DB_PORT}" ]]; then
+  say "  db_sem_porta_publica: pass"
+else
+  say "  db_sem_porta_publica: fail"
+  PROVA8_OK=0
+fi
+if [ "$NGINX_SHA_ANTES" = "ausente" ] && [ "$NGINX_SHA_DEPOIS" = "ausente" ]; then
+  say "  nginx_config: ausente"
+elif [ "$NGINX_SHA_ANTES" = "$NGINX_SHA_DEPOIS" ]; then
+  say "  nginx_config: igual"
+else
+  say "  nginx_config: diferente"
+  PROVA8_OK=0
+fi
+if [ "$PG_HBA_ANTES" = "$PG_HBA_DEPOIS" ]; then
+  say "  pg_hba: igual"
+else
+  say "  pg_hba: diferente"
+  PROVA8_OK=0
+fi
+[ "$PROVA8_OK" = 1 ] || fail "prova 8 (exposição/portas/nginx/pg_hba) falhou"
+say "prova_8_exposicao: pass"
+
+# Prova 9: db:seed recusado (ou removido) em produção.
+if ! dc compose-new run --rm --no-deps --entrypoint sh app -c 'test -f /app/dist/seed.mjs' >/dev/null 2>&1; then
+  say "prova_9_db_seed_producao: pass (ausente_na_imagem)"
+else
+  if dc compose-new run --rm --no-deps -e NODE_ENV=production app node dist/seed.mjs >/dev/null 2>&1; then
+    say "prova_9_db_seed_producao: fail (rodou em producao)"
+    fail "prova 9 (db:seed em produção) falhou"
+  else
+    say "prova_9_db_seed_producao: pass (recusado)"
+  fi
+fi
+
+say "passo 2 (fase 0 + provas): pass"
+
+# ─────────────────────────── PASSO 3: login, DML, geração diária e backup ───────────────────────────
+say "passo 3: testando login 2FA, DML (lançamento/importação), geração diária e backup"
+
+# Cria usuário sintético na cópia isolada com 4 códigos de recuperação (passos 3, 4, 5 e 6).
+ENS_PASS_HASH="$(dc compose-new exec -T -e P="$ENS_LOGIN_PASS" app node -e '
+  const c = require("node:crypto");
+  const salt = c.randomBytes(16);
+  const hash = c.argon2Sync("argon2id", { message: process.env.P, nonce: salt, parallelism: 1, passes: 2, memory: 19456, tagLength: 32 });
+  const b64 = (b) => b.toString("base64").replace(/=+$/, "");
+  process.stdout.write("$argon2id$v=19$m=19456,t=2,p=1$" + b64(salt) + "$" + b64(hash));
+' 2>/dev/null)"
+[ -n "$ENS_PASS_HASH" ] || fail "não consegui gerar hash argon2id para usuário sintético"
+
+hash_rc() { printf '%s' "$1" | tr -d '-' | sha256sum | awk '{ print $1 }'; }
+RC1="ensa-ioaa"; RC2="ensa-iobb"; RC3="ensa-iocc"; RC4="ensa-iodd"
+H1="$(hash_rc "$RC1")"; H2="$(hash_rc "$RC2")"; H3="$(hash_rc "$RC3")"; H4="$(hash_rc "$RC4")"
+
+ENS_USER_ID="$(dc compose-new exec -T -e PGUSER=finah_app -e PGPASSWORD="$ENS_APP_PASS" backup \
+  psql -X -q -tA -v ON_ERROR_STOP=1 \
+  -v name="$ENS_LOGIN_NAME" -v email="$ENS_LOGIN_EMAIL" -v phash="$ENS_PASS_HASH" \
+  -v h1="$H1" -v h2="$H2" -v h3="$H3" -v h4="$H4" 2>/dev/null <<'SQL'
+insert into public.users (name, email, password_hash, totp_enabled_at, totp_secret, recovery_code_hashes)
+values (:'name', :'email', :'phash', now(), 'v1:ensaio-f0', array[:'h1', :'h2', :'h3', :'h4'])
+returning id;
+SQL
+)"
+[ -n "$ENS_USER_ID" ] || fail "falha ao criar usuário sintético como finah_app"
+
+smoke_login "$RC1"
+say "  login_2fa: pass"
+
+# DML como finah_app: cria e apaga lançamento + lote/linha de importação + INSERT em audit_log.
+DML_STATUS="$(dc compose-new exec -T -e PGUSER=finah_app -e PGPASSWORD="$ENS_APP_PASS" backup \
+  psql -X -q -tA -v ON_ERROR_STOP=1 -v uid="$ENS_USER_ID" -v day="$CUT_DATE" 2>/dev/null <<'SQL'
+select set_config('finah.ens_uid', :'uid', false) as ignorado \gset
+select set_config('finah.ens_day', :'day', false) as ignorado \gset
+do $$
+declare
+  v_uid uuid := current_setting('finah.ens_uid')::uuid;
+  v_day date := current_setting('finah.ens_day')::date;
+  v_acc uuid;
+  v_cat uuid;
+  v_tx uuid;
+  v_batch uuid;
+  v_sha text := md5(random()::text || clock_timestamp()::text) || md5(clock_timestamp()::text || random()::text);
+begin
+  select id into v_acc from public.bank_accounts order by is_primary desc, created_at asc limit 1;
+  select id into v_cat from public.categories where kind = 'EXPENSE' and archived_at is null limit 1;
+  if v_acc is null or v_cat is null then
+    return;
+  end if;
+
+  insert into public.transactions (
+    kind, status, description, amount_cents, payment_method, bank_account_id,
+    category_id, transaction_date, posted_date, due_date, created_by_user_id
+  ) values (
+    'EXPENSE', 'POSTED', 'Ensaio F0 sintetico', 100, 'PIX', v_acc,
+    v_cat, v_day, v_day, v_day, v_uid
+  ) returning id into v_tx;
+
+  insert into public.audit_log (user_id, entity, entity_id, action, after)
+  values (v_uid, 'transactions', v_tx, 'CREATE', '{"source":"ensaio_f0"}'::jsonb);
+
+  delete from public.transactions where id = v_tx;
+
+  insert into public.import_batches (
+    kind, format, file_name, file_sha256, bank_account_id, uploaded_by_user_id
+  ) values (
+    'BANK_STATEMENT', 'CSV', 'ensaio-f0.csv', v_sha, v_acc, v_uid
+  ) returning id into v_batch;
+
+  insert into public.import_lines (
+    batch_id, bank_account_id, dedup_key, line_date, amount_cents, raw_description
+  ) values (
+    v_batch, v_acc, 'ensaio-f0-dedup-' || v_sha, v_day, -100, 'Linha sintetica ensaio F0'
+  );
+
+  delete from public.import_batches where id = v_batch;
+end $$;
+select 'ok';
+SQL
+)"
+[ "$DML_STATUS" = ok ] || fail "DML de lançamento/importação como finah_app falhou"
+say "  dml_lancamento_importacao_audit: pass"
+
+# Geração diária + backup local (sem Drive) + ensaio de restauração.
+dc compose-new exec -T backup backup.sh >/dev/null 2>&1 || fail "backup.sh falhou na fase 0"
+ENSAIO_OUT="$(dc compose-new exec -T backup ensaio.sh 2>&1)" || fail "ensaio.sh falhou na fase 0"
+grep -Eq 'saldos: [0-9]+ conferidos, passou' <<<"$ENSAIO_OUT" || fail "ensaio.sh não confirmou saldos"
+SALDOS_CONFERIDOS="$(grep -Eo 'saldos: [0-9]+ conferidos' <<<"$ENSAIO_OUT" | head -n 1)"
+OPS_RES="$(curl -s -w ' HTTP=%{http_code}' -H "Authorization: Bearer $ENS_OPS_TOKEN" "$BASE/api/health/ops" || true)"
+grep -q 'HTTP=200' <<<"$OPS_RES" || fail "/api/health/ops não respondeu 200 após backup e ensaio"
+grep -q '"ok":true' <<<"$OPS_RES" || fail "/api/health/ops não retornou ok:true"
+grep -q '"jobs":{"ok":true,"status":"ok"' <<<"$OPS_RES" || fail "geração diária não está ok"
+grep -q '"restore":{"ok":true,"status":"ok"' <<<"$OPS_RES" || fail "restore drill não está ok"
+say "  geracao_diaria: pass"
+say "  backup_e_ensaio: pass (${SALDOS_CONFERIDOS})"
+say "passo 3 (login, DML, geracao, backup): pass"
+
+# ─────────────────────────── PASSO 4: volta só imagem (Compose novo) ───────────────────────────
+say "passo 4: voltando só a imagem anterior com o Compose novo"
+T0="$(date +%s)"
+ACTIVE_COMPOSE_SUBDIR="compose-new"
+write_rehearsal_env "$OLD_IMAGE" "$NEW_BACKUP_IMAGE"
+dc compose-new up -d --no-build --remove-orphans >/dev/null
+wait_stack_ready compose-new
+TEMPO_VOLTA_IMG="$(( $(date +%s) - T0 ))"
+smoke_login "$RC2"
+say "passo 4 (volta so imagem): pass tempo_volta_imagem_s=${TEMPO_VOLTA_IMG}"
+
+# ─────────────────────────── PASSO 5: volta imagem e Compose anteriores ───────────────────────────
+say "passo 5: voltando imagem e Compose anteriores"
+T0="$(date +%s)"
+ACTIVE_COMPOSE_SUBDIR="compose-old"
+write_rehearsal_env "$OLD_IMAGE" "$OLD_BACKUP_IMAGE"
+dc compose-old up -d --no-build --remove-orphans >/dev/null
+wait_stack_ready compose-old
+TEMPO_VOLTA_COMPLETA="$(( $(date +%s) - T0 ))"
+smoke_login "$RC3"
+say "passo 5 (volta imagem e compose): pass tempo_volta_completa_s=${TEMPO_VOLTA_COMPLETA}"
+
+# ─────────────────────────── PASSO 6: reaplica fase 0 ───────────────────────────
+say "passo 6: reaplicando fase 0 (idempotência)"
+ACTIVE_COMPOSE_SUBDIR="compose-new"
+write_rehearsal_env "$NEW_IMAGE" "$NEW_BACKUP_IMAGE"
+dc compose-new up -d --no-build --remove-orphans >/dev/null
+wait_stack_ready compose-new
+check_pg_stat_activity_no_super compose-new || fail "pg_stat_activity falhou após reaplicação"
+smoke_login "$RC4"
+say "passo 6 (reaplicacao fase 0): pass"
+
+RESULT_OK=1
+# Passo 7 roda no trap EXIT e confirma 0 containers e 0 volumes remanescentes.
