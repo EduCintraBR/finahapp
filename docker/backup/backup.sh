@@ -72,7 +72,7 @@ if ! psql -X -q -tA -v ON_ERROR_STOP=1 -v VERBOSITY=terse -v data="$(date +%F)" 
 begin isolation level repeatable read read only;
 select pg_export_snapshot() as snap \gset
 \setenv SNAP :snap
-\! pg_dump --format=custom --no-owner --no-privileges --snapshot="$SNAP" --file="$DUMP" || rm -f "$DUMP"
+\! pg_dump --format=custom --no-owner --no-privileges --snapshot="$SNAP" --file="$DUMP" && : > "$DUMP.ok"
 \echo data :data
 \i /usr/local/bin/retrato.sql
 commit;
@@ -80,6 +80,13 @@ SQL
 then
   rm -f "$retrato.partial"
   echo "[backup] aviso: não consegui gravar o retrato; o ensaio deste backup vai falhar"
+fi
+# O backup nunca depende do retrato: sem a marca de dump terminado, gera de novo do jeito simples.
+if [ -f "$DUMP.ok" ]; then
+  rm -f "$DUMP.ok"
+else
+  rm -f "$retrato.partial"
+  pg_dump --format=custom --no-owner --no-privileges --file="$file.partial"
 fi
 # Garante que o arquivo é legível pelo pg_restore antes de considerá-lo válido.
 pg_restore --list "$file.partial" > /dev/null

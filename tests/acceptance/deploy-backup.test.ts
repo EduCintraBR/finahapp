@@ -57,6 +57,8 @@ esac`,
   pg_dump:
     '[ -z "${DUMP_FAILS:-}" ] || exit 1\nfor a; do case "$a" in --file=*) echo dump > "${a#--file=}";; esac; done',
   pg_restore: '[ -z "${VALIDATION_FAILS:-}" ]',
+  // o retrato do ensaio (EDU-38) usa psql: aqui ele falha, e o backup tem que sair igual
+  psql: 'exit 2',
   age: '[ -z "${AGE_FAILS:-}" ] || exit 1\nwhile [ "$1" != --output ]; do shift; done; echo cifrado > "$2"',
   rclone: 'echo rclone >> "$T/calls"; exit "${RCLONE_EXIT:-0}"',
 };
