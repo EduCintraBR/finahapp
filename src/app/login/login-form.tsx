@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { PasswordInput } from '@/components/ui/password-input';
 import type { ActionResult } from '@/lib/action-result';
+import { useHydrated } from '@/lib/use-hydrated';
 import { login, type LoginStep } from './actions';
 
 /** Login em duas etapas: senha → código do app autenticador (ou cadastro dele, no 1º login com 2FA). */
@@ -15,6 +16,10 @@ export function LoginForm({ callbackUrl }: { callbackUrl: string }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [flow, setFlow] = useState<LoginStep | null>(null);
+  // Antes de o React assumir a página, o que se digita some no 1º render (campos controlados) e o envio não faz nada:
+  // campos só leitura e botão travado até lá. Botão desabilitado também barra o envio pelo Enter.
+  const hydrated = useHydrated();
+  const locked = !hydrated || flow !== null;
   const [state, action, pending] = useActionState(
     async (prev: ActionResult<LoginStep> | null, fd: FormData) => {
       const r = await login(prev, fd);
@@ -25,7 +30,7 @@ export function LoginForm({ callbackUrl }: { callbackUrl: string }) {
   );
 
   return (
-    <form action={action} className="space-y-4">
+    <form action={action} className="space-y-4" data-hydrated={hydrated ? 'true' : undefined}>
       <input type="hidden" name="callbackUrl" value={callbackUrl} />
       <div className="space-y-2">
         <Label htmlFor="email">Email</Label>
@@ -37,7 +42,7 @@ export function LoginForm({ callbackUrl }: { callbackUrl: string }) {
           inputMode="email"
           required
           autoFocus
-          readOnly={flow !== null}
+          readOnly={locked}
           value={email}
           onChange={(e) => setEmail(e.target.value)}
         />
@@ -49,7 +54,7 @@ export function LoginForm({ callbackUrl }: { callbackUrl: string }) {
           name="password"
           autoComplete="current-password"
           required
-          readOnly={flow !== null}
+          readOnly={locked}
           value={password}
           onChange={(e) => setPassword(e.target.value)}
         />
@@ -111,7 +116,7 @@ export function LoginForm({ callbackUrl }: { callbackUrl: string }) {
           {state.error}
         </p>
       )}
-      <Button type="submit" className="h-11 w-full" disabled={pending}>
+      <Button type="submit" className="h-11 w-full" disabled={pending || !hydrated}>
         {pending
           ? 'Aguarde…'
           : flow === null
