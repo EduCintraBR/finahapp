@@ -63,7 +63,7 @@ tests/acceptance/      cenários de ponta a ponta contra Postgres real (PGlite)
 4. **Toda compra no cartão = 1 transaction (EXPENSE) + 1 installment_plan + N invoice_items.** À vista é plano de 1 parcela. Σ parcelas = total; o resto do arredondamento vai na **1ª parcela**.
 5. **Alocação de fatura:** a compra vai para a fatura do cartão com a **menor `closing_date` > data da compra**. Faturas são materializadas com datas reais e editáveis; se não existir, crie a partir de `closingDay/dueDay` (dia inexistente no mês → último dia do mês).
 6. **`INVOICE_PAYMENT` não é gasto.** Ele só mexe no saldo e no limite. Gasto vem das transactions EXPENSE (bruto) e dos invoice_items (mensal). Contar os dois = contagem dupla.
-7. **Lançamentos financeiros não são apagados fisicamente**: `deleted_at` (transactions) ou `status = CANCELLED/ANTICIPATED` (invoice_items). Toda mutação relevante grava `audit_log`.
+7. **Lançamentos financeiros não são apagados fisicamente**: `deleted_at` (transactions) ou `status = CANCELLED/ANTICIPATED` (invoice_items). Toda mutação relevante grava `audit_log`. **Exceção (D100):** excluir uma Família, a pedido do titular, apaga os dados dela de verdade.
 8. **Toda operação de escrita multi-tabela roda em `db.transaction()`** (compra parcelada, antecipação, estorno, baixa, conciliação).
 9. Valores em `transactions` são sempre > 0 (direção vem de `kind`). Valores em `invoice_items` são assinados (crédito/estorno < 0).
 10. Constraints do banco são a última linha de defesa, não a validação: valide com Zod e regras de domínio antes, com mensagens em pt-BR.
@@ -105,4 +105,4 @@ Implementações de referência em SQL em `tests/acceptance/card-ledger.test.ts`
 
 ## Fora do escopo (v1)
 
-Divisão de gastos entre o casal, conta PJ, investimentos/poupança (metas de economia), bots/mensageria (Telegram, WhatsApp), multi-tenant. (Orçamento por categoria e teto do mês entraram depois, na D79.)
+Divisão de gastos entre o casal, conta PJ, investimentos/poupança (metas de economia), bots/mensageria (Telegram, WhatsApp). Várias Famílias (multi-tenant) saiu desta lista: está em planejamento (D100), fora da produção até o CEO liberar o piloto. (Orçamento por categoria e teto do mês entraram depois, na D79.)
