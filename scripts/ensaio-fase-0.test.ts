@@ -73,18 +73,26 @@ const DOCKER_STUB = [
   '      echo "healthy"',
   '      exit 0',
   '    fi',
+  '    if [[ "$*" == *"State.Running"* ]]; then',
+  '      if [ "${STUB_NOT_RUNNING:-0}" = 1 ] && [ -f "$STUB_TMP/falha_up" ]; then echo false; else echo true; fi',
+  '      exit 0',
+  '    fi',
   '    if [[ "$*" == *"State.ExitCode"* ]]; then',
-  '      echo "${STUB_MIGRATE_EXIT:-0}"',
+  '      if [ -f "$STUB_TMP/falha_up" ] && [ "${STUB_4B1_MIGRATE_OK:-0}" != 1 ]; then echo 1; else echo "${STUB_MIGRATE_EXIT:-0}"; fi',
   '      exit 0',
   '    fi',
   '    if [[ "$*" == *"Config.Env"* ]]; then',
-  '      if [ "${STUB_LEAK_SUPER_ENV:-0}" = 1 ]; then',
+  '      last="${!#}"',
+  '      if [ "${STUB_LEAK_SUPER_ENV:-0}" = 1 ] || { [ -f "$STUB_TMP/leak_env" ] && [[ "$last" == *-r ]]; }; then',
   '        grep -E \'^POSTGRES_PASSWORD=\' "$STUB_WORK_DIR/.env" || true',
   '      fi',
   '      echo "DATABASE_URL=postgres://finah_app:efemera@db:5432/finah"',
   '      exit 0',
   '    fi',
   '    exit 0',
+  '    ;;',
+  '  run)',
+  '    if [ "${STUB_OLD_HAS_ROLES:-0}" = 1 ]; then exit 0; else exit 1; fi',
   '    ;;',
   '  image|tag|build)',
   '    exit 0',
@@ -93,11 +101,13 @@ const DOCKER_STUB = [
   '    shift',
   '    proj=""',
   '    pdir=""',
+  '    falha=0',
   '    while [ $# -gt 0 ]; do',
   '      case "$1" in',
   '        -p) proj="$2"; shift 2 ;;',
   '        --project-directory) pdir="$2"; shift 2 ;;',
-  '        -f|--env-file) shift 2 ;;',
+  '        -f) case "$2" in *falha-roles*) falha=1 ;; esac; shift 2 ;;',
+  '        --env-file) shift 2 ;;',
   '        *) break ;;',
   '      esac',
   '    done',
@@ -125,6 +135,18 @@ const DOCKER_STUB = [
   'CFG',
   '        ;;',
   '      up)',
+  '        if [ "$falha" = 1 ]; then',
+  '          echo "falha=1" >> "$STUB_STATE"',
+  '          if [ "${STUB_4B1_UP_OK:-0}" = 1 ]; then rm -f "$STUB_TMP/falha_up"; exit 0; fi',
+  '          touch "$STUB_TMP/falha_up"',
+  '          if [ "${STUB_4B1_RECREATE:-0}" = 1 ]; then touch "$STUB_TMP/recriado"; fi',
+  '          echo "dependency failed to start: container migrate exited (1)" >&2',
+  '          exit 1',
+  '        fi',
+  '        if [ -f "$STUB_TMP/falha_up" ] && [ "${STUB_4B2_RECREATE_LEAK:-0}" = 1 ]; then',
+  '          touch "$STUB_TMP/recriado" "$STUB_TMP/leak_env"',
+  '        fi',
+  '        rm -f "$STUB_TMP/falha_up"',
   '        echo "phase=$(basename "$pdir")" >> "$STUB_STATE"',
   '        ;;',
   '      down)',
@@ -132,7 +154,9 @@ const DOCKER_STUB = [
   '        ;;',
   '      ps)',
   '        if [[ "$*" == *"-q"* ]]; then',
-  '          echo "cid-${proj}-svc"',
+  '          suffix=""',
+  '          if [ -f "$STUB_TMP/recriado" ]; then suffix="-r"; fi',
+  '          echo "cid-${proj}-svc${suffix}"',
   '        else',
   "          printf 'app running healthy\\ndb running healthy\\nworker running healthy\\nbackup running \\n'",
   '        fi',
@@ -142,6 +166,9 @@ const DOCKER_STUB = [
   '        ;;',
   '      logs)',
   '        echo "db-1 | database system is ready to accept connections"',
+  '        if [[ "$*" == *migrate* ]] && [ "${STUB_NO_GUARD:-0}" != 1 ] && [ "${STUB_OLD_HAS_ROLES:-0}" != 1 ]; then',
+  '          echo "migrate-1 | [migrate] dist/roles.mjs ausente (imagem anterior): pulando papéis."',
+  '        fi',
   '        if [ "${STUB_LEAK_ROLE_LOG:-0}" = 1 ]; then',
   '          echo "db-1 | STATEMENT: CREATE ROLE finah_app PASSWORD \'segredo\'"',
   '        fi',
@@ -214,15 +241,25 @@ const DOCKER_STUB = [
   '          fi',
   '          if grep -qi \'pg_catalog\\.pg_class\' <<<"$sql"; then',
   '            phase="$(basename "$pdir")"',
-  '            if [ "$phase" = compose-new ] && [ "${STUB_COUNT_MISMATCH:-0}" = 1 ]; then',
-  "              printf 'drizzle.__drizzle_migrations 12\\npublic.transactions 999\\npublic.users 2\\n'",
-  '            else',
-  "              printf 'drizzle.__drizzle_migrations 12\\npublic.transactions 42\\npublic.users 2\\n'",
-  '            fi',
+  '            tx=42; audit=7',
+  '            n="$(grep -c "^phase=" "$STUB_STATE" 2>/dev/null || true)"',
+  '            if [ "$phase" = compose-new ] && [ "${STUB_COUNT_MISMATCH:-0}" = 1 ]; then tx=999; fi',
+  '            if [ "${STUB_P6_COUNT_MISMATCH:-0}" = 1 ] && [ "${n:-0}" -ge 8 ]; then tx=43; fi',
+  '            if [ "${STUB_P6_AUDIT_DROP:-0}" = 1 ] && [ "${n:-0}" -ge 8 ]; then audit=3; fi',
+  '            printf "drizzle.__drizzle_migrations 12\\npublic.audit_log %s\\npublic.transactions %s\\npublic.users 2\\n" "$audit" "$tx"',
   '            exit 0',
   '          fi',
   '          if grep -qi \'finah\\.data_corte\' <<<"$sql"; then',
-  "            printf 'conta 111 987654321 MARCADOR-NOME-REAL\\ncarteira 222 50000\\n'",
+  '            n="$(grep -c "^phase=" "$STUB_STATE" 2>/dev/null || true)"',
+  '            if [ "${STUB_P6_HASH_MISMATCH:-0}" = 1 ] && [ "${n:-0}" -ge 8 ]; then',
+  "              printf 'conta 111 987654322 MARCADOR-NOME-REAL\\ncarteira 222 50000\\n'",
+  '            else',
+  "              printf 'conta 111 987654321 MARCADOR-NOME-REAL\\ncarteira 222 50000\\n'",
+  '            fi',
+  '            exit 0',
+  '          fi',
+  '          if grep -qi \'select count(\\*) from pg_roles\' <<<"$sql"; then',
+  '            if [ "${STUB_ROLES_APPEAR:-0}" = 1 ] && [ -f "$STUB_TMP/falha_up" ]; then echo 3; else echo 0; fi',
   '            exit 0',
   '          fi',
   '          if grep -qi \'from pg_roles\' <<<"$sql"; then',
@@ -517,9 +554,23 @@ describe('fluxo completo do ensaio, provas da Cibersecurity e higiene da saída'
     expect(r.stdout).toContain('prova_9_db_seed_producao: pass (recusado)');
     expect(r.stdout).toContain('passo 2 (fase 0 + provas): pass');
     expect(r.stdout).toContain('passo 3 (login, DML, geracao, backup): pass');
+    expect(r.stdout).toContain('passo4_migrate_exit: pass (exit=0)');
+    expect(r.stdout).toContain('guarda_roles_ausente: sim');
+    expect(r.stdout).toContain('passo4_env_app_worker: pass');
+    expect(r.stdout).toContain('4b.1_falha_roles_falha_fechada: pass');
+    expect(r.stdout).toContain('4b.2_volta_so_imagem_sem_papeis: pass (falha_fechada)');
+    expect(r.stdout).toMatch(/4b\.3_volta_completa_sem_papeis: pass tempo_volta_completa_sem_papeis_s=\d+/);
+    expect(r.stdout).toContain('passo 4b (volta automatica completa): pass');
+    expect(r.stdout).toContain('contagens_tabelas: igual (3 tabelas, sem audit_log)');
+    expect(r.stdout).toContain('audit_log: pass (nao diminuiu)');
     expect(r.stdout).toMatch(/passo 4 \(volta so imagem\): pass tempo_volta_imagem_s=\d+/);
     expect(r.stdout).toMatch(/passo 5 \(volta imagem e compose\): pass tempo_volta_completa_s=\d+/);
     expect(r.stdout).toContain('passo 6 (reaplicacao fase 0): pass');
+    // O passo 4b roda antes do passo 2 (banco ainda sem papéis).
+    expect(r.stdout.indexOf('passo 4b:')).toBeGreaterThan(r.stdout.indexOf('passo 1 (versao atual)'));
+    expect(r.stdout.indexOf('passo 4b:')).toBeLessThan(r.stdout.indexOf('passo 2:'));
+    // A falha forçada de roles.mjs usa um Compose extra só no teste, nunca o .env nem os arquivos do repositório.
+    expect(readFileSync(join(T, 'state.log'), 'utf8')).toContain('falha=1');
     expect(r.stdout).toContain('passo 7 (limpeza projeto separado): pass (containers=0 volumes=0)');
     expect(r.stdout).toContain('RESULTADO: PASS');
 
@@ -531,6 +582,12 @@ describe('fluxo completo do ensaio, provas da Cibersecurity e higiene da saída'
     expect(r.out).not.toContain('987654321');
     expect(r.out).not.toContain('MARCADOR-NOME-REAL');
     expect(r.out).not.toContain('10.99.88.77');
+  });
+
+  it('marca guarda como n/a quando a imagem anterior já tem dist/roles.mjs', () => {
+    const r = runEnsaio([], { STUB_OLD_HAS_ROLES: '1' });
+    expect(r.code).toBe(0);
+    expect(r.stdout).toContain('guarda_roles_ausente: n/a');
   });
 
   it('aceita prova 9 quando dist/seed.mjs foi removido da imagem de produção', () => {
@@ -548,6 +605,49 @@ describe('fluxo completo do ensaio, provas da Cibersecurity e higiene da saída'
       'prova 4 (ambiente app/worker) falhou',
     ],
     ['CREATE ROLE ... PASSWORD no log', { STUB_LEAK_ROLE_LOG: '1' }, 'prova 7 (senhas e logs) falhou'],
+    [
+      'migrate com exit diferente de 0 na volta só de imagem',
+      { STUB_MIGRATE_EXIT: '1' },
+      'migrate não terminou com exit=0',
+    ],
+    [
+      'up que deveria falhar com roles.mjs quebrado',
+      { STUB_4B1_UP_OK: '1' },
+      'o up deveria falhar com roles.mjs quebrado',
+    ],
+    [
+      'migrate com exit 0 apesar de roles.mjs quebrado',
+      { STUB_4B1_MIGRATE_OK: '1' },
+      'migrate deveria terminar com exit diferente de 0',
+    ],
+    [
+      'papéis criados apesar da falha do roles.mjs',
+      { STUB_ROLES_APPEAR: '1' },
+      'papéis apareceram apesar da falha',
+    ],
+    ['app/worker recriados na falha (não falhou fechado)', { STUB_4B1_RECREATE: '1' }, 'não falhou fechado'],
+    [
+      'app/worker parados após a falha do migrate',
+      { STUB_NOT_RUNNING: '1' },
+      'não está rodando depois da falha do migrate',
+    ],
+    [
+      'volta só de imagem devolvendo o superusuário a app/worker',
+      { STUB_4B2_RECREATE_LEAK: '1' },
+      'recriado com credencial privilegiada',
+    ],
+    ['guarda ausente na imagem anterior', { STUB_NO_GUARD: '1' }, 'o migrate não registrou a guarda'],
+    [
+      'contagens do passo 6 diferentes das do passo 3',
+      { STUB_P6_COUNT_MISMATCH: '1' },
+      'contagens diferiram do passo 3',
+    ],
+    [
+      'hash do passo 6 diferente do passo 3',
+      { STUB_P6_HASH_MISMATCH: '1' },
+      'hash de saldos/totais diferiu do passo 3',
+    ],
+    ['audit_log diminuindo no passo 6', { STUB_P6_AUDIT_DROP: '1' }, 'audit_log diminuiu'],
     [
       'db:seed aceitando rodar em produção',
       { STUB_SEED_ALLOWS_PROD: '1' },

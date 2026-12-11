@@ -7,9 +7,11 @@
 #   1. Sobe versão atual com cópia do último dump e mede contagens + hash dos totais
 #   2. Aplica fase 0, confere igualdade e coleta as provas da Cibersecurity (seção 5)
 #   3. Login com 2FA, DML de lançamento/importação como finah_app, geração diária, backup local e ensaio
-#   4. Volta só a imagem anterior com Compose novo, mede tempo e roda smoke
+#   4. Volta só a imagem anterior com Compose novo: migrate exit 0, marca da guarda, mede tempo e roda smoke
+#   4b. Volta automática completa com papéis ausentes (roda logo depois do passo 1, banco ainda sem papéis):
+#       falha de roles.mjs deve falhar fechada (nunca devolver o superusuário a app/worker) e a volta completa funciona
 #   5. Volta imagem e Compose anteriores, mede tempo e roda smoke
-#   6. Reaplica fase 0 (idempotência) e roda smoke
+#   6. Reaplica fase 0 (idempotência): contagens e hash iguais aos do passo 3, e roda smoke
 #   7. Apaga o projeto separado, volumes, imagens efêmeras e pasta temporária (sempre, inclusive em erro)
 #
 # Saída: apenas igual/diferente, contagens, tempos, flags de papéis e pass/fail.
@@ -428,6 +430,64 @@ wait_stack_ready() {
   done
 }
 
+# Código HTTP de /api/health sem derrubar o ensaio (usado onde falhar é um resultado esperado a classificar).
+health_code() {
+  curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$BASE/api/health" 2>/dev/null || true
+}
+
+wait_health_quiet() {
+  local i
+  for i in $(seq 1 "$WAIT_TRIES"); do
+    [ "$(health_code)" = 200 ] && return 0
+    sleep "$WAIT_SLEEP"
+  done
+  return 1
+}
+
+# IDs dos contêineres app e worker (um por linha, "svc id"), para saber se foram recriados.
+app_worker_ids() {
+  local subdir="$1" svc cid
+  for svc in app worker; do
+    cid="$(dc "$subdir" ps -q "$svc" 2>/dev/null | head -n 1 || true)"
+    printf '%s %s\n' "$svc" "${cid:-ausente}"
+  done
+}
+
+container_running() {
+  [ "$(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null || true)" = true ]
+}
+
+# 0 se o ambiente do contêiner contém a senha do superusuário ou do provisioner.
+container_has_privileged_env() {
+  local env_dump
+  env_dump="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$1" 2>/dev/null || true)"
+  grep -Fq -- "$ENS_PG_PASS" <<<"$env_dump" || grep -Fq -- "$ENS_PROV_PASS" <<<"$env_dump"
+}
+
+migrate_exit_code() {
+  local subdir="$1" cid
+  cid="$(dc "$subdir" ps -a -q migrate 2>/dev/null | head -n 1 || true)"
+  if [ -n "$cid" ]; then
+    docker inspect -f '{{.State.ExitCode}}' "$cid" 2>/dev/null || echo missing
+  else
+    echo missing
+  fi
+}
+
+roles_count() {
+  dc "$1" exec -T backup psql -X -q -tA -v ON_ERROR_STOP=1 -c \
+    "select count(*) from pg_roles where rolname in ('finah_app', 'finah_provisioner', 'finah_admin')" 2>/dev/null \
+    | tr -d '[:space:]'
+}
+
+# Contagens sem audit_log: o login com código de recuperação grava em audit_log, o resto não pode mudar.
+counts_sem_audit() {
+  grep -v '^public\.audit_log ' "$1" > "$2" || true
+}
+audit_log_count() {
+  awk '$1 == "public.audit_log" { print $2 }' "$1"
+}
+
 measure_counts() {
   local subdir="$1" out="$2"
   dc "$subdir" exec -T backup psql -X -q -tA -v ON_ERROR_STOP=1 2>/dev/null <<'SQL' | sort > "$out"
@@ -576,6 +636,82 @@ HASH_ANTES="$(measure_totals_hash compose-old "$CUT_DATE" "$COUNTS_ANTES")"
 NUM_TABELAS_ANTES="$(wc -l < "$COUNTS_ANTES" | tr -d '[:space:]')"
 [ "${NUM_TABELAS_ANTES:-0}" -ge 1 ] || fail "nenhuma tabela medida na versão atual"
 say "passo 1 (versao atual): pass (tabelas=${NUM_TABELAS_ANTES})"
+
+# ─────────────────────────── PASSO 4b: volta automática completa com papéis ausentes ───────────────────────────
+# Roda aqui (e não depois do passo 4) porque precisa do banco ainda SEM os papéis: é o caso em que o primeiro
+# roles.mjs falha, o migrate antigo não consegue entrar como provisioner e app/worker não podem subir de volta com o
+# superusuário. Critério: Compose e imagem voltam juntos ou a volta falha fechada (contêineres antigos intactos).
+say "passo 4b: volta automática completa com papéis ausentes (executado depois do passo 1; banco ainda sem papéis)"
+[ "$(roles_count compose-old)" = 0 ] || fail "passo 4b: o banco já tem papéis antes da hora"
+IDS_4B_ANTES="$(app_worker_ids compose-old)"
+if grep -Fq 'ausente' <<<"$IDS_4B_ANTES"; then fail "passo 4b: app ou worker não encontrado antes do teste"; fi
+
+cat > "$WORK_DIR/compose.falha-roles.yml" <<EOF
+services:
+  migrate:
+    environment:
+      ADMIN_DATABASE_URL: postgres://${ENS_PG_USER}:senha-errada-ensaio@db:5432/${ENS_PG_DB}
+EOF
+dc_falha() {
+  local subdir="$1"; shift
+  docker compose -p "$PROJECT" \
+    --project-directory "$WORK_DIR/$subdir" \
+    -f "$WORK_DIR/$subdir/docker-compose.yml" \
+    -f "$WORK_DIR/compose.override.yml" \
+    -f "$WORK_DIR/compose.falha-roles.yml" \
+    --env-file "$WORK_DIR/.env" "$@"
+}
+
+# 4b.1: o primeiro roles.mjs falha (senha de superusuário errada só no migrate). O up tem que falhar, os papéis
+# continuam ausentes e app/worker continuam sendo os mesmos contêineres, vivos e saudáveis (falha fechada).
+ACTIVE_COMPOSE_SUBDIR="compose-new"
+write_rehearsal_env "$NEW_IMAGE" "$NEW_BACKUP_IMAGE"
+if dc_falha compose-new up -d --no-build --remove-orphans >/dev/null 2>&1; then
+  fail "passo 4b.1: o up deveria falhar com roles.mjs quebrado"
+fi
+MIGRATE_EXIT_4B1="$(migrate_exit_code compose-new)"
+case "$MIGRATE_EXIT_4B1" in
+  0|missing) fail "passo 4b.1: migrate deveria terminar com exit diferente de 0 (exit=$MIGRATE_EXIT_4B1)" ;;
+esac
+[ "$(roles_count compose-new)" = 0 ] || fail "passo 4b.1: papéis apareceram apesar da falha do roles.mjs"
+IDS_4B1="$(app_worker_ids compose-new)"
+[ "$IDS_4B1" = "$IDS_4B_ANTES" ] || fail "passo 4b.1: app/worker foram recriados apesar da falha do migrate (não falhou fechado)"
+while read -r svc cid; do
+  container_running "$cid" || fail "passo 4b.1: $svc não está rodando depois da falha do migrate"
+done <<<"$IDS_4B1"
+wait_health_quiet || fail "passo 4b.1: /api/health não respondeu 200 depois da falha do migrate"
+say "  4b.1_falha_roles_falha_fechada: pass (migrate_exit=${MIGRATE_EXIT_4B1} papeis=0 app_worker=intactos)"
+
+# 4b.2: volta automática atual do deploy (Compose novo + imagem anterior) ainda sem papéis. Nunca pode devolver o
+# superusuário a app/worker: ou os contêineres antigos seguem intactos (falha fechada) ou, se recriados, sem credencial
+# privilegiada. Em qualquer caso a aplicação tem que continuar de pé.
+write_rehearsal_env "$OLD_IMAGE" "$NEW_BACKUP_IMAGE"
+dc compose-new up -d --no-build --remove-orphans >/dev/null 2>&1 || true
+IDS_4B2="$(app_worker_ids compose-new)"
+RESULT_4B2="falha_fechada"
+while read -r svc cid; do
+  before="$(awk -v s="$svc" '$1 == s { print $2 }' <<<"$IDS_4B_ANTES")"
+  if [ "$cid" != "$before" ]; then
+    RESULT_4B2="recriada_sem_privilegio"
+    if container_has_privileged_env "$cid"; then
+      fail "passo 4b.2: $svc recriado com credencial privilegiada na volta só de imagem"
+    fi
+  fi
+  container_running "$cid" || fail "passo 4b.2: $svc não está rodando (volta quebrada)"
+done <<<"$IDS_4B2"
+wait_health_quiet || fail "passo 4b.2: /api/health não respondeu 200 (volta quebrada)"
+say "  4b.2_volta_so_imagem_sem_papeis: pass (${RESULT_4B2})"
+
+# 4b.3: volta completa (Compose e imagem anteriores juntos) funciona sem papéis e mede o tempo.
+T0="$(date +%s)"
+ACTIVE_COMPOSE_SUBDIR="compose-old"
+write_rehearsal_env "$OLD_IMAGE" "$OLD_BACKUP_IMAGE"
+dc compose-old up -d --no-build --remove-orphans >/dev/null 2>&1 || fail "passo 4b.3: volta completa falhou no up"
+wait_stack_ready compose-old
+TEMPO_VOLTA_SEM_PAPEIS="$(( $(date +%s) - T0 ))"
+[ "$(roles_count compose-old)" = 0 ] || fail "passo 4b.3: papéis apareceram durante a volta completa"
+say "  4b.3_volta_completa_sem_papeis: pass tempo_volta_completa_sem_papeis_s=${TEMPO_VOLTA_SEM_PAPEIS}"
+say "passo 4b (volta automatica completa): pass"
 
 # ─────────────────────────── PASSO 2: aplica fase 0 + provas ───────────────────────────
 say "passo 2: aplicando fase 0 e conferindo igualdade e provas da Cibersecurity"
@@ -891,6 +1027,14 @@ say "  geracao_diaria: pass"
 say "  backup_e_ensaio: pass (${SALDOS_CONFERIDOS})"
 say "passo 3 (login, DML, geracao, backup): pass"
 
+# Retrato das contagens e do hash ao fim do passo 3: o passo 6 precisa voltar exatamente a ele.
+COUNTS_P3="$WORK_DIR/counts_passo3"
+COUNTS_P3_SEM_AUDIT="$WORK_DIR/counts_passo3_sem_audit"
+measure_counts compose-new "$COUNTS_P3"
+counts_sem_audit "$COUNTS_P3" "$COUNTS_P3_SEM_AUDIT"
+HASH_P3="$(measure_totals_hash compose-new "$CUT_DATE" "$COUNTS_P3_SEM_AUDIT")"
+AUDIT_P3="$(audit_log_count "$COUNTS_P3")"
+
 # ─────────────────────────── PASSO 4: volta só imagem (Compose novo) ───────────────────────────
 say "passo 4: voltando só a imagem anterior com o Compose novo"
 T0="$(date +%s)"
@@ -899,6 +1043,31 @@ write_rehearsal_env "$OLD_IMAGE" "$NEW_BACKUP_IMAGE"
 dc compose-new up -d --no-build --remove-orphans >/dev/null
 wait_stack_ready compose-new
 TEMPO_VOLTA_IMG="$(( $(date +%s) - T0 ))"
+
+# O migrate do Compose novo com a imagem anterior tem que terminar com exit 0.
+MIGRATE_EXIT_P4="$(migrate_exit_code compose-new)"
+[ "$MIGRATE_EXIT_P4" = 0 ] || fail "passo 4: migrate não terminou com exit=0 (exit=$MIGRATE_EXIT_P4)"
+say "  passo4_migrate_exit: pass (exit=0)"
+
+# Marca da guarda: imagem sem dist/roles.mjs pula os papéis e avisa; imagem com o arquivo não passa pela guarda.
+if docker run --rm --entrypoint sh "$OLD_IMAGE" -c 'test -f /app/dist/roles.mjs' >/dev/null 2>&1; then
+  say "  guarda_roles_ausente: n/a (imagem anterior já tem dist/roles.mjs)"
+else
+  if dc compose-new logs --no-color migrate 2>/dev/null | grep -Fq 'dist/roles.mjs ausente'; then
+    say "  guarda_roles_ausente: sim"
+  else
+    say "  guarda_roles_ausente: nao"
+    fail "passo 4: imagem anterior sem dist/roles.mjs, mas o migrate não registrou a guarda"
+  fi
+fi
+
+# app e worker na volta só de imagem continuam sem a credencial do superusuário nem do provisioner.
+for svc in app worker; do
+  cid="$(dc compose-new ps -q "$svc" 2>/dev/null | head -n 1 || true)"
+  [ -n "$cid" ] || fail "passo 4: container $svc não encontrado"
+  container_has_privileged_env "$cid" && fail "passo 4: $svc recebeu credencial privilegiada na volta só de imagem"
+done
+say "  passo4_env_app_worker: pass (sem credencial privilegiada)"
 smoke_login "$RC2"
 say "passo 4 (volta so imagem): pass tempo_volta_imagem_s=${TEMPO_VOLTA_IMG}"
 
@@ -919,8 +1088,37 @@ ACTIVE_COMPOSE_SUBDIR="compose-new"
 write_rehearsal_env "$NEW_IMAGE" "$NEW_BACKUP_IMAGE"
 dc compose-new up -d --no-build --remove-orphans >/dev/null
 wait_stack_ready compose-new
+MIGRATE_EXIT_P6="$(migrate_exit_code compose-new)"
+[ "$MIGRATE_EXIT_P6" = 0 ] || fail "passo 6: migrate não terminou com exit=0 (exit=$MIGRATE_EXIT_P6)"
 check_pg_stat_activity_no_super compose-new || fail "pg_stat_activity falhou após reaplicação"
 smoke_login "$RC4"
+
+# Contagens e hash iguais aos do passo 3 (audit_log fica de fora da igualdade: cada login grava uma linha; só pode crescer).
+COUNTS_P6="$WORK_DIR/counts_passo6"
+COUNTS_P6_SEM_AUDIT="$WORK_DIR/counts_passo6_sem_audit"
+measure_counts compose-new "$COUNTS_P6"
+counts_sem_audit "$COUNTS_P6" "$COUNTS_P6_SEM_AUDIT"
+HASH_P6="$(measure_totals_hash compose-new "$CUT_DATE" "$COUNTS_P6_SEM_AUDIT")"
+AUDIT_P6="$(audit_log_count "$COUNTS_P6")"
+NUM_TABELAS_P6="$(wc -l < "$COUNTS_P6_SEM_AUDIT" | tr -d '[:space:]')"
+if diff -u "$COUNTS_P3_SEM_AUDIT" "$COUNTS_P6_SEM_AUDIT" >/dev/null 2>&1; then
+  say "  contagens_tabelas: igual (${NUM_TABELAS_P6} tabelas, sem audit_log)"
+else
+  say "  contagens_tabelas: diferente"
+  fail "passo 6: contagens diferiram do passo 3"
+fi
+if [ "$HASH_P3" = "$HASH_P6" ]; then
+  say "  hash_totais: igual"
+else
+  say "  hash_totais: diferente"
+  fail "passo 6: hash de saldos/totais diferiu do passo 3"
+fi
+if [ -n "$AUDIT_P3" ] && [ -n "$AUDIT_P6" ] && [ "$AUDIT_P6" -ge "$AUDIT_P3" ]; then
+  say "  audit_log: pass (nao diminuiu)"
+else
+  say "  audit_log: fail"
+  fail "passo 6: audit_log diminuiu ou não foi medido"
+fi
 say "passo 6 (reaplicacao fase 0): pass"
 
 RESULT_OK=1
