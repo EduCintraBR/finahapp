@@ -33,7 +33,12 @@ function nextRecoveryCode(): string {
   return code;
 }
 
+/** O formulário de login (email, senha e, depois, o código). */
+export const loginForm = (page: Page) => page.locator('form').filter({ has: page.locator('#email') });
+
 export async function fillPassword(page: Page, user: { email: string; password: string }) {
+  // Até o React assumir a página, os campos ficam só leitura e o botão travado; o formulário ganha `data-hydrated`.
+  await expect(loginForm(page)).toHaveAttribute('data-hydrated', 'true');
   await page.getByLabel('Email').fill(user.email);
   await page.getByLabel('Senha').fill(user.password);
   await page.getByRole('button', { name: 'Continuar' }).click();

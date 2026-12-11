@@ -16,8 +16,43 @@ const COMPONENT_MESSAGE =
   'Componente não importa valor de @/db nem de @/server (tipo pode): a tela recebe os dados por props ou server action.';
 const STOCK_MESSAGE = 'O estoque (Casa) não depende de módulos financeiros.';
 
+// Pacotes que o domínio não importa (nem com `import()`/`require()`).
+const DOMAIN_PACKAGES = ['next', 'react', 'react-dom', 'drizzle-orm', 'next-auth', 'postgres', 'pg-boss'];
+// Componente não importa valor de db/server, por `@/`, `../` ou `./../`.
+const COMPONENT_IMPORT_REGEX = '^(@/|(\\.{1,2}/)+)(db|server)(/|$)';
+
+/**
+ * `import()` e `require()` escapam do `no-restricted-imports`. Regra própria, para não usar o `no-restricted-syntax`:
+ * um segundo bloco com ele substituiria o do "Ocultar valores" sem avisar.
+ */
+const noDynamicImport = {
+  meta: { type: 'problem', schema: [{ type: 'array' }] },
+  create(context) {
+    const patterns = context.options[0] ?? [];
+    const check = (node, source) => {
+      const value =
+        source?.type === 'Literal'
+          ? source.value
+          : source?.type === 'TemplateLiteral' && source.expressions.length === 0
+            ? source.quasis[0].value.cooked
+            : null;
+      if (typeof value !== 'string') return;
+      const hit = patterns.find((p) => new RegExp(p.regex).test(value));
+      if (hit) context.report({ node, message: hit.message });
+    };
+    return {
+      ImportExpression: (node) => check(node, node.source),
+      "CallExpression[callee.type='Identifier'][callee.name='require']": (node) =>
+        check(node, node.arguments[0]),
+    };
+  },
+};
+
+const FINAH_PLUGIN = { rules: { 'no-dynamic-import': noDynamicImport } };
+
+// Classificação dos módulos (o teste de aceitação lê o disco e cobra que cada um esteja numa lista).
 // Código do estoque.
-const STOCK_FILES = [
+export const STOCK_FILES = [
   'src/domain/stock',
   'src/components/stock',
   'src/db/queries/stock.ts',
@@ -27,8 +62,10 @@ const STOCK_FILES = [
 ];
 
 // Módulos financeiros. Módulo financeiro novo entra aqui.
-const FINANCE_FILES = [
-  ...['money.ts', 'pending-total.ts', 'categories.ts', 'category-icons.ts'].map((f) => `src/domain/${f}`),
+export const FINANCE_FILES = [
+  ...['money.ts', 'pending-total.ts', 'categories.ts', 'category-icons.ts', 'reminders.ts'].map(
+    (f) => `src/domain/${f}`,
+  ),
   ...['account', 'benefits', 'budgets', 'card', 'loans', 'reconciliation', 'recurring', 'reports'].map(
     (d) => `src/domain/${d}`,
   ),
@@ -44,6 +81,8 @@ const FINANCE_FILES = [
     'entries',
     'imports',
     'loans',
+    'lookups',
+    'reminders',
     'reports',
     'summary-detail',
   ].map((f) => `src/db/queries/${f}.ts`),
@@ -72,6 +111,7 @@ const FINANCE_FILES = [
     'budgets',
     'cards',
     'categories',
+    'charts',
     'dashboard',
     'entries',
     'imports',
@@ -79,8 +119,11 @@ const FINANCE_FILES = [
     'money',
     'recurring',
     'reports',
+    'settings',
   ].map((d) => `src/components/${d}`),
+  'src/components/forms/funding-fields.tsx',
   'src/importers',
+  ...['actions.ts', 'page.tsx', 'categorias'].map((f) => `src/app/(app)/ajustes/${f}`),
   ...[
     '(inicio)',
     'beneficios',
@@ -95,6 +138,20 @@ const FINANCE_FILES = [
     'relatorios',
     'resumo',
   ].map((d) => `src/app/(app)/${d}`),
+];
+
+// Nem finanças nem estoque: o estoque pode usar.
+export const SHARED_FILES = [
+  'src/domain/dates.ts',
+  // schemas.ts mistura schemas de finanças com ajudantes gerais (`firstIssue`, que a Casa usa).
+  ...['audit.ts', 'auth', 'context.ts', 'error-code.ts', 'ops-health.ts', 'schemas.ts', 'session.ts'].map(
+    (f) => `src/server/${f}`,
+  ),
+  ...['auth', 'coming-soon.tsx', 'dates', 'errors', 'forms', 'layout', 'pwa', 'theme', 'ui'].map(
+    (d) => `src/components/${d}`,
+  ),
+  'src/app/(app)/mais',
+  ...['security-actions.ts', 'security-summary.ts'].map((f) => `src/app/(app)/ajustes/${f}`),
 ];
 
 export default defineConfig([
@@ -151,7 +208,18 @@ export default defineConfig([
           zones: [
             {
               target: 'src/domain',
-              from: ['src/db', 'src/server', 'src/app', 'src/components', 'src/hooks', 'src/worker'],
+              from: [
+                'src/db',
+                'src/server',
+                'src/app',
+                'src/components',
+                'src/hooks',
+                'src/worker',
+                'src/importers',
+                'src/auth.ts',
+                'src/auth.config.ts',
+                'src/proxy.ts',
+              ],
               message: DOMAIN_MESSAGE,
             },
             { target: STOCK_FILES, from: FINANCE_FILES, message: STOCK_MESSAGE },
@@ -166,28 +234,18 @@ export default defineConfig([
     rules: { 'import/no-restricted-paths': 'off' },
   },
   {
-    // Camadas por nome de pacote: o domínio não depende de framework nem de ORM.
+    // Camadas por nome de pacote: o domínio não depende de framework nem de ORM. Caminhos com `import()`/`require()`
+    // já caem no `import/no-restricted-paths`; pacotes não.
     files: ['src/domain/**/*.{ts,tsx}'],
+    plugins: { finah: FINAH_PLUGIN },
     rules: {
       '@typescript-eslint/no-restricted-imports': [
         'error',
-        {
-          patterns: [
-            {
-              group: [
-                'next',
-                'next/*',
-                'react',
-                'react/*',
-                'react-dom',
-                'react-dom/*',
-                'drizzle-orm',
-                'drizzle-orm/*',
-              ],
-              message: DOMAIN_MESSAGE,
-            },
-          ],
-        },
+        { patterns: [{ group: DOMAIN_PACKAGES.flatMap((p) => [p, `${p}/*`]), message: DOMAIN_MESSAGE }] },
+      ],
+      'finah/no-dynamic-import': [
+        'error',
+        [{ regex: `^(${DOMAIN_PACKAGES.join('|')})(/|$)`, message: DOMAIN_MESSAGE }],
       ],
     },
   },
@@ -199,15 +257,13 @@ export default defineConfig([
       // Exceção: teste que confere o campo de dinheiro contra o schema do servidor (não vai para o app).
       'src/components/forms/money-input.test.ts',
     ],
+    plugins: { finah: FINAH_PLUGIN },
     rules: {
       '@typescript-eslint/no-restricted-imports': [
         'error',
-        {
-          patterns: [
-            { regex: '^(@/|(\\.\\./)+)(db|server)(/|$)', allowTypeImports: true, message: COMPONENT_MESSAGE },
-          ],
-        },
+        { patterns: [{ regex: COMPONENT_IMPORT_REGEX, allowTypeImports: true, message: COMPONENT_MESSAGE }] },
       ],
+      'finah/no-dynamic-import': ['error', [{ regex: COMPONENT_IMPORT_REGEX, message: COMPONENT_MESSAGE }]],
     },
   },
   {

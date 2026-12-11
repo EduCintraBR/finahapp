@@ -43,19 +43,23 @@ const statementsOf = (sql: string, split: RegExp) =>
     .map((s) => s.replace(/\s+/g, ' ').trim().toUpperCase())
     .filter(Boolean);
 
-/** Partes de um comando fora de parênteses, separadas pelas vírgulas desse nível. Parêntese sem par corta o resto. */
+/**
+ * Partes de um comando separadas pelas vírgulas de fora dos parênteses. O que está entre parênteses
+ * fica na parte: `DEFAULT (0)` guarda o `(0)` e `numeric(10, 2)` não parte a coluna.
+ */
 function topLevelParts(s: string): string[] {
   const parts = [''];
   let depth = 0;
   for (const ch of s) {
+    if (depth === 0 && ch === ',') {
+      parts.push('');
+      continue;
+    }
+    parts[parts.length - 1] += ch;
     if (ch === '(') depth++;
     else if (ch === ')') depth = Math.max(0, depth - 1);
-    else if (depth === 0) {
-      if (ch === ',') parts.push('');
-      else parts[parts.length - 1] += ch;
-    }
   }
-  return parts.map((p) => p.replace(/\s+/g, ' ').trim());
+  return parts.map((p) => p.trim());
 }
 
 // ADD de coluna (a palavra COLUMN é opcional); ADD de restrição não conta.
@@ -75,9 +79,14 @@ function alterTableFindings(s: string, found: Set<string>): void {
   for (const part of topLevelParts(actions[1]!)) {
     const column = ADD_COLUMN.exec(part)?.[1];
     if (!column || FILLED_BY_DB.test(column)) continue;
-    const notNull = /\bNOT NULL\b/.test(column.replace(/\bIS NOT NULL\b/g, ''));
-    const hasDefault = /\bDEFAULT (?!NULL\b)\S/.test(column);
-    if (notNull && !hasDefault) found.add(NOT_NULL_WITHOUT_DEFAULT);
+    // PRIMARY KEY também obriga valor; o IS NOT NULL de um CHECK não obriga.
+    const required = /\bNOT NULL\b|\bPRIMARY KEY\b/.test(column.replace(/\bIS NOT NULL\b/g, ''));
+    // O valor padrão pode vir entre parênteses, `DEFAULT (0)`; `DEFAULT (NULL::text)` não é valor, nem o `SET DEFAULT`
+    // da chave estrangeira (`ON DELETE SET DEFAULT`).
+    const hasDefault = /\bDEFAULT ?(?![(\s]*NULL\b)[^\s)]/.test(
+      column.replace(/\bON (?:DELETE|UPDATE) SET DEFAULT\b/g, ''),
+    );
+    if (required && !hasDefault) found.add(NOT_NULL_WITHOUT_DEFAULT);
   }
 }
 

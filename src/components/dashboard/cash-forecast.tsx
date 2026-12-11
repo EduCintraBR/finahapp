@@ -22,6 +22,7 @@ import {
   type TooltipContentProps,
 } from 'recharts';
 import type { NameType, ValueType } from 'recharts/types/component/DefaultTooltipContent';
+import { OverLimit } from '@/components/cards/limit-meter';
 import { dayLabel } from '@/components/dates/day-label';
 import { MoneyInput, NativeSelect } from '@/components/forms/fields';
 import { Amount } from '@/components/money/amount';
@@ -353,7 +354,8 @@ function DayList({ days, today }: { days: ForecastDay[]; today: ISODate }) {
 
 const HORIZONS = [3, 6, 12] as const;
 
-function CardRoomList({
+/** exportada para o teste */
+export function CardRoomList({
   cards,
   points,
   onPick,
@@ -384,8 +386,16 @@ function CardRoomList({
                 <span className="block truncate text-sm font-medium">{c.name}</span>
                 <span className="block text-meta text-muted-foreground">
                   Compra hoje cai na fatura de {shortDate(due)}
-                  {!hidden && c.availableCents !== null && `, limite livre ${brl(c.availableCents)}`}
+                  {!hidden &&
+                    c.availableCents !== null &&
+                    c.availableCents >= 0 &&
+                    `, limite livre ${brl(c.availableCents)}`}
                 </span>
+                {c.availableCents !== null && c.availableCents < 0 && (
+                  <span className="block text-meta text-muted-foreground">
+                    <OverLimit cents={-c.availableCents} />
+                  </span>
+                )}
               </span>
               <span className="shrink-0 text-right">
                 <span className="block text-xs text-muted-foreground">À vista, até</span>
@@ -414,7 +424,8 @@ function CardRoomList({
   );
 }
 
-function SimulationResult({
+/** exportada para o teste */
+export function SimulationResult({
   charges,
   outside,
   basePoints,
@@ -468,10 +479,16 @@ function SimulationResult({
       {overLimit && (
         <p className="flex gap-2 font-medium">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
-          <span>
-            Passa do limite livre do cartão (<Amount cents={card.availableCents!} />
-            ).
-          </span>
+          {card.availableCents! < 0 ? (
+            <span>
+              O cartão já passou do limite em <Amount cents={-card.availableCents!} />.
+            </span>
+          ) : (
+            <span>
+              Passa do limite livre do cartão (<Amount cents={card.availableCents!} />
+              ).
+            </span>
+          )}
         </p>
       )}
       <ul className="space-y-0.5 text-xs">

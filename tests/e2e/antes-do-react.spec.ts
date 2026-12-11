@@ -7,7 +7,7 @@
 import { expect, test, type Request } from '@playwright/test';
 import { e2eEnv } from './env';
 import { typeInto, waitHydrated, withoutReact } from './forms';
-import { login } from './login';
+import { login, loginForm } from './login';
 
 test('saldo inicial: digitar e salvar antes de o React assumir a página mantém o valor salvo', async ({
   page,
@@ -47,4 +47,64 @@ test('saldo inicial: digitar e salvar antes de o React assumir a página mantém
   await waitHydrated(field);
   await expect(field).not.toHaveAttribute('readonly');
   await expect(field).toHaveValue(saved);
+});
+
+test('login: digitar e enviar antes de o React assumir a página não envia nada e não perde o que vem depois', async ({
+  page,
+}) => {
+  // dados fictícios, que nunca chegam a entrar: só provam que nada vai para o endereço da página
+  const email = 'ninguem@exemplo.test';
+  const password = 'senha-ficticia-123';
+  const form = loginForm(page);
+  const emailField = page.getByLabel('Email');
+  const passwordField = page.getByLabel('Senha');
+  const button = page.getByRole('button', { name: 'Continuar' });
+
+  const sent: string[] = [];
+  const onRequest = (request: Request) => {
+    const url = new URL(request.url());
+    if (request.method() === 'POST' || url.searchParams.has('email') || url.searchParams.has('password'))
+      sent.push(`${request.method()} ${url.pathname}${url.search}`);
+  };
+  page.on('request', onRequest);
+  try {
+    await withoutReact(page, async (release) => {
+      await page.goto('/login', { waitUntil: 'commit' });
+      await expect(emailField).toBeVisible();
+      await expect(form).not.toHaveAttribute('data-hydrated', 'true');
+      await expect(emailField).toHaveAttribute('readonly', '');
+      await expect(passwordField).toHaveAttribute('readonly', '');
+      await expect(button).toBeDisabled();
+
+      await typeInto(emailField, email);
+      await typeInto(passwordField, password);
+      await expect(emailField).toHaveValue('');
+      await expect(passwordField).toHaveValue('');
+      // tenta enviar pelo Enter e pelo toque no botão travado
+      await page.keyboard.press('Enter');
+      await button.tap({ force: true });
+
+      release();
+      await expect(form).toHaveAttribute('data-hydrated', 'true');
+    });
+  } finally {
+    page.off('request', onRequest);
+  }
+
+  expect(sent).toEqual([]);
+  const url = new URL(page.url());
+  expect(url.pathname).toBe('/login');
+  expect(url.searchParams.has('email')).toBe(false);
+  expect(url.searchParams.has('password')).toBe(false);
+  expect(page.url()).not.toContain(encodeURIComponent(email));
+  expect(page.url()).not.toContain(password);
+
+  // com o React no comando, o que se digita fica
+  await expect(emailField).not.toHaveAttribute('readonly');
+  await expect(passwordField).not.toHaveAttribute('readonly');
+  await expect(button).toBeEnabled();
+  await emailField.pressSequentially(email);
+  await passwordField.pressSequentially(password);
+  await expect(emailField).toHaveValue(email);
+  await expect(passwordField).toHaveValue(password);
 });

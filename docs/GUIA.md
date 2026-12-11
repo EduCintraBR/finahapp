@@ -31,7 +31,7 @@ Na publicação, o banco é migrado antes de o app novo subir, e voltar o app pa
 1. Primeiro, publique o código que deixou de usar a tabela, a coluna ou o tipo.
 2. Só numa publicação seguinte, tire o item do banco.
 
-Mudanças que quebram a versão anterior: apagar tabela, coluna ou tipo (`DROP`), renomear (`RENAME`), mudar o tipo de uma coluna, `SET NOT NULL`, coluna nova `NOT NULL` sem `DEFAULT` (a versão anterior não preenche; `DEFAULT NULL` não conta), `TRUNCATE` e `DELETE`. Criar tabela ou coluna que aceita NULL ou tem `DEFAULT` (ou que o banco preenche: `serial`, identidade, gerada), `DROP INDEX`, `DROP CONSTRAINT` e `DROP NOT NULL` não quebram.
+Mudanças que quebram a versão anterior: apagar tabela, coluna ou tipo (`DROP`), renomear (`RENAME`), mudar o tipo de uma coluna, `SET NOT NULL`, coluna nova `NOT NULL` ou `PRIMARY KEY` sem `DEFAULT` (a versão anterior não preenche; `DEFAULT NULL` e `DEFAULT (NULL)` não contam, `DEFAULT (0)` conta), `TRUNCATE` e `DELETE`. Criar tabela ou coluna que aceita NULL ou tem `DEFAULT` (ou que o banco preenche: `serial`, identidade, gerada), `DROP INDEX`, `DROP CONSTRAINT` e `DROP NOT NULL` não quebram.
 
 O CI roda `pnpm check:migrations` em todo PR (localmente, a base padrão é `origin/dev`). A comparação é com o ponto em que a branch saiu da base (`git merge-base`), então uma branch atrás da `dev` não acusa as migrações novas da `dev`; sem esse ponto (histórico raso demais), a verificação falha com mensagem, nunca passa calada. Ele olha só as migrações novas do PR e falha se uma delas tiver um desses comandos, ou se uma migração que já existe na base for editada ou apagada. Quando a primeira fase já está publicada, a migração da segunda fase leva, numa linha só dela, a marca de aprovação com a issue que a autorizou:
 
@@ -193,6 +193,28 @@ docker compose exec backup backup.sh                 # backup agora
 docker compose exec backup restore.sh latest         # restaura o último num banco NOVO (finah_restore) e compara as contagens
 docker compose exec backup restore.sh /backups/daily/finah-AAAAMMDD-HHMMSS.dump outro_nome
 ```
+
+### Ensaio mensal de restauração
+
+Todo dia 1, às 04:30, o `ensaio.sh` abre o backup local mais recente num banco temporário (`finah_ensaio`), confere as linhas de todas as tabelas e os saldos de contas e carteiras contra o retrato gravado junto do backup (`.retrato`, mesma permissão do dump, nunca sai da VPS) e apaga o banco temporário, passe ou falhe. Não grava no banco em uso e só começa se houver espaço (2x o tamanho do banco + 1 GB).
+
+```bash
+docker compose exec backup ensaio.sh                 # ensaio agora, no backup mais recente
+docker compose logs backup | grep ensaio             # só tabela, contagem e passou/falhou
+```
+
+O resultado vai para `/ops-status/backup/restore-drill.json` e o `GET /api/health/ops` acusa (503) falha ou mais de 35 dias sem ensaio. Backup feito antes desta versão não tem retrato: rode `backup.sh` antes do primeiro ensaio manual. Se falhar, não apague backup nenhum: gere um novo com `backup.sh`, repita o `ensaio.sh` e, se continuar falhando, investigue antes do próximo ciclo de limpeza (14 dias).
+
+### Conferência trimestral com a chave real (no seu computador)
+
+O ensaio da VPS não prova que a cópia do Drive abre com a sua chave. A cada 3 meses, o dono dos backups faz, **no próprio computador** (a chave privada nunca vai para a VPS). Primeira data: **15/01/2027**; depois 15/04, 15/07 e 15/10.
+
+1. Baixe do Drive, da pasta `finah-backups/daily`, o `.dump.age` mais recente.
+2. Decifre: `age -d -i chave.txt -o backup.dump finah-AAAAMMDD-HHMMSS.dump.age`.
+3. Se tiver o `pg_restore` na máquina, rode `pg_restore --list backup.dump`: a lista de tabelas precisa aparecer sem erro. Sem ele, o passo 2 sem erro já vale.
+4. Apague o `backup.dump` (tem seus dados sem cifra) e anote a data e o resultado.
+
+### Restaurar
 
 O `restore.sh` nunca toca no banco em uso. **Restaurar de verdade** (desastre):
 

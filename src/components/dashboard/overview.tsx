@@ -32,6 +32,7 @@ export function HomeSummary({
   overdueCount,
   overdueReceiveCount = 0,
   suffix = '',
+  reminders,
 }: {
   month: ISODate;
   isCurrentMonth: boolean;
@@ -43,6 +44,8 @@ export function HomeSummary({
   /** receitas a receber já vencidas (a nota sob "A receber"; a régua conta à parte) */
   overdueReceiveCount?: number;
   suffix?: string;
+  /** Lembretes (EDU-61): logo abaixo do previsto e acima dos 4 números (DESIGN.md §6) */
+  reminders?: React.ReactNode;
 }) {
   const main = isCurrentMonth ? balanceCents : summary.endOfMonthCents;
   const { hidden, brl } = useMoney();
@@ -117,6 +120,7 @@ export function HomeSummary({
           </span>
           <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
         </Link>
+        {reminders}
       </div>
 
       <FigureGrid>
