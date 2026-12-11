@@ -9,7 +9,7 @@
 set -euo pipefail
 
 # Lê uma variável do .env sem executá-lo (valores podem ter espaços, ex.: BACKUP_CRON).
-envget() { { grep -E "^$1=" .env || true; } | tail -n 1 | cut -d= -f2- | sed -E 's/^"(.*)"$/\1/'; }
+envget() { { grep -E "^$1=" .env || true; } | tail -n 1 | cut -d= -f2- | sed -E "s/^(['\"])(.*)\1$/\2/"; }
 SEED_USER1_NAME="$(envget SEED_USER1_NAME)"; SEED_USER1_EMAIL="$(envget SEED_USER1_EMAIL)"
 SEED_USER1_PASSWORD="$(envget SEED_USER1_PASSWORD)"; SEED_USER2_NAME="$(envget SEED_USER2_NAME)"
 SEED_USER2_EMAIL="$(envget SEED_USER2_EMAIL)"; SEED_USER2_PASSWORD="$(envget SEED_USER2_PASSWORD)"
@@ -20,7 +20,7 @@ OPS_HEALTH_TOKEN="$(envget OPS_HEALTH_TOKEN)"
 [ "${#OPS_HEALTH_TOKEN}" -ge 32 ] || { echo "✗ defina OPS_HEALTH_TOKEN com 32+ caracteres no .env de teste (ex.: openssl rand -hex 32)" >&2; exit 1; }
 BASE="${BASE_URL:-http://127.0.0.1:${APP_PORT:-3000}}"
 JAR="$(mktemp)"
-trap 'rm -f "$JAR"; [ "${KEEP:-0}" = 1 ] || docker compose down -v --remove-orphans >/dev/null 2>&1 || true' EXIT
+trap 'rm -f "$JAR"; docker rmi -f finah-seed-smoke:local >/dev/null 2>&1 || true; [ "${KEEP:-0}" = 1 ] || docker compose down -v --remove-orphans >/dev/null 2>&1 || true' EXIT
 
 step() { printf '\n▶ %s\n' "$*"; }
 fail() { printf '✗ %s\n' "$*" >&2; docker compose logs --tail=80 >&2 || true; exit 1; }
@@ -34,8 +34,37 @@ for i in $(seq 1 60); do
 done
 echo "✓ app saudável"
 
-step "Seed"
-docker compose run --rm app node dist/seed.mjs
+step "Seed (fora da imagem de produção; roda pelo estágio build em dev)"
+docker compose exec -T app sh -c 'test ! -e /app/dist/seed.mjs && test ! -e /app/dist/seed.mjs.map' \
+  || fail "dist/seed.mjs não deveria estar na imagem de produção"
+PG_USER="$(envget POSTGRES_USER)"; PG_USER="${PG_USER:-finah}"
+PG_PASS="$(envget POSTGRES_PASSWORD)"
+PG_DB="$(envget POSTGRES_DB)"; PG_DB="${PG_DB:-finah}"
+SEED_DATABASE_URL="postgres://${PG_USER}:${PG_PASS}@db:5432/${PG_DB}"
+docker build --target build -q -t finah-seed-smoke:local . >/dev/null
+# Prova que o seed se recusa a rodar com NODE_ENV=production antes de conectar.
+if docker run --rm --network "container:$(docker compose ps -q app)" \
+  -e NODE_ENV=production -e DATABASE_URL="$SEED_DATABASE_URL" \
+  finah-seed-smoke:local node dist/seed.mjs >/dev/null 2>&1; then
+  fail "seed não deveria rodar com NODE_ENV=production"
+fi
+docker run --rm --network "container:$(docker compose ps -q app)" \
+  -e NODE_ENV=development \
+  -e DATABASE_URL="$SEED_DATABASE_URL" \
+  -e SEED_USER1_NAME="$SEED_USER1_NAME" \
+  -e SEED_USER1_EMAIL="$SEED_USER1_EMAIL" \
+  -e SEED_USER1_PASSWORD="$SEED_USER1_PASSWORD" \
+  -e SEED_USER1_COLOR="$(envget SEED_USER1_COLOR)" \
+  -e SEED_USER2_NAME="$SEED_USER2_NAME" \
+  -e SEED_USER2_EMAIL="$SEED_USER2_EMAIL" \
+  -e SEED_USER2_PASSWORD="$SEED_USER2_PASSWORD" \
+  -e SEED_USER2_COLOR="$(envget SEED_USER2_COLOR)" \
+  -e SEED_ACCOUNT_NAME="$(envget SEED_ACCOUNT_NAME)" \
+  -e SEED_OPENING_BALANCE="$(envget SEED_OPENING_BALANCE)" \
+  -e SEED_OPENING_BALANCE_DATE="$(envget SEED_OPENING_BALANCE_DATE)" \
+  finah-seed-smoke:local node dist/seed.mjs
+docker rmi -f finah-seed-smoke:local >/dev/null 2>&1 || true
+echo "✓ seed ausente da imagem de produção, recusado em NODE_ENV=production e aplicado em dev"
 
 # 2FA obrigatório (D64): ativa o 2FA dos dois usuários de teste com um código de recuperação conhecido
 # (gravado no formato anterior dos códigos, que o app ainda aceita). O login abaixo usa senha + esse código.

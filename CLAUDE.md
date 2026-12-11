@@ -28,7 +28,7 @@ Leia antes de qualquer tarefa de domínio: `docs/SPEC.md` (regras e decisões) e
 - `pnpm db:generate` (drizzle-kit generate) · `pnpm db:migrate` · `pnpm db:seed` · `pnpm worker` (lêem o `.env`)
 - `pnpm check:migrations [base]` (compara `drizzle/` com o ponto em que a branch saiu da base (`git merge-base`), padrão `origin/dev`: migração existente editada/apagada ou migração nova destrutiva sem `-- destrutiva-aprovada: EDU-NN` falha; roda no CI em todo PR)
 - `docker compose up -d --build` (db, migrate one-shot, app, worker, backup; caddy com `--profile vps`)
-- `docker compose run --rm app node dist/seed.mjs` · `docker compose exec backup backup.sh` · `docker compose exec backup restore.sh latest`
+- `docker compose exec backup backup.sh` · `docker compose exec backup restore.sh latest`
 - `bash scripts/compose-smoke.sh` (stack do zero → seed → 2 logins → PWA → worker → backup/restore; roda no CI)
 - `pnpm tsx scripts/generate-icons.tsx` (regera os PNGs do PWA em `public/icons/`)
 - `VPS=root@<ip> bash scripts/sync-db-to-vps.sh` (copia o banco local para a VPS; ver docs/GUIA.md, só para a carga inicial)
@@ -91,6 +91,13 @@ Implementações de referência em SQL em `tests/acceptance/card-ledger.test.ts`
 - Mobile-first: toda tela deve funcionar em 375px de largura. Ações frequentes (lançar, dar baixa) a no máximo 2 toques da home.
 - Server Actions retornam `{ ok: true, data } | { ok: false, error }` — nunca lançam para o cliente.
 - Identidade: `createdByUserId` = quem lançou (sessão). `beneficiaryUserId` = de quem é o gasto (null = casal).
+
+### Glossário
+
+| No código   | Na tela     | Significado                                                                   |
+| ----------- | ----------- | ----------------------------------------------------------------------------- |
+| `household` | **Família** | Espaço compartilhado de um casal/grupo de usuários (D100).                    |
+| `stock`     | **Casa**    | Módulo de estoque doméstico (`/casa`, D81). Nunca usar "Casa" para a Família. |
 
 ## Fluxo de trabalho
 

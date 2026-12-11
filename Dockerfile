@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-# Imagem única do Finah: app (Next standalone), worker, migrate e seed.
+# Imagem única do Finah: app (Next standalone), worker e migrate (seed fica fora da imagem de produção).
 # Multi-arch: docker buildx build --platform linux/amd64,linux/arm64 .
 # (cada arquitetura compila no seu próprio estágio, sem binários nativos copiados entre plataformas)
 
@@ -17,11 +17,14 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     pnpm install --frozen-lockfile --store-dir /pnpm/store
 
-# ── build: Next standalone + dist/{worker,migrate,seed}.mjs ──
+# ── build: Next standalone + dist/*.mjs (seed não entra na imagem de produção) ──
 FROM base AS build
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
-RUN pnpm build
+RUN pnpm build \
+ && mkdir -p /app/dist-prod \
+ && cp -a /app/dist/. /app/dist-prod/ \
+ && rm -f /app/dist-prod/seed.mjs /app/dist-prod/seed.mjs.map
 
 # ── runtime ──
 FROM node:${NODE_VERSION}-alpine AS runner
@@ -43,7 +46,7 @@ WORKDIR /app
 COPY --from=build --chown=finah:finah /app/.next/standalone ./
 COPY --from=build --chown=finah:finah /app/.next/static ./.next/static
 COPY --from=build --chown=finah:finah /app/public ./public
-COPY --from=build --chown=finah:finah /app/dist ./dist
+COPY --from=build --chown=finah:finah /app/dist-prod ./dist
 COPY --from=build --chown=finah:finah /app/drizzle ./drizzle
 
 USER finah
@@ -51,5 +54,5 @@ EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD wget -qO- http://127.0.0.1:3000/api/health >/dev/null || exit 1
 
-# app (padrão) | worker: node dist/worker.mjs | migrate: node dist/migrate.mjs | seed: node dist/seed.mjs
+# app (padrão) | worker: node dist/worker.mjs | migrate: node dist/migrate.mjs
 CMD ["node", "server.js"]
