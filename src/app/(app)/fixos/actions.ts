@@ -5,7 +5,8 @@ import { redirect } from 'next/navigation';
 import { type ActionResult, fail } from '@/lib/action-result';
 import { runAction } from '@/server/context';
 import { changeTemplateFrom, createTemplate, deleteTemplate, endTemplate } from '@/server/recurring';
-import { changeFromInput, endTemplateInput, firstIssue, templateInput } from '@/server/schemas';
+import { changeFromInput, endTemplateInput, templateInput } from '@/server/schemas';
+import { firstIssue } from '@/server/zod-issues';
 import { getServiceCtx } from '@/server/session';
 
 export async function createTemplateAction(

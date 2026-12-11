@@ -329,11 +329,6 @@ export const refundInput = z.object({
 });
 export type RefundInput = z.output<typeof refundInput>;
 
-/** Primeira mensagem de erro do Zod, para devolver ao usuário. */
-export function firstIssue(error: z.ZodError): string {
-  return error.issues[0]?.message ?? 'Dados inválidos.';
-}
-
 // ─────────── cartão de benefícios (D65) ───────────
 
 const last4 = z

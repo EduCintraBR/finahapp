@@ -4,7 +4,8 @@ import { revalidatePath } from 'next/cache';
 import { type ActionResult, fail } from '@/lib/action-result';
 import { setBudget, stopBudget } from '@/server/budgets';
 import { runAction } from '@/server/context';
-import { budgetInput, firstIssue, stopBudgetInput } from '@/server/schemas';
+import { budgetInput, stopBudgetInput } from '@/server/schemas';
+import { firstIssue } from '@/server/zod-issues';
 import { getServiceCtx } from '@/server/session';
 
 type Prev = ActionResult<null> | null;

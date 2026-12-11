@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { type ActionResult, fail, ok } from '@/lib/action-result';
 import { setTransactionCategory } from '@/server/categorize';
 import { runAction } from '@/server/context';
-import { firstIssue } from '@/server/schemas';
+import { firstIssue } from '@/server/zod-issues';
 import { getServiceCtx } from '@/server/session';
 
 const input = z.object({
