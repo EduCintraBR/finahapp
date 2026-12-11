@@ -6,6 +6,9 @@
 # arquivos .dump.age. A chave privada fica com o dono (fora da VPS). Sem a chave pública, nada é enviado.
 # Rodar na mão: docker compose exec backup backup.sh
 #
+# Cada dump ganha ao lado um .retrato (contagens e saldos do mesmo instante, 0600), que o ensaio.sh confere.
+# O retrato nunca sai da VPS e o dump continua valendo se ele falhar.
+#
 # Status para a monitoria (BACKUP_STATUS_FILE, ex.: /ops-status/backup/backup-status.json, lido pelo GET /api/health/ops):
 #   {"status":"ok"|"error","timestamp":<epoch>,"offsite":"ok"|"skipped"|"error","last_ok":<epoch>|null}
 # Gravado de forma atômica (mktemp na própria pasta, só do root, + mv). "ok" só no fim, depois do off-site quando RCLONE_REMOTE está definido;
@@ -55,13 +58,34 @@ find "$DIR" -type f \( -name 'finah-*.dump' -o -name 'finah-*.dump.age' \) ! -pe
 
 stamp="$(date +%Y%m%d-%H%M%S)"
 file="$DIR/daily/finah-$stamp.dump"
+retrato="${file%.dump}.retrato"
+
+# Banco de ensaio que tenha sobrado (contêiner morto no meio) é apagado, se não houver ensaio rodando.
+PGOPTIONS='-c client_min_messages=warning' \
+  flock -n /tmp/ensaio.lock psql -X -q -d postgres -c 'drop database if exists finah_ensaio with (force)' ||
+  echo "[backup] aviso: não conferi sobra de ensaio"
 
 echo "[backup] $(date -Iseconds) gerando $file"
-pg_dump --format=custom --no-owner --no-privileges --file="$file.partial"
+# A transação exporta o snapshot e o pg_dump lê dele: dump e retrato enxergam exatamente os mesmos dados.
+export DUMP="$file.partial"
+if ! psql -X -q -tA -v ON_ERROR_STOP=1 -v VERBOSITY=terse -v data="$(date +%F)" > "$retrato.partial" <<'SQL'
+begin isolation level repeatable read read only;
+select pg_export_snapshot() as snap \gset
+\setenv SNAP :snap
+\! pg_dump --format=custom --no-owner --no-privileges --snapshot="$SNAP" --file="$DUMP" || rm -f "$DUMP"
+\echo data :data
+\i /usr/local/bin/retrato.sql
+commit;
+SQL
+then
+  rm -f "$retrato.partial"
+  echo "[backup] aviso: não consegui gravar o retrato; o ensaio deste backup vai falhar"
+fi
 # Garante que o arquivo é legível pelo pg_restore antes de considerá-lo válido.
 pg_restore --list "$file.partial" > /dev/null
 mv "$file.partial" "$file"
 chmod 600 "$file"
+[ ! -f "$retrato.partial" ] || mv "$retrato.partial" "$retrato"
 
 if [ "$(date +%u)" = "7" ]; then
   cp "$file" "$DIR/weekly/"
@@ -71,7 +95,7 @@ fi
 
 prune() { # prune <dir> <quantos manter>
   ls -1t "$1"/finah-*.dump 2>/dev/null | tail -n "+$(($2 + 1))" | while read -r old; do
-    rm -f "$old"
+    rm -f "$old" "${old%.dump}.retrato"
     echo "[backup] removido $old"
   done
 }
