@@ -50,6 +50,32 @@ export function AverageHint({ cents, averageCents }: { cents: Cents; averageCent
   return <>{cents > averageCents ? 'acima' : cents < averageCents ? 'abaixo' : 'igual'} da média</>;
 }
 
+/**
+ * Valor de um número do resumo (EDU-53). A fonte é a menor entre a de sempre (20 px) e a que cabe na largura do cartão
+ * (o `Figure` leva `@container`), com piso legível de 14 px: o valor sai inteiro, sem reticências. A conta usa o número
+ * de caracteres do valor (0,52 a 0,54 em cada no Archivo semibold a 105% com números tabulares, medido pela UI e pela
+ * UX; 0,55 dá folga e cabe até R$ 99.999.999,99 a 375 px), conta o sinal de menos e desconta a seta do `Delta` (`icon`:
+ * 14 px + 2 px de vão; o `Delta` mostra o valor sem sinal). Valores comuns ficam nos 20 px. Oculto, a máscara fica no
+ * tamanho de sempre e sem `style`, para o tamanho não entregar que o valor é grande.
+ */
+export function FitFigure({
+  cents,
+  icon = false,
+  children,
+}: {
+  cents: Cents;
+  icon?: boolean;
+  children: React.ReactNode;
+}) {
+  const { hidden } = useMoney();
+  if (hidden) return <>{children}</>;
+  const digits = String(Math.trunc(Math.abs(cents) / 100)).length;
+  const sign = cents < 0 && !icon ? 1 : 0;
+  const chars = sign + 6 + digits + Math.floor((digits - 1) / 3); // "-" + "R$ " + inteiros + pontos de milhar + ",00"
+  const fontSize = `clamp(0.875rem, calc((100cqi - ${icon ? 16 : 0}px) / ${(chars * 0.55).toFixed(2)}), 1.25rem)`;
+  return <span style={{ fontSize }}>{children}</span>;
+}
+
 /** Legenda das setas da lista por categoria; sem setas na tela, volta o texto geral. */
 export function CategoryListHint({ previousMonth }: { previousMonth: string | null }) {
   const { hidden } = useMoney();
