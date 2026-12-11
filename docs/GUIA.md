@@ -8,7 +8,7 @@ Regras de negócio em [docs/SPEC.md](SPEC.md), fases em [docs/ROADMAP.md](ROADMA
 Requisitos: Node 24+, pnpm (via `corepack enable`) e Docker (para o Postgres).
 
 ```bash
-cp .env.example .env          # preencha POSTGRES_PASSWORD, DATABASE_URL, AUTH_SECRET e os SEED_*
+cp .env.example .env          # preencha POSTGRES_PASSWORD, FINAH_APP_DB_PASSWORD, FINAH_PROVISIONER_DB_PASSWORD, DATABASE_URL, AUTH_SECRET e os SEED_*
 docker compose up -d db       # só o Postgres, em 127.0.0.1:5432
 pnpm install
 pnpm db:migrate
@@ -91,7 +91,7 @@ Testes de navegador (Playwright, tela de celular): `docker compose up -d db` e d
 ## Produção (VPS)
 
 1. DNS do domínio apontando para a VPS; portas 80 e 443 liberadas.
-2. `cp .env.example .env` e preencha **tudo**, incluindo `DOMAIN`, `AUTH_SECRET` (`openssl rand -base64 33`) e uma senha forte só com letras e números em `POSTGRES_PASSWORD`.
+2. `cp .env.example .env` e preencha **tudo**, incluindo `DOMAIN`, `AUTH_SECRET` (`openssl rand -base64 33`) e senhas fortes só com letras e números em `POSTGRES_PASSWORD`, `FINAH_APP_DB_PASSWORD` e `FINAH_PROVISIONER_DB_PASSWORD` (distintas entre si).
 3. Suba a stack:
    ```bash
    docker compose --profile vps up -d --build
@@ -100,7 +100,7 @@ Testes de navegador (Playwright, tela de celular): `docker compose up -d db` e d
 
 O seed (`pnpm db:seed`) é só para desenvolvimento e testes: ele fica fora da imagem de produção e se recusa a rodar com `NODE_ENV=production`. Para a carga inicial de uma produção nova a partir do banco local, use o fluxo de cópia do banco abaixo (`scripts/sync-db-to-vps.sh`).
 
-O serviço `migrate` aplica as migrações a cada `up`, antes de `app` e `worker` subirem.
+O serviço `migrate` garante os papéis do banco (`dist/roles.mjs` com o superusuário), aplica as migrações como `finah_provisioner` e reaplica as permissões a cada `up`, antes de `app` e `worker` subirem. `app` e `worker` conectam como `finah_app` (sem superusuário nem `FINAH_PROVISIONER_DB_PASSWORD` no ambiente); o superusuário fica restrito a `db`, `migrate` e `backup`. O workflow `deploy.yml` confere antes do backup se `FINAH_APP_DB_PASSWORD` e `FINAH_PROVISIONER_DB_PASSWORD` estão definidas no `.env` da VPS e para antes de qualquer alteração se alguma faltar.
 Os logs de todos os containers têm rotação (`x-logging` no Compose: até 5 arquivos de 10 MB por container); vale a partir do próximo `up`, que recria os containers.
 Para conferir tudo de uma vez numa máquina com Docker: `bash scripts/compose-smoke.sh` (sobe do zero, faz seed, testa os dois logins, o PWA, o worker e um backup/restore, e derruba tudo no final; **use um `.env` de teste**, porque o script apaga os volumes).
 

@@ -18,7 +18,8 @@ if (!url) {
   process.exit(1);
 }
 
-const boss = new PgBoss({ connectionString: url, schema: 'pgboss' });
+// Schema `pgboss` já é criado e atribuído ao `finah_app` pelo `roles.mjs` (sem exigir CREATE no banco).
+const boss = new PgBoss({ connectionString: url, schema: 'pgboss', createSchema: false });
 boss.on('error', (err) => console.error('[worker] erro no pg-boss:', err));
 
 let stopping = false;

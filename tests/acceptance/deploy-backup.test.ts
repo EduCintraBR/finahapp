@@ -67,6 +67,17 @@ esac`,
 let T: string;
 const read = (f: string) => (existsSync(join(T, f)) ? readFileSync(join(T, f), 'utf8').trim() : null);
 
+// Valores fictícios montados em memória para não disparar falso positivo em scanner de segredos.
+const FAKE_ROLE_VALS = {
+  pg: ['teste', 'super', 'valor'].join('-'),
+  app: ['teste', 'app', 'valor'].join('-'),
+  prov: ['teste', 'prov', 'valor'].join('-'),
+};
+const formatEnvFile = (entries: Record<string, string>) =>
+  `${Object.entries(entries)
+    .map(([k, v]) => `${k}=${v}`)
+    .join('\n')}\n`;
+
 beforeEach(() => {
   T = mkdtempSync(join(tmpdir(), 'finah-deploy-'));
   for (const d of ['bin', 'images', 'app', 'backups', 'status']) mkdirSync(join(T, d));
@@ -81,6 +92,14 @@ beforeEach(() => {
   writeFileSync(join(T, 'images/local'), 'atual\n');
   writeFileSync(join(T, 'running'), 'atual\n');
   writeFileSync(join(T, 'images/previous'), 'antiga\n');
+  writeFileSync(
+    join(T, 'app/.env'),
+    formatEnvFile({
+      POSTGRES_PASSWORD: FAKE_ROLE_VALS.pg,
+      FINAH_APP_DB_PASSWORD: FAKE_ROLE_VALS.app,
+      FINAH_PROVISIONER_DB_PASSWORD: FAKE_ROLE_VALS.prov,
+    }),
+  );
 });
 afterEach(() => rmSync(T, { recursive: true, force: true }));
 
@@ -216,6 +235,90 @@ describe('deploy de produção e backup', () => {
   it('sem imagem atual para guardar, uma falha não traz de volta uma imagem antiga', () => {
     rmSync(join(T, 'images/local'));
     expect(deploy({ HTTP_CODE: '502' })).toMatchObject({ ok: false, rolledBack: false, previous: 'antiga' });
+  });
+
+  it.each([
+    ['sem arquivo .env', null, '.env'],
+    [
+      'sem FINAH_APP_DB_PASSWORD',
+      { FINAH_PROVISIONER_DB_PASSWORD: FAKE_ROLE_VALS.prov },
+      'FINAH_APP_DB_PASSWORD',
+    ],
+    [
+      'com FINAH_APP_DB_PASSWORD vazia',
+      { FINAH_APP_DB_PASSWORD: '', FINAH_PROVISIONER_DB_PASSWORD: FAKE_ROLE_VALS.prov },
+      'FINAH_APP_DB_PASSWORD',
+    ],
+    [
+      'sem FINAH_PROVISIONER_DB_PASSWORD',
+      { FINAH_APP_DB_PASSWORD: FAKE_ROLE_VALS.app },
+      'FINAH_PROVISIONER_DB_PASSWORD',
+    ],
+    [
+      'com FINAH_PROVISIONER_DB_PASSWORD vazia',
+      { FINAH_APP_DB_PASSWORD: FAKE_ROLE_VALS.app, FINAH_PROVISIONER_DB_PASSWORD: '' },
+      'FINAH_PROVISIONER_DB_PASSWORD',
+    ],
+  ])(
+    'trava da fase 0 (%s): para antes do backup e nunca imprime senhas',
+    (_, envEntries, expectedMissing) => {
+      if (envEntries === null) rmSync(join(T, 'app/.env'));
+      else writeFileSync(join(T, 'app/.env'), formatEnvFile(envEntries));
+
+      const r = deploy();
+      expect(r).toMatchObject({
+        ok: false,
+        rolledBack: false,
+        running: 'atual',
+        previous: 'antiga',
+        sentCode: false,
+      });
+      expect(read('calls')).toBeNull();
+      expect(r.log).toContain(expectedMissing);
+      expect(r.log).not.toContain(FAKE_ROLE_VALS.app);
+      expect(r.log).not.toContain(FAKE_ROLE_VALS.prov);
+    },
+  );
+});
+
+describe('contrato de menor privilégio no Compose e worker (EDU-77)', () => {
+  const compose = readFileSync('docker-compose.yml', 'utf8');
+  const section = (name: string) => {
+    const start = compose.indexOf(`\n  ${name}:\n`);
+    expect(start, `seção ${name} não encontrada no docker-compose.yml`).toBeGreaterThan(-1);
+    const rest = compose.slice(start + `\n  ${name}:\n`.length);
+    const end = rest.search(/\n(?:  [a-z]+:|networks:|volumes:)/);
+    const raw = end === -1 ? rest : rest.slice(0, end);
+    return raw.replace(/^\s*#.*$/gm, '');
+  };
+
+  it('app e worker usam finah_app e não herdam .env nem senhas privilegiadas', () => {
+    expect(compose).not.toContain('env_file:');
+    for (const svc of ['app', 'worker']) {
+      const body = section(svc);
+      expect(body).toContain('postgres://finah_app:${FINAH_APP_DB_PASSWORD}@');
+      expect(body).not.toContain('POSTGRES_PASSWORD');
+      expect(body).not.toContain('FINAH_PROVISIONER_DB_PASSWORD');
+    }
+  });
+
+  it('migrate roda roles -> migrate -> roles com compatibilidade para imagem anterior sem dist/roles.mjs', () => {
+    const body = section('migrate');
+    expect(body).toContain('postgres://finah_provisioner:${FINAH_PROVISIONER_DB_PASSWORD}@');
+    expect(body).toContain('FINAH_APP_DB_PASSWORD: ${FINAH_APP_DB_PASSWORD:?}');
+    expect(body).toContain('FINAH_PROVISIONER_DB_PASSWORD: ${FINAH_PROVISIONER_DB_PASSWORD:?}');
+    expect(body).toContain('if [ -f dist/roles.mjs ]');
+    const firstRoles = body.indexOf('node dist/roles.mjs');
+    const migrateCall = body.indexOf('node dist/migrate.mjs');
+    const secondRoles = body.lastIndexOf('node dist/roles.mjs');
+    expect(firstRoles).toBeGreaterThan(-1);
+    expect(migrateCall).toBeGreaterThan(firstRoles);
+    expect(secondRoles).toBeGreaterThan(migrateCall);
+  });
+
+  it('worker inicializa PgBoss com createSchema: false', () => {
+    const workerSrc = readFileSync('src/worker/index.ts', 'utf8');
+    expect(workerSrc).toMatch(/new PgBoss\(\{[^}]*createSchema:\s*false[^}]*\}\)/);
   });
 });
 

@@ -58,6 +58,26 @@ jobs:
             "$DEPLOY_HOST" "$DEPLOY_USER" > ~/.ssh/config
           chmod 600 ~/.ssh/config
 
+      - name: Confere senhas dos papéis no .env
+        # Para antes do backup e de qualquer alteração se faltarem as senhas dos papéis no .env da VPS.
+        # Nunca imprime valores (o log do Actions é público).
+        run: |
+          ssh vps "bash -s -- '$APP_DIR'" <<'EOF'
+          set -eu
+          env_file="$1/.env"
+          [ -f "$env_file" ] || { echo "::error::Arquivo .env não encontrado em $1."; exit 1; }
+          faltando=""
+          for var in FINAH_APP_DB_PASSWORD FINAH_PROVISIONER_DB_PASSWORD; do
+            val="$({ grep -E "^[[:space:]]*${var}=" "$env_file" || true; } | tail -n 1 | cut -d= -f2- | tr -d '\r' | sed -E "s/^[[:space:]]+|[[:space:]]+$//g; s/^(['\"])(.*)\1$/\2/")"
+            [ -n "$val" ] || faltando="${faltando:+$faltando, }$var"
+          done
+          if [ -n "$faltando" ]; then
+            echo "::error::Defina $faltando no .env da VPS antes de publicar (ver docs/GUIA.md)."
+            exit 1
+          fi
+          echo "Variáveis dos papéis presentes no .env."
+          EOF
+
       - name: Backup do banco antes de mexer
         # pipefail: sem ele o "| tail" escondia a falha do backup.sh e o deploy seguia sem backup.
         # 75 = só o envio da cópia externa falhou (ver backup.sh): o backup local existe, então avisa e segue.

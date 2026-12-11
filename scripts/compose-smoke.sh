@@ -13,6 +13,15 @@ envget() { { grep -E "^$1=" .env || true; } | tail -n 1 | cut -d= -f2- | sed -E 
 SEED_USER1_NAME="$(envget SEED_USER1_NAME)"; SEED_USER1_EMAIL="$(envget SEED_USER1_EMAIL)"
 SEED_USER1_PASSWORD="$(envget SEED_USER1_PASSWORD)"; SEED_USER2_NAME="$(envget SEED_USER2_NAME)"
 SEED_USER2_EMAIL="$(envget SEED_USER2_EMAIL)"; SEED_USER2_PASSWORD="$(envget SEED_USER2_PASSWORD)"
+PG_USER="$(envget POSTGRES_USER)"; PG_USER="${PG_USER:-finah}"
+PG_PASS="$(envget POSTGRES_PASSWORD)"
+PG_DB="$(envget POSTGRES_DB)"; PG_DB="${PG_DB:-finah}"
+APP_DB_PASS="$(envget FINAH_APP_DB_PASSWORD)"
+PROV_DB_PASS="$(envget FINAH_PROVISIONER_DB_PASSWORD)"
+[ -n "$PG_PASS" ] && [ -n "$APP_DB_PASS" ] && [ -n "$PROV_DB_PASS" ] \
+  || { echo "✗ defina POSTGRES_PASSWORD, FINAH_APP_DB_PASSWORD e FINAH_PROVISIONER_DB_PASSWORD no .env de teste" >&2; exit 1; }
+[ "$APP_DB_PASS" != "$PG_PASS" ] && [ "$PROV_DB_PASS" != "$PG_PASS" ] && [ "$APP_DB_PASS" != "$PROV_DB_PASS" ] \
+  || { echo "✗ use senhas distintas entre superusuário, finah_app e finah_provisioner no .env de teste" >&2; exit 1; }
 
 APP_PORT="$(envget APP_PORT)"
 OPS_HEALTH_TOKEN="$(envget OPS_HEALTH_TOKEN)"
@@ -37,9 +46,6 @@ echo "✓ app saudável"
 step "Seed (fora da imagem de produção; roda pelo estágio build em dev)"
 docker compose exec -T app sh -c 'test ! -e /app/dist/seed.mjs && test ! -e /app/dist/seed.mjs.map' \
   || fail "dist/seed.mjs não deveria estar na imagem de produção"
-PG_USER="$(envget POSTGRES_USER)"; PG_USER="${PG_USER:-finah}"
-PG_PASS="$(envget POSTGRES_PASSWORD)"
-PG_DB="$(envget POSTGRES_DB)"; PG_DB="${PG_DB:-finah}"
 SEED_DATABASE_URL="postgres://${PG_USER}:${PG_PASS}@db:5432/${PG_DB}"
 docker build --target build -q -t finah-seed-smoke:local . >/dev/null
 # Prova que o seed se recusa a rodar com NODE_ENV=production antes de conectar.
@@ -122,6 +128,35 @@ for i in $(seq 1 45); do
 done
 [ "$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose ps -q worker)")" = healthy ] || fail "worker sem healthcheck saudável"
 echo "✓ worker healthy"
+
+step "Papéis de menor privilégio (app e worker sem superusuário; rolsuper=false)"
+migrate_cid="$(docker compose ps -a -q migrate | head -n 1)"
+[ -n "$migrate_cid" ] || fail "container migrate não encontrado"
+[ "$(docker inspect -f '{{.State.ExitCode}}' "$migrate_cid")" = 0 ] || fail "migrate não terminou com exit=0"
+for svc in app worker; do
+  svc_env="$(docker compose exec -T "$svc" env)"
+  grep -q '^POSTGRES_PASSWORD=' <<<"$svc_env" && fail "$svc não deveria ter POSTGRES_PASSWORD no ambiente"
+  grep -q '^FINAH_PROVISIONER_DB_PASSWORD=' <<<"$svc_env" && fail "$svc não deveria ter FINAH_PROVISIONER_DB_PASSWORD no ambiente"
+  grep -Fq -- "$PG_PASS" <<<"$svc_env" && fail "$svc não deveria ter a senha do superusuário no ambiente"
+  grep -Fq -- "$PROV_DB_PASS" <<<"$svc_env" && fail "$svc não deveria ter a senha do provisioner no ambiente"
+  svc_url="$(docker compose exec -T "$svc" sh -c 'printf %s "$DATABASE_URL"')"
+  [ -n "$svc_url" ] || fail "$svc sem DATABASE_URL"
+  role_check="$(docker compose exec -T -e CHECK_DB_URL="$svc_url" backup sh -c 'env -u PGUSER -u PGPASSWORD -u PGHOST -u PGDATABASE psql "$CHECK_DB_URL" -X -q -tA -v ON_ERROR_STOP=1 -c "select current_user || '\''|'\'' || rolsuper from pg_roles where rolname = current_user"')"
+  [ "$role_check" = "finah_app|false" ] || fail "$svc conectou como '$role_check' (esperado: finah_app|false)"
+done
+app_url="$(docker compose exec -T app sh -c 'printf %s "$DATABASE_URL"')"
+if docker compose exec -T -e CHECK_DB_URL="$app_url" backup sh -c 'env -u PGUSER -u PGPASSWORD -u PGHOST -u PGDATABASE psql "$CHECK_DB_URL" -X -q -v ON_ERROR_STOP=1 -c "create table _smoke_proibido (id int)"' >/dev/null 2>&1; then
+  fail "finah_app no container app conseguiu rodar CREATE TABLE"
+fi
+if docker compose exec -T -e CHECK_DB_URL="$app_url" backup sh -c 'env -u PGUSER -u PGPASSWORD -u PGHOST -u PGDATABASE psql "$CHECK_DB_URL" -X -q -v ON_ERROR_STOP=1 -c "update audit_log set action = action where false"' >/dev/null 2>&1; then
+  fail "finah_app no container app conseguiu rodar UPDATE em audit_log"
+fi
+curl -fsS "$BASE/api/health" >/dev/null
+super_conns="$(docker compose exec -T backup psql -d postgres -X -q -tA -v ON_ERROR_STOP=1 -c "select count(*) from pg_stat_activity a join pg_roles r on r.rolname = a.usename where a.datname = '${PG_DB}' and r.rolsuper")"
+app_conns="$(docker compose exec -T backup psql -d postgres -X -q -tA -v ON_ERROR_STOP=1 -c "select count(*) from pg_stat_activity where datname = '${PG_DB}' and usename = 'finah_app'")"
+[ "$super_conns" = 0 ] || fail "encontrei $super_conns conexão(ões) de superusuário ativas em $PG_DB"
+[ "${app_conns:-0}" -ge 1 ] || fail "esperava conexões ativas de finah_app em $PG_DB (encontrei: $app_conns)"
+echo "✓ app e worker sem senhas privilegiadas, conectados como finah_app (rolsuper=f, DDL e UPDATE audit_log recusados, pg_stat_activity limpo)"
 
 # ops_health <token|-> → imprime "<código HTTP> <corpo>"; "-" = sem cabeçalho Authorization
 ops_health() {
