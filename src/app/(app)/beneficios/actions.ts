@@ -18,9 +18,9 @@ import {
   benefitCardUpdateInput,
   benefitSpendInput,
   endBenefitInput,
-  firstIssue,
   versionInput,
 } from '@/server/schemas';
+import { firstIssue } from '@/server/zod-issues';
 import { getServiceCtx } from '@/server/session';
 
 type Prev = ActionResult<null> | null;

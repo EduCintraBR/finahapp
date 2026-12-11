@@ -14,7 +14,7 @@ import {
 } from '@/server/auth/account-security';
 import { appKeys } from '@/server/auth/secret-box';
 import { runAction } from '@/server/context';
-import { firstIssue } from '@/server/schemas';
+import { firstIssue } from '@/server/zod-issues';
 import { getServiceCtx } from '@/server/session';
 
 const deps = () => ({ ...appKeys(), nowMs: Date.now() });

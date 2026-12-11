@@ -104,6 +104,7 @@ export const FINANCE_FILES = [
     'invoice-ops',
     'loans',
     'recurring',
+    'schemas',
     'wallet-balance',
   ].map((f) => `src/server/${f}.ts`),
   ...[
@@ -143,8 +144,7 @@ export const FINANCE_FILES = [
 // Nem finanças nem estoque: o estoque pode usar.
 export const SHARED_FILES = [
   'src/domain/dates.ts',
-  // schemas.ts mistura schemas de finanças com ajudantes gerais (`firstIssue`, que a Casa usa).
-  ...['audit.ts', 'auth', 'context.ts', 'error-code.ts', 'ops-health.ts', 'schemas.ts', 'session.ts'].map(
+  ...['audit.ts', 'auth', 'context.ts', 'error-code.ts', 'ops-health.ts', 'session.ts', 'zod-issues.ts'].map(
     (f) => `src/server/${f}`,
   ),
   ...['auth', 'coming-soon.tsx', 'dates', 'errors', 'forms', 'layout', 'pwa', 'theme', 'ui'].map(

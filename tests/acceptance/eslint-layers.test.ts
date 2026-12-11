@@ -3,7 +3,7 @@
  * antigas (`parseFloat`, `cn`, `formatBRL` direto) seguem valendo nas pastas que ganharam bloco novo.
  * O código é lido como texto num arquivo de mentira; nada aqui existe no app.
  */
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ESLint } from 'eslint';
@@ -142,6 +142,8 @@ describe('camadas no ESLint', { timeout: 60_000 }, () => {
       ['src/components/stock/x-fake.tsx', "import { Amount } from '../money/amount';"],
       ['src/app/(app)/casa/x-fake.tsx', "import { parseOfx } from '@/importers/ofx';"],
       ['src/app/(app)/casa/x-fake.tsx', "import { parseOfx } from '../../../importers/ofx';"],
+      ['src/app/(app)/casa/x-fake.tsx', "import { money } from '@/server/schemas';"],
+      ['src/app/(app)/casa/x-fake.tsx', "import { money } from '../../../server/schemas';"],
     ])('%s: %s', (file, code) => expectRefused(file, code, 'import/no-restricted-paths'));
 
     it('o estoque segue usando datas e o banco', () =>
@@ -149,6 +151,17 @@ describe('camadas no ESLint', { timeout: 60_000 }, () => {
         'src/server/stock.ts',
         "export { addDays } from '@/domain/dates';\nexport { getDb } from '@/db/client';",
       ));
+
+    it('a Casa pega a mensagem de erro do Zod do módulo neutro', () =>
+      expectAllowed('src/app/(app)/casa/x-fake.tsx', "export { firstIssue } from '@/server/zod-issues';"));
+
+    it('o módulo neutro importa só zod', () => {
+      const code = readFileSync(join(root, 'src/server/zod-issues.ts'), 'utf8');
+      const sources = [...code.matchAll(/\bfrom\s+['"]([^'"]+)['"]|\bimport\s*\(?\s*['"]([^'"]+)['"]/g)].map(
+        (m) => m[1] ?? m[2],
+      );
+      expect(sources).toEqual(['zod']);
+    });
   });
 
   describe('as proibições antigas continuam valendo nas pastas com bloco novo', () => {

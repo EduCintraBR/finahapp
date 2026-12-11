@@ -6,7 +6,8 @@ import { getPrimaryAccount } from '@/db/queries/accounts';
 import { getAccountBalance } from '@/db/queries/balance';
 import { type CheckpointResult, createCheckpoint } from '@/server/checkpoints';
 import { runAction, UserError } from '@/server/context';
-import { checkpointInput, firstIssue, isoDate } from '@/server/schemas';
+import { checkpointInput, isoDate } from '@/server/schemas';
+import { firstIssue } from '@/server/zod-issues';
 import { getServiceCtx } from '@/server/session';
 
 /** Só leitura: saldo calculado até a data, para comparar antes de registrar. */

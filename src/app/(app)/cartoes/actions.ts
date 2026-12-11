@@ -23,12 +23,12 @@ import {
   cardInput,
   cardPurchaseEditInput,
   cardPurchaseInput,
-  firstIssue,
   invoiceDatesInput,
   invoicePaymentInput,
   onboardingInput,
   refundInput,
 } from '@/server/schemas';
+import { firstIssue } from '@/server/zod-issues';
 import { getServiceCtx } from '@/server/session';
 
 type Prev<T = null> = ActionResult<T> | null;
