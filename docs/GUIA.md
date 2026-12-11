@@ -196,7 +196,7 @@ docker compose exec backup restore.sh /backups/daily/finah-AAAAMMDD-HHMMSS.dump 
 
 ### Ensaio mensal de restauração
 
-Todo dia 1, às 04:30, o `ensaio.sh` abre o backup local mais recente num banco temporário (`finah_ensaio`), confere as linhas de todas as tabelas e os saldos de contas e carteiras contra o retrato gravado junto do backup (`.retrato`, mesma permissão do dump, nunca sai da VPS) e apaga o banco temporário, passe ou falhe. Não grava no banco em uso e só começa se houver espaço (2x o tamanho do banco + 1 GB).
+Todo dia 1, às 04:30, o `ensaio.sh` abre o backup local mais recente num banco temporário (`finah_ensaio`), confere as linhas de todas as tabelas e os saldos de contas e carteiras contra o retrato gravado junto do backup (`.retrato`, mesma permissão do dump, nunca sai da VPS) e apaga o banco temporário, passe ou falhe. Não grava no banco em uso e só começa se houver espaço (2x o tamanho do banco + 1 GB). A conferência mede o disco de `/backups` (`BACKUP_DIR`), mas o banco temporário cresce no volume `pgdata`: ela só vale com os dois no mesmo disco. Se `BACKUP_DIR` for para outro disco, confira à mão o espaço onde fica o `pgdata`.
 
 ```bash
 docker compose exec backup ensaio.sh                 # ensaio agora, no backup mais recente

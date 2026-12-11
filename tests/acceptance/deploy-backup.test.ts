@@ -12,6 +12,7 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -58,7 +59,7 @@ esac`,
     '[ -z "${DUMP_FAILS:-}" ] || exit 1\nfor a; do case "$a" in --file=*) echo dump > "${a#--file=}";; esac; done',
   pg_restore: '[ -z "${VALIDATION_FAILS:-}" ]',
   // o retrato do ensaio (EDU-38) usa psql: aqui ele falha, e o backup tem que sair igual
-  psql: 'exit 2',
+  psql: 'echo "psql $*" >> "$T/calls"; exit 2',
   age: '[ -z "${AGE_FAILS:-}" ] || exit 1\nwhile [ "$1" != --output ]; do shift; done; echo cifrado > "$2"',
   rclone: 'echo rclone >> "$T/calls"; exit "${RCLONE_EXIT:-0}"',
 };
@@ -215,5 +216,37 @@ describe('deploy de produção e backup', () => {
   it('sem imagem atual para guardar, uma falha não traz de volta uma imagem antiga', () => {
     rmSync(join(T, 'images/local'));
     expect(deploy({ HTTP_CODE: '502' })).toMatchObject({ ok: false, rolledBack: false, previous: 'antiga' });
+  });
+});
+
+describe('backup.sh e as sobras', () => {
+  const backup = (env: Record<string, string>) =>
+    spawnSync('sh', [join(T, 'backup.sh')], {
+      encoding: 'utf8',
+      env: { NODE_ENV: 'test', PATH: `${T}/bin:${process.env.PATH}`, T, ...env },
+    });
+
+  it.each([
+    ['finah', true],
+    ['finah_ensaio', false],
+  ])('com o banco em uso "%s", apaga sobra de ensaio: %s', (db, drops) => {
+    expect(backup({ PGDATABASE: db }).status).toBe(0);
+    expect(read('calls')?.includes('drop database')).toBe(drops);
+  });
+
+  it('apaga só os .partial com mais de um dia', () => {
+    const dir = join(T, 'backups/daily');
+    mkdirSync(dir, { recursive: true });
+    const old = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+    for (const name of [
+      'finah-velho.retrato.partial',
+      'finah-velho.dump.partial',
+      'finah-novo.dump.partial',
+    ]) {
+      writeFileSync(join(dir, name), 'x');
+      if (name.includes('velho')) utimesSync(join(dir, name), old, old);
+    }
+    expect(backup({ PGDATABASE: 'finah' }).status).toBe(0);
+    expect(readdirSync(dir).filter((f) => f.endsWith('.partial'))).toEqual(['finah-novo.dump.partial']);
   });
 });

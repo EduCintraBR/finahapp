@@ -219,6 +219,11 @@ grep -q 'sem espaço em disco' <<<"$saida" || fail "sem espaço, falhou por outr
 saida="$(ensaio "$dump")" || fail "o ensaio do backup bom deveria voltar a passar: $saida"
 docker compose exec -T backup rm -rf /tmp/ruins
 sem_banco
+# O saldo também não pode ter ido para o log do Postgres. Lê tudo antes de procurar (grep -q num pipe com pipefail
+# esconderia o achado) e confere que o log veio mesmo.
+log_db="$(docker compose logs db 2>&1)"
+grep -q 'ready to accept connections' <<<"$log_db" || fail "não consegui ler o log do Postgres"
+grep -q 98765432 <<<"$log_db" && fail "o log do Postgres mostrou saldo"
 echo "✓ ensaio: bom passa; corrompido, tabela a menos, saldo diferente e disco cheio falham; banco temporário apagado"
 
 step "Cópia off-site: envio certo e envio que falha (age e rclone de verdade, sem sair do container)"
