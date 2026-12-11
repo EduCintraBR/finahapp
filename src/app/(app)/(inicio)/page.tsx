@@ -14,6 +14,7 @@ import {
 import { HOME_AREA as AREA, HOME_GRID as GRID } from '@/components/dashboard/home-grid';
 import { MonthRuler } from '@/components/dashboard/month-ruler';
 import { HomeSummary } from '@/components/dashboard/overview';
+import { Reminders } from '@/components/dashboard/reminders';
 import { buildSlices } from '@/components/dashboard/slices';
 import { SpendPanel, type SpendView } from '@/components/dashboard/spend-panel';
 import { PendingList } from '@/components/entries/pending-list';
@@ -26,6 +27,7 @@ import { getAccountBalance } from '@/db/queries/balance';
 import { benefitCreditsTotal, listBenefitCards, payableWallets } from '@/db/queries/benefits';
 import { budgetMonthView } from '@/db/queries/budgets';
 import { listLoans } from '@/db/queries/loans';
+import { listReminderItems } from '@/db/queries/reminders';
 import { listCardMonthViews } from '@/db/queries/cards';
 import { listEntries, listPending } from '@/db/queries/entries';
 import { listCategories } from '@/db/queries/lookups';
@@ -50,6 +52,7 @@ import {
   toMonthParam,
 } from '@/domain/dates';
 import { pendingPayableCents } from '@/domain/pending-total';
+import { reminderGroups } from '@/domain/reminders';
 import { resolveMonth } from '@/lib/month';
 import { cn } from '@/lib/utils';
 import { ensureOccurrences } from '@/server/ensure-occurrences';
@@ -95,6 +98,7 @@ export default async function HomePage({ searchParams }: PageProps<'/'>) {
     benefitCredited,
     loans,
     budgetView,
+    reminderItems,
   ] = await Promise.all([
     getAccountBalance(db, account.id, hoje),
     cashSummary(db, month, hoje),
@@ -111,6 +115,8 @@ export default async function HomePage({ searchParams }: PageProps<'/'>) {
     benefitCreditsTotal(db, month, end),
     listLoans(db, hoje),
     budgetMonthView(db, month),
+    // Lembretes (EDU-61) só no mês atual: atrasadas, vencem hoje e faturas em até 3 dias
+    isCurrentMonth ? listReminderItems(db, hoje) : [],
   ]);
   if (!summary) return null;
 
@@ -194,6 +200,7 @@ export default async function HomePage({ searchParams }: PageProps<'/'>) {
           overdueCount={overdueCount}
           overdueReceiveCount={overdueReceiveCount}
           suffix={suffix}
+          reminders={<Reminders groups={reminderGroups(reminderItems, hoje)} today={hoje} />}
         />
         <MonthRuler
           month={month}

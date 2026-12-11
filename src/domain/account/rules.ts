@@ -13,12 +13,15 @@ export function checkNotBeforeOpening(date: ISODate, openingBalanceDate: ISODate
 
 export type DueHighlight = 'OVERDUE' | 'TODAY' | 'SOON';
 
+/** "Vence em breve" = vence em até 3 dias (destaque dos pendentes e faturas do aviso da Início, EDU-61). */
+export const DUE_SOON_DAYS = 3;
+
 /** Destaque de pendente: vencida (passou do vencimento), vence hoje, ou vence em até 3 dias. */
 export function dueHighlight(dueDate: ISODate, today: ISODate): DueHighlight | null {
   const days = diffDays(dueDate, today);
   if (days < 0) return 'OVERDUE';
   if (days === 0) return 'TODAY';
-  return days <= 3 ? 'SOON' : null;
+  return days <= DUE_SOON_DAYS ? 'SOON' : null;
 }
 
 export const DUE_HIGHLIGHT_LABEL: Record<DueHighlight, string> = {

@@ -58,8 +58,8 @@ test('despesa lançada sem "Já paguei" fica a pagar (vencida se a data passou) 
   await expect(row).toContainText(opening !== today() ? 'Atrasada desde' : 'Vence hoje');
   expect(await balance()).toBe(before); // continua tudo na conta
 
-  // aparece em "Pendentes" na Home, pronta para a baixa
-  await expect(page.getByRole('listitem').filter({ hasText: 'Cemig vencida' })).toBeVisible();
+  // aparece em "Pendentes" na Home, pronta para a baixa (os Lembretes também listam a atrasada)
+  await homePending(page, 'Cemig vencida');
   await noHorizontalScroll();
 });
 

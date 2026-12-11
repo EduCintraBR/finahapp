@@ -144,11 +144,13 @@ Prioridade: celular 1, iPad 2, desktop 3.
 
 Ordem por faixa (U3 preservado; "Gastos do mês" volta para perto do topo a pedido do usuário, v1.2). **Decidido pelo usuário:** abaixo de 768px o painel vem logo depois dos Pendentes; não há alternativa em aberto. O HTML segue sempre a ordem do celular (leitura e Tab, WCAG 2.4.3); as colunas vêm da posição na grade, nunca de `order-*`.
 
-| Faixa                   | Ordem                                                                                                                                                              |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| < 768 (375 / 390 / 430) | Saldo → Previsto → 4 números → régua → Pendentes (3, com "Paguei") → **Gastos do mês** → Cartões → Orçamentos → Últimos lançamentos                                |
-| 820 (iPad retrato)      | Saldo e régua na largura toda; abaixo, **Pendentes e Gastos lado a lado** (Cartões e Orçamentos sob os Pendentes); Últimos lançamentos no fim, na largura toda     |
-| 1180 e 1440             | Coluna principal: Saldo → 4 números → régua → **Gastos do mês** → Últimos lançamentos. Coluna lateral: Pendentes → Cartões → Orçamentos → Benefícios → Empréstimos |
+| Faixa                   | Ordem                                                                                                                                                                                    |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| < 768 (375 / 390 / 430) | Saldo → Previsto → **Lembretes** → 4 números → régua → Pendentes (3, com "Paguei") → **Gastos do mês** → Cartões → Orçamentos → Últimos lançamentos                                      |
+| 820 (iPad retrato)      | Saldo, **Lembretes**, 4 números e régua na largura toda; abaixo, **Pendentes e Gastos lado a lado** (Cartões e Orçamentos sob os Pendentes); Últimos lançamentos no fim, na largura toda |
+| 1180 e 1440             | Coluna principal: Saldo → **Lembretes** → 4 números → régua → **Gastos do mês** → Últimos lançamentos. Coluna lateral: Pendentes → Cartões → Orçamentos → Benefícios → Empréstimos       |
+
+**Lembretes (EDU-61).** Só no mês atual e só quando há o que avisar; sem nada, não ocupa espaço. Fica logo abaixo de "Previsto no fim do mês" (8px) e acima dos 4 números (16px). Uma `Sheet` com no máximo 3 linhas, nesta ordem: atrasadas (`Tag` `late`), vencem hoje (`today`) e faturas que vencem em até 3 dias (`neutral`). Título "Lembretes" só para leitor de tela; sem ícone, "Paguei", botão de fechar, toast, janela ou selo. Linhas de 56px (`min-h-14 py-1`), nome em 1 linha com reticências, valor como pendente (`<Amount direction="out" pending>`). Um item: a linha é o link, com `ChevronRight`. Vários: `<details>` nativo com a contagem ("2 contas e 1 fatura"), a soma e `ChevronDown`, que gira ao abrir; aberto, os itens ficam recuados com fio à esquerda, o vencimento mais antigo primeiro, com "venceu dd/mm" ou "vence dd/mm". Valores ocultos: `R$ ••••` em todo valor, inclusive a soma. Com 3 linhas em 375×667, os 4 números continuam na primeira tela.
 
 ### Painel "Gastos do mês"
 
