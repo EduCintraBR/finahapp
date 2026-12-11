@@ -68,6 +68,8 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # Papéis do Postgres (EDU-76) contra o Postgres 16 real do job antes de baixar os navegadores.
+      - run: pnpm build:scripts && pnpm test:roles
       # WebKit para o smoke @dispositivos do iPad e a varredura do "Ocultar valores"
       - run: pnpm exec playwright install --with-deps chromium webkit
       - run: pnpm test:e2e
