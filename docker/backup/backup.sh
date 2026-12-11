@@ -55,15 +55,20 @@ mkdir -p "$DIR/daily" "$DIR/weekly" "$DIR/offsite/daily" "$DIR/offsite/weekly"
 # Também corrige dumps antigos que nasceram 0644. Só muda permissão: nada é apagado aqui.
 chmod 700 "$DIR" "$DIR/daily" "$DIR/weekly" "$DIR/offsite" "$DIR/offsite/daily" "$DIR/offsite/weekly"
 find "$DIR" -type f \( -name 'finah-*.dump' -o -name 'finah-*.dump.age' \) ! -perm 600 -exec chmod 600 {} +
+# Sobra de backup que morreu no meio (.partial com mais de 1 dia): a retenção não olha para ela.
+find "$DIR" -type f -name 'finah-*.partial' -mtime +0 -exec rm -f {} +
 
 stamp="$(date +%Y%m%d-%H%M%S)"
 file="$DIR/daily/finah-$stamp.dump"
 retrato="${file%.dump}.retrato"
 
 # Banco de ensaio que tenha sobrado (contêiner morto no meio) é apagado, se não houver ensaio rodando.
-PGOPTIONS='-c client_min_messages=warning' \
-  flock -n /tmp/ensaio.lock psql -X -q -d postgres -c 'drop database if exists finah_ensaio with (force)' ||
-  echo "[backup] aviso: não conferi sobra de ensaio"
+# Nunca o banco em uso, mesmo que ele tenha esse nome.
+if [ "${PGDATABASE:-}" != finah_ensaio ]; then
+  PGOPTIONS='-c client_min_messages=warning' \
+    flock -n /tmp/ensaio.lock psql -X -q -d postgres -c 'drop database if exists finah_ensaio with (force)' ||
+    echo "[backup] aviso: não conferi sobra de ensaio"
+fi
 
 echo "[backup] $(date -Iseconds) gerando $file"
 # A transação exporta o snapshot e o pg_dump lê dele: dump e retrato enxergam exatamente os mesmos dados.
@@ -90,9 +95,10 @@ else
 fi
 # Garante que o arquivo é legível pelo pg_restore antes de considerá-lo válido.
 pg_restore --list "$file.partial" > /dev/null
+# O retrato entra antes: o ensaio.sh nunca vê um dump novo ainda sem o retrato dele.
+[ ! -f "$retrato.partial" ] || mv "$retrato.partial" "$retrato"
 mv "$file.partial" "$file"
 chmod 600 "$file"
-[ ! -f "$retrato.partial" ] || mv "$retrato.partial" "$retrato"
 
 if [ "$(date +%u)" = "7" ]; then
   cp "$file" "$DIR/weekly/"
