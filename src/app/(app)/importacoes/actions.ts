@@ -18,7 +18,8 @@ import {
   importCardStatement,
   refreshSuggestions,
 } from '@/server/imports';
-import { firstIssue, money } from '@/server/schemas';
+import { money } from '@/server/schemas';
+import { firstIssue } from '@/server/zod-issues';
 import {
   type AccountBatchResult,
   acceptAccountMatch,

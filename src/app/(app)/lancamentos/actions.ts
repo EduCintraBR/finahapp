@@ -6,7 +6,8 @@ import { monthStart, today, toMonthParam, type ISODate } from '@/domain/dates';
 import { type ActionResult, fail } from '@/lib/action-result';
 import { runAction } from '@/server/context';
 import { confirmPayment, createEntry, removeEntry, revertPayment, updateEntry } from '@/server/entries';
-import { confirmPaymentInput, entryInput, firstIssue, versionInput } from '@/server/schemas';
+import { confirmPaymentInput, entryInput, versionInput } from '@/server/schemas';
+import { firstIssue } from '@/server/zod-issues';
 import { getServiceCtx } from '@/server/session';
 
 /** Só caminhos internos. */

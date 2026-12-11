@@ -5,7 +5,8 @@ import { redirect } from 'next/navigation';
 import { type ActionResult, fail } from '@/lib/action-result';
 import { runAction } from '@/server/context';
 import { createLoan, deleteLoan, payLoanInstallments } from '@/server/loans';
-import { firstIssue, loanInput, loanPaymentInput } from '@/server/schemas';
+import { loanInput, loanPaymentInput } from '@/server/schemas';
+import { firstIssue } from '@/server/zod-issues';
 import { getServiceCtx } from '@/server/session';
 
 const refresh = () => revalidatePath('/', 'layout');

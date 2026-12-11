@@ -5,7 +5,7 @@ import { redirect } from 'next/navigation';
 import { z } from 'zod';
 import { type ActionResult, fail, ok } from '@/lib/action-result';
 import { runAction } from '@/server/context';
-import { firstIssue } from '@/server/schemas';
+import { firstIssue } from '@/server/zod-issues';
 import { getServiceCtx } from '@/server/session';
 import {
   addStockLot,

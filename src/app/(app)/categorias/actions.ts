@@ -16,7 +16,7 @@ import {
   updateCategory,
 } from '@/server/categories';
 import { runAction } from '@/server/context';
-import { firstIssue } from '@/server/schemas';
+import { firstIssue } from '@/server/zod-issues';
 import { getServiceCtx } from '@/server/session';
 
 type Prev = ActionResult<null> | null;
