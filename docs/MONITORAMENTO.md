@@ -12,6 +12,7 @@ produção não precisa enviar nada nem entrar na tailnet. O app e o worker não
 | Heartbeat do worker                  | `worker` (no boot e a cada 5 min; o watchdog encerra o processo se passar de 15 min) | `/ops-status/worker/worker-heartbeat` (volume `ops_status`) | healthcheck do `worker` e `GET /api/health/ops` |
 | Resultado do último backup           | `backup.sh` (no fim de cada execução, de forma atômica)                              | `/ops-status/backup/backup-status.json`                     | `GET /api/health/ops`                           |
 | Última geração de fixos e benefícios | `worker` (no fim de cada geração, de forma atômica)                                  | `/ops-status/worker/worker-jobs.json`                       | `GET /api/health/ops`                           |
+| Último ensaio de restauração         | `ensaio.sh` (todo dia 1 às 04:30; [GUIA](GUIA.md#ensaio-mensal-de-restauração))      | `/ops-status/backup/restore-drill.json`                     | `GET /api/health/ops`                           |
 | App e banco no ar                    | `GET /api/health`                                                                    | —                                                           | Kuma, deploy, smoke                             |
 
 `worker-jobs.json`: `{"timestamp":<epoch>,"recurring":{"ok","created","failed"},"benefits":{"ok","created","failed"}}`,
@@ -22,6 +23,8 @@ ele entra em `failed`. Se um gerador cair por inteiro, grava `ok: false` e `fail
 `ok` só depois do off-site quando `RCLONE_REMOTE` está definido; qualquer falha grava `error` (inclusive
 `RCLONE_REMOTE` sem `BACKUP_AGE_RECIPIENT`). Quando só o envio off-site falha, o deploy de produção avisa e segue, mas o
 status continua `error`.
+
+`restore-drill.json`: `{"status":"ok"|"error","timestamp":<epoch>}`, só resultado e horário.
 
 O volume `ops_status` tem uma subpasta por escritor: `/ops-status/worker` (dono `finah`, uid 1001, só o `worker`
 grava) e `/ops-status/backup` (dono `root`, só o `backup` grava); a raiz é do `root`. O `app` monta tudo **só
@@ -102,12 +105,15 @@ O endpoint responde:
 | Situação                                     | HTTP | Corpo                              |
 | -------------------------------------------- | ---- | ---------------------------------- |
 | Tudo em dia                                  | 200  | payload completo com `"ok": true`  |
-| Worker, backup ou geração com erro           | 503  | payload completo com `"ok": false` |
+| Worker, backup, geração ou ensaio com erro   | 503  | payload completo com `"ok": false` |
 | Token errado ou ausente no pedido            | 401  | `{"ok": false}`                    |
 | `OPS_HEALTH_TOKEN` não configurado (ou < 32) | 401  | `{"ok": false}`                    |
 
 Payload: `{ ok, worker: { ok, status, ageSeconds, maxAgeSeconds }, backup: { ok, status, offsite, ageSeconds,
-lastOkAgeSeconds, maxAgeSeconds }, jobs: { ok, status, ageSeconds, maxAgeSeconds, recurring, benefits } }`.
+lastOkAgeSeconds, maxAgeSeconds }, jobs: { ok, status, ageSeconds, maxAgeSeconds, recurring, benefits }, restore: { ok, status, ageSeconds, maxAgeSeconds } }`.
+`restore.status` é `ok`, `failed` (o último ensaio falhou: 503 até um ensaio bom), `stale` (mais de 35 dias sem
+ensaio, ajustável por `OPS_DRILL_MAX_AGE_SECONDS`; 503), `invalid` (503) ou `missing` (ainda não houve ensaio; não é
+falha). Para recuperar: `docker compose logs backup | grep ensaio`, corrija e rode `docker compose exec backup ensaio.sh`.
 `jobs.status` é `ok`, `failed` (a última geração teve erro: 503 até uma execução boa), `stale` (a última geração é mais
 velha que o limite: a geração diária parou; 503), `invalid` (arquivo fora do formato ou que existe mas não pode ser lido; 503) ou `missing` (o arquivo não existe: ainda não rodou desde a publicação; **não** é falha, `ok` continua `true`). Se a
 geração falhou e também está velha, vale `failed`. A idade conta do `timestamp` gravado no arquivo. `worker.status` é

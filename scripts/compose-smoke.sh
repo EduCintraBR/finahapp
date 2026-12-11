@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Smoke test da stack Docker do zero, cobrindo os critérios de pronto da Fase 1:
 #   sobe tudo → seed → os dois logins funcionam → manifest/ícones do PWA → worker no ar
-#   → backup → restore num banco limpo com as mesmas contagens (do dump local e da cópia cifrada).
+#   → backup → restore num banco limpo com as mesmas contagens (do dump local e da cópia cifrada)
+#   → ensaio mensal de restauração (docker/backup/ensaio.sh), passando e falhando.
 #
 # Uso: scripts/compose-smoke.sh            (precisa de um .env; o CI gera um de teste)
 #      KEEP=1 scripts/compose-smoke.sh     (não derruba a stack no final)
@@ -170,6 +171,55 @@ echo "$r" | grep -q '^200 {"ok":true' || fail "payload deveria ter ok:true: $r"
 echo "$r" | grep -q '"jobs":{"ok":true,"status":"ok"' || fail "a geração de fixos e benefícios deveria estar ok: $r"
 r="$(ops_health -)"; [ "${r%% *}" = 401 ] || fail "sem token deveria seguir 401: $r"
 echo "✓ 200 com ok:true (worker + backup → volume ops_status → app)"
+
+step "Ensaio mensal de restauração: bom passa; corrompido, tabela a menos e saldo diferente falham"
+sql() { docker compose exec -T backup psql -v ON_ERROR_STOP=1 -qtAc "$1"; }
+ensaio() { docker compose exec -T backup ensaio.sh "$@" 2>&1; }
+sem_banco() {
+  [ "$(sql "select count(*) from pg_database where datname = 'finah_ensaio'")" = 0 ] || fail "o banco temporário do ensaio ficou para trás"
+}
+docker compose exec -T backup grep -q 'ensaio.sh' /etc/crontabs/root || fail "o ensaio não está agendado"
+# Conta fictícia com um saldo fácil de achar: ele não pode aparecer em log nenhum do ensaio.
+sql "insert into bank_accounts (name, opening_balance_cents, opening_balance_date) values ('Conta do ensaio', 987654321, '2026-01-01')"
+docker compose exec -T backup backup.sh
+dump="$(docker compose exec -T backup sh -c 'ls -1t /backups/daily/finah-*.dump | head -n 1')"
+sql "update bank_accounts set opening_balance_cents = 987654326 where name = 'Conta do ensaio'" # depois do backup
+saida="$(ensaio)" || fail "o ensaio de um backup bom deveria passar: $saida"
+echo "$saida"
+grep -q 'saldos: [1-9][0-9]* conferidos, passou' <<<"$saida" || fail "o ensaio deveria conferir saldos"
+grep -q 98765432 <<<"$saida" && fail "o log do ensaio mostrou saldo"
+sem_banco
+status="$(docker compose exec -T app cat /ops-status/backup/restore-drill.json)" || fail "app não lê restore-drill.json"
+grep -Eq '^\{"status":"ok","timestamp":[0-9]+\}$' <<<"$status" || fail "restore-drill.json deveria ter só resultado e horário: $status"
+r="$(ops_health "$OPS_HEALTH_TOKEN")"
+grep -q '"restore":{"ok":true,"status":"ok"' <<<"$r" || fail "a monitoria deveria ver o ensaio ok: $r"
+
+# Arquivos ruins, cada um ao lado do retrato bom.
+docker compose exec -T backup sh -ec "
+  mkdir -p /tmp/ruins
+  for n in corrompido semtabela saldo; do cp '${dump%.dump}.retrato' /tmp/ruins/\$n.retrato; done
+  head -c 4000 '$dump' > /tmp/ruins/corrompido.dump
+  pg_dump -Fc --exclude-table=public.audit_log -f /tmp/ruins/semtabela.dump
+  pg_dump -Fc -f /tmp/ruins/saldo.dump
+"
+falha() { # falha <arquivo> <trecho esperado no log>
+  saida="$(ensaio "$1")" && fail "o ensaio de $1 deveria falhar: $saida"
+  grep -q "$2" <<<"$saida" || fail "o ensaio de $1 falhou por outro motivo: $saida"
+  grep -q 98765432 <<<"$saida" && fail "o log do ensaio mostrou saldo"
+  sem_banco
+}
+falha /tmp/ruins/corrompido.dump 'não restaurou'
+falha /tmp/ruins/semtabela.dump 'public.audit_log: .*tabela ausente'
+falha /tmp/ruins/saldo.dump 'saldos: .* 1 diferentes'
+r="$(ops_health "$OPS_HEALTH_TOKEN")"
+[ "${r%% *}" = 503 ] || fail "ensaio com falha deveria dar 503: $r"
+grep -q '"restore":{"ok":false,"status":"failed"' <<<"$r" || fail "a monitoria deveria ver o ensaio com falha: $r"
+saida="$(docker compose exec -T -e DRILL_RESERVE_MB=99999999 backup ensaio.sh 2>&1)" && fail "sem espaço o ensaio não deveria começar"
+grep -q 'sem espaço em disco' <<<"$saida" || fail "sem espaço, falhou por outro motivo: $saida"
+saida="$(ensaio "$dump")" || fail "o ensaio do backup bom deveria voltar a passar: $saida"
+docker compose exec -T backup rm -rf /tmp/ruins
+sem_banco
+echo "✓ ensaio: bom passa; corrompido, tabela a menos, saldo diferente e disco cheio falham; banco temporário apagado"
 
 step "Cópia off-site: envio certo e envio que falha (age e rclone de verdade, sem sair do container)"
 # Chaves de teste: nascem aqui, só dentro do contêiner, e são apagadas depois do restore. Nunca vão para o log.

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { isPublicPath } from '@/auth.config';
 import {
+  checkDrillStatus,
   DEFAULT_BACKUP_STATUS_FILE,
   DEFAULT_JOBS_MAX_AGE_SECONDS,
   handleOpsHealthRequest,
@@ -201,6 +202,7 @@ describe('avaliação de arquivos em GET /api/health/ops', () => {
         recurring: null,
         benefits: null,
       },
+      restore: { ok: true, status: 'missing', ageSeconds: null, maxAgeSeconds: 3024000 },
     });
     const raw = JSON.stringify(body);
     expect(raw).not.toContain(dir);
@@ -625,6 +627,63 @@ describe('última geração de fixos e benefícios em GET /api/health/ops (EDU-3
       maxAgeSeconds: DEFAULT_JOBS_MAX_AGE_SECONDS,
       recurring: null,
       benefits: null,
+    });
+  });
+});
+
+describe('ensaio mensal de restauração em GET /api/health/ops (EDU-38)', () => {
+  const nowMs = Date.parse('2026-12-02T18:00:00.000Z');
+  const nowSec = Math.floor(nowMs / 1000);
+  const day = 24 * 60 * 60;
+  let dir = '';
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'finah-ops-drill-'));
+  });
+
+  afterEach(async () => {
+    if (dir) await rm(dir, { recursive: true, force: true });
+  });
+
+  async function check(content: string | null, env: Record<string, string> = {}) {
+    const file = join(dir, 'restore-drill.json');
+    if (content !== null) await writeFile(file, content, 'utf8');
+    const cfg = opsHealthConfig({ DRILL_STATUS_FILE: file, ...env });
+    return checkDrillStatus(cfg.drillStatusFile, cfg.drillMaxAgeSeconds, nowMs);
+  }
+  const json = (status: string, ageSeconds: number) =>
+    JSON.stringify({ status, timestamp: nowSec - ageSeconds });
+
+  it('antes do primeiro ensaio, arquivo ausente não é falha', async () => {
+    expect(await check(null)).toMatchObject({ ok: true, status: 'missing', maxAgeSeconds: 35 * day });
+    expect(opsHealthConfig({}).drillStatusFile).toBe('/ops-status/backup/restore-drill.json');
+  });
+
+  it('ensaio bom vale por 35 dias; falho ou vencido não', async () => {
+    expect(await check(json('ok', 35 * day))).toMatchObject({ ok: true, status: 'ok' });
+    expect(await check(json('ok', 35 * day + 1))).toMatchObject({ ok: false, status: 'stale' });
+    expect(await check(json('error', 60))).toMatchObject({ ok: false, status: 'failed' });
+  });
+
+  it('arquivo ilegível não passa por bom', async () => {
+    for (const content of ['', 'null', '{"status":"ok"}', '{"status":"talvez","timestamp":1}']) {
+      expect(await check(content)).toMatchObject({ ok: false, status: 'invalid' });
+    }
+  });
+
+  it('ensaio que falhou derruba a rota para 503', async () => {
+    await writeFile(join(dir, 'restore-drill.json'), json('error', 60), 'utf8');
+    const res = await handleOpsHealthRequest(makeReq(`Bearer ${VALID_TOKEN}`), {
+      env: { OPS_HEALTH_TOKEN: VALID_TOKEN, DRILL_STATUS_FILE: join(dir, 'restore-drill.json') },
+      nowMs,
+      limiter: freshLimiter(),
+    });
+    expect(res.status).toBe(503);
+    expect((await res.json()).restore).toEqual({
+      ok: false,
+      status: 'failed',
+      ageSeconds: 60,
+      maxAgeSeconds: 35 * day,
     });
   });
 });
