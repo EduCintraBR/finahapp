@@ -81,8 +81,11 @@ function alterTableFindings(s: string, found: Set<string>): void {
     if (!column || FILLED_BY_DB.test(column)) continue;
     // PRIMARY KEY também obriga valor; o IS NOT NULL de um CHECK não obriga.
     const required = /\bNOT NULL\b|\bPRIMARY KEY\b/.test(column.replace(/\bIS NOT NULL\b/g, ''));
-    // O valor padrão pode vir entre parênteses, `DEFAULT (0)`; `DEFAULT (NULL::text)` não é valor.
-    const hasDefault = /\bDEFAULT ?(?![(\s]*NULL\b)[^\s)]/.test(column);
+    // O valor padrão pode vir entre parênteses, `DEFAULT (0)`; `DEFAULT (NULL::text)` não é valor, nem o `SET DEFAULT`
+    // da chave estrangeira (`ON DELETE SET DEFAULT`).
+    const hasDefault = /\bDEFAULT ?(?![(\s]*NULL\b)[^\s)]/.test(
+      column.replace(/\bON (?:DELETE|UPDATE) SET DEFAULT\b/g, ''),
+    );
     if (required && !hasDefault) found.add(NOT_NULL_WITHOUT_DEFAULT);
   }
 }

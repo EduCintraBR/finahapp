@@ -90,6 +90,11 @@ describe('migração nova com comando que a versão anterior não aguenta', () =
     [NOT_NULL_WITHOUT_DEFAULT, 'ALTER TABLE "a" ADD COLUMN "b" text DEFAULT (NULL::text) NOT NULL;'],
     // PRIMARY KEY obriga valor mesmo sem NOT NULL
     [NOT_NULL_WITHOUT_DEFAULT, 'ALTER TABLE "a" ADD COLUMN "b" uuid PRIMARY KEY;'],
+    // o SET DEFAULT da chave estrangeira não é valor padrão da coluna
+    [
+      NOT_NULL_WITHOUT_DEFAULT,
+      'ALTER TABLE "a" ADD COLUMN "b" uuid NOT NULL REFERENCES "c"("id") ON DELETE SET DEFAULT ON UPDATE CASCADE;',
+    ],
   ])('%s: o CI falha', (command, sql) => {
     expect(forbiddenCommands(sql)).toEqual([command]);
     const [finding, ...rest] = messages(withNew(sql));
@@ -159,6 +164,10 @@ describe('migração nova comum', () => {
     [
       'coluna nova NOT NULL com DEFAULT entre parênteses',
       'ALTER TABLE "a" ADD COLUMN "b" integer DEFAULT (0) NOT NULL;--> statement-breakpoint\nALTER TABLE "a" ADD "c" timestamp NOT NULL DEFAULT (now()), ADD COLUMN "d" numeric(10, 2) NOT NULL DEFAULT(0);',
+    ],
+    [
+      'coluna nova NOT NULL com DEFAULT e ON DELETE SET DEFAULT',
+      'ALTER TABLE "a" ADD COLUMN "b" uuid DEFAULT gen_random_uuid() NOT NULL REFERENCES "c"("id") ON DELETE SET DEFAULT;',
     ],
     [
       'coluna nova PRIMARY KEY com DEFAULT, serial ou identidade',
