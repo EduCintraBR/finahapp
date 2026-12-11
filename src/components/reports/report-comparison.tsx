@@ -55,8 +55,10 @@ export function AverageHint({ cents, averageCents }: { cents: Cents; averageCent
  * (o `Figure` leva `@container`), com piso legível de 14 px: o valor sai inteiro, sem reticências. A conta usa o número
  * de caracteres do valor (0,52 a 0,54 em cada no Archivo semibold a 105% com números tabulares, medido pela UI e pela
  * UX; 0,55 dá folga e cabe até R$ 99.999.999,99 a 375 px), conta o sinal de menos e desconta a seta do `Delta` (`icon`:
- * 14 px + 2 px de vão; o `Delta` mostra o valor sem sinal). Valores comuns ficam nos 20 px. Oculto, a máscara fica no
- * tamanho de sempre e sem `style`, para o tamanho não entregar que o valor é grande.
+ * 14 px + 2 px de vão; o `Delta` mostra o valor sem sinal). A 375 px os 20 px valem até ~R$ 9.999,99 (medido pelo QA);
+ * acima disso a fonte diminui. Com `icon`, quando nem o piso cabe ao lado da seta (a 360 px, a partir de ~R$ 10 milhões),
+ * a seta sobe para cima do valor (`flex-wrap`, EDU-65, decisão da UI) e o valor fica com a largura toda. Oculto, a
+ * máscara fica no tamanho de sempre e sem `style`, para o tamanho não entregar que o valor é grande.
  */
 export function FitFigure({
   cents,
@@ -73,7 +75,11 @@ export function FitFigure({
   const sign = cents < 0 && !icon ? 1 : 0;
   const chars = sign + 6 + digits + Math.floor((digits - 1) / 3); // "-" + "R$ " + inteiros + pontos de milhar + ",00"
   const fontSize = `clamp(0.875rem, calc((100cqi - ${icon ? 16 : 0}px) / ${(chars * 0.55).toFixed(2)}), 1.25rem)`;
-  return <span style={{ fontSize }}>{children}</span>;
+  return (
+    <span className={icon ? '*:flex-wrap' : undefined} style={{ fontSize }}>
+      {children}
+    </span>
+  );
 }
 
 /** Legenda das setas da lista por categoria; sem setas na tela, volta o texto geral. */
