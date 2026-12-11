@@ -1,14 +1,13 @@
 'use client';
 
-import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useMoney } from '@/components/money/hide-values';
 import { Input } from '@/components/ui/input';
 import { formatDecimalBR, maskMoneyInput, type Cents } from '@/domain/money';
 import { MASK_DIGITS } from '@/lib/hide-values';
+import { useHydrated } from '@/lib/use-hydrated';
 import { cn } from '@/lib/utils';
-
-const noopSubscribe = () => () => {};
 
 /**
  * Valor em reais com máscara de centavos primeiro (digitar 1234 mostra "12,34"), como nos apps de banco: não precisa
@@ -20,8 +19,8 @@ const noopSubscribe = () => () => {};
  * formulário, só sem aparecer: é ele que guarda e envia o valor, e a máscara nunca é enviada. Clique, toque, Enter ou
  * Espaço mostram o valor; foco (Tab, abertura de painel) e dígito não. Sair do campo ou usar o olho oculta de novo.
  *
- * `data-hydrated="true"` só aparece depois que o React assume o campo no navegador (antes disso a máscara não roda
- * e o que for digitado se perde). Os testes E2E esperam por ele antes de preencher o formulário.
+ * `data-hydrated="true"` só aparece depois que o React assume o campo no navegador. Antes disso a máscara não roda, e o
+ * campo fica somente leitura. Os testes E2E esperam por ele antes de preencher o formulário.
  */
 export function MoneyInput({
   className,
@@ -35,11 +34,7 @@ export function MoneyInput({
   onBlur,
   ...props
 }: Omit<React.ComponentProps<'input'>, 'type'> & { prefixClassName?: string; defaultCents?: Cents }) {
-  const hydrated = useSyncExternalStore(
-    noopSubscribe,
-    () => true,
-    () => false,
-  );
+  const hydrated = useHydrated();
   const { hidden } = useMoney();
   const box = useRef<HTMLDivElement>(null);
   const helpId = useId();
@@ -117,6 +112,9 @@ export function MoneyInput({
         // aqui, reenviar manda o que a pessoa escreveu, e não o valor antigo escondido pela máscara
         {...(value === undefined ? { defaultValue: typed ?? initial } : { value })}
         id={masked ? undefined : id}
+        // sem o React a máscara não roda e um <form action> já envia: "9990" iria como R$ 9.990,00. Até assumir, não aceita
+        // digitação; o envio leva o valor inicial (o salvo, já com vírgula) ou vazio, que o servidor recusa quando é obrigatório
+        readOnly={!hydrated || props.readOnly}
         className={cn('pl-9 text-base tabular-nums', className, masked && 'hidden')}
         data-hydrated={hydrated ? 'true' : undefined}
         onFocus={(e) => {

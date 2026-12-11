@@ -61,6 +61,12 @@ export function useMoney() {
   );
 }
 
+/** Liga ou desliga o olho. Se o navegador não guardar a escolha de ocultar, avisa que ela vale só até recarregar. */
+export function changeHideValues(hide: boolean) {
+  if (!setHideValues(hide) && hide)
+    toast('Valores ocultos só até recarregar. Este navegador não guardou a escolha.');
+}
+
 /**
  * O olho. O ícone mostra o estado e o rótulo diz a ação. No cabeçalho, o atalho `V` clica aqui pelo `data-shortcut`; dentro
  * de uma janela (`inDialog`) os atalhos estão desligados, então o botão não anuncia nenhum.
@@ -89,10 +95,7 @@ export function HideValuesToggle({
         hidden && 'border-rule-strong bg-card',
         className,
       )}
-      onClick={() => {
-        if (!setHideValues(!hidden) && !hidden)
-          toast('Valores ocultos só até recarregar. Este navegador não guardou a escolha.');
-      }}
+      onClick={() => changeHideValues(!hidden)}
     >
       <Icon className="size-5" aria-hidden />
     </Button>

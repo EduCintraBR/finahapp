@@ -1,7 +1,8 @@
 /**
  * Container `worker`: jobs em pg-boss (mesma imagem do app, outro entrypoint).
  * - heartbeat (5 min): prova de vida (arquivo no volume `ops_status` + watchdog em memória).
- * - recurring-generate (todo dia 00:05 e ao subir): materializa as ocorrências de fixos (Fase 2).
+ * - recurring-generate (todo dia 00:05 e ao subir): materializa as ocorrências de fixos (Fase 2) e os créditos de
+ *   benefícios, cada um protegido; grava o resultado em `worker-jobs.json` (ver jobs-status.ts).
  */
 import { PgBoss } from 'pg-boss';
 import { createDb } from '@/db/client';
@@ -9,6 +10,7 @@ import { DEFAULT_TZ, today } from '@/domain/dates';
 import { generateBenefitCredits } from '@/server/benefits';
 import { generateOccurrences } from '@/server/recurring';
 import { createHeartbeatMonitor, gracefulWatchdogExit, HEARTBEAT_CRON, heartbeatConfig } from './heartbeat';
+import { resolveWorkerJobsStatusFile, runGenerationJob } from './jobs-status';
 
 const url = process.env.DATABASE_URL;
 if (!url) {
@@ -55,11 +57,15 @@ const GENERATE = 'recurring-generate';
 await boss.createQueue(GENERATE);
 // Diário (não só no dia 1º): se o worker ficou fora do ar, o próximo dia recupera (idempotente).
 await boss.schedule(GENERATE, '5 0 * * *', null, { tz: DEFAULT_TZ });
+const jobsStatusFile = resolveWorkerJobsStatusFile();
 await boss.work(GENERATE, async () => {
-  const created = await generateOccurrences(db, today());
-  console.log(`[worker] ocorrências geradas: ${created}`);
-  const credits = await generateBenefitCredits(db, today());
-  console.log(`[worker] créditos de benefícios: ${credits}`);
+  const day = today();
+  // Fixos e benefícios independentes; o resultado (só horário e contagem) vai para a saúde interna.
+  await runGenerationJob({
+    recurring: () => generateOccurrences(db, day),
+    benefits: () => generateBenefitCredits(db, day),
+    statusFile: jobsStatusFile,
+  });
 });
 await boss.send(GENERATE, null);
 

@@ -12,6 +12,31 @@ export async function waitHydrated(moneyField: Locator) {
   await expect(moneyField).toHaveAttribute('data-hydrated', 'true');
 }
 
+/** Digita como a pessoa: foco e teclas, sem a checagem de campo editável do `fill` (prova o campo somente leitura). */
+export async function typeInto(field: Locator, text: string) {
+  await field.focus();
+  await field.page().keyboard.type(text);
+}
+
+/** Segura os scripts do Next: a página chega do servidor, mas o React só assume no `release()`. Solta sempre no fim. */
+export async function withoutReact(page: Page, run: (release: () => void) => Promise<void>) {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const scripts = /\/_next\/static\/.*\.js/;
+  await page.route(scripts, async (route) => {
+    await held;
+    // enviar sem o React troca de página: o pedido preso já foi cancelado pelo navegador
+    await route.continue().catch(() => {});
+  });
+  try {
+    await run(release);
+  } finally {
+    // com falha no meio, os scripts presos travariam os testes seguintes do mesmo arquivo
+    release();
+    await page.unroute(scripts);
+  }
+}
+
 const isSelect = async (page: Page) => (await field(page).evaluate((el) => el.tagName)) === 'SELECT';
 
 /** Abre a grade de categorias do lançamento; repete o toque até a página hidratar. */

@@ -29,7 +29,13 @@ import {
   watchLiveRegions,
   type TextSample,
 } from './ocultar-valores-detector';
-import { cleanupOcultar, FREE_TEXT, seedOcultar, type OcultarIds } from './ocultar-valores-seed';
+import {
+  cleanupOcultar,
+  FREE_TEXT,
+  REFUND_CATEGORY,
+  seedOcultar,
+  type OcultarIds,
+} from './ocultar-valores-seed';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -271,6 +277,12 @@ test.describe('detector', () => {
     expect(await leaks('<a href="/lancamentos?mes=2026-12">x</a>')).toEqual([]);
   });
 
+  test('URL da página: a vírgula codificada também é lida', async () => {
+    await page.evaluate(() => history.replaceState(null, '', '?valor=999%2C99'));
+    const url = (await domSamples(page)).filter((sample) => sample.where === 'document:url');
+    expect(moneyLeaks(url)).not.toEqual([]);
+  });
+
   test('com os valores VISÍVEIS o detector acha cada formato presente nas telas varridas', async ({}, testInfo) => {
     const chromium = CHROMIUM(testInfo.project.use.browserName ?? '');
     await setHidden(page.context(), false);
@@ -367,6 +379,38 @@ test.describe('modo oculto, por rota', () => {
     await page.goto('/cartoes');
     await ready(page);
     expect(await page.locator('main').innerText()).toMatch(/Aberta|Fechada|Atrasada|Vence/); // a situação da fatura fica
+  });
+
+  test('/relatorios: categoria com total negativo mostra 0% e a cor da fatia, sem sinal de menos', async () => {
+    // o detector apaga todo "N%", então o sinal do percentual é conferido aqui (EDU-40)
+    const row = () =>
+      page
+        .getByRole('list', { name: 'Gasto por categoria' })
+        .getByRole('listitem')
+        .filter({ hasText: REFUND_CATEGORY });
+    const dotIsGray = () =>
+      row()
+        .getByTestId('category-dot')
+        .evaluate((dot) => {
+          const gray = document.createElement('span');
+          gray.style.background = 'var(--muted-foreground)';
+          document.body.append(gray);
+          const same = getComputedStyle(gray).backgroundColor === getComputedStyle(dot).backgroundColor;
+          gray.remove();
+          return same;
+        });
+    // controle: visível, a massa dá mesmo percentual negativo e marcador cinza
+    await setHidden(page.context(), false);
+    await page.goto('/relatorios?visao=bruto');
+    await ready(page);
+    await expect(row()).toContainText(/[−-]\d+%/);
+    expect(await dotIsGray(), 'marcador visível').toBe(true);
+    await setHidden(page.context(), true);
+    await page.goto('/relatorios?visao=bruto');
+    await ready(page);
+    await expect(row()).toContainText(/(^|\D)0%/);
+    expect(await page.locator('main').innerText(), 'percentual negativo').not.toMatch(/[−-]\d+%/);
+    expect(await dotIsGray(), 'marcador oculto').toBe(false);
   });
 
   test('gráficos de valores no tempo viram o bloco "Valores ocultos": sem recharts, sem tabela com número, sem dica com valor', async () => {

@@ -433,8 +433,8 @@ describe('assinatura no cartão (D33)', () => {
       beneficiaryUserId: null,
     });
     expect(await q(`select 1 from transactions where description = 'Netflix'`)).toHaveLength(0); // dia 15 ainda não chegou
-    expect(await generateOccurrences(db, '2026-12-20')).toBe(3);
-    expect(await generateOccurrences(db, '2026-12-20')).toBe(0);
+    expect(await generateOccurrences(db, '2026-12-20')).toEqual({ created: 3, failed: 0 });
+    expect(await generateOccurrences(db, '2026-12-20')).toEqual({ created: 0, failed: 0 });
     const rows = await q<{ date: string; ref: string; source: string }>(
       `select t.transaction_date::text date, v.reference_month::text ref, t.source
        from transactions t join installment_plans p on p.transaction_id = t.id

@@ -25,6 +25,7 @@ import { readStatement } from '@/importers/statement';
 import { audit } from './audit';
 import { type ServiceCtx, type Tx, UserError } from './context';
 import { updateOpeningBalance } from './account-settings';
+import { invalidateDailyGeneration } from './daily-generation';
 import { confirmPayment, createEntry, getPrimaryAccount } from './entries';
 import { closeIfDone } from './imports';
 import { payInvoice } from './invoice-ops';
@@ -129,7 +130,7 @@ export async function importAccountStatement(
   const statement = readAccountFile(input.bytes);
   const sha = createHash('sha256').update(input.bytes).digest('hex');
 
-  return ctx.db.transaction(async (tx) => {
+  const result = await ctx.db.transaction(async (tx) => {
     let account = await loadAnchor(tx);
     const [dup] = await tx
       .select({ id: importBatches.id })
@@ -223,6 +224,9 @@ export async function importAccountStatement(
     await closeIfDone(tx, batch!.id);
     return { batchId: batch!.id, inserted, skipped: statement.transactions.length - inserted };
   });
+  // O recuo do início (D50) só vale depois do commit: desmarca de novo para a próxima tela gerar o que falta (EDU-36)
+  if (input.backfill) invalidateDailyGeneration();
+  return result;
 }
 
 /** D47: mesmo valor, mesma direção, data ±3 dias (pendente pelo vencimento); 1:1. */

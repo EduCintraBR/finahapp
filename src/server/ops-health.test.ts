@@ -1,16 +1,18 @@
-import { mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { isPublicPath } from '@/auth.config';
 import {
   DEFAULT_BACKUP_STATUS_FILE,
+  DEFAULT_JOBS_MAX_AGE_SECONDS,
   handleOpsHealthRequest,
   isAuthorizedBearer,
   MIN_OPS_HEALTH_TOKEN_LENGTH,
   opsHealthConfig,
   OpsHealthRateLimiter,
 } from './ops-health';
+import { runGenerationJob } from '@/worker/jobs-status';
 
 const VALID_TOKEN = 'a'.repeat(MIN_OPS_HEALTH_TOKEN_LENGTH); // 32 chars exatos
 const SHORT_TOKEN = 'a'.repeat(MIN_OPS_HEALTH_TOKEN_LENGTH - 1); // 31 chars (inválido)
@@ -170,6 +172,7 @@ describe('avaliação de arquivos em GET /api/health/ops', () => {
         OPS_HEALTH_TOKEN: VALID_TOKEN,
         WORKER_HEARTBEAT_FILE: workerFile,
         BACKUP_STATUS_FILE: backupFile,
+        WORKER_JOBS_STATUS_FILE: join(dir, 'worker-jobs.json'),
       },
       nowMs,
       limiter: freshLimiter(),
@@ -190,6 +193,14 @@ describe('avaliação de arquivos em GET /api/health/ops', () => {
         lastOkAgeSeconds: 3600,
         maxAgeSeconds: 93600,
       },
+      jobs: {
+        ok: true,
+        status: 'missing',
+        ageSeconds: null,
+        maxAgeSeconds: 93600,
+        recurring: null,
+        benefits: null,
+      },
     });
     const raw = JSON.stringify(body);
     expect(raw).not.toContain(dir);
@@ -203,6 +214,7 @@ describe('avaliação de arquivos em GET /api/health/ops', () => {
         OPS_HEALTH_TOKEN: VALID_TOKEN,
         WORKER_HEARTBEAT_FILE: workerFile,
         BACKUP_STATUS_FILE: backupFile,
+        WORKER_JOBS_STATUS_FILE: join(dir, 'worker-jobs.json'),
       },
       nowMs,
       limiter: freshLimiter(),
@@ -224,6 +236,7 @@ describe('avaliação de arquivos em GET /api/health/ops', () => {
         OPS_HEALTH_TOKEN: VALID_TOKEN,
         WORKER_HEARTBEAT_FILE: workerFile,
         BACKUP_STATUS_FILE: backupFile,
+        WORKER_JOBS_STATUS_FILE: join(dir, 'worker-jobs.json'),
       },
       nowMs,
       limiter: freshLimiter(),
@@ -247,6 +260,7 @@ describe('avaliação de arquivos em GET /api/health/ops', () => {
         OPS_HEALTH_TOKEN: VALID_TOKEN,
         WORKER_HEARTBEAT_FILE: staleWorker,
         BACKUP_STATUS_FILE: backupFile,
+        WORKER_JOBS_STATUS_FILE: join(dir, 'worker-jobs.json'),
       },
       nowMs,
       limiter: freshLimiter(),
@@ -264,6 +278,7 @@ describe('avaliação de arquivos em GET /api/health/ops', () => {
         OPS_HEALTH_TOKEN: VALID_TOKEN,
         WORKER_HEARTBEAT_FILE: join(dir, 'nao-existe'),
         BACKUP_STATUS_FILE: backupFile,
+        WORKER_JOBS_STATUS_FILE: join(dir, 'worker-jobs.json'),
       },
       nowMs,
       limiter: freshLimiter(),
@@ -284,6 +299,7 @@ describe('avaliação de arquivos em GET /api/health/ops', () => {
         OPS_HEALTH_TOKEN: VALID_TOKEN,
         WORKER_HEARTBEAT_FILE: workerFile,
         BACKUP_STATUS_FILE: join(dir, 'missing.json'),
+        WORKER_JOBS_STATUS_FILE: join(dir, 'worker-jobs.json'),
       },
       nowMs,
       limiter: freshLimiter(),
@@ -304,6 +320,7 @@ describe('avaliação de arquivos em GET /api/health/ops', () => {
           OPS_HEALTH_TOKEN: VALID_TOKEN,
           WORKER_HEARTBEAT_FILE: workerFile,
           BACKUP_STATUS_FILE: backupFile,
+          WORKER_JOBS_STATUS_FILE: join(dir, 'worker-jobs.json'),
         },
         nowMs,
         limiter: freshLimiter(),
@@ -329,6 +346,7 @@ describe('avaliação de arquivos em GET /api/health/ops', () => {
         OPS_HEALTH_TOKEN: VALID_TOKEN,
         WORKER_HEARTBEAT_FILE: workerFile,
         BACKUP_STATUS_FILE: errFile,
+        WORKER_JOBS_STATUS_FILE: join(dir, 'worker-jobs.json'),
       },
       nowMs,
       limiter: freshLimiter(),
@@ -350,6 +368,7 @@ describe('avaliação de arquivos em GET /api/health/ops', () => {
         OPS_HEALTH_TOKEN: VALID_TOKEN,
         WORKER_HEARTBEAT_FILE: workerFile,
         BACKUP_STATUS_FILE: offsiteErrFile,
+        WORKER_JOBS_STATUS_FILE: join(dir, 'worker-jobs.json'),
       },
       nowMs,
       limiter: freshLimiter(),
@@ -369,6 +388,7 @@ describe('avaliação de arquivos em GET /api/health/ops', () => {
         OPS_HEALTH_TOKEN: VALID_TOKEN,
         WORKER_HEARTBEAT_FILE: workerFile,
         BACKUP_STATUS_FILE: staleBackup,
+        WORKER_JOBS_STATUS_FILE: join(dir, 'worker-jobs.json'),
       },
       nowMs,
       limiter: freshLimiter(),
@@ -379,6 +399,232 @@ describe('avaliação de arquivos em GET /api/health/ops', () => {
       status: 'stale',
       ageSeconds: 93_601,
       maxAgeSeconds: 93_600,
+    });
+  });
+});
+
+describe('última geração de fixos e benefícios em GET /api/health/ops (EDU-33)', () => {
+  let dir = '';
+  const nowMs = Date.parse('2026-12-02T18:00:00.000Z');
+  const nowSec = Math.floor(nowMs / 1000);
+  const silent = { log: () => {}, error: () => {} };
+  // Texto de erro com nome e valor fictícios: não pode aparecer nem no arquivo nem na resposta.
+  const leaky = () => Promise.reject(new Error('Fixo Aluguel Fictício R$ 1.234,56 falhou'));
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'finah-ops-jobs-'));
+  });
+
+  afterEach(async () => {
+    if (dir) await rm(dir, { recursive: true, force: true });
+  });
+
+  async function healthy() {
+    const workerFile = join(dir, 'worker-heartbeat');
+    await writeFile(workerFile, 'x\n', 'utf8');
+    const ts = new Date(nowMs - 60_000);
+    await utimes(workerFile, ts, ts);
+    const backupFile = join(dir, 'backup-status.json');
+    await writeFile(
+      backupFile,
+      JSON.stringify({ status: 'ok', timestamp: nowSec - 600, offsite: 'ok' }),
+      'utf8',
+    );
+    return { workerFile, backupFile };
+  }
+
+  async function ask(jobsFile: string, extraEnv: Record<string, string> = {}) {
+    const { workerFile, backupFile } = await healthy();
+    return handleOpsHealthRequest(makeReq(`Bearer ${VALID_TOKEN}`), {
+      env: {
+        OPS_HEALTH_TOKEN: VALID_TOKEN,
+        WORKER_HEARTBEAT_FILE: workerFile,
+        BACKUP_STATUS_FILE: backupFile,
+        WORKER_JOBS_STATUS_FILE: jobsFile,
+        ...extraEnv,
+      },
+      nowMs,
+      limiter: freshLimiter(),
+    });
+  }
+
+  it('usa /ops-status/worker/worker-jobs.json por padrão, ao lado do sinal de vida', () => {
+    expect(opsHealthConfig({}, (p) => p === '/ops-status/worker').workerJobsStatusFile).toBe(
+      '/ops-status/worker/worker-jobs.json',
+    );
+    expect(opsHealthConfig({}, () => false).workerJobsStatusFile).toBe('/tmp/finah-worker-jobs.json');
+  });
+
+  it('arquivo ausente logo após a publicação não gera alarme falso antes da primeira execução', async () => {
+    const res = await ask(join(dir, 'worker-jobs.json'));
+    expect(res.status).toBe(200);
+    expect((await res.json()).jobs).toEqual({
+      ok: true,
+      status: 'missing',
+      ageSeconds: null,
+      maxAgeSeconds: DEFAULT_JOBS_MAX_AGE_SECONDS,
+      recurring: null,
+      benefits: null,
+    });
+  });
+
+  it('responde 503 após uma execução com falha e volta a 200 após uma execução boa', async () => {
+    const jobsFile = join(dir, 'worker-jobs.json');
+    await runGenerationJob({
+      recurring: async () => ({ created: 2, failed: 1 }),
+      benefits: async () => ({ created: 3, failed: 0 }),
+      statusFile: jobsFile,
+      now: () => nowMs - 30_000,
+      ...silent,
+    });
+    const bad = await ask(jobsFile);
+    expect(bad.status).toBe(503);
+    expect(await bad.json()).toMatchObject({
+      ok: false,
+      worker: { ok: true },
+      backup: { ok: true },
+      jobs: {
+        ok: false,
+        status: 'failed',
+        ageSeconds: 30,
+        recurring: { ok: false, created: 2, failed: 1 },
+        benefits: { ok: true, created: 3, failed: 0 },
+      },
+    });
+
+    await runGenerationJob({
+      recurring: async () => ({ created: 1, failed: 0 }),
+      benefits: async () => ({ created: 0, failed: 0 }),
+      statusFile: jobsFile,
+      now: () => nowMs,
+      ...silent,
+    });
+    const good = await ask(jobsFile);
+    expect(good.status).toBe(200);
+    expect(await good.json()).toMatchObject({ ok: true, jobs: { ok: true, status: 'ok', ageSeconds: 0 } });
+  });
+
+  it('a resposta e o arquivo não têm nome, valor nem texto de erro', async () => {
+    const jobsFile = join(dir, 'worker-jobs.json');
+    await runGenerationJob({
+      recurring: leaky,
+      benefits: leaky,
+      statusFile: jobsFile,
+      now: () => nowMs,
+      ...silent,
+    });
+    const file = await readFile(jobsFile, 'utf8');
+    expect(JSON.parse(file)).toEqual({
+      timestamp: nowSec,
+      recurring: { ok: false, created: 0, failed: 1 },
+      benefits: { ok: false, created: 0, failed: 1 },
+    });
+    // campos a mais no arquivo (por exemplo, texto de erro) nunca vão para a resposta
+    await writeFile(
+      jobsFile,
+      JSON.stringify({ ...JSON.parse(file), error: 'Fixo Aluguel Fictício R$ 1.234,56 falhou' }),
+      'utf8',
+    );
+    const res = await ask(jobsFile);
+    expect(res.status).toBe(503);
+    const raw = await res.text();
+    for (const text of [file, raw]) {
+      expect(text).not.toMatch(/Aluguel|Fictício|1\.234|R\$|falhou/);
+      expect(text).not.toContain(dir);
+    }
+  });
+
+  it('arquivo corrompido ou fora do formato responde 503 como inválido', async () => {
+    const jobsFile = join(dir, 'worker-jobs.json');
+    const count = { ok: true, created: 1, failed: 0 };
+    for (const bad of [
+      '{json quebrado',
+      '[]',
+      JSON.stringify({ timestamp: nowSec, recurring: count }),
+      JSON.stringify({ timestamp: 0, recurring: count, benefits: count }),
+      JSON.stringify({ timestamp: nowSec, recurring: count, benefits: { ok: true, created: -1, failed: 0 } }),
+      JSON.stringify({ timestamp: nowSec, recurring: count, benefits: { ok: 'sim', created: 1, failed: 0 } }),
+    ]) {
+      await writeFile(jobsFile, bad, 'utf8');
+      const res = await ask(jobsFile);
+      expect(res.status).toBe(503);
+      expect((await res.json()).jobs).toMatchObject({ ok: false, status: 'invalid', recurring: null });
+    }
+  });
+
+  async function writeJobs(jobsFile: string, ageSeconds: number, ok = true) {
+    const count = { ok, created: 1, failed: ok ? 0 : 1 };
+    await writeFile(
+      jobsFile,
+      JSON.stringify({
+        timestamp: nowSec - ageSeconds,
+        recurring: count,
+        benefits: { ok: true, created: 0, failed: 0 },
+      }),
+      'utf8',
+    );
+  }
+
+  it('limite de idade padrão de 26 h, ajustável por OPS_JOBS_MAX_AGE_SECONDS', () => {
+    expect(DEFAULT_JOBS_MAX_AGE_SECONDS).toBe(26 * 60 * 60);
+    expect(opsHealthConfig({}).jobsMaxAgeSeconds).toBe(93600);
+    expect(opsHealthConfig({ OPS_JOBS_MAX_AGE_SECONDS: '7200' }).jobsMaxAgeSeconds).toBe(7200);
+    expect(opsHealthConfig({ OPS_JOBS_MAX_AGE_SECONDS: 'x' }).jobsMaxAgeSeconds).toBe(93600);
+  });
+
+  it('última geração com mais de 26 h responde 503 como parada; até 26 h segue 200', async () => {
+    const jobsFile = join(dir, 'worker-jobs.json');
+    await writeJobs(jobsFile, 93600);
+    const limit = await ask(jobsFile);
+    expect(limit.status).toBe(200);
+    expect((await limit.json()).jobs).toMatchObject({
+      ok: true,
+      status: 'ok',
+      ageSeconds: 93600,
+      maxAgeSeconds: 93600,
+    });
+
+    await writeJobs(jobsFile, 93601);
+    const old = await ask(jobsFile);
+    expect(old.status).toBe(503);
+    expect(await old.json()).toMatchObject({
+      ok: false,
+      worker: { ok: true },
+      backup: { ok: true },
+      jobs: { ok: false, status: 'stale', ageSeconds: 93601, maxAgeSeconds: 93600 },
+    });
+  });
+
+  it('o limite de idade segue OPS_JOBS_MAX_AGE_SECONDS e conta do timestamp gravado, não da data do arquivo', async () => {
+    const jobsFile = join(dir, 'worker-jobs.json');
+    await writeJobs(jobsFile, 7201);
+    // arquivo tocado agora: a idade ainda vem do timestamp de dentro dele
+    await utimes(jobsFile, new Date(nowMs), new Date(nowMs));
+    const res = await ask(jobsFile, { OPS_JOBS_MAX_AGE_SECONDS: '7200' });
+    expect(res.status).toBe(503);
+    expect((await res.json()).jobs).toMatchObject({ status: 'stale', ageSeconds: 7201, maxAgeSeconds: 7200 });
+  });
+
+  it('geração com falha e também velha responde failed, não stale', async () => {
+    const jobsFile = join(dir, 'worker-jobs.json');
+    await writeJobs(jobsFile, 200_000, false);
+    const res = await ask(jobsFile);
+    expect(res.status).toBe(503);
+    expect((await res.json()).jobs).toMatchObject({ ok: false, status: 'failed', ageSeconds: 200_000 });
+  });
+
+  it('arquivo de status que existe mas não pode ser lido (EISDIR) responde 503 como inválido', async () => {
+    const jobsFile = join(dir, 'worker-jobs.json');
+    await mkdir(jobsFile);
+    const res = await ask(jobsFile);
+    expect(res.status).toBe(503);
+    expect((await res.json()).jobs).toEqual({
+      ok: false,
+      status: 'invalid',
+      ageSeconds: null,
+      maxAgeSeconds: DEFAULT_JOBS_MAX_AGE_SECONDS,
+      recurring: null,
+      benefits: null,
     });
   });
 });

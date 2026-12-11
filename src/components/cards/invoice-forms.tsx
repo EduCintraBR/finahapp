@@ -20,6 +20,7 @@ import { Input } from '@/components/ui/input';
 import { addDays, formatDateBR, isISODate } from '@/domain/dates';
 import { tryParseBRL } from '@/domain/money';
 import type { ActionResult } from '@/lib/action-result';
+import { useHydrated } from '@/lib/use-hydrated';
 
 /**
  * "Pagar fatura" (fatura fechada): sugere o que falta pagar; parcial é permitido (D25).
@@ -52,7 +53,9 @@ export function PayInvoiceDialog({
     if (r.ok) setOpen(false);
     return r;
   }, null);
-  // onSubmit (e não <form action>): o React não limpa o formulário quando o servidor pede o aporte
+  // onSubmit (e não <form action>): o React não limpa o formulário quando o servidor pede o aporte. Antes de o React
+  // assumir, o botão não envia
+  const hydrated = useHydrated();
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
@@ -144,7 +147,7 @@ export function PayInvoiceDialog({
           )}
           <FormError message={clientError ?? (!stale && shown && !shown.ok ? shown.error : null)} />
           <DialogFooter>
-            <Button type="submit" className="h-11 w-full sm:w-auto" disabled={pending}>
+            <Button type="submit" className="h-11 w-full sm:w-auto" disabled={pending || !hydrated}>
               {advance
                 ? pending
                   ? 'Adiantando…'
