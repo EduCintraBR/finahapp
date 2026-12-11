@@ -1,11 +1,12 @@
 /**
  * Relatórios, resumo do mês a 375 px (EDU-53): com R$ 1 milhão fictício a mais ou a menos que o mês anterior, nenhum
  * número do resumo ("Gasto", "vs mês" e "Média") corta o valor nem usa reticências, e a página não rola para o lado.
- * Mede, não só olha: nos 2 temas, com os valores visíveis e ocultos. O lançamento fictício sai no fim, e o início do
- * controle volta ao que era.
+ * A 360 px (EDU-65), o mesmo com o maior valor do critério, R$ 99.999.999,99, no "vs mês" (com seta) e na média.
+ * Mede, não só olha: nos 2 temas, com os valores visíveis e ocultos. Os lançamentos fictícios saem no fim, e o início
+ * do controle volta ao que era.
  */
 import { expect, test, type Page } from '@playwright/test';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { createDb } from '../../src/db/client';
 import { bankAccounts, categories, transactions, users } from '../../src/db/schema';
 import { addMonths, monthStart, today, type ISODate } from '../../src/domain/dates';
@@ -18,6 +19,7 @@ test.describe.configure({ mode: 'serial' });
 
 const COOKIE = 'finah-hide-values';
 const DESCRIPTION = 'QA vs mês 1 milhão';
+const DESCRIPTION_MAX = 'QA resumo 99 milhões';
 /** Valor de 6 ou 7 dígitos (R$ 100.000,00 a R$ 9.999.999,99); no "vs mês" vem depois do "mais"/"menos" do leitor de tela. */
 const BIG_DELTA = /R\$\s?(\d\.)?\d{3}\.\d{3},\d{2}/;
 
@@ -36,8 +38,8 @@ async function service<T>(
   }
 }
 
-/** Um gasto fictício de R$ 1.000.000,00 na data pedida (pago, para não virar conta atrasada). */
-const postMillion = (date: ISODate) =>
+/** Um gasto fictício na data pedida (pago, para não virar conta atrasada); por padrão, R$ 1.000.000,00. */
+const postMillion = (date: ISODate, amount = '1.000.000,00', description = DESCRIPTION) =>
   service(async (ctx) => {
     const [category] = await ctx.db
       .select()
@@ -53,8 +55,8 @@ const postMillion = (date: ISODate) =>
       ctx,
       S.entryInput.parse({
         kind: 'EXPENSE',
-        amount: '1.000.000,00',
-        description: DESCRIPTION,
+        amount,
+        description,
         categoryId: category!.id,
         paymentMethod: 'PIX',
         date,
@@ -67,17 +69,22 @@ const removeMillions = () =>
     const rows = await ctx.db
       .select()
       .from(transactions)
-      .where(and(eq(transactions.description, DESCRIPTION), isNull(transactions.deletedAt)));
+      .where(
+        and(
+          inArray(transactions.description, [DESCRIPTION, DESCRIPTION_MAX]),
+          isNull(transactions.deletedAt),
+        ),
+      );
     for (const row of rows) await removeEntry(ctx, row.id, row.version);
   });
 
 /** Abre o resumo no tema e no modo pedidos e devolve o texto do "vs mês" (com os valores visíveis). */
-async function open(theme: 'dark' | 'light', hidden: boolean) {
+async function open(theme: 'dark' | 'light', hidden: boolean, query = '') {
   await page.context().clearCookies({ name: COOKIE });
   if (hidden)
     await page.context().addCookies([{ name: COOKIE, value: '1', url: e2eEnv.baseURL, sameSite: 'Lax' }]);
   await page.evaluate((t) => localStorage.setItem('finah-theme', t), theme);
-  await page.goto('/relatorios?visao=bruto');
+  await page.goto(`/relatorios?visao=bruto${query}`);
   await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
   await expect(page.locator('html[data-shortcuts="on"]')).toHaveCount(1);
   await page.evaluate(() => document.fonts.ready);
@@ -86,7 +93,7 @@ async function open(theme: 'dark' | 'light', hidden: boolean) {
 const figures = () => page.getByRole('region', { name: 'Resumo do mês' }).locator('[data-slot="figure"]');
 
 /** Mede cada número do resumo: nada passa da borda do cartão, nada rola por dentro, nenhuma reticência. */
-async function expectNothingCut() {
+async function expectNothingCut(width = 375) {
   await expect(figures()).toHaveCount(3);
   const problems = await figures().evaluateAll((cards) =>
     cards.flatMap((card) => {
@@ -104,7 +111,7 @@ async function expectNothingCut() {
     }),
   );
   expect(problems).toEqual([]);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
 }
 
 test.beforeAll(async ({ browser }) => {
@@ -161,3 +168,33 @@ for (const [name, date] of [
           ).toHaveCount(0);
       }
   });
+
+test('resumo a 360 px, R$ 99.999.999,99 no "vs mês" e na média: valor inteiro nos 2 temas, visível e oculto', async () => {
+  await removeMillions();
+  // um mês daqui a 5 anos, sem nenhum dado da suíte: o gasto fica no mês anterior e é o único do histórico, então o
+  // "vs mês" é R$ 99.999.999,99 a menos (seta para baixo) e a média é exatamente R$ 99.999.999,99
+  const month = monthStart(addMonths(today(), 60));
+  await postMillion(addMonths(month, -1), '99.999.999,99', DESCRIPTION_MAX);
+  await page.setViewportSize({ width: 360, height: 800 });
+  try {
+    const query = `&mes=${month.slice(0, 7)}`;
+    await open('dark', false, query);
+    await expect(figures().nth(1).locator(':scope > span').nth(1)).toHaveText(
+      /menos\s*R\$\s?99\.999\.999,99$/,
+    );
+    await expect(figures().nth(1).locator('svg')).toHaveCount(1);
+    await expect(figures().nth(2)).toContainText('Média de 1 mês');
+    await expect(figures().nth(2).locator(':scope > span').nth(1)).toHaveText(/^R\$\s?99\.999\.999,99$/);
+    for (const theme of ['dark', 'light'] as const)
+      for (const hidden of [false, true]) {
+        await open(theme, hidden, query);
+        await expectNothingCut(360);
+        if (hidden)
+          await expect(
+            page.getByRole('region', { name: 'Resumo do mês' }).locator('[style*="cqi"]'),
+          ).toHaveCount(0);
+      }
+  } finally {
+    await page.setViewportSize({ width: 375, height: 812 });
+  }
+});

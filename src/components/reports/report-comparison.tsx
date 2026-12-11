@@ -47,7 +47,7 @@ export function PreviousMonthHint({ cents, prevCents }: { cents: Cents; prevCent
 export function AverageHint({ cents, averageCents }: { cents: Cents; averageCents: Cents }) {
   const { hidden } = useMoney();
   if (hidden) return null;
-  return <>{cents > averageCents ? 'acima' : cents < averageCents ? 'abaixo' : 'igual'} da média</>;
+  return <>{cents > averageCents ? 'acima da' : cents < averageCents ? 'abaixo da' : 'igual à'} média</>;
 }
 
 /**
