@@ -6,19 +6,21 @@
 #   check-branch    <repo_dir>                 no runner: o ramo traz o roles.mjs (senão falha fechada)
 #   check-passwords <APP_DIR>                  senhas do .env: formato, tamanho e distintas
 #   prepare-state   <APP_DIR> <STATE_DIR>      guarda cópia do Compose ao vivo + hash (antes do envio do código)
-#   mark            <APP_DIR> <STATE_DIR>      depois de um deploy bom: grava a marca da fase 0
+#   start-publish   <APP_DIR> <STATE_DIR>      marca "publicação em andamento" (antes do envio do código)
+#   mark            <APP_DIR> <STATE_DIR>      depois de um deploy bom: grava a marca da fase 0 e fecha a publicação
 #   rollback        <APP_DIR> <STATE_DIR>      volta imagem + Compose guardados, ou recusa e deixa tudo como está
 #
 # O log do Actions é público: este script NUNCA imprime valor de senha, tamanho de senha nem o Compose renderizado
 # (`docker compose config` mostra as senhas). Só passou/falhou e o nome da variável.
 #
-# Códigos de saída: 0 ok · 1 falha fechada (nada foi alterado) · 2 volta recusada (nada foi alterado)
+# Códigos de saída: 0 ok · 1 falha fechada (na volta, se o `up` falhar, imagem e Compose já voltaram) · 2 volta recusada (nada foi alterado)
 #                   3 a volta devolveu um Compose sem finah_app (superusuário): vermelho, nova tentativa só com o Eduardo.
 set -eu
 set +x
 
 MARK_FILE="fase0-aplicada"
 LOCK_FILE="rollback-travado"
+PENDING_FILE="publicacao-pendente"
 COPY_FILE="compose.previous.yml"
 HASH_FILE="compose.previous.sha256"
 HISTORY_FILE="historico.log"
@@ -116,6 +118,9 @@ cmd_prepare_state() {
   if [ -f "$STATE/$LOCK_FILE" ]; then
     die "Uma volta anterior terminou em superusuário e travou os deploys. Só o Eduardo libera, depois de conferir o servidor."
   fi
+  if [ -f "$STATE/$PENDING_FILE" ]; then
+    die "A publicação anterior não terminou (nem deploy bom, nem volta boa): o Compose no servidor pode nunca ter subido. Só o Eduardo libera, depois de conferir o servidor."
+  fi
   need_python
   # Com a marca, o Compose ao vivo tem que ser da fase 0: é ele que vai virar a cópia da volta.
   if [ -f "$STATE/$MARK_FILE" ] && ! compose_usa_finah_app "$APP/docker-compose.yml"; then
@@ -134,6 +139,13 @@ cmd_prepare_state() {
   echo "Compose ao vivo guardado para a volta (hash conferido)."
 }
 
+cmd_start_publish() {
+  state_ok
+  date -u +%Y-%m-%dT%H:%M:%SZ >"$STATE/$PENDING_FILE"
+  history_add "publicacao-iniciada"
+  echo "Publicação marcada como em andamento."
+}
+
 cmd_mark() {
   state_ok
   need_python
@@ -148,6 +160,7 @@ cmd_mark() {
   else
     echo "Sem marca: o Compose no ar ainda não é o da fase 0."
   fi
+  rm -f "$STATE/$PENDING_FILE"
 }
 
 cmd_rollback() {
@@ -159,10 +172,14 @@ cmd_rollback() {
   [ "$want" = "$got" ] || die "A cópia guardada do Compose não bate com o hash. Volta recusada, nada foi alterado."
   docker image inspect finah:previous >/dev/null 2>&1 </dev/null || die "Sem imagem anterior para restaurar. Volta recusada, nada foi alterado."
   need_python
-  if [ -f "$STATE/$MARK_FILE" ] && ! compose_usa_finah_app "$copy"; then
-    echo "::error::Volta RECUSADA: a fase 0 já está aplicada e o Compose guardado devolveria o superusuário a app/worker. Nada foi alterado (imagem e Compose ficam como estão)."
-    history_add "volta-recusada-superusuario"
-    exit 2
+  local volta_super=0
+  if ! compose_usa_finah_app "$copy"; then
+    if [ -f "$STATE/$MARK_FILE" ]; then
+      echo "::error::Volta RECUSADA: a fase 0 já está aplicada e o Compose guardado devolveria o superusuário a app/worker. Nada foi alterado (imagem e Compose ficam como estão)."
+      history_add "volta-recusada-superusuario"
+      exit 2
+    fi
+    volta_super=1
   fi
 
   # Imagem e Compose voltam juntos ou nenhum: prepara tudo antes de mexer em qualquer um.
@@ -171,6 +188,12 @@ cmd_rollback() {
   cp "$copy" "$staged"
   [ "$(hash_of "$staged")" = "$want" ] || die "A cópia do Compose mudou ao ser preparada. Volta recusada, nada foi alterado."
   current_image="$(docker image inspect -f '{{.Id}}' finah:local 2>/dev/null </dev/null || true)"
+  # A trava vem antes de qualquer alteração: se um passo daqui em diante falhar, ela já existe.
+  if [ "$volta_super" = 1 ]; then
+    date -u +%Y-%m-%dT%H:%M:%SZ >"$STATE/$LOCK_FILE"
+    history_add "volta-em-superusuario-travada"
+    echo "::warning::A volta vai devolver um Compose anterior à fase 0. Deploys já travados: só o Eduardo libera."
+  fi
   docker tag finah:previous finah:local </dev/null || die "Não consegui voltar a imagem. Nada foi alterado."
   if ! mv -f "$staged" "$APP/docker-compose.yml"; then
     [ -z "$current_image" ] || docker tag "$current_image" finah:local || true
@@ -178,28 +201,39 @@ cmd_rollback() {
   fi
   [ "$(hash_of "$APP/docker-compose.yml")" = "$want" ] || die "O Compose restaurado não bate com a cópia guardada."
   history_add "volta-feita"
-  (cd "$APP" && docker compose up -d --no-build </dev/null)
+  local up=0
+  (cd "$APP" && docker compose up -d --no-build </dev/null) || up=$?
+  if [ "$up" = 0 ]; then
+    rm -f "$STATE/$PENDING_FILE"
+  else
+    history_add "volta-up-falhou"
+  fi
 
-  if ! compose_usa_finah_app "$APP/docker-compose.yml"; then
+  if [ "$volta_super" = 0 ] && ! compose_usa_finah_app "$APP/docker-compose.yml"; then
     date -u +%Y-%m-%dT%H:%M:%SZ >"$STATE/$LOCK_FILE"
     history_add "volta-em-superusuario-travada"
+    volta_super=1
+  fi
+  if [ "$volta_super" = 1 ]; then
     echo "::error::A volta devolveu o Compose anterior à fase 0 (superusuário em app/worker). Deploys travados: nova tentativa só com o Eduardo presente."
+    [ "$up" = 0 ] || echo "::error::E os serviços não subiram: confira o servidor."
     exit 3
   fi
+  [ "$up" = 0 ] || die "Imagem e Compose anteriores voltaram, mas os serviços não subiram: confira o servidor."
   echo "Volta completa feita (imagem e Compose anteriores)."
 }
 
 command="${1:-}"
 case "$command" in
   check-branch) cmd_check_branch "${2:-}" ;;
-  check-passwords | prepare-state | mark | rollback)
+  check-passwords | prepare-state | start-publish | mark | rollback)
     APP="${2:?APP_DIR}"
     STATE="${3:-}"
     [ "$command" = check-passwords ] || [ -n "$STATE" ] || die "STATE_DIR ausente."
     "cmd_${command//-/_}"
     ;;
   *)
-    echo "Uso: deploy-guard.sh check-branch|check-passwords|prepare-state|mark|rollback ..." >&2
+    echo "Uso: deploy-guard.sh check-branch|check-passwords|prepare-state|start-publish|mark|rollback ..." >&2
     exit 64
     ;;
 esac

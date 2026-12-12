@@ -98,6 +98,11 @@ jobs:
           echo "imagem atual guardada: $guardada"
           echo "guardada=$guardada" >> "$GITHUB_OUTPUT"
 
+      - name: Marca publicação em andamento
+        # Só some com deploy bom ou volta boa. Job cancelado ou SSH caído deixa a marca, e o próximo deploy é recusado:
+        # sem isso ele guardaria como "anterior" um Compose que nunca subiu.
+        run: ssh vps "bash -s -- start-publish '$APP_DIR' '$STATE_DIR'" < scripts/deploy-guard.sh
+
       - name: Envia o código
         id: envia
         # --delete tira da VPS o que saiu do repositório; .env, backups e a config do rclone são só da VPS.
@@ -161,4 +166,5 @@ jobs:
       - name: Grava a marca da fase 0
         # Depois da volta (que só roda em falha) e só com tudo verde: a marca diz que app/worker já entram como finah_app,
         # e a partir dela a volta recusa qualquer Compose que devolva o superusuário. Nenhuma automação apaga a marca.
+        # Este passo também fecha a "publicação em andamento".
         run: ssh vps "bash -s -- mark '$APP_DIR' '$STATE_DIR'" < scripts/deploy-guard.sh

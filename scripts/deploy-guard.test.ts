@@ -25,6 +25,18 @@ const svc = (url: string) => `    image: finah:local\n    environment:\n      DA
 const COMPOSE_NEW = `services:\n  app:\n${svc('postgres://finah_app:\${FINAH_APP_DB_PASSWORD}@db:5432/finah')}  worker:\n${svc('postgres://finah_app:\${FINAH_APP_DB_PASSWORD}@db:5432/finah')}`;
 const COMPOSE_OLD = `services:\n  app:\n${svc('postgres://finah:\${POSTGRES_PASSWORD}@db:5432/finah')}  worker:\n${svc('postgres://finah:\${POSTGRES_PASSWORD}@db:5432/finah')}`;
 
+// Só um dos dois serviços antigo, ou usuário que também não é finah_app: nada disso é fase 0.
+const APP_URL = 'postgres://finah_app:${FINAH_APP_DB_PASSWORD}@db:5432/finah';
+const OLD_URL = 'postgres://finah:${POSTGRES_PASSWORD}@db:5432/finah';
+const PROV_URL = 'postgres://finah_provisioner:${FINAH_PROVISIONER_DB_PASSWORD}@db:5432/finah';
+const compose = (appUrl: string, workerUrl: string) =>
+  `services:\n  app:\n${svc(appUrl)}  worker:\n${svc(workerUrl)}`;
+const MISTOS: [string, string][] = [
+  ['só o app antigo', compose(OLD_URL, APP_URL)],
+  ['só o worker antigo', compose(APP_URL, OLD_URL)],
+  ['app como finah_provisioner', compose(PROV_URL, APP_URL)],
+];
+
 let dir: string;
 let app: string;
 let state: string;
@@ -52,6 +64,8 @@ beforeEach(() => {
       `echo "$*" >> "${dir}/calls"`,
       `if [ "$1 $2" = "image inspect" ] && [ -e "${dir}/no-previous" ]; then exit 1; fi`,
       'if [ "$1 $2" = "image inspect" ] && [ "$3" = "-f" ]; then echo sha256:atual; fi',
+      `if [ "$1" = tag ] && [ -e "${dir}/tag-fails" ]; then exit 1; fi`,
+      `if [ "$1 $2" = "compose up" ] && [ -e "${dir}/up-fails" ]; then exit 1; fi`,
       'exit 0',
       '',
     ].join('\n'),
@@ -203,6 +217,23 @@ describe.skipIf(!hasDocker)('prepare-state', () => {
     expect(existsSync(join(state, 'compose.previous.yml'))).toBe(false);
   });
 
+  it.each(MISTOS)('com a marca, recusa Compose ao vivo misto: %s', (_nome, yml) => {
+    write(join(state, 'fase0-aplicada'), 'x');
+    write(join(app, 'docker-compose.yml'), yml);
+    expect(guard(['prepare-state', app, state]).status).toBe(1);
+    expect(existsSync(join(state, 'compose.previous.yml'))).toBe(false);
+  });
+
+  it('publicação anterior sem deploy bom nem volta: recusa e não sobrescreve a cópia', () => {
+    expect(guard(['prepare-state', app, state]).status).toBe(0);
+    expect(guard(['start-publish', app, state]).status).toBe(0);
+    write(join(app, 'docker-compose.yml'), COMPOSE_NEW + '# nunca subiu\n');
+    const r = guard(['prepare-state', app, state]);
+    expect(r.status).toBe(1);
+    expect(out(r)).toContain('Eduardo');
+    expect(read(join(state, 'compose.previous.yml'))).toBe(COMPOSE_NEW);
+  });
+
   it('com a marca e Compose da fase 0 ao vivo: guarda', () => {
     write(join(state, 'fase0-aplicada'), 'x');
     expect(guard(['prepare-state', app, state]).status).toBe(0);
@@ -228,6 +259,22 @@ describe.skipIf(!hasDocker)('mark', () => {
     write(join(app, 'docker-compose.yml'), COMPOSE_OLD);
     expect(guard(['mark', app, state]).status).toBe(0);
     expect(existsSync(join(state, 'fase0-aplicada'))).toBe(false);
+  });
+
+  it.each(MISTOS)('não grava a marca com Compose misto: %s', (_nome, yml) => {
+    write(join(app, 'docker-compose.yml'), yml);
+    expect(guard(['mark', app, state]).status).toBe(0);
+    expect(existsSync(join(state, 'fase0-aplicada'))).toBe(false);
+  });
+
+  it.each([
+    ['fase 0', COMPOSE_NEW],
+    ['antigo', COMPOSE_OLD],
+  ])('deploy bom fecha a publicação em andamento (Compose %s)', (_nome, yml) => {
+    write(join(app, 'docker-compose.yml'), yml);
+    expect(guard(['start-publish', app, state]).status).toBe(0);
+    expect(guard(['mark', app, state]).status).toBe(0);
+    expect(existsSync(join(state, 'publicacao-pendente'))).toBe(false);
   });
 
   it('não regrava nem apaga a marca existente', () => {
@@ -282,6 +329,27 @@ describe.skipIf(!hasDocker)('rollback', () => {
     expect(guard(['prepare-state', app, state]).status).toBe(1);
   });
 
+  it.each([
+    ['o up falha', 'up-fails', 3],
+    ['o tag falha', 'tag-fails', 1],
+  ])('1ª publicação: se %s, a trava já está gravada', (_nome, flag, status) => {
+    guardada(COMPOSE_OLD);
+    write(join(dir, flag), '');
+    expect(guard(['rollback', app, state]).status).toBe(status);
+    expect(existsSync(join(state, 'rollback-travado'))).toBe(true);
+    write(join(app, 'docker-compose.yml'), COMPOSE_NEW);
+    expect(guard(['prepare-state', app, state]).status).toBe(1);
+  });
+
+  it('cópia da fase 0: se o up falha, termina vermelho sem travar', () => {
+    guardada(COMPOSE_NEW);
+    write(join(dir, 'up-fails'), '');
+    const r = guard(['rollback', app, state]);
+    expect(r.status).toBe(1);
+    expect(out(r)).toContain('não subiram');
+    expect(existsSync(join(state, 'rollback-travado'))).toBe(false);
+  });
+
   it('com a marca, recusa a cópia que devolveria o superusuário (2) e não mexe em nada', () => {
     guardada(COMPOSE_OLD);
     write(join(state, 'fase0-aplicada'), 'original');
@@ -320,6 +388,32 @@ describe.skipIf(!hasDocker)('rollback', () => {
     nothingChanged();
   });
 
+  it.each(MISTOS)('com a marca, recusa cópia mista: %s', (_nome, yml) => {
+    guardada(yml);
+    write(join(state, 'fase0-aplicada'), 'x');
+    expect(guard(['rollback', app, state]).status).toBe(2);
+    nothingChanged();
+  });
+
+  it('volta boa fecha a publicação em andamento', () => {
+    guardada(COMPOSE_NEW);
+    guard(['start-publish', app, state]);
+    expect(guard(['rollback', app, state]).status).toBe(0);
+    expect(existsSync(join(state, 'publicacao-pendente'))).toBe(false);
+  });
+
+  it.each([
+    ['o up falha', COMPOSE_NEW, 'up-fails'],
+    ['a volta é recusada', COMPOSE_OLD, 'recusa'],
+  ])('publicação segue em andamento se %s', (_nome, yml, flag) => {
+    guardada(yml);
+    guard(['start-publish', app, state]);
+    write(join(dir, 'up-fails'), '');
+    if (flag === 'recusa') write(join(state, 'fase0-aplicada'), 'x');
+    expect(guard(['rollback', app, state]).status).not.toBe(0);
+    expect(existsSync(join(state, 'publicacao-pendente'))).toBe(true);
+  });
+
   it('sem imagem anterior: falha fechada, o Compose não volta sozinho', () => {
     guardada(COMPOSE_NEW);
     write(join(dir, 'no-previous'), '');
@@ -350,13 +444,14 @@ describe('deploy.yml', () => {
     return i;
   };
 
-  it('ordem: ramo → senhas → cópia do Compose → backup → imagem → envio → publica → volta → marca', () => {
+  it('ordem: ramo → senhas → cópia → backup → imagem → em andamento → envio → publica → volta → marca', () => {
     const order = [
       'name: Confere que o ramo traz o roles.mjs',
       'name: Confere senhas dos papéis no .env',
       'name: Guarda o Compose atual',
       'name: Backup do banco antes de mexer',
       'name: Guarda a imagem atual',
+      'name: Marca publicação em andamento',
       'name: Envia o código',
       'name: Build e restart',
       'name: Volta para a versão anterior se algo falhou',
