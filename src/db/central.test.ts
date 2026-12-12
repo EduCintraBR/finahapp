@@ -1,0 +1,67 @@
+import { describe, expect, it } from 'vitest';
+import { assertDatabaseName, CENTRAL_GRANTS, createRestrictedDatabase, grantStatement } from './central';
+import type { SqlExecutor } from './roles';
+
+function fakeSql(exists: boolean) {
+  const calls: string[] = [];
+  const sql = {
+    unsafe: async (query: string) => {
+      calls.push(query);
+      return query.startsWith('SELECT EXISTS') ? [{ exists }] : [];
+    },
+  } as unknown as SqlExecutor;
+  return { sql, calls };
+}
+
+describe('createRestrictedDatabase (EDU-80)', () => {
+  it('cria a partir do template0 e tira o CONNECT de PUBLIC logo depois', async () => {
+    const { sql, calls } = fakeSql(false);
+    expect(await createRestrictedDatabase(sql, 'hh_0123456789ab')).toEqual({ created: true });
+    expect(calls.slice(1)).toEqual([
+      'CREATE DATABASE "hh_0123456789ab" TEMPLATE template0',
+      'REVOKE ALL ON DATABASE "hh_0123456789ab" FROM PUBLIC',
+    ]);
+  });
+
+  it('banco já existente: não recria, mas reaplica o REVOKE', async () => {
+    const { sql, calls } = fakeSql(true);
+    expect(await createRestrictedDatabase(sql, 'finah_central')).toEqual({ created: false });
+    expect(calls.slice(1)).toEqual(['REVOKE ALL ON DATABASE "finah_central" FROM PUBLIC']);
+  });
+
+  it('recusa nome fora do padrão antes de tocar no banco', async () => {
+    for (const name of ['', 'Finah', 'a-b', 'x"; DROP', '1abc', 'a'.repeat(64)]) {
+      const { sql, calls } = fakeSql(false);
+      await expect(createRestrictedDatabase(sql, name)).rejects.toThrow('Nome de banco inválido.');
+      expect(calls).toEqual([]);
+    }
+    expect(assertDatabaseName('hh_0123456789ab')).toBe('hh_0123456789ab');
+  });
+});
+
+describe('CENTRAL_GRANTS (condição C1)', () => {
+  it('finah_app não tem nada em admin_users nem admin_audit e só lê households', () => {
+    const app = CENTRAL_GRANTS.filter((g) => g.role === 'finah_app');
+    expect(app.filter((g) => g.table.startsWith('admin_'))).toEqual([]);
+    expect(app.filter((g) => g.table === 'households').map((g) => g.privilege)).toEqual(['SELECT']);
+  });
+
+  it('finah_admin só faz INSERT em admin_audit', () => {
+    const audit = CENTRAL_GRANTS.filter((g) => g.table === 'admin_audit');
+    expect(audit).toEqual([{ table: 'admin_audit', role: 'finah_admin', privilege: 'INSERT' }]);
+  });
+
+  it('monta GRANT de tabela e de coluna com identificadores entre aspas', () => {
+    expect(grantStatement({ table: 'households', role: 'finah_app', privilege: 'SELECT' })).toBe(
+      'GRANT SELECT ON TABLE "public"."households" TO "finah_app"',
+    );
+    expect(
+      grantStatement({
+        table: 'invites',
+        role: 'finah_app',
+        privilege: 'UPDATE',
+        columns: ['used_at', 'revoked_at'],
+      }),
+    ).toBe('GRANT UPDATE ("used_at", "revoked_at") ON TABLE "public"."invites" TO "finah_app"');
+  });
+});

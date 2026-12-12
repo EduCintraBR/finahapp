@@ -106,7 +106,7 @@ export function sanitizeErrorMessage(err: unknown, secrets: readonly string[]): 
   return text;
 }
 
-function quoteIdent(ident: string): string {
+export function quoteIdent(ident: string): string {
   return `"${ident.replaceAll('"', '""')}"`;
 }
 
@@ -117,7 +117,7 @@ function assertValidScramVerifier(verifier: string): string {
   return verifier;
 }
 
-type SqlExecutor = Pick<postgres.Sql, 'unsafe'>;
+export type SqlExecutor = Pick<postgres.Sql, 'unsafe'>;
 
 interface RoleSpec {
   name: string;
@@ -161,7 +161,7 @@ async function ensureRole(tx: SqlExecutor, spec: RoleSpec): Promise<void> {
   }
 }
 
-async function transferSchemaObjectsOwner(
+export async function transferSchemaObjectsOwner(
   tx: SqlExecutor,
   schemaName: string,
   targetOwner: string,
