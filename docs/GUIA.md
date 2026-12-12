@@ -165,37 +165,51 @@ Se existir `publicacao-pendente`, siga o passo 2. Se existir **só** `rollback-t
 3a. A cópia tem de estar intacta:
 
 ```bash
-[ "$(sha256sum "$E/compose.previous.yml" | cut -d' ' -f1)" = "$(cut -d' ' -f1 "$E/compose.previous.sha256")" ] && echo BATE || echo NAO-BATE
+printf '%s  %s\n' "$(cat "$E/compose.previous.sha256")" "$E/compose.previous.yml" | sha256sum -c --strict --status - && echo BATE || echo NAO-BATE
 ```
 
-`NAO-BATE` (ou erro): **pare** e chame o DevOps.
+`NAO-BATE` (arquivo alterado ou faltando): **pare** e chame o DevOps.
 
-3b. Veja no `ls "$E"` se existe `fase0-aplicada`.
-
-**Com** `fase0-aplicada`, a cópia tem de entrar no banco como `finah_app`:
+3b. Veja com que usuário a cópia entra no banco. Vale com e sem a marca:
 
 ```bash
 grep -E '^  (app|worker):$|^      DATABASE_URL:' "$E/compose.previous.yml"
 ```
 
-Aparecem só nomes de variáveis, sem senha. Tem de sair uma linha `DATABASE_URL` debaixo de `app:` **e** outra debaixo de `worker:`, as duas começando com `postgres://finah_app:`. Linha faltando ou diferente: **não devolva**, chame o DevOps.
+Aparecem só nomes de variáveis, sem senha. "As 2 linhas certas" quer dizer: uma linha `DATABASE_URL` debaixo de `app:` **e** outra debaixo de `worker:`, as duas começando com `postgres://finah_app:`. Veja no `ls "$E"` se existe `fase0-aplicada` e siga a tabela:
 
-**Sem** `fase0-aplicada`, a cópia é a de antes da fase 0 (`app` e `worker` entram no banco como superusuário, o usuário que manda em tudo). Pode devolver, mas **antes do 3c** grave a trava, como a volta automática faz:
+| O `grep` mostrou            | **Com** `fase0-aplicada`         | **Sem** `fase0-aplicada`       |
+| --------------------------- | -------------------------------- | ------------------------------ |
+| As 2 linhas certas          | Siga para o 3c                   | Siga para o 3c                 |
+| Linha faltando ou diferente | **Não devolva**. Chame o DevOps. | Grave a trava e siga para o 3c |
+
+Sem a marca, não aparecer nenhuma linha `DATABASE_URL` é o esperado: no Compose de antes da fase 0 o valor vem de um bloco comum, e `app` e `worker` entram no banco como superusuário (o usuário que manda em tudo). Nesse caso (sem a marca e sem as 2 linhas certas), grave a trava **antes do 3c**, como a volta automática faz:
 
 ```bash
 date -u +%Y-%m-%dT%H:%M:%SZ > "$E/rollback-travado"
 echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) volta-manual-superusuario-travada" >> "$E/historico.log"
 ```
 
-3c. Devolver e subir:
+3c. Devolver e subir. Os comandos vão ligados: se um falhar, os seguintes não rodam.
 
 ```bash
-cp "$E/compose.previous.yml" /opt/finah/docker-compose.yml
-docker tag finah:previous finah:local
-docker compose up -d --no-build
+cp "$E/compose.previous.yml" /opt/finah/docker-compose.yml &&
+  docker tag finah:previous finah:local &&
+  docker compose up -d --no-build &&
+  echo VOLTA-OK || echo VOLTA-FALHOU
 ```
 
-**Passo 4. Conferir e só então liberar.** Espere 2 minutos e repita o passo 1. Está certo se tudo estiver "no ar e saudável" (como no passo 1) e o `imagem=` de `app` e `worker` for igual à `local`. Se não estiver, não apague nada e chame o time. Se estiver:
+`VOLTA-FALHOU`: **não repita e não apague nada**, chame o DevOps. A volta pode ter ficado pela metade: se o `docker tag` falhar depois do `cp`, o Compose já voltou, mas a imagem não.
+
+**Passo 4. Conferir e só então liberar.** Espere 2 minutos e repita o passo 1. Está certo se tudo estiver "no ar e saudável" (como no passo 1) e o `imagem=` de `app` e `worker` for igual à `local`. Se não estiver, não apague nada e chame o time.
+
+Se você veio do passo 3, o 3c tem de ter dado `VOLTA-OK` e o comando abaixo tem de responder `IGUAL`. `DIFERENTE`: não apague nada.
+
+```bash
+cmp /opt/finah/docker-compose.yml "$E/compose.previous.yml" && echo IGUAL || echo DIFERENTE
+```
+
+Com tudo certo, libere:
 
 ```bash
 rm "$E/publicacao-pendente"
