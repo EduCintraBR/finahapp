@@ -9,7 +9,10 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// Cada caso roda o script inteiro (vários segundos sob carga): o limite padrão de 5 s derrubava casos ao acaso.
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const ROOT = join(import.meta.dirname, '..');
 const SCRIPT = join(ROOT, 'scripts', 'ensaio-fase-0.sh');
@@ -47,6 +50,8 @@ function writeStub(name: string, body: string) {
 
 const DOCKER_STUB = [
   'set -euo pipefail',
+  '# O script roda docker compose com `env -i`: as variáveis STUB_* chegam por arquivo, não pelo ambiente.',
+  '[ ! -f "$(dirname "$0")/stub.env" ] || . "$(dirname "$0")/stub.env"',
   'echo "docker $*" >> "$STUB_LOG"',
   '',
   'case "${1:-}" in',
@@ -83,7 +88,7 @@ const DOCKER_STUB = [
   '    fi',
   '    if [[ "$*" == *"Config.Env"* ]]; then',
   '      last="${!#}"',
-  '      if [ "${STUB_LEAK_SUPER_ENV:-0}" = 1 ] || { [ -f "$STUB_TMP/leak_env" ] && [[ "$last" == *-r ]]; }; then',
+  '      if [ "${STUB_LEAK_SUPER_ENV:-0}" = 1 ] || { [ -f "$STUB_TMP/leak_env" ] && [[ "$last" == *-r ]]; } || { [ "${STUB_P4_LEAK:-0}" = 1 ] && [ -f "$STUB_TMP/p4" ]; }; then',
   '        grep -E \'^POSTGRES_PASSWORD=\' "$STUB_WORK_DIR/.env" || true',
   '      fi',
   '      echo "DATABASE_URL=postgres://finah_app:efemera@db:5432/finah"',
@@ -101,19 +106,34 @@ const DOCKER_STUB = [
   '    shift',
   '    proj=""',
   '    pdir=""',
+  '    envf=""',
   '    falha=0',
   '    while [ $# -gt 0 ]; do',
   '      case "$1" in',
   '        -p) proj="$2"; shift 2 ;;',
   '        --project-directory) pdir="$2"; shift 2 ;;',
   '        -f) case "$2" in *falha-roles*) falha=1 ;; esac; shift 2 ;;',
-  '        --env-file) shift 2 ;;',
+  '        --env-file) envf="$2"; shift 2 ;;',
   '        *) break ;;',
   '      esac',
   '    done',
   '    sub="${1:-}"; shift || true',
   '    case "$sub" in',
   '      config)',
+  '        if [[ "$*" == *"--format json"* ]]; then',
+  '          # Como o Compose real: variável do ambiente do processo vence o --env-file.',
+  '          bdir="${BACKUP_DIR:-$(grep -E "^BACKUP_DIR=" "$envf" | cut -d= -f2-)}"',
+  '          rdir="${RCLONE_CONFIG_DIR:-$(grep -E "^RCLONE_CONFIG_DIR=" "$envf" | cut -d= -f2-)}"',
+  '          extra=""',
+  '          if [ "${STUB_CFG_BAD_MOUNT:-0}" = 1 ]; then bdir=/opt/finah/backups; fi',
+  '          if [ -n "${COMPOSE_PROFILES:-}" ] || [ "${STUB_CFG_CADDY:-0}" = 1 ]; then',
+  `            extra=',"caddy":{"ports":[{"host_ip":"0.0.0.0","target":80,"published":"80"}]}'`,
+  '          fi',
+  '          appport=13000',
+  '          if [ "${STUB_CFG_BAD_PORT:-0}" = 1 ]; then appport=3000; fi',
+  '          printf \'{"name":"%s","services":{"app":{"ports":[{"host_ip":"127.0.0.1","target":3000,"published":"%s"}]},"db":{"ports":[{"host_ip":"127.0.0.1","target":5432,"published":"15432"}]},"migrate":{},"worker":{},"backup":{"environment":{"RCLONE_REMOTE":""},"volumes":[{"type":"bind","source":"%s","target":"/backups"},{"type":"bind","source":"%s","target":"/config/rclone"},{"type":"volume","source":"ops_status","target":"/ops-status"}]}%s}}\\n\' "$proj" "$appport" "$bdir" "$rdir" "$extra"',
+  '          exit 0',
+  '        fi',
   '        cat <<CFG',
   'name: ${proj}',
   'services:',
@@ -146,6 +166,9 @@ const DOCKER_STUB = [
   '        if [ -f "$STUB_TMP/falha_up" ] && [ "${STUB_4B2_RECREATE_LEAK:-0}" = 1 ]; then',
   '          touch "$STUB_TMP/recriado" "$STUB_TMP/leak_env"',
   '        fi',
+  '        if [ "$(basename "$pdir")" = compose-new ] && [ ! -f "$STUB_TMP/falha_up" ]; then',
+  '          if grep -q "^FINAH_IMAGE=finah:local$" "$envf"; then touch "$STUB_TMP/p4"; elif [ -f "$STUB_TMP/p4" ]; then touch "$STUB_TMP/p6"; fi',
+  '        fi',
   '        rm -f "$STUB_TMP/falha_up"',
   '        echo "phase=$(basename "$pdir")" >> "$STUB_STATE"',
   '        ;;',
@@ -168,6 +191,12 @@ const DOCKER_STUB = [
   '        echo "db-1 | database system is ready to accept connections"',
   '        if [[ "$*" == *migrate* ]] && [ "${STUB_NO_GUARD:-0}" != 1 ] && [ "${STUB_OLD_HAS_ROLES:-0}" != 1 ]; then',
   '          echo "migrate-1 | [migrate] dist/roles.mjs ausente (imagem anterior): pulando papéis."',
+  '        fi',
+  '        if [ "${STUB_LEAK_PW_4B1:-0}" = 1 ] && [ -f "$STUB_TMP/falha_up" ]; then',
+  '          echo "migrate-1 | $(grep -E "^FINAH_APP_DB_PASSWORD=" "$STUB_WORK_DIR/.env")"',
+  '        fi',
+  '        if [ "${STUB_LEAK_PW_P6:-0}" = 1 ] && [ -f "$STUB_TMP/p6" ]; then',
+  '          echo "migrate-1 | $(grep -E "^FINAH_PROVISIONER_DB_PASSWORD=" "$STUB_WORK_DIR/.env")"',
   '        fi',
   '        if [ "${STUB_LEAK_ROLE_LOG:-0}" = 1 ]; then',
   '          echo "db-1 | STATEMENT: CREATE ROLE finah_app PASSWORD \'segredo\'"',
@@ -408,6 +437,19 @@ afterEach(() => {
 });
 
 function runEnsaio(args: string[] = [], env: Record<string, string> = {}) {
+  const stubVars: Record<string, string> = {
+    STUB_LOG: LOG_FILE,
+    STUB_STATE: join(T, 'state.log'),
+    STUB_TMP: T,
+    STUB_WORK_DIR: WORK_DIR,
+    ...Object.fromEntries(Object.entries(env).filter(([k]) => k.startsWith('STUB_'))),
+  };
+  writeFileSync(
+    join(BIN_DIR, 'stub.env'),
+    Object.entries(stubVars)
+      .map(([k, v]) => `export ${k}='${v.replace(/'/g, `'\\''`)}'`)
+      .join('\n') + '\n',
+  );
   const res = spawnSync(
     'bash',
     [
@@ -520,6 +562,76 @@ describe('trava contra produção (para antes de qualquer escrita)', () => {
     expectNoWrites(r.calls);
   });
 
+  it('recusa work-dir que já existe e não apaga o que há nele', () => {
+    const existente = join(T, 'srv');
+    mkdirSync(existente);
+    writeFileSync(join(existente, 'importante.txt'), 'nao apagar');
+    const r = runEnsaio(['--work-dir', existente]);
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain('work-dir já existe');
+    expect(readFileSync(join(existente, 'importante.txt'), 'utf8')).toBe('nao apagar');
+    expect(r.calls).not.toMatch(/docker (compose|build|tag|image|volume)/);
+  });
+
+  it('recusa work-dir cuja pasta pai não existe', () => {
+    const r = runEnsaio(['--work-dir', join(T, 'nao-existe', 'work')]);
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain('pasta pai do work-dir');
+  });
+
+  it('recusa nome reservado mesmo quando o name: da produção é outro', () => {
+    writeFileSync(
+      join(PROD_DIR, 'docker-compose.yml'),
+      COMPOSE_BASE.replace('name: finah', 'name: finah_real'),
+    );
+    const r = runEnsaio(['--project', 'finah']);
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain('projeto reservado/produção');
+    expectNoWrites(r.calls);
+  });
+
+  it.each([
+    ['--new-image finah:local', ['--new-image', 'finah:local'], {}],
+    ['--new-image finah:previous', ['--new-image', 'finah:previous'], {}],
+    ['ENS_NEW_BACKUP_IMAGE=finah-backup:local', [], { ENS_NEW_BACKUP_IMAGE: 'finah-backup:local' }],
+    ['ENS_OLD_BACKUP_IMAGE sem o prefixo do projeto', [], { ENS_OLD_BACKUP_IMAGE: 'outra-imagem:old' }],
+  ])('recusa etiqueta de imagem da produção: %s', (_, args, env) => {
+    const r = runEnsaio(args, env);
+    expect(r.code).toBe(2);
+    expect(r.stderr).toMatch(/etiqueta de imagem reservada|imagem de backup do ensaio deve começar/);
+    expectNoWrites(r.calls);
+  });
+
+  it('recusa --new-image igual à FINAH_IMAGE do .env da produção', () => {
+    writeFileSync(
+      join(PROD_DIR, '.env'),
+      'APP_PORT=3000\nDB_PORT=5432\nFINAH_IMAGE=meu-registro/finah:2026\n',
+    );
+    const r = runEnsaio(['--new-image', 'meu-registro/finah:2026']);
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain('etiqueta de imagem reservada');
+    expectNoWrites(r.calls);
+  });
+
+  it('recusa pasta de backups que já existe', () => {
+    const existente = join(T, 'bk-existente');
+    mkdirSync(existente);
+    const r = runEnsaio([], { ENS_BACKUP_DIR: existente });
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain('já existe');
+    expectNoWrites(r.calls);
+  });
+
+  it('recusa pasta de backups dentro do BACKUP_DIR real do .env da produção', () => {
+    const real = join(T, 'bk-real');
+    mkdirSync(real);
+    writeFileSync(join(PROD_DIR, '.env'), `APP_PORT=3000\nDB_PORT=5432\nBACKUP_DIR=${real}\n`);
+    const r = runEnsaio([], { ENS_BACKUP_DIR: join(real, 'ensaio') });
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain('BACKUP_DIR da produção');
+    expectNoWrites(r.calls);
+  });
+
   it('recusa porta que colide com APP_PORT/DB_PORT definidos no .env da produção', () => {
     writeFileSync(join(PROD_DIR, '.env'), 'APP_PORT=13050\nDB_PORT=15450\n');
     const r = runEnsaio(['--app-port', '13050']);
@@ -586,6 +698,23 @@ describe('fluxo completo do ensaio, provas da Cibersecurity e higiene da saída'
     expect(r.out).not.toContain('10.99.88.77');
   });
 
+  it('ignora BACKUP_DIR, RCLONE_CONFIG_DIR e COMPOSE_PROFILES exportados no shell (compose roda com ambiente limpo)', () => {
+    const r = runEnsaio([], {
+      BACKUP_DIR: '/opt/finah/backups',
+      RCLONE_CONFIG_DIR: '/opt/finah/docker/backup/rclone',
+      COMPOSE_PROFILES: 'vps',
+    });
+    expect(r.code).toBe(0);
+    expect(r.stdout).toContain('RESULTADO: PASS');
+    expect(r.calls).toContain('docker compose');
+  });
+
+  it('o script não contém DO de DML que termina em silêncio sem conta ou categoria', () => {
+    const texto = readFileSync(SCRIPT, 'utf8');
+    expect(texto).toContain("raise exception 'ensaio: sem conta ou categoria");
+    expect(texto).not.toMatch(/v_cat is null then\s+return;/);
+  });
+
   it('marca guarda como n/a quando a imagem anterior já tem dist/roles.mjs', () => {
     const r = runEnsaio([], { STUB_OLD_HAS_ROLES: '1' });
     expect(r.code).toBe(0);
@@ -637,6 +766,36 @@ describe('fluxo completo do ensaio, provas da Cibersecurity e higiene da saída'
       'volta só de imagem devolvendo o superusuário a app/worker',
       { STUB_4B2_RECREATE_LEAK: '1' },
       'recriado com credencial privilegiada',
+    ],
+    [
+      'Compose renderizado montando pasta fora da pasta do ensaio',
+      { STUB_CFG_BAD_MOUNT: '1' },
+      'pasta montada fora da pasta do ensaio',
+    ],
+    [
+      'Compose renderizado com serviço fora do ensaio (caddy)',
+      { STUB_CFG_CADDY: '1' },
+      'servicos fora do ensaio: caddy',
+    ],
+    [
+      'Compose renderizado publicando porta fora das portas do ensaio',
+      { STUB_CFG_BAD_PORT: '1' },
+      'porta publicada fora das portas do ensaio',
+    ],
+    [
+      'credencial privilegiada em app/worker na volta só de imagem (passo 4)',
+      { STUB_P4_LEAK: '1' },
+      'passo 4: app recebeu credencial privilegiada',
+    ],
+    [
+      'senha do ensaio nos logs do migrate que falhou no 4b.1',
+      { STUB_LEAK_PW_4B1: '1' },
+      'senha do ensaio apareceu nos logs do migrate que falhou',
+    ],
+    [
+      'senha do ensaio nos logs depois da reaplicação do passo 6',
+      { STUB_LEAK_PW_P6: '1' },
+      'senha do ensaio apareceu nos logs depois da reaplicação',
     ],
     ['guarda ausente na imagem anterior', { STUB_NO_GUARD: '1' }, 'o migrate não registrou a guarda'],
     [

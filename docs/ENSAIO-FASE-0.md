@@ -10,6 +10,8 @@ A fase 0 não altera nenhuma tela: ela cria os papéis `finah_app`, `finah_provi
 2. Backup diário recente disponível na VPS (`/opt/finah/backups/daily/finah-*.dump`).
 3. Uma cópia do código da fase 0 numa pasta separada na VPS (ex.: `/tmp/finah-fase0`), **nunca** dentro de `/opt/finah`.
 4. Espaço livre em disco para o banco temporário da cópia (~2x o tamanho do banco + 1 GB) e para o build da imagem efêmera.
+5. `python3` instalado na VPS (o script lê o Compose renderizado com ele).
+6. Rodar longe da meia-noite de São Paulo: a data de corte (`CUT_DATE`) é fixada no início, e virar o dia no meio do ensaio faz a geração diária e o retrato dos totais divergirem.
 
 ## Como rodar o ensaio na VPS
 
@@ -27,6 +29,9 @@ Opções úteis:
 - `--old-image <img:tag>`: imagem da versão atual em produção (padrão: `finah:local`).
 - `--new-image <img:tag>`: usa uma imagem já construída da fase 0 em vez de fazer build durante o ensaio.
 - `--project <nome>`: nome do projeto Compose separado (padrão: `finah-ensaio-f0`).
+- `--work-dir <pasta>`: pasta temporária do ensaio. Tem que **não existir** e a pasta pai tem que existir; o script a cria e só ele a apaga no fim. Pasta existente é recusada, para a limpeza nunca apagar dados de outra pessoa.
+- `ENS_BACKUP_DIR=<pasta>` (variável de ambiente): pasta dos backups do ensaio. Também tem que não existir, e não pode ser nem ficar dentro do `BACKUP_DIR` real do `.env` de produção.
+- `ENS_OLD_BACKUP_IMAGE` e `ENS_NEW_BACKUP_IMAGE` (variáveis de ambiente): etiquetas das imagens de backup do ensaio. Têm que começar com `<projeto>-` (ex.: `finah-ensaio-f0-backup-old`).
 - `--app-port <porta>` e `--db-port <porta>`: portas `127.0.0.1` usadas pelo ensaio (padrões: `13000` e `15432`).
 
 ### Trava contra produção
@@ -38,7 +43,11 @@ Antes de criar qualquer pasta, arquivo, volume ou contêiner, o script recusa a 
 - `--project` já existente em qualquer contêiner Docker da máquina;
 - `--work-dir` ou pasta de backups apontando para `/opt/finah`, `--prod-dir`, `--new-dir` ou subpastas deles;
 - portas colidindo com `80`, `443`, `3000`, `3001`, `5432`, `5433` ou com `APP_PORT`/`DB_PORT` do `.env` de produção;
-- projeto renderizado pelo `docker compose config` diferente do `--project` isolado, ou `RCLONE_REMOTE` não vazio.
+- `--new-image` ou as imagens de backup do ensaio com etiqueta igual a `finah:local`, `finah:previous`, `finah-backup:local` ou à `FINAH_IMAGE` do `.env` de produção (o ensaio nunca reetiqueta nem apaga imagem de produção);
+- `--work-dir` ou pasta de backups que já existe, ou pasta de backups igual ou dentro do `BACKUP_DIR` real da produção;
+- Compose renderizado (`docker compose config --format json`) com projeto diferente do `--project` isolado, serviço fora de `db`, `migrate`, `app`, `worker`, `backup`, pasta montada fora da pasta do ensaio, porta publicada fora de `127.0.0.1` ou fora das duas portas do ensaio, ou `RCLONE_REMOTE` não vazio.
+
+O Compose roda sempre com ambiente limpo (`env -i`): variáveis exportadas no shell do operador (`BACKUP_DIR`, `RCLONE_CONFIG_DIR`, `COMPOSE_PROFILES`) não vencem o arquivo de ambiente do ensaio.
 
 ### O que a saída contém
 
@@ -57,6 +66,18 @@ A saída imprime apenas `igual`/`diferente`, contagens por tabela, tempos da vol
 5. **Volta completa (imagem e Compose anteriores):** sobe a imagem anterior com o Compose anterior (voltando à conexão anterior), mede `tempo_volta_completa_s` e roda o smoke de login + saúde. Os passos 4 e 5 provam que a imagem antiga funciona com o esquema já migrado pela fase 0 (`imagem_antiga_com_esquema_migrado: pass` e `imagem_antiga_com_esquema_migrado_compose_antigo: pass`).
 6. **Reaplicação da fase 0:** aplica novamente a fase 0 (prova de idempotência do `roles.mjs` e das migrações), confere `migrate` com exit `0`, reconfere `pg_stat_activity`, roda o smoke de login + saúde e compara contagens por tabela e hash dos saldos/totais com o retrato tirado ao fim do passo 3 (`contagens_tabelas: igual`, `hash_totais: igual`). `audit_log` fica **fora** da igualdade, porque cada login grava uma linha; ele só pode crescer (`audit_log: pass (nao diminuiu)`).
 7. **Limpeza garantida:** derruba o projeto separado com `down -v --remove-orphans`, remove apenas imagens efêmeras criadas pelo ensaio, apaga a pasta temporária e confirma `containers=0 volumes=0` (inclusive se algum passo anterior falhar).
+
+Se o script morrer de forma abrupta (`kill -9`, queda da sessão SSH sem `tmux`), a limpeza automática pode não rodar. Limpeza manual, só do ensaio:
+
+```bash
+docker compose -p finah-ensaio-f0 down -v --remove-orphans
+ls -d /tmp/finah-ensaio-f0.* 2>/dev/null   # conferir que são as pastas do ensaio
+rm -rf /tmp/finah-ensaio-f0.*
+docker ps -a --filter label=com.docker.compose.project=finah-ensaio-f0 -q | wc -l   # deve dar 0
+docker volume ls --filter label=com.docker.compose.project=finah-ensaio-f0 -q | wc -l   # deve dar 0
+```
+
+Se usou outro `--project`, troque o nome. Nunca rode isso com o projeto de produção.
 
 ## Matriz das 10 provas obrigatórias
 
@@ -82,7 +103,8 @@ A saída imprime apenas `igual`/`diferente`, contagens por tabela, tempos da vol
 - A fase 0 não apaga nem altera tabelas, colunas ou dados de negócio.
 - Os papéis (`finah_app`, `finah_provisioner`, `finah_admin`) e a troca de dono dos objetos de `public`/`drizzle` **não atrapalham** a versão anterior: na volta completa, a versão anterior volta a conectar como superusuário, que ignora dono e permissão.
 - A volta automática só da imagem (`finah:previous`) também funciona porque o código anterior do `app` e do `worker` só executa DML (nenhum `CREATE`/`ALTER`/`DROP`/`TRUNCATE` fora das migrações), desde que o `migrate` no Compose novo aceite a imagem anterior sem `dist/roles.mjs` (validado no passo 4 do ensaio).
-- **Limite conhecido da volta só de imagem:** se o primeiro `roles.mjs` falhar, os papéis não existem, o `migrate` antigo não entra como provisioner e `app`/`worker` não sobem. Nesse caso a volta correta é **Compose e imagem juntos**, ou falhar fechada com os contêineres antigos ainda de pé; **nunca** devolver o superusuário a `app`/`worker`. O passo 4b do ensaio prova esse comportamento. Hoje o `deploy.yml` só confere se as 2 senhas existem no `.env` (EDU-77); a trava de formato (só letras e números, tamanho mínimo, 3 senhas distintas) e a volta automática completa ficam na EDU-114, pré-requisito da produção da fase 0.
+- **Limite conhecido da volta só de imagem:** se o primeiro `roles.mjs` falhar, os papéis não existem, o `migrate` antigo não entra como provisioner e `app`/`worker` novos não sobem (a volta automática de hoje falha fechada e os contêineres antigos continuam de pé). Nesse caso a volta correta é **Compose e imagem juntos**, ou falhar fechada com os contêineres antigos ainda de pé; **nunca** devolver o superusuário a `app`/`worker`. O passo 4b do ensaio prova esse comportamento. Hoje o `deploy.yml` só confere se as 2 senhas existem no `.env` (EDU-77); a trava de formato (só letras e números, tamanho mínimo, 3 senhas distintas) e a volta automática completa ficam na EDU-114, pré-requisito da produção da fase 0.
+- **Regra do superusuário (EDU-114):** devolver `app`/`worker` ao superusuário só é permitido **na primeira publicação da fase 0**, restaurando a cópia fiel do Compose anterior (copiada no servidor antes de enviar o novo, conferida por hash). Depois do primeiro deploy bem-sucedido da fase 0, a volta nunca mais devolve o superusuário: se só restar esse caminho, a volta termina vermelha, avisa, e a nova tentativa só com o Eduardo presente.
 - Os papéis novos permanecem criados no Postgres, sem uso, sem impacto nos dados ou no backup.
 
 ### Opção A — Volta rápida (só a imagem anterior, mantendo o Compose novo)
