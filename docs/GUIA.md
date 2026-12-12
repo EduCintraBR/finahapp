@@ -119,10 +119,10 @@ Para conferir tudo de uma vez numa máquina com Docker: `bash scripts/compose-sm
 
 O deploy se recusa a rodar quando sobra um destes arquivos na pasta de estado (`/var/lib/finah-deploy`). Os dois podem existir juntos.
 
-| Arquivo               | O que quer dizer                                                                                    |
-| --------------------- | --------------------------------------------------------------------------------------------------- |
-| `publicacao-pendente` | A última publicação não terminou. O que está no servidor pode nunca ter funcionado.                 |
-| `rollback-travado`    | A volta automática tentou devolver o Compose de antes da fase 0. Os próximos deploys estão parados. |
+| Arquivo               | O que quer dizer                                                                                               |
+| --------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `publicacao-pendente` | A última publicação não terminou. O que está no servidor pode nunca ter funcionado.                            |
+| `rollback-travado`    | A volta (automática ou a do passo 3) devolveu o Compose de antes da fase 0. Os próximos deploys estão parados. |
 
 **O arquivo `fase0-aplicada` nunca é apagado**, em nenhum caso.
 
@@ -133,21 +133,22 @@ Regras para não vazar senha:
 
 Antes de começar, abra a aba **Actions** no GitHub e confirme que **nenhum "Deploy" está rodando**: durante uma publicação normal o `publicacao-pendente` existe e está certo.
 
-**Passo 1. Olhar o que está no ar** (só leitura, pode repetir). No servidor, como root:
+**Passo 1. Olhar o que está no ar** (só leitura, pode repetir). No servidor, como root. Faça todos os passos **no mesmo terminal**: os blocos seguintes usam o `cd` e o `E=` daqui. Se fechar, rode de novo essas duas linhas.
 
 ```bash
 cd /opt/finah
 E=/var/lib/finah-deploy
 ls "$E"
 cat "$E/publicacao-pendente" 2>/dev/null   # hora (UTC) em que a publicação começou
-docker compose ps
+docker compose ps -a
 docker inspect -f '{{.Name}} {{.State.Status}} {{.State.Health.Status}} criado={{.Created}} imagem={{.Image}}' finah-app-1 finah-worker-1
 echo "local    $(docker image inspect -f '{{.Id}}' finah:local)"
 echo "previous $(docker image inspect -f '{{.Id}}' finah:previous)"
 curl -fsS https://finahapp.com/api/health; echo
+curl -fsS https://finahapp.com/login | grep -q Finah && echo LOGIN-OK
 ```
 
-"No ar e saudável" quer dizer: `app` e `worker` com `running healthy`, o `docker compose ps` sem nenhum serviço parado, reiniciando ou `unhealthy`, e o último comando respondendo `{"ok":true}`.
+"No ar e saudável" quer dizer: `app` e `worker` com `running healthy`; o `docker compose ps -a` sem nenhum serviço parado, reiniciando ou `unhealthy` (só o `migrate` aparece parado, com `Exited (0)`, e isso é normal); o health respondendo `{"ok":true}`; e a última linha mostrando `LOGIN-OK`.
 
 Se existir `publicacao-pendente`, siga o passo 2. Se existir **só** `rollback-travado`, vá direto para [a volta travada](#volta-travada-rollback-travado).
 
@@ -169,13 +170,22 @@ Se existir `publicacao-pendente`, siga o passo 2. Se existir **só** `rollback-t
 
 `NAO-BATE` (ou erro): **pare** e chame o DevOps.
 
-3b. Se `ls "$E"` mostrou `fase0-aplicada`, a cópia tem de entrar no banco como `finah_app`:
+3b. Veja no `ls "$E"` se existe `fase0-aplicada`.
+
+**Com** `fase0-aplicada`, a cópia tem de entrar no banco como `finah_app`:
 
 ```bash
 grep -E '^  (app|worker):$|^      DATABASE_URL:' "$E/compose.previous.yml"
 ```
 
-Aparecem só nomes de variáveis, sem senha. As linhas abaixo de `app:` **e** de `worker:` têm de começar com `postgres://finah_app:`. Se alguma não começar, **não devolva**: chame o DevOps.
+Aparecem só nomes de variáveis, sem senha. Tem de sair uma linha `DATABASE_URL` debaixo de `app:` **e** outra debaixo de `worker:`, as duas começando com `postgres://finah_app:`. Linha faltando ou diferente: **não devolva**, chame o DevOps.
+
+**Sem** `fase0-aplicada`, a cópia é a de antes da fase 0 (`app` e `worker` entram no banco como superusuário, o usuário que manda em tudo). Pode devolver, mas **antes do 3c** grave a trava, como a volta automática faz:
+
+```bash
+date -u +%Y-%m-%dT%H:%M:%SZ > "$E/rollback-travado"
+echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) volta-manual-superusuario-travada" >> "$E/historico.log"
+```
 
 3c. Devolver e subir:
 
@@ -196,7 +206,7 @@ Se também existir `rollback-travado`, continue abaixo.
 
 #### Volta travada (`rollback-travado`)
 
-A volta já devolve o Compose anterior sozinha, então **não há nada para copiar**. Só confira que é ele que está no ar (rode antes o passo 1):
+O Compose anterior já foi devolvido (pela volta automática ou por você no passo 3), então **não há nada para copiar**. Só confira que é ele que está no ar (rode antes o passo 1):
 
 ```bash
 cmp /opt/finah/docker-compose.yml "$E/compose.previous.yml" && echo IGUAL || echo DIFERENTE
