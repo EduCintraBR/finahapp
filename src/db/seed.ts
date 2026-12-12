@@ -6,7 +6,9 @@
  *  - conta principal: criada uma única vez. O saldo inicial NUNCA é alterado por um novo seed,
  *    porque mudaria o saldo derivado de todo o histórico.
  *
- * Uso apenas em desenvolvimento e testes: `pnpm db:seed` (recusa `NODE_ENV=production` e fica fora da imagem de produção).
+ * Uso apenas em desenvolvimento e testes: `pnpm db:seed` (só roda com `NODE_ENV=development` ou `test` e fica fora da
+ * imagem de produção). O `pnpm db:seed` usa `development` por padrão (`scripts/seed-dev.env`), mas um `NODE_ENV` do
+ * ambiente ou do `.env` vence esse padrão.
  */
 import { pathToFileURL } from 'node:url';
 import { eq, sql } from 'drizzle-orm';
@@ -93,12 +95,16 @@ export type SeedReport = {
   accountCreated: boolean;
 };
 
+/** Lista de permissão (EDU-113): qualquer outro valor, inclusive NODE_ENV ausente ou vazio, é recusado. */
+const SEED_ALLOWED_NODE_ENVS = new Set(['development', 'test']);
+
 export function assertSeedAllowed(env: Record<string, string | undefined> = process.env): void {
-  if (env.NODE_ENV?.trim().toLowerCase() === 'production') {
-    throw new Error(
-      'O seed não pode rodar com NODE_ENV=production (ele sobrescreve senhas de usuários). Use apenas em desenvolvimento ou testes.',
-    );
-  }
+  const raw = env.NODE_ENV;
+  if (raw !== undefined && SEED_ALLOWED_NODE_ENVS.has(raw.trim().toLowerCase())) return;
+  const received = raw === undefined ? 'NODE_ENV ausente' : `NODE_ENV=${JSON.stringify(raw)}`;
+  throw new Error(
+    `O seed só roda com NODE_ENV=development ou NODE_ENV=test (recebido: ${received}). Ele sobrescreve senhas de usuários.`,
+  );
 }
 
 export async function seed(db: AnyDB, config: SeedConfig): Promise<SeedReport> {

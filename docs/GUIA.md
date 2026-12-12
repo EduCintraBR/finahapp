@@ -96,9 +96,12 @@ Testes de navegador (Playwright, tela de celular): `docker compose up -d db` e d
    ```bash
    docker compose --profile vps up -d --build
    ```
-4. Acesse `https://<DOMAIN>` e entre com cada um dos dois usuários.
+4. Crie os usuários pela cópia do banco. Uma produção nova sobe **sem usuários**: o seed não vai para a produção e ainda não há cadastro nem convite (o seed sai de vez com os convites do painel, nas fases 4 e 5 do plano de várias Famílias). Até lá, o único caminho é copiar o banco da sua máquina, que já tem os dois usuários:
+   1. Na sua máquina, com o Docker local ligado e o banco local com os dois usuários: `VPS=deploy@<ip-da-vps> bash scripts/sync-db-to-vps.sh` (detalhes em "Copiar os dados do banco local para a VPS", abaixo). O script substitui o banco da VPS pelo local e confere as contagens.
+   2. O script termina com `docker compose up -d` na VPS: o `migrate` recria os papéis do banco e troca os donos a cada subida. Se ele parar no meio, rode na VPS `cd /opt/finah && docker compose up -d` antes de testar.
+5. Acesse `https://<DOMAIN>` e entre com cada um dos dois usuários. O 2FA copiado só vale se o `AUTH_SECRET` da VPS for o mesmo da sua máquina; se for diferente, zere o 2FA dos dois (comando em "Segurança") e cada um cadastra o autenticador de novo no 1º login.
 
-O seed (`pnpm db:seed`) é só para desenvolvimento e testes: ele fica fora da imagem de produção e se recusa a rodar com `NODE_ENV=production`. Para a carga inicial de uma produção nova a partir do banco local, use o fluxo de cópia do banco abaixo (`scripts/sync-db-to-vps.sh`).
+O seed (`pnpm db:seed`) é só para desenvolvimento e testes: ele fica fora da imagem de produção e só roda com `NODE_ENV=development` ou `NODE_ENV=test` (qualquer outro valor, inclusive vazio, é recusado). O `pnpm db:seed` usa `development` por padrão (`scripts/seed-dev.env`); um `NODE_ENV` do ambiente ou do `.env` vence esse padrão.
 
 O serviço `migrate` garante os papéis do banco (`dist/roles.mjs` com o superusuário), aplica as migrações como `finah_provisioner` e reaplica as permissões a cada `up`, antes de `app` e `worker` subirem. `app` e `worker` conectam como `finah_app` (sem superusuário nem `FINAH_PROVISIONER_DB_PASSWORD` no ambiente); o superusuário fica restrito a `db`, `migrate` e `backup`. O workflow `deploy.yml` confere antes do backup se `FINAH_APP_DB_PASSWORD` e `FINAH_PROVISIONER_DB_PASSWORD` estão definidas no `.env` da VPS e para antes de qualquer alteração se alguma faltar.
 Os logs de todos os containers têm rotação (`x-logging` no Compose: até 5 arquivos de 10 MB por container); vale a partir do próximo `up`, que recria os containers.
@@ -121,7 +124,15 @@ Na VPS de dev: código em `/opt/finah-dev` (checkout git da `dev`; dono: usuári
 
 - **Deploy**: todo push na `dev` roda o CI e publica aqui (`deploy-dev.yml`) a partir de um runner da GitHub, que entra na tailnet como nó efêmero `tag:ci` (a ACL só libera a porta 22 deste servidor) e manda por SSH só o SHA do commit. A chave de deploy tem _forced command_: só roda `/usr/local/bin/finah-dev-deploy` (cópia de `scripts/deploy-dev-remote.sh`), que confere o SHA contra a `origin/dev`, faz checkout, build, espera os healthchecks e volta para a versão anterior se falhar, sem backup prévio (ambiente descartável). Não há runner self-hosted (repo público). Configuração, segredos e remoção do runner antigo: [DEPLOY-DEV.md](DEPLOY-DEV.md).
 
-- **Dados**: só **dados fictícios** (seed com usuários e senhas de teste, diferentes da produção). Nunca copie o banco de produção para cá: o dev existe para testar, não para guardar dados reais. Para zerar: `docker compose -p finah-dev down -v`, `up -d` e rode `pnpm db:seed` contra o Postgres de dev (fora de `NODE_ENV=production`, já que o seed não vai na imagem final). O login também pede 2FA: cada um cadastra um autenticador de dev no 1º login.
+- **Dados**: só **dados fictícios** (seed com usuários e senhas de teste, diferentes da produção). Nunca copie o banco de produção para cá: o dev existe para testar, não para guardar dados reais. Para zerar (o servidor de dev só tem Docker, sem Node nem pnpm), em `/opt/finah-dev`:
+
+  ```bash
+  docker compose -p finah-dev down -v
+  docker compose -p finah-dev up -d --build
+  bash scripts/seed-dev.sh finah-dev
+  ```
+
+  O `seed-dev.sh` faz o build do estágio `build` do Dockerfile (o seed não vai na imagem final) e roda o seed com `NODE_ENV=development`, como `finah_app`, com os `SEED_*` do `.env` de dev (o mesmo caminho do `compose-smoke.sh`). Ele recusa o projeto `finah` (produção), um `.env` com `NODE_ENV=production` e um projeto sem o app no ar. O login também pede 2FA: cada um cadastra um autenticador de dev no 1º login.
 
 **Atualizar a produção** (na sua máquina, na raiz do projeto):
 
