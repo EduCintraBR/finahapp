@@ -99,7 +99,11 @@ const DOCKER_STUB = [
   '  run)',
   '    if [ "${STUB_OLD_HAS_ROLES:-0}" = 1 ]; then exit 0; else exit 1; fi',
   '    ;;',
-  '  image|tag|build)',
+  '  image)',
+  '    if [ "${2:-}" = inspect ] && [[ "${3:-}" == *-app:new ]] && [ "${STUB_IMAGE_EXISTS:-0}" != 1 ]; then exit 1; fi',
+  '    exit 0',
+  '    ;;',
+  '  tag|build)',
   '    exit 0',
   '    ;;',
   '  compose)',
@@ -255,6 +259,10 @@ const DOCKER_STUB = [
   '            sql="$(cat)"',
   '          fi',
   '          if [ "$pguser" = finah_app ]; then',
+  '            if [ "${STUB_PSQL_AUTHFAIL:-0}" = 1 ]; then',
+  '              echo "FATAL: password authentication failed" >&2',
+  '              exit 2',
+  '            fi',
   '            if grep -Eqi \'^(create table|drop table|update public\\.audit_log|delete from public\\.audit_log)\' <<<"$sql"; then',
   '              echo "ERROR: permission denied" >&2',
   '              exit 1',
@@ -464,9 +472,7 @@ function runEnsaio(args: string[] = [], env: Record<string, string> = {}) {
       NGINX_CONF,
       '--old-image',
       'finah:local',
-      '--new-image',
-      'finah-f0:test',
-      '--skip-build',
+      ...(env.TEST_BUILD === '1' ? [] : ['--new-image', 'finah-f0:test', '--skip-build']),
       ...args,
     ],
     {
@@ -509,6 +515,8 @@ describe('trava contra produção (para antes de qualquer escrita)', () => {
     ['COMPOSE_PROJECT_NAME=finah', [], { COMPOSE_PROJECT_NAME: 'finah' }],
     ['--app-port 3000', ['--app-port', '3000'], {}],
     ['--db-port 5432', ['--db-port', '5432'], {}],
+    ['--db-port 5433', ['--db-port', '5433'], {}],
+    ['--app-port 3001', ['--app-port', '3001'], {}],
     ['--app-port 443', ['--app-port', '443'], {}],
   ])('recusa %s antes de criar arquivos ou chamar docker compose', (_, args, env) => {
     const r = runEnsaio(args, env);
@@ -611,6 +619,19 @@ describe('trava contra produção (para antes de qualquer escrita)', () => {
     expect(r.code).toBe(2);
     expect(r.stderr).toContain('etiqueta de imagem reservada');
     expectNoWrites(r.calls);
+  });
+
+  it('falha se a imagem padrão do ensaio já existe (sobra de execução anterior)', () => {
+    const r = runEnsaio([], { STUB_IMAGE_EXISTS: '1', TEST_BUILD: '1' });
+    expect(r.code).not.toBe(0);
+    expect(r.stdout + r.stderr).toContain('imagem do ensaio já existe');
+  });
+
+  it('recusa --db-port 5433 mesmo sem DB_PORT no .env da produção', () => {
+    writeFileSync(join(PROD_DIR, '.env'), 'FOO=bar\n');
+    const r = runEnsaio(['--db-port', '5433']);
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain('TRAVA:');
   });
 
   it('recusa pasta de backups que já existe', () => {
@@ -781,6 +802,11 @@ describe('fluxo completo do ensaio, provas da Cibersecurity e higiene da saída'
       'Compose renderizado publicando porta fora das portas do ensaio',
       { STUB_CFG_BAD_PORT: '1' },
       'porta publicada fora das portas do ensaio',
+    ],
+    [
+      'recusa que falha por senha errada, não por permissão',
+      { STUB_PSQL_AUTHFAIL: '1' },
+      'falhou por outro motivo',
     ],
     [
       'credencial privilegiada em app/worker na volta só de imagem (passo 4)',

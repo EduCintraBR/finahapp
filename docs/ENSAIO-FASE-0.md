@@ -27,7 +27,7 @@ Opções úteis:
 
 - `--dump <arquivo>`: usa um dump específico (somente leitura; o script faz uma cópia local dentro da pasta temporária).
 - `--old-image <img:tag>`: imagem da versão atual em produção (padrão: `finah:local`).
-- `--new-image <img:tag>`: usa uma imagem já construída da fase 0 em vez de fazer build durante o ensaio.
+- `--new-image <img:tag>`: usa uma imagem já construída da fase 0 em vez de fazer build durante o ensaio. Sem essa opção, o script sempre constrói `<projeto>-app:new` e **falha** se essa etiqueta já existir (sobra de execução morta): remova com `docker rmi` e rode de novo.
 - `--project <nome>`: nome do projeto Compose separado (padrão: `finah-ensaio-f0`).
 - `--work-dir <pasta>`: pasta temporária do ensaio. Tem que **não existir** e a pasta pai tem que existir; o script a cria e só ele a apaga no fim. Pasta existente é recusada, para a limpeza nunca apagar dados de outra pessoa.
 - `ENS_BACKUP_DIR=<pasta>` (variável de ambiente): pasta dos backups do ensaio. Também tem que não existir, e não pode ser nem ficar dentro do `BACKUP_DIR` real do `.env` de produção.

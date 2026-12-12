@@ -328,8 +328,10 @@ ENS_LOGIN_PASS="$(rand_alnum)"
 
 OLD_BACKUP_IMAGE="${ENS_OLD_BACKUP_IMAGE:-${PROJECT}-backup:old}"
 NEW_BACKUP_IMAGE="${ENS_NEW_BACKUP_IMAGE:-${PROJECT}-backup:new}"
+NEW_IMAGE_DEFAULT=0
 if [ -z "$NEW_IMAGE" ]; then
   NEW_IMAGE="${PROJECT}-app:new"
+  NEW_IMAGE_DEFAULT=1
 fi
 
 # Procura as 3 senhas do ensaio num texto de logs lido da entrada padrão. Retorna 0 se achou alguma (nunca imprime).
@@ -671,7 +673,14 @@ if [ "$SKIP_BUILD" != 1 ]; then
     docker build -q -t "$OLD_BACKUP_IMAGE" "$PROD_DIR/docker/backup" >/dev/null
     EPHEMERAL_IMAGES+=("$OLD_BACKUP_IMAGE")
   fi
-  if ! docker image inspect "$NEW_IMAGE" >/dev/null 2>&1; then
+  if [ "$NEW_IMAGE_DEFAULT" = 1 ]; then
+    # Imagem padrão do ensaio: nunca reaproveita sobra de execução morta; sempre reconstrói.
+    if docker image inspect "$NEW_IMAGE" >/dev/null 2>&1; then
+      fail "imagem do ensaio já existe (sobra de execução anterior): remova com 'docker rmi $NEW_IMAGE' e rode de novo"
+    fi
+    docker build -q -t "$NEW_IMAGE" "$NEW_DIR" >/dev/null
+    EPHEMERAL_IMAGES+=("$NEW_IMAGE")
+  elif ! docker image inspect "$NEW_IMAGE" >/dev/null 2>&1; then
     docker build -q -t "$NEW_IMAGE" "$NEW_DIR" >/dev/null
     EPHEMERAL_IMAGES+=("$NEW_IMAGE")
   fi
@@ -888,13 +897,19 @@ AUDIT_EXTRA_GRANTS="$(dc compose-new exec -T backup psql -X -q -tA -v ON_ERROR_S
 
 # Testes negativos reais como finah_app.
 app_sql_must_fail() {
-  local label="$1" sql="$2"
-  if dc compose-new exec -T -e PGUSER=finah_app -e PGPASSWORD="$ENS_APP_PASS" backup \
-      psql -X -q -v ON_ERROR_STOP=1 -c "$sql" >/dev/null 2>&1; then
+  local label="$1" sql="$2" err rc=0
+  err="$(dc compose-new exec -T -e PGUSER=finah_app -e PGPASSWORD="$ENS_APP_PASS" backup \
+      psql -X -q -v ON_ERROR_STOP=1 -c "$sql" 2>&1 >/dev/null)" || rc=$?
+  if [ "$rc" = 0 ]; then
     say "  negativo_${label}: fail (era esperado recusar)"
     return 1
   fi
-  say "  negativo_${label}: pass (recusado)"
+  # Só conta como recusa de permissão (42501); senha errada ou queda de conexão não provam nada.
+  if ! grep -Eqi 'permission denied|must be owner|42501' <<<"$err"; then
+    say "  negativo_${label}: fail (falhou por outro motivo, não por permissão)"
+    return 1
+  fi
+  say "  negativo_${label}: pass (recusado por permissão)"
 }
 
 PROVA3_OK=1
