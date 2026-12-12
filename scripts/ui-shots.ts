@@ -1017,6 +1017,8 @@ const AFTER_LOAD: Record<string, (page: Page) => Promise<void>> = {
 };
 
 async function main() {
+  // o seed só roda com NODE_ENV development ou test (EDU-113); o `next dev` abaixo herda este valor
+  Object.assign(process.env, { NODE_ENV: process.env.NODE_ENV ?? 'development' });
   const hoje = today();
   console.log(`ui:shots → ${OUT} (banco ${DB_NAME}, hoje ${hoje})`);
   await resetDatabase(hoje);

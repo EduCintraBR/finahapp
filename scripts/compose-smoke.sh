@@ -48,12 +48,20 @@ docker compose exec -T app sh -c 'test ! -e /app/dist/seed.mjs && test ! -e /app
   || fail "dist/seed.mjs não deveria estar na imagem de produção"
 SEED_DATABASE_URL="postgres://${PG_USER}:${PG_PASS}@db:5432/${PG_DB}"
 docker build --target build -q -t finah-seed-smoke:local . >/dev/null
-# Prova que o seed se recusa a rodar com NODE_ENV=production antes de conectar.
-if docker run --rm --network "container:$(docker compose ps -q app)" \
+# Prova que o seed se recusa a rodar com NODE_ENV=production antes de conectar: sai com 1 e a mensagem é a da guarda
+# (qualquer outra falha, como imagem quebrada ou erro de conexão, não conta como recusa).
+seed_rc=0
+seed_err="$(docker run --rm --network "container:$(docker compose ps -q app)" \
   -e NODE_ENV=production -e DATABASE_URL="$SEED_DATABASE_URL" \
-  finah-seed-smoke:local node dist/seed.mjs >/dev/null 2>&1; then
-  fail "seed não deveria rodar com NODE_ENV=production"
-fi
+  finah-seed-smoke:local node dist/seed.mjs 2>&1 >/dev/null)" || seed_rc=$?
+[ "$seed_rc" = 1 ] || fail "seed com NODE_ENV=production deveria sair com 1 (saiu com $seed_rc)"
+case "$seed_err" in
+  *'O seed só roda com NODE_ENV=development ou NODE_ENV=test (recebido: NODE_ENV="production")'*) ;;
+  *) fail "seed com NODE_ENV=production falhou sem a mensagem de recusa da guarda" ;;
+esac
+case "$seed_err" in
+  *'[seed] falhou'*) fail "seed com NODE_ENV=production tentou conectar antes de recusar" ;;
+esac
 docker run --rm --network "container:$(docker compose ps -q app)" \
   -e NODE_ENV=development \
   -e DATABASE_URL="$SEED_DATABASE_URL" \

@@ -2,7 +2,7 @@
 #   cp .env.example .env   (preencha)
 #   docker compose up -d --build                  # app, db, worker, backup (+ migrate one-shot)
 #   docker compose --profile vps up -d --build    # + caddy com HTTPS (VPS com domínio)
-#   docker compose run --rm app node dist/seed.mjs
+#   seed (só dev, fica fora da imagem): bash scripts/seed-dev.sh <projeto>   (ver docs/GUIA.md)
 name: finah
 
 # Rotação dos logs de TODOS os serviços (db, migrate, app, worker, backup, caddy): sem isso o json-file do Docker
