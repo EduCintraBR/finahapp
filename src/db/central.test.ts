@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { assertDatabaseName, CENTRAL_GRANTS, createRestrictedDatabase, grantStatement } from './central';
+import {
+  assertDatabaseName,
+  CENTRAL_GRANTS,
+  createRestrictedDatabase,
+  grantStatement,
+  restrictSystemDatabases,
+} from './central';
 import type { SqlExecutor } from './roles';
 
 function fakeSql(exists: boolean) {
@@ -30,12 +36,31 @@ describe('createRestrictedDatabase (EDU-80)', () => {
   });
 
   it('recusa nome fora do padrão antes de tocar no banco', async () => {
-    for (const name of ['', 'Finah', 'a-b', 'x"; DROP', '1abc', 'a'.repeat(64)]) {
+    for (const name of [
+      '',
+      'Finah',
+      'a-b',
+      'x"; DROP',
+      '1abc',
+      'a'.repeat(64),
+      'postgres',
+      'template0',
+      'template1',
+    ]) {
       const { sql, calls } = fakeSql(false);
       await expect(createRestrictedDatabase(sql, name)).rejects.toThrow('Nome de banco inválido.');
       expect(calls).toEqual([]);
     }
     expect(assertDatabaseName('hh_0123456789ab')).toBe('hh_0123456789ab');
+  });
+
+  it('restrictSystemDatabases tira CONNECT e TEMPORARY de PUBLIC em postgres e template1', async () => {
+    const { sql, calls } = fakeSql(true);
+    await restrictSystemDatabases(sql);
+    expect(calls).toEqual([
+      'REVOKE CONNECT, TEMPORARY ON DATABASE "postgres" FROM PUBLIC',
+      'REVOKE CONNECT, TEMPORARY ON DATABASE "template1" FROM PUBLIC',
+    ]);
   });
 });
 
@@ -46,9 +71,27 @@ describe('CENTRAL_GRANTS (condição C1)', () => {
     expect(app.filter((g) => g.table === 'households').map((g) => g.privilege)).toEqual(['SELECT']);
   });
 
-  it('finah_admin só faz INSERT em admin_audit', () => {
+  it('finah_admin só faz INSERT em admin_audit, sem id nem created_at', () => {
     const audit = CENTRAL_GRANTS.filter((g) => g.table === 'admin_audit');
-    expect(audit).toEqual([{ table: 'admin_audit', role: 'finah_admin', privilege: 'INSERT' }]);
+    expect(audit).toEqual([
+      {
+        table: 'admin_audit',
+        role: 'finah_admin',
+        privilege: 'INSERT',
+        columns: ['admin_user_id', 'action', 'household_id', 'target_account_id', 'detail'],
+      },
+    ]);
+  });
+
+  it('finah_app só muda o status do pedido de exclusão e não grava status, prova nem conclusão ao criar', () => {
+    const del = CENTRAL_GRANTS.filter((g) => g.table === 'deletion_requests' && g.role === 'finah_app');
+    expect(del.find((g) => g.privilege === 'UPDATE')?.columns).toEqual(['status']);
+    expect(del.find((g) => g.privilege === 'INSERT')?.columns).toEqual([
+      'kind',
+      'household_id',
+      'requested_by_account_id',
+      'execute_after',
+    ]);
   });
 
   it('monta GRANT de tabela e de coluna com identificadores entre aspas', () => {

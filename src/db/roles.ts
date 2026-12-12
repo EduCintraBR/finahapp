@@ -382,7 +382,13 @@ export async function applyRoles(sql: postgres.Sql, passwords: RolePasswords): P
   });
 }
 
-const isMain = process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
+// O nome do arquivo também conta: empacotado junto em outro script (dist/central.mjs), `import.meta.url` é o do
+// pacote, e sem isso este bloco rodaria lá também.
+const entry = process.argv[1];
+const isMain =
+  entry !== undefined &&
+  import.meta.url === pathToFileURL(entry).href &&
+  /(^|[\\/])roles\.(ts|mjs)$/.test(entry);
 if (isMain) {
   let config: RolesConfig;
   try {

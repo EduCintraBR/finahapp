@@ -427,6 +427,39 @@ describe('contrato de menor privilégio no Compose e worker (EDU-77)', () => {
     expect(secondRoles).toBeGreaterThan(migrateCall);
   });
 
+  it('migrate prepara o central depois da Família, cada passo só com a credencial dele (EDU-80)', () => {
+    const body = section('migrate');
+    expect(body).toContain('if [ -f dist/central.mjs ]');
+    const lines = body.split('\n');
+    const stepLine = (step: string) => {
+      const found = lines.filter((l) => l.includes(`node dist/central.mjs ${step}`));
+      expect(found).toHaveLength(1);
+      return found[0]!;
+    };
+    const prepare = stepLine('prepare');
+    const migrateStep = stepLine('migrate');
+    const grants = stepLine('grants');
+    for (const superLine of [prepare, grants]) {
+      expect(superLine).toContain('DATABASE_URL="$$ADMIN_DATABASE_URL"');
+      expect(superLine).toMatch(/unset [^;]*PROVISIONER_DATABASE_URL/);
+    }
+    expect(migrateStep).toContain('DATABASE_URL="$$PROVISIONER_DATABASE_URL"');
+    expect(migrateStep).toMatch(/unset [^;]*ADMIN_DATABASE_URL/);
+    for (const line of [prepare, migrateStep, grants]) {
+      expect(line).toMatch(/unset [^;]*FINAH_APP_DB_PASSWORD/);
+      expect(line).toMatch(/unset [^;]*FINAH_PROVISIONER_DB_PASSWORD/);
+    }
+    const lastRoles = body.lastIndexOf('node dist/roles.mjs');
+    expect(body.indexOf(prepare)).toBeGreaterThan(lastRoles);
+    expect(body.indexOf(migrateStep)).toBeGreaterThan(body.indexOf(prepare));
+    expect(body.indexOf(grants)).toBeGreaterThan(body.indexOf(migrateStep));
+  });
+
+  it('a imagem leva drizzle-central/ e o build gera dist/central.mjs', () => {
+    expect(readFileSync('Dockerfile', 'utf8')).toContain('/app/drizzle-central ./drizzle-central');
+    expect(readFileSync('scripts/build-scripts.mjs', 'utf8')).toContain("central: 'src/db/central-setup.ts'");
+  });
+
   it('worker inicializa PgBoss com createSchema: false', () => {
     const workerSrc = readFileSync('src/worker/index.ts', 'utf8');
     expect(workerSrc).toMatch(/new PgBoss\(\{[^}]*createSchema:\s*false[^}]*\}\)/);

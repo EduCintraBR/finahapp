@@ -20,7 +20,7 @@ Leia antes de qualquer tarefa de domínio: `docs/SPEC.md` (regras e decisões) e
 
 (manter esta lista atualizada)
 
-- `pnpm dev` · `pnpm build` (Next standalone + `dist/{worker,migrate,seed}.mjs`) · `pnpm lint` · `pnpm typecheck` (`next typegen && tsc`)
+- `pnpm dev` · `pnpm build` (Next standalone + os scripts de `dist/` que rodam fora do Next: worker, migrate, papéis e banco central) · `pnpm lint` · `pnpm typecheck` (`next typegen && tsc`)
 - `pnpm format` / `pnpm format:check` (Prettier; o CI checa)
 - `pnpm test` (unit + domínio, `src/**/*.test.ts`) · `pnpm test:acceptance` (PGlite + migrações, `tests/acceptance/`)
 - `pnpm test:e2e` (Playwright/Chromium em 375px contra `next dev :3100` com `NEXT_DIST_DIR=.next-e2e`, que roda ao lado do `pnpm dev` do dia a dia, e o banco **separado** `finah_e2e`; precisa de `docker compose up -d db`)

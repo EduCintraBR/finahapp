@@ -46,29 +46,34 @@ export const deletionStatus = pgEnum('deletion_status', [
 ]);
 
 /** Login de quem usa o app. O `id` é o mesmo de `users.id` no banco da Família (as FKs de lá continuam valendo). */
-export const accounts = pgTable('accounts', {
-  id: pk(),
-  email: varchar('email', { length: 160 }).notNull().unique(),
-  name: varchar('name', { length: 80 }).notNull(),
-  passwordHash: text('password_hash').notNull(), // argon2id
-  totpSecret: text('totp_secret'), // cifrado (AES-256-GCM), como em `users`
-  totpPendingSecret: text('totp_pending_secret'),
-  totpEnabledAt: timestamp('totp_enabled_at', { withTimezone: true }),
-  totpLastStep: bigint('totp_last_step', { mode: 'number' }),
-  recoveryCodeHashes: text('recovery_code_hashes')
-    .array()
-    .notNull()
-    .default(sql`'{}'::text[]`),
-  pendingRecoveryCodeHashes: text('pending_recovery_code_hashes')
-    .array()
-    .notNull()
-    .default(sql`'{}'::text[]`),
-  sessionVersion: integer('session_version').notNull().default(1),
-  status: accountStatus('status').notNull().default('active'),
-  createdAt: createdAt(),
-  updatedAt: updatedAt(),
-  lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
-});
+export const accounts = pgTable(
+  'accounts',
+  {
+    id: pk(),
+    email: varchar('email', { length: 160 }).notNull().unique(),
+    name: varchar('name', { length: 80 }).notNull(),
+    passwordHash: text('password_hash').notNull(), // argon2id
+    totpSecret: text('totp_secret'), // cifrado (AES-256-GCM), como em `users`
+    totpPendingSecret: text('totp_pending_secret'),
+    totpEnabledAt: timestamp('totp_enabled_at', { withTimezone: true }),
+    totpLastStep: bigint('totp_last_step', { mode: 'number' }),
+    recoveryCodeHashes: text('recovery_code_hashes')
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    pendingRecoveryCodeHashes: text('pending_recovery_code_hashes')
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    sessionVersion: integer('session_version').notNull().default(1),
+    status: accountStatus('status').notNull().default('active'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
+  },
+  // O app grava o e-mail já em minúsculas (`authenticate.ts`); o banco garante (sem duas contas por caixa).
+  (t) => [check('accounts_email_lower', sql`${t.email} = lower(${t.email})`)],
+);
 
 /**
  * Uma Família e o banco dela. `db_name` nasce no próprio banco (`hh_` + 12 hex aleatórios), nunca vem do usuário;
@@ -107,22 +112,26 @@ export const memberships = pgTable(
   (t) => [index('memberships_household_idx').on(t.householdId)],
 );
 
-export const adminUsers = pgTable('admin_users', {
-  id: pk(),
-  email: varchar('email', { length: 160 }).notNull().unique(),
-  passwordHash: text('password_hash').notNull(),
-  totpSecret: text('totp_secret'),
-  totpPendingSecret: text('totp_pending_secret'),
-  totpEnabledAt: timestamp('totp_enabled_at', { withTimezone: true }),
-  totpLastStep: bigint('totp_last_step', { mode: 'number' }),
-  recoveryCodeHashes: text('recovery_code_hashes')
-    .array()
-    .notNull()
-    .default(sql`'{}'::text[]`),
-  sessionVersion: integer('session_version').notNull().default(1),
-  createdAt: createdAt(),
-  updatedAt: updatedAt(),
-});
+export const adminUsers = pgTable(
+  'admin_users',
+  {
+    id: pk(),
+    email: varchar('email', { length: 160 }).notNull().unique(),
+    passwordHash: text('password_hash').notNull(),
+    totpSecret: text('totp_secret'),
+    totpPendingSecret: text('totp_pending_secret'),
+    totpEnabledAt: timestamp('totp_enabled_at', { withTimezone: true }),
+    totpLastStep: bigint('totp_last_step', { mode: 'number' }),
+    recoveryCodeHashes: text('recovery_code_hashes')
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    sessionVersion: integer('session_version').notNull().default(1),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [check('admin_users_email_lower', sql`${t.email} = lower(${t.email})`)],
+);
 
 /** Só o hash do token fica gravado. Convite de titular não tem Família; de cônjuge, tem. */
 export const invites = pgTable(
@@ -166,7 +175,11 @@ export const deletionRequests = pgTable(
     doneAt: timestamp('done_at', { withTimezone: true }),
     proof: jsonb('proof'),
   },
-  (t) => [index('deletion_requests_household_idx').on(t.householdId)],
+  (t) => [
+    index('deletion_requests_household_idx').on(t.householdId),
+    // Sem pedido com carência zero ou no passado (o app não grava `requested_at`).
+    check('deletion_requests_execute_after', sql`${t.executeAfter} > ${t.requestedAt}`),
+  ],
 );
 
 /**
