@@ -109,11 +109,107 @@ O serviço `migrate` garante os papéis do banco (`dist/roles.mjs` com o superus
 
 **Publicação em andamento.** Antes de enviar o código o deploy grava o arquivo `publicacao-pendente` na pasta de estado; ele só some com deploy bom ou volta que subiu. Se sobrar (job cancelado, SSH caído, volta que falhou ou foi recusada), o próximo deploy é recusado, porque o Compose no servidor pode nunca ter subido.
 
-**Liberar um deploy recusado (só o Eduardo).** Conferir no servidor que o `docker-compose.yml` e os containers no ar são os que deveriam estar; só então apagar da pasta de estado o arquivo que a mensagem indica: `publicacao-pendente` (publicação que não terminou) ou `rollback-travado` (volta em superusuário).
+**Liberar um deploy recusado:** nunca apagar o arquivo sem conferir antes. Passo a passo em [Liberar um deploy recusado](#liberar-um-deploy-recusado-só-o-eduardo).
 
 **Pasta de estado (uma vez, à mão, antes da 1ª publicação da fase 0).** Pasta padrão `/var/lib/finah-deploy` (a variável do repositório `DEPLOY_STATE_DIR` troca o caminho): criada como root, com dono o usuário de deploy e modo 700. Sem a pasta, ou com outro dono/modo, o deploy é recusado antes de mexer em qualquer coisa; pasta ausente nunca vale como 1ª publicação. Comandos exatos: ver o passo a passo entregue ao Eduardo.
 Os logs de todos os containers têm rotação (`x-logging` no Compose: até 5 arquivos de 10 MB por container); vale a partir do próximo `up`, que recria os containers.
 Para conferir tudo de uma vez numa máquina com Docker: `bash scripts/compose-smoke.sh` (sobe do zero, faz seed, testa os dois logins, o PWA, o worker e um backup/restore, e derruba tudo no final; **use um `.env` de teste**, porque o script apaga os volumes).
+
+### Liberar um deploy recusado (só o Eduardo)
+
+O deploy se recusa a rodar quando sobra um destes arquivos na pasta de estado (`/var/lib/finah-deploy`). Os dois podem existir juntos.
+
+| Arquivo               | O que quer dizer                                                                                    |
+| --------------------- | --------------------------------------------------------------------------------------------------- |
+| `publicacao-pendente` | A última publicação não terminou. O que está no servidor pode nunca ter funcionado.                 |
+| `rollback-travado`    | A volta automática tentou devolver o Compose de antes da fase 0. Os próximos deploys estão parados. |
+
+**O arquivo `fase0-aplicada` nunca é apagado**, em nenhum caso.
+
+Regras para não vazar senha:
+
+- **Não** rode `docker compose config`, **não** rode `docker inspect` sem o `-f` escrito aqui e **não** abra o `.env`. Os três mostram senhas na tela.
+- Nada que aparecer na tela vai para o Linear, o GitHub ou o chat. Para pedir ajuda, diga em que passo parou e o que veio diferente, com suas palavras.
+
+Antes de começar, abra a aba **Actions** no GitHub e confirme que **nenhum "Deploy" está rodando**: durante uma publicação normal o `publicacao-pendente` existe e está certo.
+
+**Passo 1. Olhar o que está no ar** (só leitura, pode repetir). No servidor, como root:
+
+```bash
+cd /opt/finah
+E=/var/lib/finah-deploy
+ls "$E"
+cat "$E/publicacao-pendente" 2>/dev/null   # hora (UTC) em que a publicação começou
+docker compose ps
+docker inspect -f '{{.Name}} {{.State.Status}} {{.State.Health.Status}} criado={{.Created}} imagem={{.Image}}' finah-app-1 finah-worker-1
+echo "local    $(docker image inspect -f '{{.Id}}' finah:local)"
+echo "previous $(docker image inspect -f '{{.Id}}' finah:previous)"
+curl -fsS https://finahapp.com/api/health; echo
+```
+
+"No ar e saudável" quer dizer: `app` e `worker` com `running healthy`, o `docker compose ps` sem nenhum serviço parado, reiniciando ou `unhealthy`, e o último comando respondendo `{"ok":true}`.
+
+Se existir `publicacao-pendente`, siga o passo 2. Se existir **só** `rollback-travado`, vá direto para [a volta travada](#volta-travada-rollback-travado).
+
+**Passo 2. Decidir pelo que está no ar, não pelo arquivo.** Compare a hora do `publicacao-pendente` com o `criado=` de `app` e `worker` (as duas em UTC):
+
+| `app` e `worker`, os dois iguais                                                                                 | O que está no ar      | O que fazer                                              |
+| ---------------------------------------------------------------------------------------------------------------- | --------------------- | -------------------------------------------------------- |
+| No ar e saudável, criados **depois** da hora do arquivo, `imagem=` igual à `local` e **diferente** da `previous` | A versão **nova**     | Manter o `docker-compose.yml`. Não mexer: vá ao passo 4. |
+| No ar e saudável, criados **antes** da hora do arquivo, `imagem=` igual à `previous`                             | A versão **anterior** | Devolver a cópia: passo 3.                               |
+| Qualquer outra coisa (um novo e outro velho, algo parado, imagem que não bate, contêiner que não existe)         | **Mistura** ou dúvida | **Pare. Não apague nada.** Chame o DevOps e o PM.        |
+
+**Passo 3. Devolver a versão anterior** (só nesse caso). Compose e imagem voltam juntos, nunca um sem o outro.
+
+3a. A cópia tem de estar intacta:
+
+```bash
+[ "$(sha256sum "$E/compose.previous.yml" | cut -d' ' -f1)" = "$(cut -d' ' -f1 "$E/compose.previous.sha256")" ] && echo BATE || echo NAO-BATE
+```
+
+`NAO-BATE` (ou erro): **pare** e chame o DevOps.
+
+3b. Se `ls "$E"` mostrou `fase0-aplicada`, a cópia tem de entrar no banco como `finah_app`:
+
+```bash
+grep -E '^  (app|worker):$|^      DATABASE_URL:' "$E/compose.previous.yml"
+```
+
+Aparecem só nomes de variáveis, sem senha. As linhas abaixo de `app:` **e** de `worker:` têm de começar com `postgres://finah_app:`. Se alguma não começar, **não devolva**: chame o DevOps.
+
+3c. Devolver e subir:
+
+```bash
+cp "$E/compose.previous.yml" /opt/finah/docker-compose.yml
+docker tag finah:previous finah:local
+docker compose up -d --no-build
+```
+
+**Passo 4. Conferir e só então liberar.** Espere 2 minutos e repita o passo 1. Está certo se tudo estiver "no ar e saudável" (como no passo 1) e o `imagem=` de `app` e `worker` for igual à `local`. Se não estiver, não apague nada e chame o time. Se estiver:
+
+```bash
+rm "$E/publicacao-pendente"
+echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) liberado-manual" >> "$E/historico.log"
+```
+
+Se também existir `rollback-travado`, continue abaixo.
+
+#### Volta travada (`rollback-travado`)
+
+A volta já devolve o Compose anterior sozinha, então **não há nada para copiar**. Só confira que é ele que está no ar (rode antes o passo 1):
+
+```bash
+cmp /opt/finah/docker-compose.yml "$E/compose.previous.yml" && echo IGUAL || echo DIFERENTE
+```
+
+Está certo se saiu `IGUAL`, `app` e `worker` estão no ar e saudáveis e as três imagens (`app`/`worker`, `local` e `previous`) são a mesma. `DIFERENTE` ou qualquer item faltando: **não apague** e chame o time.
+
+Mesmo estando certo, o arquivo fica. Apague **só na hora da nova tentativa, com o Eduardo presente**:
+
+```bash
+rm "$E/rollback-travado"
+echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) liberado-manual" >> "$E/historico.log"
+```
 
 ### Produção atual: finahapp.com (Ubuntu 24.04 + nginx)
 
