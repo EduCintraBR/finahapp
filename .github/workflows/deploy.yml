@@ -37,11 +37,18 @@ jobs:
       url: ${{ vars.DEPLOY_URL || 'https://finahapp.com' }}
     env:
       APP_DIR: /opt/finah
+      # Estado do deploy (cópia do Compose, hash e marca da fase 0): FORA do APP_DIR, só do usuário de deploy, modo 700.
+      # Criado uma vez à mão no servidor (docs/GUIA.md). Ausente = deploy recusado.
+      STATE_DIR: ${{ vars.DEPLOY_STATE_DIR || '/var/lib/finah-deploy' }}
       HEALTH_URL: ${{ vars.DEPLOY_URL || 'https://finahapp.com' }}/api/health
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Confere que o ramo traz o roles.mjs
+        # Falha fechada antes de qualquer SSH: sem roles.mjs o migrate pula os papéis e usa o provisioner (EDU-114).
+        run: bash scripts/deploy-guard.sh check-branch .
 
       - name: SSH
         env:
@@ -59,24 +66,15 @@ jobs:
           chmod 600 ~/.ssh/config
 
       - name: Confere senhas dos papéis no .env
-        # Para antes do backup e de qualquer alteração se faltarem as senhas dos papéis no .env da VPS.
-        # Nunca imprime valores (o log do Actions é público).
-        run: |
-          ssh vps "bash -s -- '$APP_DIR'" <<'EOF'
-          set -eu
-          env_file="$1/.env"
-          [ -f "$env_file" ] || { echo "::error::Arquivo .env não encontrado em $1."; exit 1; }
-          faltando=""
-          for var in FINAH_APP_DB_PASSWORD FINAH_PROVISIONER_DB_PASSWORD; do
-            val="$({ grep -E "^[[:space:]]*${var}=" "$env_file" || true; } | tail -n 1 | cut -d= -f2- | tr -d '\r' | sed -E "s/^[[:space:]]+|[[:space:]]+$//g; s/^(['\"])(.*)\1$/\2/")"
-            [ -n "$val" ] || faltando="${faltando:+$faltando, }$var"
-          done
-          if [ -n "$faltando" ]; then
-            echo "::error::Defina $faltando no .env da VPS antes de publicar (ver docs/GUIA.md)."
-            exit 1
-          fi
-          echo "Variáveis dos papéis presentes no .env."
-          EOF
+        # Para antes do backup e de qualquer alteração: senhas presentes, só letras e números, tamanho mínimo e as 3
+        # distintas. Nunca imprime valor nem tamanho (o log do Actions é público). Lógica em scripts/deploy-guard.sh.
+        run: ssh vps "bash -s -- check-passwords '$APP_DIR'" < scripts/deploy-guard.sh
+
+      - name: Guarda o Compose atual (para voltar atrás)
+        id: compose
+        # Cópia fiel do docker-compose.yml que está no ar, feita NO servidor antes do rsync --delete, com hash conferido,
+        # na pasta de estado (fora do APP_DIR). Nunca vai para artefato do Actions. Sem a cópia o deploy para.
+        run: ssh vps "bash -s -- prepare-state '$APP_DIR' '$STATE_DIR'" < scripts/deploy-guard.sh
 
       - name: Backup do banco antes de mexer
         # pipefail: sem ele o "| tail" escondia a falha do backup.sh e o deploy seguia sem backup.
@@ -101,6 +99,7 @@ jobs:
           echo "guardada=$guardada" >> "$GITHUB_OUTPUT"
 
       - name: Envia o código
+        id: envia
         # --delete tira da VPS o que saiu do repositório; .env, backups e a config do rclone são só da VPS.
         run: |
           rsync -az --delete \
@@ -147,16 +146,19 @@ jobs:
           ssh vps "cd $APP_DIR && docker compose ps --format '{{.Name}} {{.Status}}'"
 
       - name: Volta para a versão anterior se algo falhou
-        # Só se este deploy guardou a imagem atual e chegou a mexer nos containers. Antes disso a produção está intacta,
-        # e a finah:previous ainda é a de um deploy mais antigo.
-        if: failure() && steps.imagem.outputs.guardada == 'sim' && steps.publica.outcome != 'skipped'
+        # Só se este deploy guardou a imagem e o Compose atuais e chegou a mexer na VPS (envio do código em diante).
+        # Antes disso a produção está intacta. Imagem e Compose voltam JUNTOS, ou nada muda (scripts/deploy-guard.sh):
+        # recusa se a cópia não bate com o hash; com a fase 0 já aplicada, recusa Compose que devolva o superusuário.
+        if: failure() && steps.imagem.outputs.guardada == 'sim' && steps.compose.outcome == 'success' && steps.envia.outcome != 'skipped'
         run: |
-          echo "::error::Deploy falhou: voltando para a imagem anterior."
+          echo "::error::Deploy falhou: voltando imagem e Compose anteriores."
           # Só estado e código de saída: o log do Actions é público (repo público). Logs: SSH na VPS.
           ssh vps "cd $APP_DIR && docker compose ps -a --format '{{.Service}} {{.State}} {{.Health}} exit={{.ExitCode}}' || true"
           echo "Para ver os logs: na VPS, cd $APP_DIR && docker compose logs --tail=100 app migrate worker"
-          ssh vps "docker image inspect finah:previous >/dev/null 2>&1 \
-            && docker tag finah:previous finah:local \
-            && cd $APP_DIR && docker compose up -d --no-build \
-            || echo 'sem imagem anterior para restaurar'"
+          ssh vps "bash -s -- rollback '$APP_DIR' '$STATE_DIR'" < scripts/deploy-guard.sh
           echo "::warning::As migrações do banco só andam para frente: se a nova versão tinha uma, o banco já está nela."
+
+      - name: Grava a marca da fase 0
+        # Depois da volta (que só roda em falha) e só com tudo verde: a marca diz que app/worker já entram como finah_app,
+        # e a partir dela a volta recusa qualquer Compose que devolva o superusuário. Nenhuma automação apaga a marca.
+        run: ssh vps "bash -s -- mark '$APP_DIR' '$STATE_DIR'" < scripts/deploy-guard.sh
