@@ -8,7 +8,7 @@ Regras de negócio em [docs/SPEC.md](SPEC.md), fases em [docs/ROADMAP.md](ROADMA
 Requisitos: Node 24+, pnpm (via `corepack enable`) e Docker (para o Postgres).
 
 ```bash
-cp .env.example .env          # preencha POSTGRES_PASSWORD, DATABASE_URL, AUTH_SECRET e os SEED_*
+cp .env.example .env          # preencha POSTGRES_PASSWORD, FINAH_APP_DB_PASSWORD, FINAH_PROVISIONER_DB_PASSWORD, DATABASE_URL, AUTH_SECRET e os SEED_*
 docker compose up -d db       # só o Postgres, em 127.0.0.1:5432
 pnpm install
 pnpm db:migrate
@@ -91,15 +91,16 @@ Testes de navegador (Playwright, tela de celular): `docker compose up -d db` e d
 ## Produção (VPS)
 
 1. DNS do domínio apontando para a VPS; portas 80 e 443 liberadas.
-2. `cp .env.example .env` e preencha **tudo**, incluindo `DOMAIN`, `AUTH_SECRET` (`openssl rand -base64 33`) e uma senha forte só com letras e números em `POSTGRES_PASSWORD`.
+2. `cp .env.example .env` e preencha **tudo**, incluindo `DOMAIN`, `AUTH_SECRET` (`openssl rand -base64 33`) e senhas fortes só com letras e números em `POSTGRES_PASSWORD`, `FINAH_APP_DB_PASSWORD` e `FINAH_PROVISIONER_DB_PASSWORD` (distintas entre si).
 3. Suba a stack:
    ```bash
    docker compose --profile vps up -d --build
-   docker compose run --rm app node dist/seed.mjs
    ```
 4. Acesse `https://<DOMAIN>` e entre com cada um dos dois usuários.
 
-O serviço `migrate` aplica as migrações a cada `up`, antes de `app` e `worker` subirem.
+O seed (`pnpm db:seed`) é só para desenvolvimento e testes: ele fica fora da imagem de produção e se recusa a rodar com `NODE_ENV=production`. Para a carga inicial de uma produção nova a partir do banco local, use o fluxo de cópia do banco abaixo (`scripts/sync-db-to-vps.sh`).
+
+O serviço `migrate` garante os papéis do banco (`dist/roles.mjs` com o superusuário), aplica as migrações como `finah_provisioner` e reaplica as permissões a cada `up`, antes de `app` e `worker` subirem. `app` e `worker` conectam como `finah_app` (sem superusuário nem `FINAH_PROVISIONER_DB_PASSWORD` no ambiente); o superusuário fica restrito a `db`, `migrate` e `backup`. O workflow `deploy.yml` confere antes do backup se `FINAH_APP_DB_PASSWORD` e `FINAH_PROVISIONER_DB_PASSWORD` estão definidas no `.env` da VPS e para antes de qualquer alteração se alguma faltar.
 Os logs de todos os containers têm rotação (`x-logging` no Compose: até 5 arquivos de 10 MB por container); vale a partir do próximo `up`, que recria os containers.
 Para conferir tudo de uma vez numa máquina com Docker: `bash scripts/compose-smoke.sh` (sobe do zero, faz seed, testa os dois logins, o PWA, o worker e um backup/restore, e derruba tudo no final; **use um `.env` de teste**, porque o script apaga os volumes).
 
@@ -120,7 +121,7 @@ Na VPS de dev: código em `/opt/finah-dev` (checkout git da `dev`; dono: usuári
 
 - **Deploy**: todo push na `dev` roda o CI e publica aqui (`deploy-dev.yml`) a partir de um runner da GitHub, que entra na tailnet como nó efêmero `tag:ci` (a ACL só libera a porta 22 deste servidor) e manda por SSH só o SHA do commit. A chave de deploy tem _forced command_: só roda `/usr/local/bin/finah-dev-deploy` (cópia de `scripts/deploy-dev-remote.sh`), que confere o SHA contra a `origin/dev`, faz checkout, build, espera os healthchecks e volta para a versão anterior se falhar, sem backup prévio (ambiente descartável). Não há runner self-hosted (repo público). Configuração, segredos e remoção do runner antigo: [DEPLOY-DEV.md](DEPLOY-DEV.md).
 
-- **Dados**: só **dados fictícios** (seed com usuários e senhas de teste, diferentes da produção). Nunca copie o banco de produção para cá: o dev existe para testar, não para guardar dados reais. Para zerar: `docker compose -p finah-dev down -v`, `up -d` e rode o seed (`docker compose -p finah-dev run --rm app node dist/seed.mjs`). O login também pede 2FA: cada um cadastra um autenticador de dev no 1º login.
+- **Dados**: só **dados fictícios** (seed com usuários e senhas de teste, diferentes da produção). Nunca copie o banco de produção para cá: o dev existe para testar, não para guardar dados reais. Para zerar: `docker compose -p finah-dev down -v`, `up -d` e rode `pnpm db:seed` contra o Postgres de dev (fora de `NODE_ENV=production`, já que o seed não vai na imagem final). O login também pede 2FA: cada um cadastra um autenticador de dev no 1º login.
 
 **Atualizar a produção** (na sua máquina, na raiz do projeto):
 
@@ -227,4 +228,4 @@ docker compose up -d
 
 ## Estrutura
 
-Veja a seção "Estrutura" do [CLAUDE.md](../CLAUDE.md). Pontos de entrada fora do Next (`src/worker`, `src/db/migrate.ts`, `src/db/seed.ts`) são empacotados com esbuild em `dist/*.mjs` e rodam na mesma imagem do app.
+Veja a seção "Estrutura" do [CLAUDE.md](../CLAUDE.md). Pontos de entrada fora do Next (`src/worker`, `src/db/migrate.ts`) são empacotados com esbuild em `dist/*.mjs` e rodam na mesma imagem do app (`src/db/seed.ts` fica fora da imagem de produção e é usado só em desenvolvimento e testes).

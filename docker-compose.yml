@@ -21,18 +21,6 @@ x-app: &app
   # o app roda como usuário sem privilégio (Dockerfile) e não precisa de nenhuma capability do Linux
   security_opt: [no-new-privileges:true]
   cap_drop: [ALL]
-  env_file:
-    - path: .env
-      required: false
-  # Dentro do Compose o banco é sempre o serviço `db` (sobrepõe o DATABASE_URL de dev do .env)
-  environment:
-    DATABASE_URL: postgres://${POSTGRES_USER:-finah}:${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env}@db:5432/${POSTGRES_DB:-finah}
-    TZ: America/Sao_Paulo
-    # Sinais de vida para a monitoria (volume ops_status): o worker grava o heartbeat, o backup grava o status,
-    # e o app só lê (GET /api/health/ops).
-    WORKER_HEARTBEAT_FILE: /ops-status/worker/worker-heartbeat
-    WORKER_JOBS_STATUS_FILE: /ops-status/worker/worker-jobs.json
-    BACKUP_STATUS_FILE: /ops-status/backup/backup-status.json
   depends_on:
     migrate:
       condition: service_completed_successfully
@@ -61,11 +49,31 @@ services:
       timeout: 5s
       retries: 20
 
-  # Aplica as migrações de drizzle/ e sai. app e worker só sobem depois dele.
+  # Garante os papéis (como superusuário, se dist/roles.mjs existir na imagem), aplica drizzle/ como finah_provisioner
+  # e reaplica roles.mjs após as migrações para travar tabelas novas (ex.: audit_log em banco limpo).
+  # O check `-f dist/roles.mjs` preserva o rollback rápido só de imagem (`finah:previous`) para versões sem roles.mjs.
   migrate:
     <<: *app
     restart: 'no'
-    command: [node, dist/migrate.mjs]
+    environment:
+      ADMIN_DATABASE_URL: postgres://${POSTGRES_USER:-finah}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-finah}
+      PROVISIONER_DATABASE_URL: postgres://finah_provisioner:${FINAH_PROVISIONER_DB_PASSWORD}@db:5432/${POSTGRES_DB:-finah}
+      FINAH_APP_DB_PASSWORD: ${FINAH_APP_DB_PASSWORD:?}
+      FINAH_PROVISIONER_DB_PASSWORD: ${FINAH_PROVISIONER_DB_PASSWORD:?}
+      TZ: America/Sao_Paulo
+    command:
+      - sh
+      - -ec
+      - |
+        if [ -f dist/roles.mjs ]; then
+          (unset PROVISIONER_DATABASE_URL; export DATABASE_URL="$$ADMIN_DATABASE_URL"; exec node dist/roles.mjs)
+        else
+          echo "[migrate] dist/roles.mjs ausente (imagem anterior): pulando papéis."
+        fi
+        (unset ADMIN_DATABASE_URL FINAH_APP_DB_PASSWORD FINAH_PROVISIONER_DB_PASSWORD; export DATABASE_URL="$$PROVISIONER_DATABASE_URL"; exec node dist/migrate.mjs)
+        if [ -f dist/roles.mjs ]; then
+          (unset PROVISIONER_DATABASE_URL; export DATABASE_URL="$$ADMIN_DATABASE_URL"; exec node dist/roles.mjs)
+        fi
     healthcheck:
       disable: true
     depends_on:
@@ -74,6 +82,21 @@ services:
 
   app:
     <<: *app
+    # Ambiente enxuto: recebe apenas finah_app e variáveis do app (nunca POSTGRES_PASSWORD nem FINAH_PROVISIONER_DB_PASSWORD).
+    environment:
+      DATABASE_URL: postgres://finah_app:${FINAH_APP_DB_PASSWORD}@db:5432/${POSTGRES_DB:-finah}
+      AUTH_SECRET: ${AUTH_SECRET:-}
+      AUTH_URL: ${AUTH_URL:-}
+      OPS_HEALTH_TOKEN: ${OPS_HEALTH_TOKEN:-}
+      OPS_WORKER_MAX_AGE_SECONDS: ${OPS_WORKER_MAX_AGE_SECONDS:-}
+      OPS_BACKUP_MAX_AGE_SECONDS: ${OPS_BACKUP_MAX_AGE_SECONDS:-}
+      OPS_JOBS_MAX_AGE_SECONDS: ${OPS_JOBS_MAX_AGE_SECONDS:-}
+      OPS_DRILL_MAX_AGE_SECONDS: ${OPS_DRILL_MAX_AGE_SECONDS:-}
+      WORKER_HEARTBEAT_FILE: /ops-status/worker/worker-heartbeat
+      WORKER_JOBS_STATUS_FILE: /ops-status/worker/worker-jobs.json
+      BACKUP_STATUS_FILE: /ops-status/backup/backup-status.json
+      DRILL_STATUS_FILE: /ops-status/backup/restore-drill.json
+      TZ: America/Sao_Paulo
     volumes:
       # `nocopy`: só o worker copia /ops-status da imagem para o volume vazio. Se app e worker copiassem juntos, um
       # dos dois podia falhar na criação do contêiner com "file exists".
@@ -89,6 +112,13 @@ services:
   worker:
     <<: *app
     command: [node, dist/worker.mjs]
+    # Ambiente enxuto: recebe apenas finah_app e sinais de vida (nunca POSTGRES_PASSWORD nem FINAH_PROVISIONER_DB_PASSWORD).
+    environment:
+      DATABASE_URL: postgres://finah_app:${FINAH_APP_DB_PASSWORD}@db:5432/${POSTGRES_DB:-finah}
+      WORKER_HEARTBEAT_FILE: /ops-status/worker/worker-heartbeat
+      WORKER_JOBS_STATUS_FILE: /ops-status/worker/worker-jobs.json
+      WORKER_WATCHDOG_MS: ${WORKER_WATCHDOG_MS:-}
+      TZ: America/Sao_Paulo
     volumes:
       - ops_status:/ops-status
     # Vivo = heartbeat com menos de 11 min (o worker regrava a cada 5 min; ver src/worker).
