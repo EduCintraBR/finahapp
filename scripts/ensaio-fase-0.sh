@@ -1069,6 +1069,7 @@ for svc in app worker; do
 done
 say "  passo4_env_app_worker: pass (sem credencial privilegiada)"
 smoke_login "$RC2"
+say "  imagem_antiga_com_esquema_migrado: pass (login com a imagem anterior sobre o esquema da fase 0, papéis presentes)"
 say "passo 4 (volta so imagem): pass tempo_volta_imagem_s=${TEMPO_VOLTA_IMG}"
 
 # ─────────────────────────── PASSO 5: volta imagem e Compose anteriores ───────────────────────────
@@ -1080,6 +1081,7 @@ dc compose-old up -d --no-build --remove-orphans >/dev/null
 wait_stack_ready compose-old
 TEMPO_VOLTA_COMPLETA="$(( $(date +%s) - T0 ))"
 smoke_login "$RC3"
+say "  imagem_antiga_com_esquema_migrado_compose_antigo: pass (login, papéis presentes)"
 say "passo 5 (volta imagem e compose): pass tempo_volta_completa_s=${TEMPO_VOLTA_COMPLETA}"
 
 # ─────────────────────────── PASSO 6: reaplica fase 0 ───────────────────────────

@@ -557,6 +557,8 @@ describe('fluxo completo do ensaio, provas da Cibersecurity e higiene da saída'
     expect(r.stdout).toContain('passo4_migrate_exit: pass (exit=0)');
     expect(r.stdout).toContain('guarda_roles_ausente: sim');
     expect(r.stdout).toContain('passo4_env_app_worker: pass');
+    expect(r.stdout).toContain('imagem_antiga_com_esquema_migrado: pass');
+    expect(r.stdout).toContain('imagem_antiga_com_esquema_migrado_compose_antigo: pass');
     expect(r.stdout).toContain('4b.1_falha_roles_falha_fechada: pass');
     expect(r.stdout).toContain('4b.2_volta_so_imagem_sem_papeis: pass (falha_fechada)');
     expect(r.stdout).toMatch(/4b\.3_volta_completa_sem_papeis: pass tempo_volta_completa_sem_papeis_s=\d+/);
