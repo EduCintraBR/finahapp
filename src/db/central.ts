@@ -178,6 +178,8 @@ export interface ApplyCentralGrantsOptions {
    * pular em silêncio. Na 1ª passada, antes da 1ª migração, as tabelas ainda não existem.
    */
   requireAllTables?: boolean;
+  /** Lista a aplicar. Padrão: `CENTRAL_GRANTS` (os testes simulam a lista de uma release futura). */
+  grants?: readonly CentralGrant[];
 }
 
 /** Aplica de forma idempotente donos e privilégios do central. Conexão de superusuário no próprio banco central. */
@@ -236,21 +238,41 @@ export async function applyCentralGrants(
       `ALTER DEFAULT PRIVILEGES FOR ROLE ${provIdent} REVOKE ALL ON FUNCTIONS FROM ${everyone}`,
     );
 
-    // Antes da 1ª migração as tabelas ainda não existem: os GRANTs entram na 2ª passada.
-    const existing = await tx.unsafe<{ relname: string }[]>(
-      `SELECT c.relname
+    // A 1ª passada roda antes das migrações: tabela ou coluna que a release nova cria ainda não existe. Ela concede
+    // só o que já existe (nunca mais que a lista); a 2ª, depois das migrações, exige tudo.
+    const grants = options.grants ?? CENTRAL_GRANTS;
+    const existing = await tx.unsafe<{ relname: string; attname: string | null }[]>(
+      `SELECT c.relname, a.attname
          FROM pg_class c
          JOIN pg_namespace n ON n.oid = c.relnamespace
+         LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
         WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')`,
     );
-    const tables = new Set(existing.map((r) => r.relname));
-    const missing = [...new Set(CENTRAL_GRANTS.map((g) => g.table))].filter((t) => !tables.has(t));
-    if (options.requireAllTables && missing.length > 0) {
-      throw new Error(`Tabelas do central ausentes: ${missing.join(', ')}.`);
+    const columnsOf = new Map<string, Set<string>>();
+    for (const r of existing) {
+      const cols = columnsOf.get(r.relname) ?? new Set<string>();
+      if (r.attname !== null) cols.add(r.attname);
+      columnsOf.set(r.relname, cols);
     }
-    for (const grant of CENTRAL_GRANTS) {
-      if (tables.has(grant.table)) {
+    const missing = new Set<string>();
+    for (const g of grants) {
+      const cols = columnsOf.get(g.table);
+      if (!cols) missing.add(g.table);
+      else for (const c of g.columns ?? []) if (!cols.has(c)) missing.add(`${g.table}.${c}`);
+    }
+    if (options.requireAllTables && missing.size > 0) {
+      throw new Error(`Tabelas ou colunas do central ausentes: ${[...missing].sort().join(', ')}.`);
+    }
+    for (const grant of grants) {
+      const cols = columnsOf.get(grant.table);
+      if (!cols) continue;
+      if (!grant.columns) {
         await tx.unsafe(grantStatement(grant));
+        continue;
+      }
+      const present = grant.columns.filter((c) => cols.has(c));
+      if (present.length > 0) {
+        await tx.unsafe(grantStatement({ ...grant, columns: present }));
       }
     }
   });

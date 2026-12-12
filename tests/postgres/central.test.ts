@@ -9,6 +9,8 @@ import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   applyCentralGrants,
+  CENTRAL_GRANTS,
+  type CentralGrant,
   createRestrictedDatabase,
   ensureCentralDatabase,
   restrictSystemDatabases,
@@ -99,7 +101,7 @@ async function privilegeCatalog(sql: postgres.Sql) {
       JOIN pg_class c ON c.oid = att.attrelid
       JOIN pg_namespace n ON n.oid = c.relnamespace
      CROSS JOIN LATERAL aclexplode(att.attacl) a
-     WHERE n.nspname IN ('public', 'drizzle') AND a.grantee <> c.relowner
+     WHERE n.nspname IN ('public', 'drizzle') AND a.grantee <> c.relowner AND NOT att.attisdropped
     UNION ALL
     -- Função sem ACL gravada (proacl nulo) vale o padrão do Postgres, que dá EXECUTE a PUBLIC.
     SELECT format('%s %s %s()', COALESCE(pg_get_userbyid(NULLIF(a.grantee, 0)), 'PUBLIC'), a.privilege_type, p.proname)
@@ -347,11 +349,42 @@ describe('banco central e permissões C1 (EDU-80)', () => {
       expect(pubAfter[0]?.pub).toBe(false);
       // 2ª passada sem as tabelas do central: falha em vez de pular os GRANTs em silêncio.
       await expect(applyCentralGrants(plain, { requireAllTables: true })).rejects.toThrow(
-        'Tabelas do central ausentes: accounts',
+        'Tabelas ou colunas do central ausentes: accounts',
+      );
+      // O passo `grants` do deploy é essa 2ª passada.
+      await expect(runCentralStep('grants', urlFor(FAMILY), { dbName: PLAIN })).rejects.toThrow(
+        'Tabelas ou colunas do central ausentes',
       );
     } finally {
       await plain.end({ timeout: 5 });
     }
+  });
+
+  it('release futura: coluna nova na lista não trava a 1ª passada; a 2ª exige a coluna', async () => {
+    // Central já migrado; a release nova cria `accounts.locale` numa migração e a concede ao app.
+    const future: CentralGrant[] = [
+      ...CENTRAL_GRANTS,
+      { table: 'accounts', role: ROLES.app, privilege: 'UPDATE', columns: ['locale'] },
+    ];
+    const prov = postgres(urlFor(CENTRAL, ROLES.provisioner, PROV_PASS), { max: 1, onnotice: () => {} });
+    try {
+      // prepare (antes da migração): passa, sem conceder a coluna que ainda não existe.
+      await applyCentralGrants(central, { grants: future });
+      expect(await privilegeCatalog(central)).toEqual(EXPECTED_PRIVILEGES);
+      // grants sem a migração: falha dizendo o que falta.
+      await expect(applyCentralGrants(central, { grants: future, requireAllTables: true })).rejects.toThrow(
+        'Tabelas ou colunas do central ausentes: accounts.locale.',
+      );
+      // migrate + grants: a coluna entra.
+      await prov.unsafe(`ALTER TABLE accounts ADD COLUMN locale text`);
+      await applyCentralGrants(central, { grants: future, requireAllTables: true });
+      expect(await privilegeCatalog(central)).toContain('finah_app UPDATE accounts(locale)');
+    } finally {
+      await prov.unsafe(`ALTER TABLE accounts DROP COLUMN IF EXISTS locale`);
+      await prov.end();
+      await applyCentralGrants(central, { requireAllTables: true });
+    }
+    expect(await privilegeCatalog(central)).toEqual(EXPECTED_PRIVILEGES);
   });
 
   it('o catálogo tem exatamente os privilégios da C1 para app e painel (tabelas, colunas e funções)', async () => {
@@ -538,6 +571,52 @@ describe('banco central e permissões C1 (EDU-80)', () => {
         INSERT INTO accounts (email, name, password_hash) VALUES ('Maiuscula@central.invalid', 'X', 'hash-ficticio')
       `,
     );
+  });
+
+  it('TEMP: ninguém além do superusuário cria tabela temporária no central', async () => {
+    const rows = await admin<{ role: string; temp: boolean }[]>`
+      SELECT r AS role, has_database_privilege(r, ${CENTRAL}, 'TEMPORARY') AS temp
+        FROM unnest(ARRAY['public', ${ROLES.app}, ${ROLES.admin}, ${ROLES.provisioner}]) AS r
+       ORDER BY r
+    `;
+    expect(rows).toEqual(
+      [ROLES.admin, ROLES.app, ROLES.provisioner, 'public'].sort().map((role) => ({ role, temp: false })),
+    );
+  });
+
+  it('travas: tabela temporária com nome de catálogo não muda quem passa direto, nem com TEMP dado ao app', async () => {
+    let caught: unknown;
+    await central
+      .begin(async (tx) => {
+        try {
+          // Tudo desfeito no fim: TEMP dado de propósito, só nesta transação.
+          await tx.unsafe(`GRANT TEMPORARY ON DATABASE ${CENTRAL} TO ${ROLES.app}`);
+          await tx.unsafe(`SET LOCAL ROLE ${ROLES.app}`);
+          await tx.unsafe(`CREATE TEMP TABLE pg_roles (rolname name, rolsuper boolean)`);
+          await tx.unsafe(`INSERT INTO pg_temp.pg_roles VALUES ('${ROLES.app}', true)`);
+          const [req] = await tx<{ id: string }[]>`
+            INSERT INTO deletion_requests (kind, household_id, requested_by_account_id, execute_after)
+            VALUES ('saida', ${householdId}, ${accountId}, now() + interval '30 days')
+            RETURNING id
+          `;
+          const attempts: ((q: postgres.TransactionSql) => Promise<unknown>)[] = [
+            (q) => q`UPDATE accounts SET status = 'blocked' WHERE id = ${accountId}`,
+            (q) => q`
+              INSERT INTO invites (token_hash, kind, expires_at)
+              VALUES ('hash-sombra', 'titular', now() + interval '7 days')
+            `,
+            (q) => q`UPDATE deletion_requests SET status = 'approved' WHERE id = ${req!.id}`,
+          ];
+          for (const attempt of attempts) {
+            await expectInsufficientPrivilege(() => tx.savepoint((sp) => attempt(sp)));
+          }
+        } catch (err) {
+          caught = err;
+        }
+        throw new Error('rollback');
+      })
+      .catch(() => {});
+    if (caught) throw caught;
   });
 
   it('convite: o app só convida o cônjuge; convite de titular é do painel', async () => {

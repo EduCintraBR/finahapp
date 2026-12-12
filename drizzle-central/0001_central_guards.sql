@@ -4,10 +4,11 @@ ALTER TABLE "deletion_requests" ADD CONSTRAINT "deletion_requests_execute_after"
 -- Travas por papel (EDU-80). Painel, provisioner e superusuário passam direto. Qualquer outro papel (o app, ou
 -- quem herdar dele) fica preso às regras abaixo. As funções não são SECURITY DEFINER: rodam como quem grava.
 -- Ações de FK (SET NULL/CASCADE) rodam como o dono da tabela e também passam direto.
-CREATE FUNCTION "public"."accounts_guard"() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+-- Catálogo sempre com esquema e pg_temp por último no search_path (recomendação da documentação do Postgres).
+CREATE FUNCTION "public"."accounts_guard"() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
   IF current_user IN ('finah_admin', 'finah_provisioner')
-     OR EXISTS (SELECT 1 FROM pg_roles WHERE rolname = current_user AND rolsuper) THEN
+     OR EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = current_user AND rolsuper) THEN
     RETURN NEW;
   END IF;
   -- Conta nasce ativa; o app nunca bloqueia nem desbloqueia (só o painel). Ele só vai de active a leaving e volta.
@@ -21,10 +22,10 @@ BEGIN
   RETURN NEW;
 END
 $$;--> statement-breakpoint
-CREATE FUNCTION "public"."invites_guard"() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+CREATE FUNCTION "public"."invites_guard"() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
   IF current_user IN ('finah_admin', 'finah_provisioner')
-     OR EXISTS (SELECT 1 FROM pg_roles WHERE rolname = current_user AND rolsuper) THEN
+     OR EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = current_user AND rolsuper) THEN
     RETURN NEW;
   END IF;
   -- Convite de titular (Família nova) é só do painel; o app só convida o cônjuge, em nome de uma conta.
@@ -34,10 +35,10 @@ BEGIN
   RETURN NEW;
 END
 $$;--> statement-breakpoint
-CREATE FUNCTION "public"."deletion_requests_guard"() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+CREATE FUNCTION "public"."deletion_requests_guard"() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
   IF current_user IN ('finah_admin', 'finah_provisioner')
-     OR EXISTS (SELECT 1 FROM pg_roles WHERE rolname = current_user AND rolsuper) THEN
+     OR EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = current_user AND rolsuper) THEN
     RETURN NEW;
   END IF;
   -- O app só abre o pedido (pending) e só pode cancelá-lo. Aprovar e concluir é do painel e do job.

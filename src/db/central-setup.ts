@@ -79,7 +79,13 @@ export async function runCentralStep(
   }
 }
 
-const isMain = process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
+// Confere também o nome do arquivo de entrada: empacotado dentro de outro script, o `import.meta.url` deste módulo
+// é o do pacote, e o bloco rodaria junto (mesmo cuidado do roles.ts).
+const entry = process.argv[1];
+const isMain =
+  entry !== undefined &&
+  import.meta.url === pathToFileURL(entry).href &&
+  /(^|[\\/])(central-setup\.ts|central\.mjs)$/.test(entry);
 if (isMain) {
   const step = process.argv[2];
   const url = process.env.DATABASE_URL;
