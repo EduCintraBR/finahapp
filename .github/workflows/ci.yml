@@ -92,6 +92,8 @@ jobs:
           cp .env.example .env
           sed -i \
             -e "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=ci$(openssl rand -hex 12)|" \
+            -e "s|^FINAH_APP_DB_PASSWORD=.*|FINAH_APP_DB_PASSWORD=$(openssl rand -hex 16)|" \
+            -e "s|^FINAH_PROVISIONER_DB_PASSWORD=.*|FINAH_PROVISIONER_DB_PASSWORD=$(openssl rand -hex 16)|" \
             -e "s|^AUTH_SECRET=.*|AUTH_SECRET=$(openssl rand -base64 33)|" \
             -e "s|^SEED_USER1_EMAIL=.*|SEED_USER1_EMAIL=eduardo@example.com|" \
             -e "s|^SEED_USER1_PASSWORD=.*|SEED_USER1_PASSWORD=senha-ci-eduardo|" \
