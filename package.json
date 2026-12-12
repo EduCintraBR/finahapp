@@ -21,6 +21,7 @@
     "test:acceptance": "vitest run --project acceptance",
     "test:roles": "vitest run --project roles",
     "db:generate": "drizzle-kit generate",
+    "db:generate:central": "drizzle-kit generate --config drizzle-central.config.ts",
     "db:migrate": "tsx --env-file-if-exists=.env src/db/migrate.ts",
     "db:roles": "tsx --env-file-if-exists=.env src/db/roles.ts",
     "db:seed": "tsx --env-file=scripts/seed-dev.env --env-file-if-exists=.env src/db/seed.ts",

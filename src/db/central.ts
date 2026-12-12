@@ -1,0 +1,279 @@
+/**
+ * Banco central `finah_central` (EDU-80, Famílias F1-1): criação e permissões da condição C1 da Cibersecurity.
+ *
+ * Ordem no deploy (igual à do banco da Família): papéis (`roles.mjs`) → `restrictSystemDatabases` →
+ * `ensureCentralDatabase` → `applyCentralGrants` → migrações de `drizzle-central/` como `finah_provisioner` →
+ * `applyCentralGrants({ requireAllTables: true })` (as tabelas que acabaram de nascer recebem os GRANTs).
+ *
+ * Diferente do banco da Família, aqui não há privilégio padrão para o app: cada tabela nova do central fica
+ * fechada até entrar em `CENTRAL_GRANTS`, com revisão.
+ */
+import type postgres from 'postgres';
+import { quoteIdent, ROLES, transferSchemaObjectsOwner, type SqlExecutor } from './roles';
+
+export const CENTRAL_DB = 'finah_central';
+
+const DB_NAME_RE = /^[a-z_][a-z0-9_]{0,62}$/;
+
+/** Bancos do próprio Postgres: ficam fora de `createRestrictedDatabase` (ver `restrictSystemDatabases`). */
+export const SYSTEM_DATABASES = ['postgres', 'template1'] as const;
+const RESERVED_DB_NAMES = new Set<string>([...SYSTEM_DATABASES, 'template0']);
+
+export function assertDatabaseName(name: string): string {
+  if (!DB_NAME_RE.test(name) || RESERVED_DB_NAMES.has(name)) {
+    throw new Error('Nome de banco inválido.');
+  }
+  return name;
+}
+
+/**
+ * Cria um banco a partir do `template0` e tira o CONNECT de PUBLIC logo em seguida (C3). Vale para o central e
+ * para todo banco novo (Família, restauração e ensaio). Se o banco já existe, só reaplica o REVOKE.
+ * `CREATE DATABASE` não roda dentro de transação, por isso são dois comandos na mesma conexão.
+ */
+export async function createRestrictedDatabase(
+  sql: SqlExecutor,
+  name: string,
+): Promise<{ created: boolean }> {
+  const ident = quoteIdent(assertDatabaseName(name));
+  const rows = await sql.unsafe<{ exists: boolean }[]>(
+    'SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1) AS exists',
+    [name],
+  );
+  const created = !rows[0]?.exists;
+  if (created) {
+    await sql.unsafe(`CREATE DATABASE ${ident} TEMPLATE template0`);
+  }
+  await sql.unsafe(`REVOKE ALL ON DATABASE ${ident} FROM PUBLIC`);
+  return { created };
+}
+
+export function ensureCentralDatabase(sql: SqlExecutor, name: string = CENTRAL_DB) {
+  return createRestrictedDatabase(sql, name);
+}
+
+/**
+ * Tira o CONNECT e o TEMPORARY de PUBLIC nos bancos do próprio Postgres (`postgres` e `template1`), para que
+ * nenhum papel do Finah entre neles. O superusuário (migrate e backup) continua entrando. O `template0` já não
+ * aceita conexão. Idempotente; roda com superusuário, de qualquer banco do cluster.
+ */
+export async function restrictSystemDatabases(sql: SqlExecutor): Promise<void> {
+  for (const name of SYSTEM_DATABASES) {
+    await sql.unsafe(`REVOKE CONNECT, TEMPORARY ON DATABASE ${quoteIdent(name)} FROM PUBLIC`);
+  }
+}
+
+type Privilege = 'SELECT' | 'INSERT' | 'UPDATE' | 'DELETE';
+
+export interface CentralGrant {
+  table: string;
+  role: string;
+  privilege: Privilege;
+  /** Sem colunas = a tabela inteira. */
+  columns?: readonly string[];
+}
+
+const ACCOUNT_LOGIN_UPDATE = [
+  'name',
+  'password_hash',
+  'totp_secret',
+  'totp_pending_secret',
+  'totp_enabled_at',
+  'totp_last_step',
+  'recovery_code_hashes',
+  'pending_recovery_code_hashes',
+  'session_version',
+  'status',
+  'last_seen_at',
+  'updated_at',
+] as const;
+
+/** Colunas de `accounts` sem segredo (o painel nunca vê hash de senha, 2FA nem códigos). */
+const ACCOUNT_PUBLIC_COLUMNS = ['id', 'email', 'name', 'status', 'created_at', 'last_seen_at'] as const;
+
+/** `invites` sem o hash do token. */
+const INVITE_PUBLIC_COLUMNS = [
+  'id',
+  'kind',
+  'household_id',
+  'created_by_account_id',
+  'created_by_admin_id',
+  'expires_at',
+  'used_at',
+  'revoked_at',
+  'created_at',
+] as const;
+
+const ADMIN_LOGIN_UPDATE = [
+  'password_hash',
+  'totp_secret',
+  'totp_pending_secret',
+  'totp_enabled_at',
+  'totp_last_step',
+  'recovery_code_hashes',
+  'session_version',
+  'updated_at',
+] as const;
+
+const app = ROLES.app;
+const admin = ROLES.admin;
+
+/**
+ * Lista fechada de privilégios no central (condição C1). Tudo o que não está aqui fica sem acesso:
+ * - `finah_app` não toca em `admin_users` nem `admin_audit`, e só lê `households` (não troca o `db_name`);
+ * - `finah_admin` só faz INSERT em `admin_audit` (sem SELECT, UPDATE nem DELETE) e não lê segredos de `accounts`.
+ */
+export const CENTRAL_GRANTS: readonly CentralGrant[] = [
+  { table: 'accounts', role: app, privilege: 'SELECT' },
+  { table: 'accounts', role: app, privilege: 'INSERT' },
+  { table: 'accounts', role: app, privilege: 'UPDATE', columns: ACCOUNT_LOGIN_UPDATE },
+  { table: 'accounts', role: app, privilege: 'DELETE' },
+  { table: 'households', role: app, privilege: 'SELECT' },
+  { table: 'memberships', role: app, privilege: 'SELECT' },
+  { table: 'memberships', role: app, privilege: 'INSERT' },
+  { table: 'memberships', role: app, privilege: 'UPDATE', columns: ['left_at'] },
+  { table: 'memberships', role: app, privilege: 'DELETE' },
+  { table: 'invites', role: app, privilege: 'SELECT' },
+  { table: 'invites', role: app, privilege: 'INSERT' },
+  { table: 'invites', role: app, privilege: 'UPDATE', columns: ['used_at', 'revoked_at'] },
+  { table: 'deletion_requests', role: app, privilege: 'SELECT' },
+  // Pedido nasce `pending` (default): o app não grava status, datas de conclusão nem prova. O trigger
+  // `deletion_requests_guard` só deixa o app ir de pending a cancelled; aprovar e concluir é do painel e do job.
+  {
+    table: 'deletion_requests',
+    role: app,
+    privilege: 'INSERT',
+    columns: ['kind', 'household_id', 'requested_by_account_id', 'execute_after'],
+  },
+  { table: 'deletion_requests', role: app, privilege: 'UPDATE', columns: ['status'] },
+
+  { table: 'accounts', role: admin, privilege: 'SELECT', columns: ACCOUNT_PUBLIC_COLUMNS },
+  { table: 'accounts', role: admin, privilege: 'UPDATE', columns: ['status'] },
+  { table: 'households', role: admin, privilege: 'SELECT' },
+  { table: 'memberships', role: admin, privilege: 'SELECT' },
+  { table: 'invites', role: admin, privilege: 'SELECT', columns: INVITE_PUBLIC_COLUMNS },
+  { table: 'invites', role: admin, privilege: 'INSERT' },
+  { table: 'invites', role: admin, privilege: 'UPDATE', columns: ['revoked_at'] },
+  { table: 'deletion_requests', role: admin, privilege: 'SELECT' },
+  { table: 'deletion_requests', role: admin, privilege: 'UPDATE', columns: ['status'] },
+  { table: 'admin_users', role: admin, privilege: 'SELECT' },
+  { table: 'admin_users', role: admin, privilege: 'UPDATE', columns: ADMIN_LOGIN_UPDATE },
+  // Sem `id` nem `created_at`: a hora do registro é sempre a do banco.
+  {
+    table: 'admin_audit',
+    role: admin,
+    privilege: 'INSERT',
+    columns: ['admin_user_id', 'action', 'household_id', 'target_account_id', 'detail'],
+  },
+];
+
+export function grantStatement(g: CentralGrant): string {
+  const cols = g.columns ? ` (${g.columns.map(quoteIdent).join(', ')})` : '';
+  return `GRANT ${g.privilege}${cols} ON TABLE "public".${quoteIdent(g.table)} TO ${quoteIdent(g.role)}`;
+}
+
+export interface ApplyCentralGrantsOptions {
+  /**
+   * Depois das migrações (2ª passada no deploy): falha se uma tabela de `CENTRAL_GRANTS` não existir, em vez de
+   * pular em silêncio. Na 1ª passada, antes da 1ª migração, as tabelas ainda não existem.
+   */
+  requireAllTables?: boolean;
+  /** Lista a aplicar. Padrão: `CENTRAL_GRANTS` (os testes simulam a lista de uma release futura). */
+  grants?: readonly CentralGrant[];
+}
+
+/** Aplica de forma idempotente donos e privilégios do central. Conexão de superusuário no próprio banco central. */
+export async function applyCentralGrants(
+  sql: postgres.Sql,
+  options: ApplyCentralGrantsOptions = {},
+): Promise<void> {
+  await sql.begin(async (tx) => {
+    const [ctx] = await tx.unsafe<{ is_superuser: boolean; db_name: string }[]>(
+      `SELECT current_setting('is_superuser') = 'on' AS is_superuser, current_database() AS db_name`,
+    );
+    if (!ctx?.is_superuser) {
+      throw new Error('Conexão precisa ser superusuário.');
+    }
+
+    const dbIdent = quoteIdent(ctx.db_name);
+    const appIdent = quoteIdent(ROLES.app);
+    const provIdent = quoteIdent(ROLES.provisioner);
+    const adminIdent = quoteIdent(ROLES.admin);
+    const everyone = `PUBLIC, ${appIdent}, ${adminIdent}`;
+
+    // CONNECT: app, provisioner e painel. PUBLIC nunca.
+    await tx.unsafe(
+      `REVOKE ALL ON DATABASE ${dbIdent} FROM PUBLIC, ${appIdent}, ${provIdent}, ${adminIdent}`,
+    );
+    await tx.unsafe(`GRANT CONNECT ON DATABASE ${dbIdent} TO ${appIdent}, ${adminIdent}`);
+    await tx.unsafe(`GRANT CONNECT, CREATE ON DATABASE ${dbIdent} TO ${provIdent}`);
+
+    // Donos: `finah_provisioner` em public e drizzle (só ele faz DDL).
+    await tx.unsafe(`CREATE SCHEMA IF NOT EXISTS "drizzle" AUTHORIZATION ${provIdent}`);
+    await tx.unsafe(`ALTER SCHEMA "public" OWNER TO ${provIdent}`);
+    await tx.unsafe(`ALTER SCHEMA "drizzle" OWNER TO ${provIdent}`);
+    await transferSchemaObjectsOwner(tx, 'public', ROLES.provisioner);
+    await transferSchemaObjectsOwner(tx, 'drizzle', ROLES.provisioner);
+
+    // Zera tudo e reaplica só a lista fechada. REVOKE na tabela também tira os privilégios de coluna.
+    await tx.unsafe(`REVOKE ALL ON SCHEMA "public" FROM ${everyone}`);
+    await tx.unsafe(`GRANT USAGE ON SCHEMA "public" TO ${appIdent}, ${adminIdent}`);
+    await tx.unsafe(`REVOKE ALL ON ALL TABLES IN SCHEMA "public" FROM ${everyone}`);
+    await tx.unsafe(`REVOKE ALL ON ALL SEQUENCES IN SCHEMA "public" FROM ${everyone}`);
+    await tx.unsafe(`REVOKE ALL ON ALL FUNCTIONS IN SCHEMA "public" FROM ${everyone}`);
+    await tx.unsafe(`REVOKE ALL ON SCHEMA "drizzle" FROM ${everyone}`);
+    await tx.unsafe(`REVOKE ALL ON ALL TABLES IN SCHEMA "drizzle" FROM ${everyone}`);
+    await tx.unsafe(`REVOKE ALL ON ALL SEQUENCES IN SCHEMA "drizzle" FROM ${everyone}`);
+
+    // Tabela nova do provisioner nasce fechada (sem DML padrão para app ou painel).
+    await tx.unsafe(
+      `ALTER DEFAULT PRIVILEGES FOR ROLE ${provIdent} IN SCHEMA "public" REVOKE ALL ON TABLES FROM ${everyone}`,
+    );
+    await tx.unsafe(
+      `ALTER DEFAULT PRIVILEGES FOR ROLE ${provIdent} IN SCHEMA "public" REVOKE ALL ON SEQUENCES FROM ${everyone}`,
+    );
+    // Função nova também nasce fechada. O EXECUTE de PUBLIC é um padrão global: só sai sem `IN SCHEMA`.
+    // Trigger não precisa de EXECUTE de quem grava (o Postgres confere só ao criar o trigger).
+    await tx.unsafe(
+      `ALTER DEFAULT PRIVILEGES FOR ROLE ${provIdent} REVOKE ALL ON FUNCTIONS FROM ${everyone}`,
+    );
+
+    // A 1ª passada roda antes das migrações: tabela ou coluna que a release nova cria ainda não existe. Ela concede
+    // só o que já existe (nunca mais que a lista); a 2ª, depois das migrações, exige tudo.
+    const grants = options.grants ?? CENTRAL_GRANTS;
+    const existing = await tx.unsafe<{ relname: string; attname: string | null }[]>(
+      `SELECT c.relname, a.attname
+         FROM pg_class c
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+         LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+        WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')`,
+    );
+    const columnsOf = new Map<string, Set<string>>();
+    for (const r of existing) {
+      const cols = columnsOf.get(r.relname) ?? new Set<string>();
+      if (r.attname !== null) cols.add(r.attname);
+      columnsOf.set(r.relname, cols);
+    }
+    const missing = new Set<string>();
+    for (const g of grants) {
+      const cols = columnsOf.get(g.table);
+      if (!cols) missing.add(g.table);
+      else for (const c of g.columns ?? []) if (!cols.has(c)) missing.add(`${g.table}.${c}`);
+    }
+    if (options.requireAllTables && missing.size > 0) {
+      throw new Error(`Tabelas ou colunas do central ausentes: ${[...missing].sort().join(', ')}.`);
+    }
+    for (const grant of grants) {
+      const cols = columnsOf.get(grant.table);
+      if (!cols) continue;
+      if (!grant.columns) {
+        await tx.unsafe(grantStatement(grant));
+        continue;
+      }
+      const present = grant.columns.filter((c) => cols.has(c));
+      if (present.length > 0) {
+        await tx.unsafe(grantStatement({ ...grant, columns: present }));
+      }
+    }
+  });
+}

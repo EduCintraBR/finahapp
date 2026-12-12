@@ -51,7 +51,9 @@ services:
 
   # Garante os papéis (como superusuário, se dist/roles.mjs existir na imagem), aplica drizzle/ como finah_provisioner
   # e reaplica roles.mjs após as migrações para travar tabelas novas (ex.: audit_log em banco limpo).
-  # O check `-f dist/roles.mjs` preserva o rollback rápido só de imagem (`finah:previous`) para versões sem roles.mjs.
+  # Depois prepara o banco central finah_central (dist/central.mjs, EDU-80): prepare e grants como superusuário,
+  # migrate de drizzle-central/ como finah_provisioner. Nenhum serviço usa o central ainda.
+  # Os checks `-f dist/roles.mjs` e `-f dist/central.mjs` preservam o rollback rápido só de imagem (`finah:previous`).
   migrate:
     <<: *app
     restart: 'no'
@@ -73,6 +75,13 @@ services:
         (unset ADMIN_DATABASE_URL FINAH_APP_DB_PASSWORD FINAH_PROVISIONER_DB_PASSWORD; export DATABASE_URL="$$PROVISIONER_DATABASE_URL"; exec node dist/migrate.mjs)
         if [ -f dist/roles.mjs ]; then
           (unset PROVISIONER_DATABASE_URL; export DATABASE_URL="$$ADMIN_DATABASE_URL"; exec node dist/roles.mjs)
+        fi
+        if [ -f dist/central.mjs ]; then
+          (unset PROVISIONER_DATABASE_URL FINAH_APP_DB_PASSWORD FINAH_PROVISIONER_DB_PASSWORD; export DATABASE_URL="$$ADMIN_DATABASE_URL"; exec node dist/central.mjs prepare)
+          (unset ADMIN_DATABASE_URL FINAH_APP_DB_PASSWORD FINAH_PROVISIONER_DB_PASSWORD; export DATABASE_URL="$$PROVISIONER_DATABASE_URL"; exec node dist/central.mjs migrate)
+          (unset PROVISIONER_DATABASE_URL FINAH_APP_DB_PASSWORD FINAH_PROVISIONER_DB_PASSWORD; export DATABASE_URL="$$ADMIN_DATABASE_URL"; exec node dist/central.mjs grants)
+        else
+          echo "[migrate] dist/central.mjs ausente (imagem anterior): pulando o banco central."
         fi
     healthcheck:
       disable: true

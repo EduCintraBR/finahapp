@@ -166,6 +166,23 @@ app_conns="$(docker compose exec -T backup psql -d postgres -X -q -tA -v ON_ERRO
 [ "${app_conns:-0}" -ge 1 ] || fail "esperava conexões ativas de finah_app em $PG_DB (encontrei: $app_conns)"
 echo "✓ app e worker sem senhas privilegiadas, conectados como finah_app (rolsuper=f, DDL e UPDATE audit_log recusados, pg_stat_activity limpo)"
 
+step "Banco central (EDU-80): criado pelo migrate e CONNECT só para quem precisa"
+psql_super() { docker compose exec -T backup psql -d postgres -X -q -tA -v ON_ERROR_STOP=1 -c "$1"; }
+connect_list() { psql_super "select datname from pg_database where datallowconn and has_database_privilege('$1', oid, 'CONNECT')" | LC_ALL=C sort | paste -sd, -; }
+[ "$(connect_list public)" = "" ] || fail "PUBLIC ainda tem CONNECT em: $(connect_list public)"
+[ "$(connect_list finah_admin)" = finah_central ] || fail "finah_admin deveria ter CONNECT só no finah_central (tem: $(connect_list finah_admin))"
+[ "$(connect_list finah_app)" = "$(printf '%s\n' finah_central "$PG_DB" | LC_ALL=C sort | paste -sd, -)" ] \
+  || fail "finah_app deveria ter CONNECT só em $PG_DB e finah_central (tem: $(connect_list finah_app))"
+central_temp="$(psql_super "select r from unnest(array['public','finah_app','finah_admin','finah_provisioner']) r where has_database_privilege(r, 'finah_central', 'TEMPORARY')" | paste -sd, -)"
+[ -z "$central_temp" ] || fail "TEMP no finah_central para: $central_temp"
+central_sql="$(ls drizzle-central/*.sql | wc -l | tr -d ' ')"
+central_applied="$(docker compose exec -T backup psql -d finah_central -X -q -tA -v ON_ERROR_STOP=1 -c 'select count(*) from drizzle.__drizzle_migrations')"
+[ "$central_applied" = "$central_sql" ] || fail "central com $central_applied migrações aplicadas (esperado: $central_sql)"
+if docker compose exec -T -e CHECK_DB_URL="${app_url%/*}/postgres" backup sh -c 'env -u PGUSER -u PGPASSWORD -u PGHOST -u PGDATABASE psql "$CHECK_DB_URL" -X -q -c "select 1"' >/dev/null 2>&1; then
+  fail "finah_app conseguiu conectar no banco postgres"
+fi
+echo "✓ central com $central_applied migrações e sem TEMP; PUBLIC sem CONNECT em banco nenhum; finah_admin só no central; finah_app sem o banco postgres"
+
 # ops_health <token|-> → imprime "<código HTTP> <corpo>"; "-" = sem cabeçalho Authorization
 ops_health() {
   local out

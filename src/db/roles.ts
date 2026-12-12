@@ -106,7 +106,7 @@ export function sanitizeErrorMessage(err: unknown, secrets: readonly string[]): 
   return text;
 }
 
-function quoteIdent(ident: string): string {
+export function quoteIdent(ident: string): string {
   return `"${ident.replaceAll('"', '""')}"`;
 }
 
@@ -117,7 +117,7 @@ function assertValidScramVerifier(verifier: string): string {
   return verifier;
 }
 
-type SqlExecutor = Pick<postgres.Sql, 'unsafe'>;
+export type SqlExecutor = Pick<postgres.Sql, 'unsafe'>;
 
 interface RoleSpec {
   name: string;
@@ -161,7 +161,7 @@ async function ensureRole(tx: SqlExecutor, spec: RoleSpec): Promise<void> {
   }
 }
 
-async function transferSchemaObjectsOwner(
+export async function transferSchemaObjectsOwner(
   tx: SqlExecutor,
   schemaName: string,
   targetOwner: string,
@@ -382,7 +382,13 @@ export async function applyRoles(sql: postgres.Sql, passwords: RolePasswords): P
   });
 }
 
-const isMain = process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
+// O nome do arquivo também conta: empacotado junto em outro script (dist/central.mjs), `import.meta.url` é o do
+// pacote, e sem isso este bloco rodaria lá também.
+const entry = process.argv[1];
+const isMain =
+  entry !== undefined &&
+  import.meta.url === pathToFileURL(entry).href &&
+  /(^|[\\/])roles\.(ts|mjs)$/.test(entry);
 if (isMain) {
   let config: RolesConfig;
   try {
