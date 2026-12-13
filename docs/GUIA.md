@@ -245,6 +245,8 @@ docker compose exec backup pg_restore --no-owner --no-privileges --exit-on-error
 docker compose up -d
 ```
 
+Em desastre total com o banco central ativo (fase 1), restaure primeiro o `finah_central` com o mesmo padrão (trocando `finah` por `finah_central` e o dump correspondente), depois cada banco de Família, e só então rode `docker compose up -d` para o `migrate` reaplicar papéis e conferências.
+
 ## Estrutura
 
 Veja a seção "Estrutura" do [CLAUDE.md](../CLAUDE.md). Pontos de entrada fora do Next (`src/worker`, `src/db/migrate.ts`) são empacotados com esbuild em `dist/*.mjs` e rodam na mesma imagem do app (`src/db/seed.ts` fica fora da imagem de produção e é usado só em desenvolvimento e testes).

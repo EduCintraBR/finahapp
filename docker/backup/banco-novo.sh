@@ -29,9 +29,14 @@ banco_fechado() { # falso se PUBLIC ainda entra ou cria temporária (ou se não 
 }
 
 # Lista os bancos a proteger, um por linha: central (se existir), principal ($PGDATABASE) e cada Família
-# registrada em finah_central.households (active ou blocked), sem duplicar. Falha fechada se o Postgres
-# ou o catálogo de Famílias falhar, ou se algum nome de banco for inválido ou reservado.
+# registrada em finah_central.households (active ou blocked; com "todos", qualquer status <> 'deleted'),
+# sem duplicar. Falha fechada se o Postgres ou o catálogo de Famílias falhar, ou se algum nome for inválido/reservado.
 listar_bancos() {
+  if [ "${1:-}" = "todos" ]; then
+    _filtro="status <> 'deleted'"
+  else
+    _filtro="status in ('active', 'blocked')"
+  fi
   _principal="${PGDATABASE:-finah}"
   nome_de_banco_valido "$_principal" && ! banco_reservado "$_principal" || {
     echo "nome de banco principal inválido: $_principal" >&2
@@ -72,7 +77,7 @@ listar_bancos() {
       *) echo "resposta inesperada ao conferir public.households" >&2; return 1 ;;
     esac
     if [ "$_tem_households" = 1 ]; then
-      _familias="$(psql -X -tAq -v ON_ERROR_STOP=1 -d "$CENTRAL_DB" -c "select db_name from public.households where status in ('active', 'blocked') order by db_name")" || return 1
+      _familias="$(psql -X -tAq -v ON_ERROR_STOP=1 -d "$CENTRAL_DB" -c "select db_name from public.households where $_filtro order by db_name")" || return 1
       _old_ifs="$IFS"
       IFS='
 '

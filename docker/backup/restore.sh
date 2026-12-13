@@ -9,6 +9,7 @@
 #
 # Para promover o restore a banco principal, veja "Restaurar" no docs/GUIA.md.
 set -eu
+umask 077
 
 src="${1:?uso: restore.sh <arquivo.dump|latest|latest:banco> [banco_destino] [banco_origem]}"
 target="${2:-finah_restore}"
@@ -50,7 +51,7 @@ esac
 
 [ -f "$src" ] || { echo "[restore] arquivo não encontrado: $src"; exit 1; }
 
-bancos_ativos="$(listar_bancos)" || { echo "[restore] não consegui listar os bancos em uso"; exit 1; }
+bancos_ativos="$(listar_bancos todos)" || { echo "[restore] não consegui listar os bancos em uso"; exit 1; }
 case " $(printf '%s' "$bancos_ativos" | tr '\n' ' ') " in
   *" $target "*) echo "[restore] o destino não pode ser um banco em uso ($target)"; exit 1 ;;
 esac
@@ -71,6 +72,7 @@ case "$src" in
     [ -n "${AGE_IDENTITY:-}" ] && [ -f "$AGE_IDENTITY" ] || { echo "[restore] backup cifrado: informe AGE_IDENTITY=<arquivo da chave privada>"; exit 1; }
     plain="/tmp/restore-$$.dump"
     trap 'rm -f "$plain"' EXIT
+    trap 'exit 130' INT TERM
     age --decrypt --identity "$AGE_IDENTITY" --output "$plain" "$src"
     src="$plain"
     ;;
@@ -87,10 +89,9 @@ if ! banco_fechado "$target"; then
 fi
 
 LIST_TABLES_SQL="select c.relname from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace where c.relkind = 'r' and c.relpersistence <> 't' and n.nspname = 'public' order by c.relname"
-TABLES="$({
-  psql -X -tAq -v ON_ERROR_STOP=1 -d "$origem" -c "$LIST_TABLES_SQL"
-  psql -X -tAq -v ON_ERROR_STOP=1 -d "$target" -c "$LIST_TABLES_SQL"
-} | LC_ALL=C sort -u)"
+t_origem="$(psql -X -tAq -v ON_ERROR_STOP=1 -d "$origem" -c "$LIST_TABLES_SQL")" || { echo "[restore] não consegui listar tabelas de $origem"; exit 1; }
+t_target="$(psql -X -tAq -v ON_ERROR_STOP=1 -d "$target" -c "$LIST_TABLES_SQL")" || { echo "[restore] não consegui listar tabelas de $target"; exit 1; }
+TABLES="$(printf '%s\n%s\n' "$t_origem" "$t_target" | sed '/^$/d' | LC_ALL=C sort -u)"
 [ -n "$TABLES" ] || { echo "[restore] nenhuma tabela encontrada em public para comparar"; exit 1; }
 
 status=0

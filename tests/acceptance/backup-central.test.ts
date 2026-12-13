@@ -57,7 +57,14 @@ case "$*" in
     ;;
   *"from public.households"*)
     [ -z "\${FAIL_HOUSEHOLDS:-}" ] || exit 2
-    printf '%b' "\${HOUSEHOLDS_ROWS:-finah\\nhh_familia_a\\nhh_familia_b\\n}"
+    case "$*" in
+      *"status <> 'deleted'"*)
+        printf '%b' "\${HOUSEHOLDS_ALL_ROWS:-\${HOUSEHOLDS_ROWS:-finah\\nhh_familia_a\\nhh_familia_b\\n}}"
+        ;;
+      *)
+        printf '%b' "\${HOUSEHOLDS_ROWS:-finah\\nhh_familia_a\\nhh_familia_b\\n}"
+        ;;
+    esac
     ;;
   *has_database_privilege*)
     echo "\${ABERTO:-f}"
@@ -66,6 +73,7 @@ case "$*" in
     echo 1000
     ;;
   *pg_catalog.pg_class*)
+    [ -z "\${FAIL_LIST_TABLES:-}" ] || exit 2
     case "$*" in
       *"-d finah_central"* | *"-d finah_central_restore"*) printf 'accounts\\nhouseholds\\n' ;;
       *) printf 'bank_accounts\\nusers\\n' ;;
@@ -278,9 +286,25 @@ describe('backup e ensaio com banco central e várias Famílias (EDU-88)', () =>
     expect(calls).toContain('drop database if exists "finah_ensaio" with (force)');
   });
 
+  it('ensaio.sh não apaga finah_ensaio quando ele aparece na lista ou quando listar_bancos falha', () => {
+    const { run } = createSandbox();
+
+    const colisao = run('ensaio.sh', [], { HOUSEHOLDS_ROWS: 'finah\nfinah_ensaio\n' });
+    expect(colisao.status).toBe(1);
+    expect(colisao.stdout).toContain('nenhum banco listado pode se chamar finah_ensaio');
+    expect(colisao.calls).not.toContain('drop database');
+
+    const falhaLista = run('ensaio.sh', [], { FAIL_HOUSEHOLDS: '1' });
+    expect(falhaLista.status).toBe(1);
+    expect(falhaLista.stdout).toContain('não consegui listar os bancos');
+    expect(falhaLista.calls).not.toContain('drop database');
+  });
+
   it('restore.sh aceita latest:finah_central, compara tabelas do central e recusa sobrescrever bancos ativos', () => {
     const { dir, run } = createSandbox();
-    expect(run('backup.sh').status).toBe(0);
+    const bkp = run('backup.sh');
+    expect(bkp.status).toBe(0);
+    expect(bkp.calls).toContain("status in ('active', 'blocked')");
 
     const ok = run('restore.sh', ['latest:finah_central', 'finah_central_restore']);
     expect(ok.status).toBe(0);
@@ -288,6 +312,7 @@ describe('backup e ensaio com banco central e várias Famílias (EDU-88)', () =>
     expect(ok.stdout).toContain('accounts');
     expect(ok.stdout).toContain('households');
     expect(ok.stdout).not.toContain('users');
+    expect(ok.calls).toContain("status <> 'deleted'");
 
     for (const live of ['finah', 'finah_central', 'hh_familia_a']) {
       const blocked = run('restore.sh', ['latest', live]);
@@ -295,6 +320,19 @@ describe('backup e ensaio com banco central e várias Famílias (EDU-88)', () =>
       expect(blocked.calls).not.toContain('pg_restore');
       expect(blocked.calls).not.toContain('drop database');
     }
+
+    const prov = run('restore.sh', ['latest', 'hh_em_preparo'], {
+      HOUSEHOLDS_ALL_ROWS: 'finah\nhh_em_preparo\n',
+    });
+    expect(prov.status).toBe(1);
+    expect(prov.calls).not.toContain('pg_restore');
+    expect(prov.calls).not.toContain('drop database');
+
+    const listErr = run('restore.sh', ['latest:finah_central', 'finah_central_restore'], {
+      FAIL_LIST_TABLES: '1',
+    });
+    expect(listErr.status).toBe(1);
+    expect(listErr.stdout).toContain('não consegui listar tabelas');
 
     expect(existsSync(path.join(dir, 'status/backup-status.json'))).toBe(true);
   });

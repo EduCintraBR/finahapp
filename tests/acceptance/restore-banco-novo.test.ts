@@ -18,7 +18,10 @@ function sandbox() {
   mkdirSync(path.join(dir, 'daily'));
   for (const name of ['restore.sh', 'ensaio.sh', 'banco-novo.sh']) {
     const source = readFileSync(path.join('docker/backup', name), 'utf8');
-    writeFileSync(path.join(dir, name), source.replaceAll('/backups', dir));
+    writeFileSync(
+      path.join(dir, name),
+      source.replaceAll('/backups', dir).replaceAll('/tmp/ensaio.lock', path.join(dir, 'ensaio.lock')),
+    );
     chmodSync(path.join(dir, name), 0o755);
   }
   writeFileSync(path.join(dir, 'retrato.sql'), '');

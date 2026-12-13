@@ -14,6 +14,7 @@ BIN_DIR="$(cd "$(dirname "$0")" && pwd)"
 STATUS_FILE="${DRILL_STATUS_FILE:-/ops-status/backup/restore-drill.json}"
 TMPDB=finah_ensaio
 WORK=""
+CAN_DROP=0
 
 say() { echo "[ensaio] $*"; }
 fail() { say "$*"; exit 1; }
@@ -41,7 +42,9 @@ write_status() { # write_status <ok|error>
 
 finish() {
   code=$?
-  drop_db || { say "ERRO: não consegui apagar o banco temporário"; code=1; }
+  if [ "$CAN_DROP" = 1 ]; then
+    drop_db || { say "ERRO: não consegui apagar o banco temporário"; code=1; }
+  fi
   [ -z "$WORK" ] || rm -rf "$WORK"
   result=ok
   [ "$code" -eq 0 ] || result=error
@@ -134,9 +137,11 @@ ensaiar_arquivo() { # ensaiar_arquivo <rotulo> <arquivo.dump>
 
 bancos="$(listar_bancos 2>/dev/null)" || fail "não consegui listar os bancos"
 [ -n "$bancos" ] || fail "nenhum banco listado"
-case " $(printf '%s' "$bancos" | tr '\n' ' ') " in
+bancos_protegidos="$(listar_bancos todos 2>/dev/null)" || fail "não consegui listar os bancos protegidos"
+case " $(printf '%s' "$bancos_protegidos" | tr '\n' ' ') " in
   *" $TMPDB "*) fail "nenhum banco listado pode se chamar $TMPDB" ;;
 esac
+CAN_DROP=1
 check_space "$bancos"
 
 if [ $# -ge 1 ]; then
