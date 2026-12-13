@@ -53,7 +53,10 @@ services:
   # e reaplica roles.mjs após as migrações para travar tabelas novas (ex.: audit_log em banco limpo).
   # Depois prepara o banco central finah_central (dist/central.mjs, EDU-80): prepare e grants como superusuário,
   # migrate de drizzle-central/ como finah_provisioner. Nenhum serviço usa o central ainda.
-  # Os checks `-f dist/roles.mjs` e `-f dist/central.mjs` preservam o rollback rápido só de imagem (`finah:previous`).
+  # Por último, o migrate das Famílias (dist/households.mjs, EDU-86) como finah_provisioner: aplica drizzle/ em cada
+  # Família do central, uma por vez, e grava a schema_version. Uma Família que falha não para as outras; no fim o
+  # migrate sai com erro e a publicação para.
+  # Os checks `-f dist/roles.mjs`, `-f dist/central.mjs` e `-f dist/households.mjs` preservam o rollback rápido só de imagem (`finah:previous`).
   migrate:
     <<: *app
     restart: 'no'
@@ -82,6 +85,11 @@ services:
           (unset PROVISIONER_DATABASE_URL FINAH_APP_DB_PASSWORD FINAH_PROVISIONER_DB_PASSWORD; export DATABASE_URL="$$ADMIN_DATABASE_URL"; exec node dist/central.mjs grants)
         else
           echo "[migrate] dist/central.mjs ausente (imagem anterior): pulando o banco central."
+        fi
+        if [ -f dist/households.mjs ]; then
+          (unset ADMIN_DATABASE_URL FINAH_APP_DB_PASSWORD FINAH_PROVISIONER_DB_PASSWORD; export DATABASE_URL="$$PROVISIONER_DATABASE_URL"; exec node dist/households.mjs)
+        else
+          echo "[migrate] dist/households.mjs ausente (imagem anterior): pulando o migrate das Famílias."
         fi
     healthcheck:
       disable: true
