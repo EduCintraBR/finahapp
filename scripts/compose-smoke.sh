@@ -310,7 +310,7 @@ docker compose exec -T backup sh -ec "
   head -c 4000 '$dump' > /tmp/ruins/corrompido.dump
   pg_dump -Fc --exclude-table=public.audit_log -f /tmp/ruins/semtabela.dump
   pg_dump -Fc -f /tmp/ruins/saldo.dump
-  pg_dump -d finah_central -Fc --exclude-table=public.accounts -f /tmp/ruins/central_semtabela.dump
+  pg_dump -d finah_central -Fc --exclude-table=public.admin_audit -f /tmp/ruins/central_semtabela.dump
 "
 falha() { # falha <arquivo> <trecho esperado no log>
   saida="$(ensaio "$1")" && fail "o ensaio de $1 deveria falhar: $saida"
@@ -321,7 +321,7 @@ falha() { # falha <arquivo> <trecho esperado no log>
 falha /tmp/ruins/corrompido.dump 'não restaurou'
 falha /tmp/ruins/semtabela.dump 'public.audit_log: .*tabela ausente'
 falha /tmp/ruins/saldo.dump 'saldos: .* 1 diferentes'
-falha /tmp/ruins/central_semtabela.dump 'public.accounts: .*tabela ausente'
+falha /tmp/ruins/central_semtabela.dump 'public.admin_audit: .*tabela ausente'
 r="$(ops_health "$OPS_HEALTH_TOKEN")"
 [ "${r%% *}" = 503 ] || fail "ensaio com falha deveria dar 503: $r"
 grep -q '"restore":{"ok":false,"status":"failed"' <<<"$r" || fail "a monitoria deveria ver o ensaio com falha: $r"
