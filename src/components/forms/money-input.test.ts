@@ -17,6 +17,7 @@ describe('MoneyInput antes de o React assumir', () => {
 
   it('com valor salvo, o HTML leva o valor já com vírgula, que é o que um envio sem o React manda', () => {
     expect(input(html({ defaultCents: 100_000 }))).toContain('value="1.000,00"');
+    expect(input(html({ defaultCents: 0 }))).toContain('value="0,00"');
   });
 });
 
