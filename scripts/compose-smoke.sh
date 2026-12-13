@@ -222,6 +222,14 @@ echo "✓ log do banco enxuto: só a regra recusada (terse)"
 step "Backup e restore num banco limpo"
 docker compose exec -T backup backup.sh
 docker compose exec -T backup restore.sh latest finah_restore_check
+fechado() { # fechado <banco>: PUBLIC não entra nem cria temporária
+  [ "$(docker compose exec -T backup psql -d postgres -tAc "select has_database_privilege('public', '$1', 'CONNECT') or has_database_privilege('public', '$1', 'TEMPORARY')")" = f ] \
+    || fail "o banco $1 ficou aberto para PUBLIC"
+}
+fechado finah_restore_check
+for alvo in postgres template1 'Nome-Errado' 'x" y'; do
+  docker compose exec -T backup restore.sh latest "$alvo" >/dev/null 2>&1 && fail "o restore aceitou o destino '$alvo'"
+done
 docker compose exec -T backup psql -d postgres -qc 'drop database finah_restore_check'
 echo "✓ backup restaurado com as mesmas contagens"
 
@@ -313,6 +321,7 @@ echo "$saida" | grep -q 'no identity matched' || fail "com a chave errada o rest
 bancos="$(docker compose exec -T backup psql -d postgres -tAc "select count(*) from pg_database where datname = 'finah_restore_cifrado'")"
 [ "$bancos" = 0 ] || fail "com a chave errada nenhum banco deveria ser criado"
 restore_cifrado /tmp/chave-teste || fail "a cópia cifrada não restaurou com as mesmas contagens"
+fechado finah_restore_cifrado
 usuarios="$(docker compose exec -T backup psql -d finah_restore_cifrado -tAc 'select count(*) from users')"
 [ "$usuarios" = 2 ] || fail "os dados do seed não voltaram da cópia cifrada"
 docker compose exec -T backup psql -d postgres -qc 'drop database finah_restore_cifrado'
