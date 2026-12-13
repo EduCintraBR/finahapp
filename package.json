@@ -24,7 +24,7 @@
     "db:generate:central": "drizzle-kit generate --config drizzle-central.config.ts",
     "db:migrate": "tsx --env-file-if-exists=.env src/db/migrate.ts",
     "db:roles": "tsx --env-file-if-exists=.env src/db/roles.ts",
-    "db:migrate:households": "tsx --env-file-if-exists=.env src/db/household-migrate.ts",
+    "db:migrate:households": "tsx --env-file-if-exists=.env src/db/household-migrate.ts migrate",
     "db:seed": "tsx --env-file=scripts/seed-dev.env --env-file-if-exists=.env src/db/seed.ts",
     "worker": "tsx --env-file-if-exists=.env src/worker/index.ts",
     "test:e2e": "playwright test",

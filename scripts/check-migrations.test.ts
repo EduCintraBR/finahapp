@@ -105,4 +105,21 @@ describe('pnpm check:migrations compara com o ponto em que a branch saiu da base
     expect(res.out).not.toContain('apagada');
     expect(res.code).toBe(1);
   });
+
+  it('E6: arquivo com GRANT ... TO PUBLIC em drizzle/ ou drizzle-central/ faz pnpm check:migrations falhar', () => {
+    commitMigrations(
+      dir,
+      [INIT, ['0001_grant_public', 'GRANT SELECT ON TABLE "public"."a" TO PUBLIC;']],
+      'grant public',
+    );
+    const res1 = check(dir, 'dev');
+    expect(res1.code).toBe(1);
+    expect(res1.out).toContain('drizzle/0001_grant_public.sql: abre permissão (GRANT ... TO PUBLIC)');
+
+    mkdirSync(join(dir, 'drizzle-central', 'meta'), { recursive: true });
+    writeFileSync(join(dir, 'drizzle-central', '0000_bad.sql'), 'ALTER ROLE finah_app WITH SUPERUSER;');
+    const res2 = check(dir, 'dev');
+    expect(res2.code).toBe(1);
+    expect(res2.out).toContain('drizzle-central/0000_bad.sql: abre permissão (ALTER ROLE)');
+  });
 });

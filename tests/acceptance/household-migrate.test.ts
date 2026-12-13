@@ -1,6 +1,6 @@
 /**
- * Migrate em N bancos com as migrações reais de drizzle/ (EDU-86, F1-7), um PGlite por Família.
- * O central é um mapa em memória; a prova em Postgres real (central + provisioner) fica em tests/postgres/.
+ * Migrate em N bancos com as migrações reais de drizzle/ (EDU-86a, F1-7a), um PGlite por Família.
+ * O central é um mapa em memória; a prova em Postgres real (central, provisioner, trava e grants) fica em tests/postgres/.
  */
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
@@ -17,7 +17,7 @@ async function tableExists(pg: PGlite, name: string): Promise<boolean> {
   return r.rows[0]!.ok;
 }
 
-describe('migrate das Famílias (EDU-86)', () => {
+describe('migrate das Famílias (EDU-86a)', () => {
   it('Família com migração que falha fica em manutenção e as outras são migradas; a próxima rodada a recupera', async () => {
     const dbs = new Map<string, PGlite>([
       ['hh_aaaaaaaaaaaa', new PGlite()],
@@ -28,13 +28,19 @@ describe('migrate das Famílias (EDU-86)', () => {
     // 1º comando já ter rodado (e ele tem que ser desfeito junto).
     await dbs.get('hh_bbbbbbbbbbbb')!.exec(`CREATE TYPE "public"."bank_account_kind" AS ENUM ('X')`);
 
-    const central = new Map<string, HouseholdTarget>(
-      [...dbs.keys()].map((dbName) => [`id-${dbName}`, { id: `id-${dbName}`, dbName, schemaVersion: null }]),
-    );
+    const central = new Map<string, HouseholdTarget>([
+      ...[...dbs.keys()].map(
+        (dbName) => [`id-${dbName}`, { id: `id-${dbName}`, dbName, schemaVersion: null }] as const,
+      ),
+      // E1: linha apontando para o central deve ser recusada sem tentar conectar.
+      ['id-central-bad', { id: 'id-central-bad', dbName: 'finah_central', schemaVersion: null }],
+    ]);
     const deps = {
       listHouseholds: async () => [...central.values()],
       migrateHousehold: async (h: HouseholdTarget) => {
-        await migrate(drizzle(dbs.get(h.dbName)!), { migrationsFolder: 'drizzle' });
+        const pg = dbs.get(h.dbName);
+        if (!pg) throw new Error('não deveria tentar conectar');
+        await migrate(drizzle(pg), { migrationsFolder: 'drizzle' });
       },
       recordSchemaVersion: async (id: string, v: string) => {
         central.set(id, { ...central.get(id)!, schemaVersion: v });
@@ -42,11 +48,11 @@ describe('migrate das Famílias (EDU-86)', () => {
     };
 
     const first = await migrateHouseholds(deps, EXPECTED_SCHEMA_VERSION);
-    expect(first.migrated).toEqual(['hh_aaaaaaaaaaaa', 'hh_cccccccccccc']);
-    expect(first.failed.map((f) => f.dbName)).toEqual(['hh_bbbbbbbbbbbb']);
+    expect(first.migrated.map((m) => m.dbName)).toEqual(['hh_aaaaaaaaaaaa', 'hh_cccccccccccc']);
+    expect(first.failed.map((f) => f.householdId)).toEqual(['id-hh_bbbbbbbbbbbb', 'id-central-bad']);
 
     const maintenance = [...central.values()]
-      .filter((h) => householdNeedsMaintenance(h))
+      .filter((h) => h.dbName !== 'finah_central' && householdNeedsMaintenance(h))
       .map((h) => h.dbName);
     expect(maintenance).toEqual(['hh_bbbbbbbbbbbb']);
 
@@ -63,7 +69,8 @@ describe('migrate das Famílias (EDU-86)', () => {
       .query<{ n: number }>(`SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations`);
     expect(applied.rows[0]!.n).toBe(0);
 
-    // Corrigida a causa, a próxima rodada migra a Família; as outras não mudam (idempotente).
+    // Corrigida a causa (e removida a linha inválida), a próxima rodada migra a Família; as outras são idempotentes.
+    central.delete('id-central-bad');
     await dbs.get('hh_bbbbbbbbbbbb')!.exec(`DROP TYPE "public"."bank_account_kind"`);
     const second = await migrateHouseholds(deps, EXPECTED_SCHEMA_VERSION);
     expect(second.failed).toEqual([]);

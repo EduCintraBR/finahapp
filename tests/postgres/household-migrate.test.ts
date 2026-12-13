@@ -1,14 +1,25 @@
 /**
- * Migrate em N bancos em Postgres real (EDU-86, Famílias F1-7): central e Famílias preparados como no deploy, e o
- * migrate das Famílias rodando como `finah_provisioner`. Bancos temporários próprios, apagados ao terminar.
+ * Migrate em N bancos em Postgres real (EDU-86a, Famílias F1-7a): cobre E1–E5 contra Postgres 16 real.
+ * Central e Famílias preparados como no deploy; `migrate` como `finah_provisioner` e `grants` como superusuário.
+ * Bancos temporários próprios, apagados ao terminar.
  */
+import { drizzle } from 'drizzle-orm/postgres-js';
+import { migrate as drizzleMigrate } from 'drizzle-orm/postgres-js/migrator';
 import { randomBytes } from 'node:crypto';
-import { existsSync, readdirSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { applyCentralGrants, createRestrictedDatabase } from '@/db/central';
 import { runCentralStep } from '@/db/central-setup';
-import { migrateAllHouseholds } from '@/db/household-migrate';
+import {
+  applyAllHouseholdGrants,
+  applyHouseholdDatabasePrivileges,
+  HOUSEHOLD_MIGRATE_LOCK_KEY,
+  HouseholdMigrationLockError,
+  migrateAllHouseholds,
+} from '@/db/household-migrate';
 import { applyRoles, ROLES } from '@/db/roles';
 import { EXPECTED_SCHEMA_VERSION, householdNeedsMaintenance } from '@/db/schema-version';
 
@@ -67,9 +78,31 @@ const versions = () =>
     ),
   );
 
-describe('migrate em N bancos, Postgres real (EDU-86)', () => {
+/** Cria uma cópia de `drizzle/` em `/tmp` com uma migração adicional no fim do journal. */
+function makeTempMigrationsWithExtra(tag: string, sqlBody: string): string {
+  const dir = mkdtempSync(join(tmpdir(), 'finah-hhm-'));
+  cpSync('drizzle', dir, { recursive: true });
+  const journalPath = join(dir, 'meta', '_journal.json');
+  const journal = JSON.parse(readFileSync(journalPath, 'utf8')) as {
+    entries: { idx: number; version: string; when: number; tag: string; breakpoints: boolean }[];
+  };
+  const last = journal.entries.at(-1)!;
+  journal.entries.push({
+    idx: last.idx + 1,
+    version: last.version,
+    when: last.when + 10_000,
+    tag,
+    breakpoints: true,
+  });
+  writeFileSync(journalPath, JSON.stringify(journal, null, 2));
+  writeFileSync(join(dir, `${tag}.sql`), sqlBody);
+  return dir;
+}
+
+describe('migrate em N bancos, Postgres real (EDU-86a · E1–E5)', () => {
   let admin: postgres.Sql;
   const provisionerUrl = () => urlFor('postgres', ROLES.provisioner, PROV_PASS);
+  const adminUrl = () => urlFor('postgres');
 
   beforeAll(async () => {
     admin = postgres(urlFor('postgres'), { max: 1, onnotice: () => {} });
@@ -107,7 +140,13 @@ describe('migrate em N bancos, Postgres real (EDU-86)', () => {
     await admin.end();
   });
 
-  it('a Família que falha fica em manutenção, as outras migram, e a próxima rodada a recupera', async () => {
+  it('E2: passo migrate recusa rodar como superusuário', async () => {
+    await expect(migrateAllHouseholds(adminUrl(), { centralDb: CENTRAL })).rejects.toThrow(
+      'não pode rodar como superusuário',
+    );
+  });
+
+  it('E3/E5: Família que falha fica em manutenção, as outras migram, e a próxima rodada a recupera', async () => {
     const lines: string[] = [];
     const first = await migrateAllHouseholds(provisionerUrl(), {
       centralDb: CENTRAL,
@@ -115,10 +154,19 @@ describe('migrate em N bancos, Postgres real (EDU-86)', () => {
     });
 
     expect(first.version).toBe(EXPECTED_SCHEMA_VERSION);
-    // Ordem de created_at; provisioning e deleting ficam de fora; a quebrada no meio não para a de depois.
-    expect(first.migrated).toEqual([OK_A, BLOCKED]);
-    expect(first.failed.map((f) => f.dbName)).toEqual([BROKEN]);
-    expect(lines.join('\n')).not.toContain(PROV_PASS);
+    expect(first.migrated.map((m) => m.dbName)).toEqual([OK_A, BLOCKED]);
+    expect(first.failed).toHaveLength(1);
+    expect(first.failed[0]!.dbName).toBe(BROKEN);
+    expect(first.failed[0]!.migration).toBe('0000_init');
+    expect(first.failed[0]!.code).toBe('42710');
+
+    const logText = lines.join('\n');
+    expect(logText).toContain(`household=${first.failed[0]!.householdId}`);
+    expect(logText).toContain('migration=0000_init');
+    expect(logText).toContain('code=42710');
+    expect(logText).not.toContain(PROV_PASS);
+    expect(logText).not.toContain('postgres://');
+    expect(logText).not.toContain(BROKEN);
 
     expect(await versions()).toEqual({
       [OK_A]: EXPECTED_SCHEMA_VERSION,
@@ -140,26 +188,228 @@ describe('migrate em N bancos, Postgres real (EDU-86)', () => {
       ),
     ).toBeNull();
 
-    // O que o provisioner criou na Família continua com o dono certo (o app não vira dono de nada).
-    const owners = await withDb(
+    // Antes do passo grants, `audit_log` recém-criada por `ALTER DEFAULT PRIVILEGES` teria UPDATE para `finah_app`.
+    // O passo grants em cada Família aperta `audit_log` (append-only) e garante todos os privilégios (E2).
+    const preGrantsAuditUpdate = await withDb(
       OK_A,
-      (sql) =>
-        sql<{ owner: string }[]>`
-        SELECT DISTINCT pg_get_userbyid(c.relowner) AS owner FROM pg_class c
-          JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public'`,
+      async (sql) =>
+        (
+          await sql<
+            { ok: boolean }[]
+          >`SELECT has_table_privilege('finah_app', 'public.audit_log', 'UPDATE') AS ok`
+        )[0]!.ok,
     );
-    expect(owners.map((r) => r.owner)).toEqual([ROLES.provisioner]);
+    expect(preGrantsAuditUpdate).toBe(true);
 
+    const grantsFirst = await applyAllHouseholdGrants(adminUrl(), { centralDb: CENTRAL });
+    expect(grantsFirst.failed).toEqual([]);
+    expect(grantsFirst.applied.map((a) => a.dbName)).toEqual([OK_A, BROKEN, BLOCKED]);
+
+    for (const db of [OK_A, BLOCKED]) {
+      const [auditPriv] = await withDb(
+        db,
+        (sql) =>
+          sql<{ sel: boolean; ins: boolean; upd: boolean; del: boolean; adm: boolean }[]>`
+          SELECT has_table_privilege('finah_app', 'public.audit_log', 'SELECT') AS sel,
+                 has_table_privilege('finah_app', 'public.audit_log', 'INSERT') AS ins,
+                 has_table_privilege('finah_app', 'public.audit_log', 'UPDATE') AS upd,
+                 has_table_privilege('finah_app', 'public.audit_log', 'DELETE') AS del,
+                 has_database_privilege('finah_admin', current_database(), 'CONNECT') AS adm`,
+      );
+      expect(auditPriv).toEqual({ sel: true, ins: true, upd: false, del: false, adm: false });
+    }
+
+    // Compatibilidade 100% com drizzle-orm migrator: rodar migrate() do Drizzle não reaplica nada.
+    const drizzleConn = postgres(urlFor(OK_A, ROLES.provisioner, PROV_PASS), { max: 1, onnotice: () => {} });
+    try {
+      await drizzleMigrate(drizzle(drizzleConn), { migrationsFolder: 'drizzle' });
+    } finally {
+      await drizzleConn.end();
+    }
+    expect(await appliedCount(OK_A)).toBe(MIGRATIONS);
+
+    // Recupera a Família quebrada.
     await withDb(BROKEN, (sql) => sql.unsafe(`DROP TYPE "public"."bank_account_kind"`));
     const second = await migrateAllHouseholds(provisionerUrl(), { centralDb: CENTRAL });
     expect(second.failed).toEqual([]);
-    expect(second.migrated).toEqual([OK_A, BROKEN, BLOCKED]);
+    expect(second.migrated.map((m) => m.dbName)).toEqual([OK_A, BROKEN, BLOCKED]);
     expect(await appliedCount(BROKEN)).toBe(MIGRATIONS);
-    expect(await appliedCount(OK_A)).toBe(MIGRATIONS);
     expect((await versions())[BROKEN]).toBe(EXPECTED_SCHEMA_VERSION);
+
+    const grantsSecond = await applyAllHouseholdGrants(adminUrl(), { centralDb: CENTRAL });
+    expect(grantsSecond.failed).toEqual([]);
+    expect(grantsSecond.applied.map((a) => a.dbName)).toEqual([OK_A, BROKEN, BLOCKED]);
   });
 
-  it('o app (finah_app) não grava a versão no central', async () => {
+  it('E1: linha em households com db_name=finah_central ou postgres é pulada sem conectar nem migrar', async () => {
+    await withDb(CENTRAL, (sql) =>
+      sql.unsafe(
+        `INSERT INTO households (db_name, status) VALUES ('finah_central', 'active'), ('postgres', 'active')`,
+      ),
+    );
+    try {
+      const report = await migrateAllHouseholds(provisionerUrl(), { centralDb: CENTRAL });
+      expect(report.failed.map((f) => f.dbName).sort()).toEqual(['finah_central', 'postgres']);
+      expect(report.failed.every((f) => f.error === 'Nome de banco inválido.')).toBe(true);
+      // As Famílias legítimas continuam migradas normalmente.
+      expect(report.migrated.map((m) => m.dbName)).toEqual([OK_A, BROKEN, BLOCKED]);
+    } finally {
+      await withDb(CENTRAL, (sql) =>
+        sql.unsafe(`DELETE FROM households WHERE db_name IN ('finah_central', 'postgres')`),
+      );
+    }
+  });
+
+  it('E2: migração com tabela nova recebe GRANTs certos em todas as Famílias e falha fechado se tabela faltar', async () => {
+    // Tira ALTER DEFAULT PRIVILEGES de BLOCKED para provar que sem o passo grants a tabela nova ficaria sem DML.
+    await withDb(BLOCKED, (sql) =>
+      sql.unsafe(
+        `ALTER DEFAULT PRIVILEGES FOR ROLE "finah_provisioner" IN SCHEMA "public" REVOKE ALL ON TABLES FROM "finah_app"`,
+      ),
+    );
+
+    const tempDir = makeTempMigrationsWithExtra(
+      '0099_nova_tabela_e2',
+      `CREATE TABLE "public"."e2_extra_probe" ("id" uuid PRIMARY KEY);`,
+    );
+    try {
+      const migReport = await migrateAllHouseholds(provisionerUrl(), {
+        centralDb: CENTRAL,
+        migrationsFolder: tempDir,
+      });
+      expect(migReport.failed).toEqual([]);
+
+      // Antes de `applyAllHouseholdGrants`, `BLOCKED` (sem default privileges) não tem SELECT para `finah_app`.
+      const beforeGrants = await withDb(
+        BLOCKED,
+        async (sql) =>
+          (
+            await sql<{ ok: boolean }[]>`
+            SELECT has_table_privilege('finah_app', 'public.e2_extra_probe', 'SELECT') AS ok`
+          )[0]!.ok,
+      );
+      expect(beforeGrants).toBe(false);
+
+      // Passo `grants` aplica e confere fechado em todas as Famílias.
+      const grantsReport = await applyAllHouseholdGrants(adminUrl(), {
+        centralDb: CENTRAL,
+        migrationsFolder: tempDir,
+      });
+      expect(grantsReport.failed).toEqual([]);
+
+      for (const db of FAMILIES) {
+        const [p] = await withDb(
+          db,
+          (sql) =>
+            sql<{ sel: boolean; ins: boolean; upd: boolean; del: boolean; adm: boolean; pub: boolean }[]>`
+            SELECT has_table_privilege('finah_app', 'public.e2_extra_probe', 'SELECT') AS sel,
+                   has_table_privilege('finah_app', 'public.e2_extra_probe', 'INSERT') AS ins,
+                   has_table_privilege('finah_app', 'public.e2_extra_probe', 'UPDATE') AS upd,
+                   has_table_privilege('finah_app', 'public.e2_extra_probe', 'DELETE') AS del,
+                   has_database_privilege('finah_admin', current_database(), 'CONNECT') AS adm,
+                   has_database_privilege('public', current_database(), 'CONNECT') AS pub`,
+        );
+        expect(p).toEqual({ sel: true, ins: true, upd: true, del: true, adm: false, pub: false });
+      }
+
+      // Falha fechado quando uma tabela esperada está ausente.
+      await expect(
+        withDb(OK_A, (sql) =>
+          applyHouseholdDatabasePrivileges(sql, {
+            requireAllTables: true,
+            expectedTables: ['users', 'tabela_que_nao_existe'],
+          }),
+        ),
+      ).rejects.toThrow('Tabelas da Família ausentes: tabela_que_nao_existe.');
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+      // Limpa a tabela e o registro da migração extra para manter os bancos coerentes com `drizzle/`.
+      for (const db of FAMILIES) {
+        await withDb(db, async (sql) => {
+          await sql.unsafe(`DROP TABLE IF EXISTS "public"."e2_extra_probe"`);
+          await sql.unsafe(
+            `DELETE FROM "drizzle"."__drizzle_migrations" WHERE id NOT IN (
+               SELECT id FROM "drizzle"."__drizzle_migrations" ORDER BY created_at ASC LIMIT $1
+             )`,
+            [MIGRATIONS],
+          );
+        });
+      }
+      await withDb(CENTRAL, (sql) =>
+        sql.unsafe(`UPDATE households SET schema_version = $1 WHERE db_name = ANY($2)`, [
+          EXPECTED_SCHEMA_VERSION,
+          FAMILIES,
+        ]),
+      );
+    }
+  });
+
+  it('E4: duas execuções paralelas — a 2ª é recusada pela trava no central', async () => {
+    const locker = postgres(urlFor(CENTRAL, ROLES.provisioner, PROV_PASS), { max: 1, onnotice: () => {} });
+    const reserved = await locker.reserve();
+    try {
+      const [row] = await reserved.unsafe<{ locked: boolean }[]>(
+        `SELECT pg_try_advisory_lock($1::int4, $2::int4) AS locked`,
+        [HOUSEHOLD_MIGRATE_LOCK_KEY[0], HOUSEHOLD_MIGRATE_LOCK_KEY[1]],
+      );
+      expect(row?.locked).toBe(true);
+
+      await expect(migrateAllHouseholds(provisionerUrl(), { centralDb: CENTRAL })).rejects.toBeInstanceOf(
+        HouseholdMigrationLockError,
+      );
+      await expect(applyAllHouseholdGrants(adminUrl(), { centralDb: CENTRAL })).rejects.toBeInstanceOf(
+        HouseholdMigrationLockError,
+      );
+    } finally {
+      await reserved
+        .unsafe(`SELECT pg_advisory_unlock($1::int4, $2::int4)`, [
+          HOUSEHOLD_MIGRATE_LOCK_KEY[0],
+          HOUSEHOLD_MIGRATE_LOCK_KEY[1],
+        ])
+        .catch(() => {});
+      reserved.release();
+      await locker.end();
+    }
+
+    // Depois que a trava é liberada, volta a rodar normalmente.
+    const ok = await migrateAllHouseholds(provisionerUrl(), { centralDb: CENTRAL });
+    expect(ok.failed).toEqual([]);
+  });
+
+  it('E5: erro de migração de dados com detail (valor de linha) não vaza valor, senha nem URL no log', async () => {
+    const sensitiveValue = 'segredo-linha-e5@example.com';
+    const tempDir = makeTempMigrationsWithExtra(
+      '0099_erro_dados_e5',
+      `CREATE TABLE "public"."e5_uniq" (email text UNIQUE);
+       INSERT INTO "public"."e5_uniq" VALUES ('${sensitiveValue}');
+       INSERT INTO "public"."e5_uniq" VALUES ('${sensitiveValue}');`,
+    );
+    const lines: string[] = [];
+    try {
+      const report = await migrateAllHouseholds(provisionerUrl(), {
+        centralDb: CENTRAL,
+        migrationsFolder: tempDir,
+        log: (l) => lines.push(l),
+      });
+      expect(report.failed).toHaveLength(FAMILIES.length);
+      for (const f of report.failed) {
+        expect(f.migration).toBe('0099_erro_dados_e5');
+        expect(f.code).toBe('23505');
+        expect(f.error).not.toContain(sensitiveValue);
+      }
+      const logText = lines.join('\n');
+      expect(logText).toContain('migration=0099_erro_dados_e5');
+      expect(logText).toContain('code=23505');
+      expect(logText).not.toContain(sensitiveValue);
+      expect(logText).not.toContain(PROV_PASS);
+      expect(logText).not.toContain('postgres://');
+      for (const db of FAMILIES) expect(logText).not.toContain(db);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('E3: o app (finah_app) não grava a versão no central', async () => {
     const app = postgres(urlFor(CENTRAL, ROLES.app, APP_PASS), { max: 1, onnotice: () => {} });
     try {
       await expect(app.unsafe(`UPDATE households SET schema_version = 'x'`)).rejects.toMatchObject({

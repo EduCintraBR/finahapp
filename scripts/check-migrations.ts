@@ -52,7 +52,7 @@ function headFiles(dir: string): MigrationFiles {
 }
 
 const findings = DIRS.flatMap((dir) =>
-  checkMigrations(baseFiles(base, dir), headFiles(dir)).map((f) => ({ ...f, dir })),
+  checkMigrations(baseFiles(base, dir), headFiles(dir), { dir }).map((f) => ({ ...f, dir })),
 );
 if (findings.length === 0) {
   console.log(`Migrações ok em relação a ${base}.`);
