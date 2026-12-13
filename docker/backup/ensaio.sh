@@ -1,12 +1,15 @@
 #!/bin/sh
-# Ensaio mensal de restauração: abre o backup local mais recente num banco temporário, compara as contagens e os
-# saldos com o retrato do momento do backup (.retrato, ao lado do dump) e apaga o banco, passe ou falhe.
-#   ensaio.sh [arquivo.dump]
-# Nunca conecta no banco em uso. Log só com tabela, contagem e passou/falhou: a saída de erro do pg_restore e do psql
-# é descartada, porque pode trazer linha de dados. No volume de status vão só o resultado e o horário.
+# Ensaio mensal de restauração: abre o backup local mais recente de cada banco (central e cada Família) num banco
+# temporário, compara as contagens (e os saldos, nas Famílias) com o retrato do momento do backup (.retrato, ao lado
+# do dump) e apaga o banco temporário, passe ou falhe.
+#   ensaio.sh                 # ensaia o central e todas as Famílias
+#   ensaio.sh <arquivo.dump>  # ensaia um arquivo específico
+# Nunca conecta no banco em uso para ler dados. Log só com banco, tabela, contagem e passou/falhou: a saída de erro
+# do pg_restore e do psql é descartada, porque pode trazer linha de dados. No volume de status vão só o resultado e o horário.
 set -eu
 umask 077
-. "$(dirname "$0")/banco-novo.sh"
+BIN_DIR="$(cd "$(dirname "$0")" && pwd)"
+. "$BIN_DIR/banco-novo.sh"
 
 STATUS_FILE="${DRILL_STATUS_FILE:-/ops-status/backup/restore-drill.json}"
 TMPDB=finah_ensaio
@@ -17,6 +20,7 @@ fail() { say "$*"; exit 1; }
 
 nome_de_banco_valido "$TMPDB" || fail "nome de banco temporário inválido"
 [ "$TMPDB" != "${PGDATABASE:-}" ] || fail "o banco em uso não pode se chamar $TMPDB"
+[ "$TMPDB" != "$CENTRAL_DB" ] || fail "o banco central não pode se chamar $TMPDB"
 # Um por vez (o backup.sh usa a mesma trava antes de apagar sobra de ensaio).
 exec 9>/tmp/ensaio.lock
 flock -n 9 || fail "já existe um ensaio em andamento"
@@ -48,53 +52,98 @@ finish() {
 trap finish EXIT
 trap 'exit 130' INT TERM
 
-file="${1:-$(ls -1t /backups/daily/finah-*.dump 2>/dev/null | head -n 1)}"
-[ -n "$file" ] && [ -f "$file" ] || fail "nenhum backup local encontrado"
-say "$(date -Iseconds) abrindo $file"
-retrato="${file%.dump}.retrato"
-[ -f "$retrato" ] || fail "backup sem retrato: gere um novo com backup.sh"
-data="$(sed -n 's/^data //p' "$retrato")"
-[ -n "$data" ] && grep -q '^tabela ' "$retrato" || fail "retrato incompleto"
+check_space() { # check_space <lista de bancos separados por espaço/quebra>
+  max_bytes=0
+  for _db in $1; do
+    db_bytes="$(psql -X -tAq -d postgres -c "select pg_database_size('$_db')" 2>/dev/null)" ||
+      fail "não consegui medir o banco $_db"
+    case "$db_bytes" in '' | *[!0-9]*) fail "tamanho inválido ao medir o banco $_db" ;; esac
+    [ "$db_bytes" -gt "$max_bytes" ] && max_bytes="$db_bytes"
+  done
+  # Espaço: o banco temporário fica no mesmo disco da VPS que /backups. Pede 2x o maior banco (dados + índices) + folga.
+  need_mb=$((max_bytes / 524288 + ${DRILL_RESERVE_MB:-1024}))
+  free_mb=$(($(df -Pk /backups | awk 'NR == 2 { print $4 }') / 1024))
+  [ "$free_mb" -ge "$need_mb" ] || fail "sem espaço em disco: livre ${free_mb} MB, preciso de ${need_mb} MB"
+}
 
-# Espaço: o banco temporário fica no mesmo disco da VPS que /backups. Pede 2x o banco em uso (dados + índices) + folga.
-db_bytes="$(psql -X -tAq -d postgres -c "select pg_database_size('$PGDATABASE')" 2>/dev/null)" ||
-  fail "não consegui medir o banco"
-need_mb=$((db_bytes / 524288 + ${DRILL_RESERVE_MB:-1024}))
-free_mb=$(($(df -Pk /backups | awk 'NR == 2 { print $4 }') / 1024))
-[ "$free_mb" -ge "$need_mb" ] || fail "sem espaço em disco: livre ${free_mb} MB, preciso de ${need_mb} MB"
+ensaiar_arquivo() { # ensaiar_arquivo <rotulo> <arquivo.dump>
+  label="$1"
+  file="$2"
+  [ -n "$file" ] && [ -f "$file" ] || fail "nenhum backup local encontrado ($label)"
+  say "$(date -Iseconds) abrindo $file ($label)"
+  retrato="${file%.dump}.retrato"
+  [ -f "$retrato" ] || fail "backup sem retrato ($label): gere um novo com backup.sh"
+  data="$(sed -n 's/^data //p' "$retrato" | head -n 1)"
+  [ -n "$data" ] && grep -q '^tabela ' "$retrato" || fail "retrato incompleto ($label)"
+  tipo="$(sed -n 's/^tipo //p' "$retrato" | head -n 1)"
+  [ -n "$tipo" ] || tipo=familia
+  case "$tipo" in
+    central) sql_file="$BIN_DIR/retrato-tabelas.sql" ;;
+    familia) sql_file="$BIN_DIR/retrato.sql" ;;
+    *) fail "tipo de retrato inválido ($label)" ;;
+  esac
 
-drop_db || fail "não consegui apagar a sobra de um ensaio anterior"
-criar_banco_fechado "$TMPDB" >/dev/null 2>&1 || fail "não consegui criar o banco temporário"
-# panic: o servidor também não registra o erro desta restauração (a mensagem pode citar um valor da linha).
-PGOPTIONS='-c log_min_messages=panic -c log_min_error_statement=panic' \
-  pg_restore --no-owner --no-privileges --exit-on-error --dbname="$TMPDB" "$file" >/dev/null 2>&1 ||
-  fail "o arquivo não restaurou"
-banco_fechado "$TMPDB" 2>/dev/null || fail "o banco temporário ficou aberto para PUBLIC"
+  drop_db || fail "não consegui apagar a sobra de um ensaio anterior ($label)"
+  criar_banco_fechado "$TMPDB" >/dev/null 2>&1 || fail "não consegui criar o banco temporário ($label)"
+  # panic: o servidor também não registra o erro desta restauração (a mensagem pode citar um valor da linha).
+  PGOPTIONS='-c log_min_messages=panic -c log_min_error_statement=panic' \
+    pg_restore --no-owner --no-privileges --exit-on-error --dbname="$TMPDB" "$file" >/dev/null 2>&1 ||
+    fail "o arquivo não restaurou ($label)"
+  banco_fechado "$TMPDB" 2>/dev/null || fail "o banco temporário ficou aberto para PUBLIC ($label)"
 
-WORK="$(mktemp -d)"
-{
-  echo "data $data"
-  psql -X -q -tA -v ON_ERROR_STOP=1 -v data="$data" -d "$TMPDB" -f "$(dirname "$0")/retrato.sql"
-} > "$WORK/restaurado" 2>/dev/null || fail "não consegui ler o banco restaurado"
+  WORK="$(mktemp -d)"
+  {
+    echo "data $data"
+    echo "tipo $tipo"
+    psql -X -q -tA -v ON_ERROR_STOP=1 -v data="$data" -d "$TMPDB" -f "$sql_file"
+  } > "$WORK/restaurado" 2>/dev/null || fail "não consegui ler o banco restaurado ($label)"
 
-# Tabelas: nome e contagem. Saldos: só quantos conferem (nenhum valor nem identificador vai para o log).
-awk '
-  { k = $1 " " $2; if (!(k in seen)) { seen[k] = 1; keys[++n] = k } }
-  NR == FNR { a[k] = $3; next }
-  { b[k] = $3 }
-  END {
-    for (i = 1; i <= n; i++) {
-      k = keys[i]; split(k, p, " ")
-      ok = (k in a) && (k in b) && a[k] == b[k]
-      if (!ok) bad = 1
-      if (p[1] == "tabela") {
-        if (!(k in b)) print "[ensaio] " p[2] ": retrato " a[k] " linhas, tabela ausente, falhou"
-        else if (!(k in a)) print "[ensaio] " p[2] ": " b[k] " linhas, fora do retrato, falhou"
-        else if (ok) print "[ensaio] " p[2] ": " b[k] " linhas, passou"
-        else print "[ensaio] " p[2] ": retrato " a[k] " linhas, restaurado " b[k] ", falhou"
-      } else if (p[1] != "data") { saldos++; if (!ok) diferentes++ }
+  # Tabelas: nome e contagem. Saldos (só nas Famílias): só quantos conferem (nenhum valor nem identificador vai para o log).
+  awk -v label="$label" -v tipo="$tipo" '
+    { k = $1 " " $2; if (!(k in seen)) { seen[k] = 1; keys[++n] = k } }
+    NR == FNR { a[k] = $3; next }
+    { b[k] = $3 }
+    END {
+      for (i = 1; i <= n; i++) {
+        k = keys[i]; split(k, p, " ")
+        if (p[1] == "data" || p[1] == "tipo") continue
+        ok = (k in a) && (k in b) && a[k] == b[k]
+        if (!ok) bad = 1
+        if (p[1] == "tabela") {
+          tabelas++
+          if (!ok) tabelas_dif++
+          if (!(k in b)) print "[ensaio] " label " " p[2] ": retrato " a[k] " linhas, tabela ausente, falhou"
+          else if (!(k in a)) print "[ensaio] " label " " p[2] ": " b[k] " linhas, fora do retrato, falhou"
+          else if (ok) print "[ensaio] " label " " p[2] ": " b[k] " linhas, passou"
+          else print "[ensaio] " label " " p[2] ": retrato " a[k] " linhas, restaurado " b[k] ", falhou"
+        } else { saldos++; if (!ok) diferentes++ }
+      }
+      if (tipo == "familia") {
+        print "[ensaio] " label " saldos: " saldos + 0 " conferidos, " (diferentes ? diferentes " diferentes, falhou" : "passou")
+      } else {
+        print "[ensaio] " label " tabelas: " tabelas + 0 " conferidas, " (tabelas_dif ? tabelas_dif " diferentes, falhou" : "passou")
+      }
+      exit bad
     }
-    print "[ensaio] saldos: " saldos + 0 " conferidos, " (diferentes ? diferentes " diferentes, falhou" : "passou")
-    exit bad
-  }
-' "$retrato" "$WORK/restaurado"
+  ' "$retrato" "$WORK/restaurado"
+
+  rm -rf "$WORK"
+  WORK=""
+  drop_db || fail "não consegui apagar o banco temporário ($label)"
+}
+
+bancos="$(listar_bancos 2>/dev/null)" || fail "não consegui listar os bancos"
+[ -n "$bancos" ] || fail "nenhum banco listado"
+case " $(printf '%s' "$bancos" | tr '\n' ' ') " in
+  *" $TMPDB "*) fail "nenhum banco listado pode se chamar $TMPDB" ;;
+esac
+check_space "$bancos"
+
+if [ $# -ge 1 ]; then
+  ensaiar_arquivo "$(basename "$1")" "$1"
+else
+  for db in $bancos; do
+    dump="$(ls -1t /backups/daily/"$db"-*.dump 2>/dev/null | head -n 1)"
+    ensaiar_arquivo "$db" "$dump"
+  done
+fi

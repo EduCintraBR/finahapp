@@ -30,6 +30,8 @@ function sandbox() {
     'psql',
     `echo "psql $*" >> "$LOG"
 case "$*" in
+  *"pg_database where datname"*) echo 0 ;;
+  *pg_catalog.pg_class*) echo users ;;
   *has_database_privilege*) echo "\${ABERTO:-f}" ;;
   *pg_database_size*) echo 1000 ;;
   *retrato.sql*) echo "tabela public.users 2" ;;
