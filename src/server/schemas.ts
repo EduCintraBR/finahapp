@@ -101,6 +101,25 @@ export const checkpointInput = z.object({
 });
 export type CheckpointInput = z.output<typeof checkpointInput>;
 
+export const openingBalanceInput = z.object({
+  amount: money({ positive: false, label: 'o saldo inicial' }),
+  date: isoDate,
+});
+export type OpeningBalanceInput = z.output<typeof openingBalanceInput>;
+
+export const createLineInput = z.object({
+  description: z.string().trim().min(1, { error: 'Informe uma descrição.' }).max(180),
+  categoryId: uuid('Escolha uma categoria.'),
+  beneficiaryUserId: optionalUuid,
+  total: z
+    .preprocess(blankToUndefined, money({ positive: true, label: 'o total da compra' }).optional())
+    .transform((v) => v ?? null),
+  paymentTarget: z
+    .preprocess(blankToUndefined, z.enum(['THIS', 'PREVIOUS']).optional())
+    .transform((v) => v ?? null),
+});
+export type CreateLineInput = z.output<typeof createLineInput>;
+
 export const templateInput = z.object({
   type: z.enum(['FIXED', 'RECURRING_VARIABLE'], { error: 'Escolha fixo ou recorrente.' }),
   direction: z.enum(['INCOME', 'EXPENSE'], { error: 'Escolha receita ou despesa.' }),
