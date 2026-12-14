@@ -37,6 +37,19 @@ const MISTOS: [string, string][] = [
   ['app como finah_provisioner', compose(PROV_URL, APP_URL)],
 ];
 
+// O que o deploy.yml manda para a pasta de estado antes da conferência das senhas: db e migrate do Compose a publicar.
+const COMPOSE_NEXT = `services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: \${POSTGRES_PASSWORD:?}
+  migrate:
+    image: finah:local
+    environment:
+      FINAH_APP_DB_PASSWORD: \${FINAH_APP_DB_PASSWORD:?}
+      FINAH_PROVISIONER_DB_PASSWORD: \${FINAH_PROVISIONER_DB_PASSWORD:?}
+`;
+
 let dir: string;
 let app: string;
 let state: string;
@@ -111,9 +124,10 @@ describe('check-branch', () => {
   });
 });
 
-describe('check-passwords', () => {
+describe.skipIf(!hasDocker)('check-passwords', () => {
+  beforeEach(() => write(join(state, 'compose.next.yml'), COMPOSE_NEXT));
   it('passa com 3 senhas fortes e distintas, sem imprimir valor', () => {
-    const r = guard(['check-passwords', app]);
+    const r = guard(['check-passwords', app, state]);
     expect(r.status).toBe(0);
     noSecrets(out(r));
     expect(out(r)).not.toMatch(/\b3[0-9]\b/);
@@ -124,7 +138,7 @@ describe('check-passwords', () => {
       join(app, '.env'),
       `POSTGRES_PASSWORD=${PASS_PG}\r\nFINAH_APP_DB_PASSWORD="${PASS_APP}"\r\nFINAH_PROVISIONER_DB_PASSWORD='${PASS_PROV}'\r\n`,
     );
-    expect(guard(['check-passwords', app]).status).toBe(0);
+    expect(guard(['check-passwords', app, state]).status).toBe(0);
   });
 
   it.each([
@@ -141,7 +155,9 @@ describe('check-passwords', () => {
     ['senha do app curta (31)', ENV_OK.replace(PASS_APP, 'a'.repeat(31))],
     ['senha do provisioner curta', ENV_OK.replace(PASS_PROV, 'curta1')],
     ['senha do app com símbolo', ENV_OK.replace(PASS_APP, `${'a'.repeat(32)}-x`)],
-    ['senha do app com $', ENV_OK.replace(PASS_APP, `${'a'.repeat(32)}$x`)],
+    // O Compose interpola `$x`: o que sobra é a senha que o migrate receberia.
+    ['senha do app cortada por $', ENV_OK.replace(PASS_APP, `${'a'.repeat(20)}$x`)],
+    ['senha do app curta com comentário longo', ENV_OK.replace(PASS_APP, `curta # ${'a'.repeat(40)}`)],
     ['senha do provisioner com espaço', ENV_OK.replace(PASS_PROV, `${'a'.repeat(20)} ${'b'.repeat(20)}`)],
     ['app igual ao provisioner', ENV_OK.replace(PASS_PROV, PASS_APP)],
     ['app igual ao superusuário', ENV_OK.replace(PASS_PG, PASS_APP)],
@@ -149,19 +165,41 @@ describe('check-passwords', () => {
   ])('falha: %s', (_nome, env) => {
     if (env === null) rmSync(join(app, '.env'));
     else write(join(app, '.env'), env);
-    const r = guard(['check-passwords', app]);
+    const r = guard(['check-passwords', app, state]);
     expect(r.status).toBe(1);
     noSecrets(out(r));
   });
 
+  it('lê o .env como o Compose lê (export na frente)', () => {
+    write(join(app, '.env'), ENV_OK.replace('FINAH_APP_DB_PASSWORD', 'export FINAH_APP_DB_PASSWORD'));
+    expect(guard(['check-passwords', app, state]).status).toBe(0);
+  });
+
+  it.each([
+    ['sem o Compose a publicar', null],
+    ['Compose a publicar sem o serviço migrate', COMPOSE_NEW],
+  ])('falha fechada: %s', (_nome, yml) => {
+    if (yml === null) rmSync(join(state, 'compose.next.yml'));
+    else write(join(state, 'compose.next.yml'), yml);
+    const r = guard(['check-passwords', app, state]);
+    expect(r.status).toBe(1);
+    noSecrets(out(r));
+  });
+
+  it('diz o nome da variável que falta', () => {
+    write(join(app, '.env'), ENV_OK.replace(PASS_PROV, ''));
+    write(join(state, 'compose.next.yml'), COMPOSE_NEXT.replaceAll(':?}', ':-}'));
+    expect(out(guard(['check-passwords', app, state]))).toContain('Defina FINAH_PROVISIONER_DB_PASSWORD');
+  });
+
   it('usa só a última atribuição da variável', () => {
     write(join(app, '.env'), `FINAH_APP_DB_PASSWORD=curta\n${ENV_OK}`);
-    expect(guard(['check-passwords', app]).status).toBe(0);
+    expect(guard(['check-passwords', app, state]).status).toBe(0);
   });
 
   it('aceita exatamente 32 caracteres', () => {
     write(join(app, '.env'), ENV_OK.replace(PASS_APP, 'a'.repeat(32)));
-    expect(guard(['check-passwords', app]).status).toBe(0);
+    expect(guard(['check-passwords', app, state]).status).toBe(0);
   });
 });
 
@@ -283,11 +321,51 @@ describe.skipIf(!hasDocker)('mark', () => {
     expect(read(join(state, 'fase0-aplicada'))).toBe('original');
   });
 
-  it('com a marca e Compose antigo no ar, a marca fica', () => {
+  it('com a marca e Compose antigo no ar: vermelho, a marca fica e a publicação segue em andamento', () => {
     write(join(state, 'fase0-aplicada'), 'original');
     write(join(app, 'docker-compose.yml'), COMPOSE_OLD);
-    expect(guard(['mark', app, state]).status).toBe(0);
+    expect(guard(['start-publish', app, state]).status).toBe(0);
+    const r = guard(['mark', app, state]);
+    expect(r.status).toBe(1);
+    noSecrets(out(r));
     expect(read(join(state, 'fase0-aplicada'))).toBe('original');
+    expect(existsSync(join(state, 'publicacao-pendente'))).toBe(true);
+  });
+
+  it('conferência que não roda: vermelho, sem marca e com a publicação em andamento', () => {
+    expect(guard(['start-publish', app, state]).status).toBe(0);
+    write(join(app, 'docker-compose.yml'), 'services: [quebrado\n');
+    const r = guard(['mark', app, state]);
+    expect(r.status).toBe(1);
+    expect(out(r)).toContain('Não consegui conferir');
+    expect(existsSync(join(state, 'fase0-aplicada'))).toBe(false);
+    expect(existsSync(join(state, 'publicacao-pendente'))).toBe(true);
+  });
+
+  // Item 2: outras credenciais e URLs do banco em app e worker, além do DATABASE_URL.
+  const comExtra = (linha: string) =>
+    `services:\n  db:\n    image: postgres:16-alpine\n    environment:\n      POSTGRES_PASSWORD: \${POSTGRES_PASSWORD}\n` +
+    `  app:\n${svc(APP_URL)}      ${linha}\n  worker:\n${svc(APP_URL)}`;
+
+  it.each([
+    ['segunda URL como superusuário', `CENTRAL_DATABASE_URL: ${OLD_URL}`],
+    ['URL do provisioner', `PROVISIONER_DATABASE_URL: ${PROV_URL}`],
+    ['URL com outro nome de variável', `OUTRO_BANCO: ${OLD_URL}`],
+    ['segunda URL em outro formato', 'CENTRAL_DATABASE_URL: host=db user=finah dbname=finah'],
+    ['?user= por cima do finah_app', `CENTRAL_DATABASE_URL: ${APP_URL}?user=finah`],
+    ['senha do superusuário solta', 'QUALQUER: ${POSTGRES_PASSWORD}'],
+    ['POSTGRES_PASSWORD', 'POSTGRES_PASSWORD: outra'],
+    ['PGUSER', 'PGUSER: finah'],
+  ])('não grava a marca com %s no app', (_nome, linha) => {
+    write(join(app, 'docker-compose.yml'), comExtra(linha));
+    expect(guard(['mark', app, state]).status).toBe(0);
+    expect(existsSync(join(state, 'fase0-aplicada'))).toBe(false);
+  });
+
+  it('aceita uma segunda URL do banco como finah_app', () => {
+    write(join(app, 'docker-compose.yml'), comExtra(`CENTRAL_DATABASE_URL: ${APP_URL}_central`));
+    expect(guard(['mark', app, state]).status).toBe(0);
+    expect(existsSync(join(state, 'fase0-aplicada'))).toBe(true);
   });
 });
 
@@ -436,7 +514,97 @@ describe.skipIf(!hasDocker)('rollback', () => {
   });
 });
 
+describe.skipIf(!hasDocker)('volta: mensagens, cópia e comando', () => {
+  const guardada = (yml: string) => {
+    write(join(app, 'docker-compose.yml'), yml);
+    expect(guard(['prepare-state', app, state]).status).toBe(0);
+  };
+
+  it('tag falhou na 1ª publicação: a mensagem cita a trava já gravada', () => {
+    guardada(COMPOSE_OLD);
+    write(join(dir, 'tag-fails'), '');
+    const r = guard(['rollback', app, state]);
+    expect(out(r)).toContain('rollback-travado');
+    expect(out(r)).not.toContain('Nada foi alterado');
+  });
+
+  it('tag falhou sem trava: nada foi alterado', () => {
+    guardada(COMPOSE_NEW);
+    write(join(dir, 'tag-fails'), '');
+    expect(out(guard(['rollback', app, state]))).toContain('Nada foi alterado');
+  });
+
+  it('o hash guardado é o do original: cópia estragada é recusada na volta', () => {
+    mkdirSync(join(dir, 'cp-ruim'));
+    write(join(dir, 'cp-ruim', 'cp'), '#!/usr/bin/env bash\necho "# cortado" > "$2"\n');
+    chmodSync(join(dir, 'cp-ruim', 'cp'), 0o755);
+    expect(guard(['prepare-state', app, state], `${join(dir, 'cp-ruim')}:`).status).toBe(0);
+    const r = guard(['rollback', app, state]);
+    expect(r.status).toBe(1);
+    expect(out(r)).toContain('não bate com o hash');
+    expect(calls()).not.toMatch(/^tag /m);
+  });
+
+  it('a volta sobe com --remove-orphans, sem -v, e o GUIA usa o mesmo comando', () => {
+    guardada(COMPOSE_NEW);
+    expect(guard(['rollback', app, state]).status).toBe(0);
+    expect(calls().match(/^compose up.*$/gm)).toEqual(['compose up -d --no-build --remove-orphans']);
+    expect(read(join(REPO, 'docs/GUIA.md'))).toContain('docker compose up -d --no-build --remove-orphans &&');
+  });
+});
+
+const hasDaemon = hasDocker && spawnSync(REAL_DOCKER, ['info'], { timeout: 20_000 }).status === 0;
+
+describe.skipIf(!hasDaemon)('comando da volta no Docker de verdade', () => {
+  it('tira o serviço que só existe na versão nova e mantém o caddy do perfil vps', () => {
+    // O comando vem do próprio script: se ele mudar, o teste muda junto.
+    const up = read(SCRIPT).match(/docker (compose up -d --no-build[^<)]*?) <\/dev\/null/)?.[1];
+    expect(up).toBeDefined();
+    const project = `finah-guard-${process.pid}`;
+    const service = (name: string, extra = '') =>
+      `  ${name}:\n    image: alpine:3\n    command: [sleep, '300']\n    init: true\n    stop_grace_period: 1s\n${extra}`;
+    const base = `services:\n${service('app')}${service('caddy', '    profiles: [vps]\n')}`;
+    const file = join(dir, 'volta.yml');
+    const docker = (args: string[]) => spawnSync(REAL_DOCKER, args, { encoding: 'utf8', timeout: 90_000 });
+    const compose = (...args: string[]) => {
+      const r = docker(['compose', '-p', project, '-f', file, ...args]);
+      expect(r.status, r.stderr).toBe(0);
+    };
+    try {
+      write(file, base + service('novo'));
+      compose('--profile', 'vps', 'up', '-d');
+      write(file, base);
+      compose(...up!.split(' ').slice(1));
+      const running = docker([
+        'ps',
+        '--filter',
+        `label=com.docker.compose.project=${project}`,
+        '--format',
+        '{{.Label "com.docker.compose.service"}}',
+      ]).stdout;
+      expect(running.trim().split('\n').sort()).toEqual(['app', 'caddy']);
+    } finally {
+      docker(['compose', '-p', project, '-f', file, '--profile', 'vps', 'down', '-v', '--remove-orphans']);
+    }
+  }, 240_000);
+});
+
 describe('deploy.yml', () => {
+  it('manda o Compose a publicar antes de conferir as senhas', () => {
+    const yml = readFileSync(join(REPO, '.github/workflows/deploy.yml'), 'utf8');
+    const envia = yml.indexOf(`ssh vps "cat > '$STATE_DIR/compose.next.yml'" < docker-compose.yml`);
+    const confere = yml.indexOf("check-passwords '$APP_DIR' '$STATE_DIR'");
+    expect(envia).toBeGreaterThan(-1);
+    expect(confere).toBeGreaterThan(envia);
+  });
+
+  it('o aviso de migração sai antes do ssh da volta', () => {
+    const yml = readFileSync(join(REPO, '.github/workflows/deploy.yml'), 'utf8');
+    const aviso = yml.indexOf('As migrações do banco só andam para frente');
+    expect(aviso).toBeGreaterThan(-1);
+    expect(yml.indexOf("rollback '$APP_DIR' '$STATE_DIR'")).toBeGreaterThan(aviso);
+  });
+
   const yml = readFileSync(join(REPO, '.github/workflows/deploy.yml'), 'utf8');
   const at = (needle: string) => {
     const i = yml.indexOf(needle);
