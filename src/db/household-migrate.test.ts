@@ -250,6 +250,35 @@ describe('runHouseholdsCli (EDU-86a)', () => {
     expect(err).toHaveBeenCalledWith('[households] grants falhou em 1 Família(s): hh-id-7.');
   });
 
+  it('prepare: usa o runner próprio, sai com 0 quando todas passam e com 1 listando ids quando falha', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const grants = vi.fn(async () => grantsReport([]));
+    expect(
+      await runHouseholdsCli(
+        'prepare',
+        { DATABASE_URL: 'postgres://u:p@db/finah' },
+        { prepare: async () => grantsReport([]), grants },
+      ),
+    ).toBe(0);
+    expect(grants).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalledWith('[households] prepare: privilégios aplicados em 1 Família(s).');
+
+    expect(
+      await runHouseholdsCli(
+        'prepare',
+        { DATABASE_URL: 'postgres://u:p@db/finah' },
+        {
+          prepare: async () =>
+            grantsReport([
+              { householdId: 'hh-id-9', dbName: 'hh_y', migration: '-', code: 'UNKNOWN', error: 'erro' },
+            ]),
+        },
+      ),
+    ).toBe(1);
+    expect(err).toHaveBeenCalledWith('[households] prepare falhou em 1 Família(s): hh-id-9.');
+  });
+
   it('sem DATABASE_URL sai com 1', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(await runHouseholdsCli('migrate', {}, { migrate: async () => migrateReport([]) })).toBe(1);

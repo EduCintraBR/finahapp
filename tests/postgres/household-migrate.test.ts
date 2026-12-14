@@ -16,12 +16,15 @@ import { runCentralStep } from '@/db/central-setup';
 import {
   applyAllHouseholdGrants,
   applyHouseholdDatabasePrivileges,
+  applyHouseholdMigrations,
   HOUSEHOLD_MIGRATE_LOCK_KEY,
+  HOUSEHOLD_SCHEMA_TABLES,
   HouseholdMigrationLockError,
   migrateAllHouseholds,
+  prepareAllHouseholds,
 } from '@/db/household-migrate';
 import { applyRoles, ROLES } from '@/db/roles';
-import { EXPECTED_SCHEMA_VERSION, householdNeedsMaintenance } from '@/db/schema-version';
+import { EXPECTED_SCHEMA_VERSION, householdNeedsMaintenance, readSchemaVersion } from '@/db/schema-version';
 
 if (existsSync('.env')) process.loadEnvFile('.env');
 
@@ -38,7 +41,11 @@ const BLOCKED = 'hh_hhmtest0000c';
 const PROVISIONING = 'hh_hhmtest0000d';
 const DELETING = 'hh_hhmtest0000e';
 const FAMILIES = [OK_A, BROKEN, BLOCKED];
-const TEST_DBS = [CENTRAL, ...FAMILIES];
+// Famílias restauradas de um dump anterior (EDU-136): com os donos do dump e com `--no-owner`.
+const RESTORED_OWNER = 'hh_hhmtest0000f';
+const RESTORED_NO_OWNER = 'hh_hhmtest0000g';
+const RESTORED = [RESTORED_OWNER, RESTORED_NO_OWNER];
+const TEST_DBS = [CENTRAL, ...FAMILIES, ...RESTORED];
 const APP_PASS = randomBytes(16).toString('hex');
 const PROV_PASS = randomBytes(16).toString('hex');
 const MIGRATIONS = readdirSync('drizzle').filter((f) => f.endsWith('.sql')).length;
@@ -344,6 +351,36 @@ describe('migrate em N bancos, Postgres real (EDU-86a · E1–E5)', () => {
     }
   });
 
+  it('E2: outro papel não superusuário (finah_app) é recusado no passo migrate', async () => {
+    await expect(
+      migrateAllHouseholds(urlFor('postgres', ROLES.app, APP_PASS), { centralDb: CENTRAL }),
+    ).rejects.toThrow(`Passo migrate das Famílias precisa rodar como ${ROLES.provisioner}.`);
+  });
+
+  it('E2: grants exige todas as tabelas só na Família com schema_version igual ao da imagem', async () => {
+    const expectedTables = ['users', 'tabela_que_nao_existe'];
+    await withDb(CENTRAL, (sql) =>
+      sql.unsafe(`UPDATE households SET schema_version = NULL WHERE db_name = $1`, [BROKEN]),
+    );
+    try {
+      const report = await applyAllHouseholdGrants(adminUrl(), { centralDb: CENTRAL, expectedTables });
+      // Versão igual à da imagem: falta tabela, falha fechado.
+      expect(report.failed.map((f) => f.dbName)).toEqual([OK_A, BLOCKED]);
+      expect(
+        report.failed.every((f) => f.error === 'Tabelas da Família ausentes: tabela_que_nao_existe.'),
+      ).toBe(true);
+      // Versão diferente (Família ainda não migrada nesta versão): não exige as tabelas.
+      expect(report.applied.map((a) => a.dbName)).toEqual([BROKEN]);
+    } finally {
+      await withDb(CENTRAL, (sql) =>
+        sql.unsafe(`UPDATE households SET schema_version = $1 WHERE db_name = $2`, [
+          EXPECTED_SCHEMA_VERSION,
+          BROKEN,
+        ]),
+      );
+    }
+  });
+
   it('E4: duas execuções paralelas — a 2ª é recusada pela trava no central', async () => {
     const locker = postgres(urlFor(CENTRAL, ROLES.provisioner, PROV_PASS), { max: 1, onnotice: () => {} });
     const reserved = await locker.reserve();
@@ -417,6 +454,119 @@ describe('migrate em N bancos, Postgres real (EDU-86a · E1–E5)', () => {
       });
     } finally {
       await app.end();
+    }
+  });
+
+  it('EDU-136: Família restaurada de dump anterior a uma migração que cria tabela passa com 1 up só (prepare → migrate → grants)', async () => {
+    // Imagem nova: drizzle/ + uma migração que cria tabela. O dump restaurado é de antes dela (só drizzle/).
+    const tempDir = makeTempMigrationsWithExtra(
+      '0099_tabela_nova_restauro',
+      `CREATE TABLE "public"."restore_probe" ("id" uuid PRIMARY KEY);`,
+    );
+    const imageVersion = readSchemaVersion(tempDir);
+    // A tabela nova faz parte do schema da imagem: a conferência fechada a exige.
+    const expectedTables = [...HOUSEHOLD_SCHEMA_TABLES, 'restore_probe'];
+    try {
+      // Como o restauro deixa o banco: criado de novo pelo superusuário, sem CONNECT para os papéis do Finah.
+      // Com `--no-owner`, todos os objetos ficam do superusuário.
+      await createRestrictedDatabase(admin, RESTORED_NO_OWNER);
+      await withDb(RESTORED_NO_OWNER, (sql) => applyHouseholdMigrations(sql, 'drizzle'));
+      // Com os donos do dump: objetos do provisioner, mas ainda sem CONNECT para ele no banco novo.
+      await createRestrictedDatabase(admin, RESTORED_OWNER);
+      await withDb(RESTORED_OWNER, async (sql) => {
+        await sql.unsafe(`GRANT CONNECT, CREATE ON DATABASE ${RESTORED_OWNER} TO "finah_provisioner"`);
+        await sql.unsafe(`ALTER SCHEMA "public" OWNER TO "finah_provisioner"`);
+      });
+      const prov = postgres(urlFor(RESTORED_OWNER, ROLES.provisioner, PROV_PASS), {
+        max: 1,
+        onnotice: () => {},
+      });
+      try {
+        await applyHouseholdMigrations(prov, 'drizzle');
+      } finally {
+        await prov.end();
+      }
+      await withDb(RESTORED_OWNER, (sql) =>
+        sql.unsafe(`REVOKE ALL ON DATABASE ${RESTORED_OWNER} FROM "finah_provisioner"`),
+      );
+      // O central já diz a versão da imagem nova (só a Família voltou no tempo).
+      await withDb(CENTRAL, (sql) =>
+        sql.unsafe(
+          `INSERT INTO households (db_name, status, schema_version) VALUES ($1, 'active', $3), ($2, 'active', $3)`,
+          [RESTORED_OWNER, RESTORED_NO_OWNER, imageVersion],
+        ),
+      );
+
+      // Um `up`: os três passos do bloco das Famílias do serviço migrate, uma vez cada.
+      const prepared = await prepareAllHouseholds(adminUrl(), {
+        centralDb: CENTRAL,
+        migrationsFolder: tempDir,
+        expectedTables,
+      });
+      expect(prepared.failed).toEqual([]);
+      const migrated = await migrateAllHouseholds(provisionerUrl(), {
+        centralDb: CENTRAL,
+        migrationsFolder: tempDir,
+      });
+      expect(migrated.failed).toEqual([]);
+      const granted = await applyAllHouseholdGrants(adminUrl(), {
+        centralDb: CENTRAL,
+        migrationsFolder: tempDir,
+        expectedTables,
+      });
+      expect(granted.failed).toEqual([]);
+
+      for (const db of RESTORED) {
+        expect(await appliedCount(db)).toBe(MIGRATIONS + 1);
+        const [p] = await withDb(
+          db,
+          (sql) =>
+            sql<
+              { owner: string; sel: boolean; ins: boolean; upd: boolean; del: boolean; audit_upd: boolean }[]
+            >`
+            SELECT (SELECT r.rolname FROM pg_class c JOIN pg_roles r ON r.oid = c.relowner
+                     WHERE c.oid = 'public.restore_probe'::regclass) AS owner,
+                   has_table_privilege('finah_app', 'public.restore_probe', 'SELECT') AS sel,
+                   has_table_privilege('finah_app', 'public.restore_probe', 'INSERT') AS ins,
+                   has_table_privilege('finah_app', 'public.restore_probe', 'UPDATE') AS upd,
+                   has_table_privilege('finah_app', 'public.restore_probe', 'DELETE') AS del,
+                   has_table_privilege('finah_app', 'public.audit_log', 'UPDATE') AS audit_upd`,
+        );
+        expect(p).toEqual({
+          owner: ROLES.provisioner,
+          sel: true,
+          ins: true,
+          upd: true,
+          del: true,
+          audit_upd: false,
+        });
+      }
+      expect((await versions())[RESTORED_OWNER]).toBe(imageVersion);
+      expect((await versions())[RESTORED_NO_OWNER]).toBe(imageVersion);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+      await withDb(CENTRAL, (sql) =>
+        sql.unsafe(`DELETE FROM households WHERE db_name = ANY($1)`, [RESTORED]),
+      );
+      for (const db of RESTORED) await admin.unsafe(`DROP DATABASE IF EXISTS ${db} WITH (FORCE)`);
+      // As outras Famílias também receberam a migração extra: volta ao estado de `drizzle/`.
+      for (const db of FAMILIES) {
+        await withDb(db, async (sql) => {
+          await sql.unsafe(`DROP TABLE IF EXISTS "public"."restore_probe"`);
+          await sql.unsafe(
+            `DELETE FROM "drizzle"."__drizzle_migrations" WHERE id NOT IN (
+               SELECT id FROM "drizzle"."__drizzle_migrations" ORDER BY created_at ASC LIMIT $1
+             )`,
+            [MIGRATIONS],
+          );
+        });
+      }
+      await withDb(CENTRAL, (sql) =>
+        sql.unsafe(`UPDATE households SET schema_version = $1 WHERE db_name = ANY($2)`, [
+          EXPECTED_SCHEMA_VERSION,
+          FAMILIES,
+        ]),
+      );
     }
   });
 });

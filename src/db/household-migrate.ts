@@ -2,8 +2,9 @@
  * Migrate em N bancos (EDU-86a, Famílias F1-7a): aplica `drizzle/` no banco de cada Família, uma de cada vez, grava
  * a versão aplicada em `households.schema_version` no central e reaplica os privilégios mínimos em cada Família.
  *
- * Docker: últimos dois passos do serviço one-shot `migrate`, cada um em subshell com só a credencial que precisa:
+ * Docker: últimos três passos do serviço one-shot `migrate`, cada um em subshell com só a credencial que precisa:
  *
+ *   node dist/households.mjs prepare   superusuário: o mesmo `grants`, sem exigir todas as tabelas (CONNECT e donos)
  *   node dist/households.mjs migrate   finah_provisioner (nunca superusuário): aplica `drizzle/` e grava `schema_version`
  *   node dist/households.mjs grants    superusuário: reaplica donos/GRANTs em cada Família e confere fechado
  *
@@ -28,7 +29,7 @@ import { quoteIdent, ROLES, sanitizeErrorMessage, transferSchemaObjectsOwner } f
 import * as householdSchema from './schema';
 import { readSchemaVersion } from './schema-version';
 
-export const HOUSEHOLD_STEPS = ['migrate', 'grants'] as const;
+export const HOUSEHOLD_STEPS = ['prepare', 'migrate', 'grants'] as const;
 export type HouseholdStep = (typeof HOUSEHOLD_STEPS)[number];
 
 export function isHouseholdStep(value: string | undefined): value is HouseholdStep {
@@ -593,12 +594,25 @@ export async function applyAllHouseholdGrants(
   }
 }
 
+/**
+ * Passo `prepare`: o mesmo `grants`, antes do `migrate`, sem exigir todas as tabelas. Devolve o CONNECT e os
+ * donos ao `finah_provisioner` numa Família restaurada de um dump antigo (inclusive `--no-owner`), para o `migrate`
+ * conseguir entrar e criar o que falta. A conferência fechada completa fica com o `grants` depois do `migrate`.
+ */
+export function prepareAllHouseholds(
+  databaseUrl: string,
+  options: Omit<HouseholdGrantsOptions, 'requireAllTables'> = {},
+): Promise<HouseholdGrantsReport> {
+  return applyAllHouseholdGrants(databaseUrl, { ...options, requireAllTables: false });
+}
+
 export interface HouseholdsCliRunners {
+  prepare?: typeof prepareAllHouseholds;
   migrate?: typeof migrateAllHouseholds;
   grants?: typeof applyAllHouseholdGrants;
 }
 
-/** Ponto de entrada do CLI (`migrate` | `grants`); devolve o código de saída. */
+/** Ponto de entrada do CLI (`prepare` | `migrate` | `grants`); devolve o código de saída. */
 export async function runHouseholdsCli(
   step: string | undefined = process.argv[2],
   env: Record<string, string | undefined> = process.env,
@@ -629,16 +643,18 @@ export async function runHouseholdsCli(
       return 0;
     }
 
-    const report = await (runners.grants ?? applyAllHouseholdGrants)(url, {
-      log: (line) => console.log(line),
-    });
+    const run =
+      step === 'prepare'
+        ? (runners.prepare ?? prepareAllHouseholds)
+        : (runners.grants ?? applyAllHouseholdGrants);
+    const report = await run(url, { log: (line) => console.log(line) });
     if (report.failed.length > 0) {
       console.error(
-        `[households] grants falhou em ${report.failed.length} Família(s): ${report.failed.map((f) => f.householdId).join(', ')}.`,
+        `[households] ${step} falhou em ${report.failed.length} Família(s): ${report.failed.map((f) => f.householdId).join(', ')}.`,
       );
       return 1;
     }
-    console.log(`[households] grants aplicados em ${report.applied.length} Família(s).`);
+    console.log(`[households] ${step}: privilégios aplicados em ${report.applied.length} Família(s).`);
     return 0;
   } catch (err) {
     const formatted = formatHouseholdError(err, [password]);
