@@ -104,8 +104,8 @@ export function BenefitCardForm({ defaultStartMonth }: { defaultStartMonth: stri
         <div>
           <div className="text-sm font-semibold">Carteiras</div>
           <p className="text-meta text-muted-foreground">
-            Cada carteira tem o próprio saldo e o próprio crédito mensal (ex.: R$ 1.500,00 multibenefícios e
-            R$ 704,00 refeição). O crédito entra como receita; o saldo de hoje é o que você já tem no cartão
+            Cada carteira tem o próprio saldo e o próprio crédito mensal (ex.: R$ 1.000,00 multibenefícios e
+            R$ 500,00 refeição). O crédito entra como receita; o saldo de hoje é o que você já tem no cartão
             agora.
           </p>
         </div>

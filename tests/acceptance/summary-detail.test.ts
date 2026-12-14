@@ -70,20 +70,20 @@ beforeEach(async () => {
   await seed(
     db,
     seedConfigFromEnv({
-      SEED_USER1_NAME: 'Eduardo',
-      SEED_USER1_EMAIL: 'eduardo@example.com',
-      SEED_USER1_PASSWORD: 'senha-do-eduardo',
-      SEED_USER2_NAME: 'Viviane',
-      SEED_USER2_EMAIL: 'viviane@example.com',
-      SEED_USER2_PASSWORD: 'senha-da-viviane',
+      SEED_USER1_NAME: 'Rodrigo',
+      SEED_USER1_EMAIL: 'rodrigo@example.com',
+      SEED_USER1_PASSWORD: 'senha-do-rodrigo',
+      SEED_USER2_NAME: 'Tatiane',
+      SEED_USER2_EMAIL: 'tatiane@example.com',
+      SEED_USER2_PASSWORD: 'senha-da-tatiane',
       SEED_OPENING_BALANCE: '5.000,00',
       SEED_OPENING_BALANCE_DATE: '2026-10-01',
     }),
   );
   mercado = (await q<{ id: string }>(`select id from categories where name = 'Mercado'`))[0]!.id;
   salario = (await q<{ id: string }>(`select id from categories where name = 'Salário CLT'`))[0]!.id;
-  const eduardo = (await q<{ id: string }>(`select id from users where name = 'Eduardo'`))[0]!.id;
-  ctx = { db, userId: eduardo, today: TODAY };
+  const rodrigo = (await q<{ id: string }>(`select id from users where name = 'Rodrigo'`))[0]!.id;
+  ctx = { db, userId: rodrigo, today: TODAY };
 });
 
 /** Um mês cheio de tudo: pago, pendente, agendado, fatura, fixos, receita prevista e empréstimo. */

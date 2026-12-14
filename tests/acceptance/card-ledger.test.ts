@@ -104,12 +104,12 @@ beforeEach(async () => {
       await db.exec(stmt);
     }
   }
-  user = (await one(`insert into users(name,email,password_hash) values ('Eduardo','e@x','h') returning id`)).id;
+  user = (await one(`insert into users(name,email,password_hash) values ('Rodrigo','e@x','h') returning id`)).id;
   account = (await one(`insert into bank_accounts(name,is_primary,opening_balance_cents,opening_balance_date)
                         values ('Conta principal',true,500000,'2026-10-01') returning id`)).id;
   cat = (await one(`insert into categories(name,kind) values ('Mercado','EXPENSE') returning id`)).id;
   card = (await one(`insert into credit_cards(name,issuer,limit_total_cents,closing_day,due_day,payment_account_id)
-                     values ('Nubank Eduardo','Nubank',500000,3,10,$1) returning id`, [account])).id;
+                     values ('Nubank Rodrigo','Nubank',500000,3,10,$1) returning id`, [account])).id;
   nov = await newInvoice(card, '2026-11-01', '2026-11-03', '2026-11-10');
   dec = await newInvoice(card, '2026-12-01', '2026-12-03', '2026-12-10');
   jan = await newInvoice(card, '2027-01-01', '2027-01-04', '2027-01-11');

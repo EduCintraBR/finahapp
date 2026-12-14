@@ -13,11 +13,11 @@ const SPAWN_TIMEOUT = 30_000;
 
 const VALID_ENV = {
   DATABASE_URL: 'postgres://invalido:invalido@127.0.0.1:1/invalido',
-  SEED_USER1_NAME: 'Eduardo',
-  SEED_USER1_EMAIL: 'eduardo@example.com',
+  SEED_USER1_NAME: 'Rodrigo',
+  SEED_USER1_EMAIL: 'rodrigo@example.com',
   SEED_USER1_PASSWORD: 'senha-ficticia-1',
-  SEED_USER2_NAME: 'Viviane',
-  SEED_USER2_EMAIL: 'viviane@example.com',
+  SEED_USER2_NAME: 'Tatiane',
+  SEED_USER2_EMAIL: 'tatiane@example.com',
   SEED_USER2_PASSWORD: 'senha-ficticia-2',
   SEED_OPENING_BALANCE: '1.000,00',
   SEED_OPENING_BALANCE_DATE: '2026-10-01',

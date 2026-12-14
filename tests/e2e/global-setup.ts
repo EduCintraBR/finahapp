@@ -22,25 +22,25 @@ export default async function globalSetup() {
   const { db, client } = createDb(e2eEnv.databaseUrl, { max: 1 });
   try {
     await migrate(db, { migrationsFolder: 'drizzle' });
-    const { eduardo, viviane } = e2eEnv.users;
+    const { rodrigo, tatiane } = e2eEnv.users;
     // O Playwright não define NODE_ENV, e o seed só roda com development ou test (EDU-113).
     Object.assign(process.env, { NODE_ENV: process.env.NODE_ENV ?? 'test' });
     await seed(
       db,
       seedConfigFromEnv({
-        SEED_USER1_NAME: eduardo.name,
-        SEED_USER1_EMAIL: eduardo.email,
-        SEED_USER1_PASSWORD: eduardo.password,
+        SEED_USER1_NAME: rodrigo.name,
+        SEED_USER1_EMAIL: rodrigo.email,
+        SEED_USER1_PASSWORD: rodrigo.password,
         SEED_USER1_COLOR: '#2563eb',
-        SEED_USER2_NAME: viviane.name,
-        SEED_USER2_EMAIL: viviane.email,
-        SEED_USER2_PASSWORD: viviane.password,
+        SEED_USER2_NAME: tatiane.name,
+        SEED_USER2_EMAIL: tatiane.email,
+        SEED_USER2_PASSWORD: tatiane.password,
         SEED_USER2_COLOR: '#db2777',
         SEED_OPENING_BALANCE: e2eEnv.openingBalance,
         SEED_OPENING_BALANCE_DATE: monthStart(today()),
       }),
     );
-    // Eduardo já com o autenticador ativo; Viviane cadastra o dela pela tela (fase2)
+    // Rodrigo já com o autenticador ativo; Tatiane cadastra o dela pela tela (fase2)
     await db
       .update(users)
       .set({
@@ -50,7 +50,7 @@ export default async function globalSetup() {
           hashRecoveryCode(c, deriveRecoveryKey(e2eEnv.authSecret)),
         ),
       })
-      .where(eq(users.email, eduardo.email));
+      .where(eq(users.email, rodrigo.email));
   } finally {
     await client.end();
   }
@@ -90,8 +90,8 @@ async function warmUp() {
   try {
     const page = await browser.newPage({ baseURL: e2eEnv.baseURL });
     await page.goto('/login');
-    await page.getByLabel('Email').fill(e2eEnv.users.eduardo.email);
-    await page.getByLabel('Senha').fill(e2eEnv.users.eduardo.password);
+    await page.getByLabel('Email').fill(e2eEnv.users.rodrigo.email);
+    await page.getByLabel('Senha').fill(e2eEnv.users.rodrigo.password);
     await page.getByRole('button', { name: 'Continuar' }).click();
     const code = page.getByLabel('Código');
     await code.waitFor({ timeout: 90_000 });

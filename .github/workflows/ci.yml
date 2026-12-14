@@ -95,8 +95,8 @@ jobs:
             -e "s|^FINAH_APP_DB_PASSWORD=.*|FINAH_APP_DB_PASSWORD=$(openssl rand -hex 16)|" \
             -e "s|^FINAH_PROVISIONER_DB_PASSWORD=.*|FINAH_PROVISIONER_DB_PASSWORD=$(openssl rand -hex 16)|" \
             -e "s|^AUTH_SECRET=.*|AUTH_SECRET=$(openssl rand -base64 33)|" \
-            -e "s|^SEED_USER1_EMAIL=.*|SEED_USER1_EMAIL=eduardo@example.com|" \
-            -e "s|^SEED_USER1_PASSWORD=.*|SEED_USER1_PASSWORD=senha-ci-eduardo|" \
+            -e "s|^SEED_USER1_EMAIL=.*|SEED_USER1_EMAIL=pessoa1@example.com|" \
+            -e "s|^SEED_USER1_PASSWORD=.*|SEED_USER1_PASSWORD=senha-ci-pessoa1|" \
             -e "s|^SEED_USER2_NAME=.*|SEED_USER2_NAME=Esposa|" \
             -e "s|^SEED_USER2_EMAIL=.*|SEED_USER2_EMAIL=esposa@example.com|" \
             -e "s|^SEED_USER2_PASSWORD=.*|SEED_USER2_PASSWORD=senha-ci-esposa|" \
