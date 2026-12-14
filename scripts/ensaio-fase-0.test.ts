@@ -108,6 +108,7 @@ const DOCKER_STUB = [
   '    ;;',
   '  compose)',
   '    shift',
+  '    echo "host=${DOCKER_HOST:-} context=${DOCKER_CONTEXT:-}" >> "$(dirname "$0")/compose-env.log"',
   '    proj=""',
   '    pdir=""',
   '    envf=""',
@@ -134,8 +135,22 @@ const DOCKER_STUB = [
   `            extra=',"caddy":{"ports":[{"host_ip":"0.0.0.0","target":80,"published":"80"}]}'`,
   '          fi',
   '          appport=13000',
+  '          dbport=15432',
   '          if [ "${STUB_CFG_BAD_PORT:-0}" = 1 ]; then appport=3000; fi',
-  '          printf \'{"name":"%s","services":{"app":{"ports":[{"host_ip":"127.0.0.1","target":3000,"published":"%s"}]},"db":{"ports":[{"host_ip":"127.0.0.1","target":5432,"published":"15432"}]},"migrate":{},"worker":{},"backup":{"environment":{"RCLONE_REMOTE":""},"volumes":[{"type":"bind","source":"%s","target":"/backups"},{"type":"bind","source":"%s","target":"/config/rclone"},{"type":"volume","source":"ops_status","target":"/ops-status"}]}%s}}\\n\' "$proj" "$appport" "$bdir" "$rdir" "$extra"',
+  '          if [ "${STUB_CFG_SWAP_PORTS:-0}" = 1 ]; then appport=15432; dbport=13000; fi',
+  '          vols=\'"pgdata":{"name":"\'"$proj"\'_pgdata"}\'',
+  '          nets=\'"default":{"name":"\'"$proj"\'_default"}\'',
+  '          case "${STUB_CFG_RECURSO:-}" in',
+  '            volume_externo) vols=\'"pgdata":{"name":"\'"$proj"\'_pgdata","external":true}\' ;;',
+  '            volume_nome_fixo) vols=\'"pgdata":{"name":"finah_pgdata"}\' ;;',
+  '            rede_externa) nets=\'"default":{"name":"\'"$proj"\'_default","external":true}\' ;;',
+  '            rede_nome_fixo) nets=\'"default":{"name":"finah_default"}\' ;;',
+  '          esac',
+  '          appx=""',
+  '          if [ "${STUB_CFG_HOST_NET:-0}" = 1 ]; then appx=\'"network_mode":"host",\'; fi',
+  '          if [ "${STUB_CFG_PRIVILEGED:-0}" = 1 ]; then appx=\'"privileged":true,\'; fi',
+  '          if [ "${STUB_CFG_SOCK:-0}" = 1 ]; then appx=\'"volumes":[{"type":"bind","source":"/var/run/docker.sock","target":"/var/run/docker.sock"}],\'; fi',
+  '          printf \'{"name":"%s","volumes":{%s},"networks":{%s},"services":{"app":{%s"ports":[{"host_ip":"127.0.0.1","target":3000,"published":"%s"}]},"db":{"ports":[{"host_ip":"127.0.0.1","target":5432,"published":"%s"}]},"migrate":{},"worker":{},"backup":{"environment":{"RCLONE_REMOTE":""},"volumes":[{"type":"bind","source":"%s","target":"/backups"},{"type":"bind","source":"%s","target":"/config/rclone"},{"type":"volume","source":"ops_status","target":"/ops-status"}]}%s}}\\n\' "$proj" "$vols" "$nets" "$appx" "$appport" "$dbport" "$bdir" "$rdir" "$extra"',
   '          exit 0',
   '        fi',
   '        cat <<CFG',
@@ -264,7 +279,13 @@ const DOCKER_STUB = [
   '              exit 2',
   '            fi',
   '            if grep -Eqi \'^(create table|drop table|update public\\.audit_log|delete from public\\.audit_log)\' <<<"$sql"; then',
-  '              echo "ERROR: permission denied" >&2',
+  '              case "$sql" in',
+  '                create*) alvo="permission denied for schema public" ;;',
+  '                drop*) alvo="must be owner of table transactions" ;;',
+  '                *) alvo="permission denied for table audit_log" ;;',
+  '              esac',
+  '              if [ "${STUB_PSQL_OUTRA_RECUSA:-0}" = 1 ]; then alvo="permission denied for schema outro"; fi',
+  '              echo "ERROR:  $alvo" >&2',
   '              exit 1',
   '            fi',
   '            if grep -qi \'insert into public.users\' <<<"$sql"; then',
@@ -634,6 +655,56 @@ describe('trava contra produção (para antes de qualquer escrita)', () => {
     expect(r.stderr).toContain('TRAVA:');
   });
 
+  it.each([
+    ['--app-port', '5432'],
+    ['--app-port', '5433'],
+    ['--db-port', '5432'],
+    ['--db-port', '5433'],
+  ])('recusa %s %s como porta reservada, sem portas no .env da produção', (opcao, porta) => {
+    writeFileSync(join(PROD_DIR, '.env'), 'FOO=bar\n');
+    const r = runEnsaio([opcao, porta]);
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain('reservada/produção');
+    expectNoWrites(r.calls);
+  });
+
+  // `join` resolveria o `..`: o caminho é montado como texto, como o operador digitaria.
+  it.each([
+    ['ENS_BACKUP_DIR', (p: string) => [[], { ENS_BACKUP_DIR: p }] as const],
+    ['--work-dir', (p: string) => [['--work-dir', p], {}] as const],
+  ])('recusa %s com .. que aponta para pasta existente, e não a apaga', (_nome, monta) => {
+    const existente = join(T, 'importante');
+    mkdirSync(existente);
+    writeFileSync(join(existente, 'arquivo'), 'x');
+    const [args, env] = monta(`${T}/naoexiste/../importante`);
+    const r = runEnsaio([...args], env);
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain("não pode ter '..'");
+    expect(existsSync(join(existente, 'arquivo'))).toBe(true);
+    expectNoWrites(r.calls);
+  });
+
+  it('recusa pasta de backups sem pasta pai', () => {
+    const r = runEnsaio([], { ENS_BACKUP_DIR: join(T, 'sem-pai', 'bk') });
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain('pasta pai');
+    expectNoWrites(r.calls);
+  });
+
+  it('não apaga a pasta de backups que não conseguiu criar', () => {
+    const alvo = join(T, 'bk-de-outro');
+    const real = spawnSync('bash', ['-c', 'command -v mkdir'], { encoding: 'utf8' }).stdout.trim();
+    // Outro processo cria a pasta entre a trava e o mkdir do script.
+    writeStub(
+      'mkdir',
+      `if [ "$*" = '${alvo}' ]; then ${real} '${alvo}'; echo x > '${alvo}/arquivo'; exit 1; fi\nexec ${real} "$@"`,
+    );
+    const r = runEnsaio([], { ENS_BACKUP_DIR: alvo });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('não foi possível criar a pasta de backups');
+    expect(existsSync(join(alvo, 'arquivo'))).toBe(true);
+  });
+
   it('recusa pasta de backups que já existe', () => {
     const existente = join(T, 'bk-existente');
     mkdirSync(existente);
@@ -730,6 +801,38 @@ describe('fluxo completo do ensaio, provas da Cibersecurity e higiene da saída'
     expect(r.calls).toContain('docker compose');
   });
 
+  it('apaga no fim a pasta de backups informada que ele mesmo criou', () => {
+    const bk = join(T, 'bk-novo');
+    const r = runEnsaio([], { ENS_BACKUP_DIR: bk });
+    expect(r.code).toBe(0);
+    expect(existsSync(bk)).toBe(false);
+  });
+
+  it('o Compose do ensaio usa o mesmo DOCKER_HOST e DOCKER_CONTEXT do operador', () => {
+    const r = runEnsaio([], { DOCKER_HOST: 'unix:///run/outro.sock', DOCKER_CONTEXT: 'outro' });
+    expect(r.code).toBe(0);
+    const linhas = new Set(readFileSync(join(BIN_DIR, 'compose-env.log'), 'utf8').trim().split('\n'));
+    expect([...linhas]).toEqual(['host=unix:///run/outro.sock context=outro']);
+  });
+
+  it('não passa senha do ensaio como argumento do grep (apareceria no ps)', () => {
+    const real = spawnSync('bash', ['-c', 'command -v grep'], { encoding: 'utf8' }).stdout.trim();
+    writeStub(
+      'grep',
+      [
+        `printf '%s\\n' "$*" >> "$STUB_TMP/grep-argv.log"`,
+        `[ ! -f "$STUB_WORK_DIR/.env" ] || cp "$STUB_WORK_DIR/.env" "$STUB_TMP/env-copia"`,
+        `exec ${real} "$@"`,
+      ].join('\n'),
+    );
+    const r = runEnsaio();
+    expect(r.code).toBe(0);
+    const senhas = readFileSync(join(T, 'env-copia'), 'utf8').match(/(?<=PASSWORD=)\S+/g) ?? [];
+    expect(senhas).toHaveLength(3);
+    const argv = readFileSync(join(T, 'grep-argv.log'), 'utf8');
+    for (const senha of senhas) expect(argv.includes(senha)).toBe(false);
+  });
+
   it('o script não contém DO de DML que termina em silêncio sem conta ou categoria', () => {
     const texto = readFileSync(SCRIPT, 'utf8');
     expect(texto).toContain("raise exception 'ensaio: sem conta ou categoria");
@@ -803,6 +906,35 @@ describe('fluxo completo do ensaio, provas da Cibersecurity e higiene da saída'
       { STUB_CFG_BAD_PORT: '1' },
       'porta publicada fora das portas do ensaio',
     ],
+    [
+      'Compose renderizado com volume externo',
+      { STUB_CFG_RECURSO: 'volume_externo' },
+      'volume de fora do projeto do ensaio: pgdata',
+    ],
+    [
+      'Compose renderizado com volume de nome fixo',
+      { STUB_CFG_RECURSO: 'volume_nome_fixo' },
+      'volume de fora do projeto do ensaio: pgdata',
+    ],
+    [
+      'Compose renderizado com rede externa',
+      { STUB_CFG_RECURSO: 'rede_externa' },
+      'rede de fora do projeto do ensaio: default',
+    ],
+    [
+      'Compose renderizado com rede de nome fixo',
+      { STUB_CFG_RECURSO: 'rede_nome_fixo' },
+      'rede de fora do projeto do ensaio: default',
+    ],
+    ['serviço na rede do host', { STUB_CFG_HOST_NET: '1' }, 'network_mode não é permitido'],
+    ['serviço privileged', { STUB_CFG_PRIVILEGED: '1' }, 'privileged não é permitido'],
+    ['socket do Docker montado', { STUB_CFG_SOCK: '1' }, 'pasta montada fora da pasta do ensaio'],
+    [
+      'portas de app e db trocadas',
+      { STUB_CFG_SWAP_PORTS: '1' },
+      'porta publicada fora das portas do ensaio',
+    ],
+    ['recusa de permissão em outro objeto', { STUB_PSQL_OUTRA_RECUSA: '1' }, 'falhou por outro motivo'],
     [
       'recusa que falha por senha errada, não por permissão',
       { STUB_PSQL_AUTHFAIL: '1' },
