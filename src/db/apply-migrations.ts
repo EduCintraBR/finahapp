@@ -62,16 +62,17 @@ function readMigrations(migrationsFolder: string): ParsedMigration[] {
   });
 }
 
-/** Confere se `drizzle.__drizzle_migrations` já possui uma entrada com `created_at >= when`. */
-export async function hasAppliedMigrationWhen(sql: SqlExecutor, when: number): Promise<boolean> {
-  const [row] = await sql.unsafe<{ applied: boolean }[]>(
-    `SELECT CASE
-              WHEN to_regclass('drizzle.__drizzle_migrations') IS NULL THEN false
-              ELSE EXISTS (SELECT 1 FROM "drizzle"."__drizzle_migrations" WHERE created_at >= $1)
-            END AS applied`,
-    [when],
+/** Maior `created_at` (o `when` do journal) em `drizzle.__drizzle_migrations`; `null` sem tabela ou vazia. */
+export async function readLastAppliedWhen(sql: SqlExecutor): Promise<number | null> {
+  // Duas consultas: o Postgres resolve as tabelas antes de executar, então um `CASE` não evita o erro sem tabela.
+  const [table] = await sql.unsafe<{ exists: boolean }[]>(
+    `SELECT to_regclass('drizzle.__drizzle_migrations') IS NOT NULL AS exists`,
   );
-  return Boolean(row?.applied);
+  if (!table?.exists) return null;
+  const [row] = await sql.unsafe<{ last_when: string | number | null }[]>(
+    `SELECT max(created_at) AS last_when FROM "drizzle"."__drizzle_migrations"`,
+  );
+  return row?.last_when != null ? Number(row.last_when) : null;
 }
 
 /**
@@ -88,14 +89,14 @@ export async function applySqlMigrations(sql: postgres.Sql, migrationsFolder: st
       created_at bigint
     )
   `);
-  const [last] = await sql.unsafe<{ created_at: string | number | null }[]>(
-    `SELECT created_at FROM "drizzle"."__drizzle_migrations" ORDER BY created_at DESC LIMIT 1`,
-  );
-  const lastWhen = last?.created_at != null ? Number(last.created_at) : null;
 
   let currentTag = '-';
   try {
     await sql.begin(async (tx) => {
+      // Lido dentro da transação, com o registro travado: duas rodadas no mesmo banco nunca aplicam a mesma
+      // migração duas vezes (a 2ª espera a 1ª e então vê o que ela gravou).
+      await tx.unsafe(`LOCK TABLE "drizzle"."__drizzle_migrations" IN EXCLUSIVE MODE`);
+      const lastWhen = await readLastAppliedWhen(tx);
       for (const m of migrations) {
         if (lastWhen !== null && lastWhen >= m.when) continue;
         currentTag = m.tag;

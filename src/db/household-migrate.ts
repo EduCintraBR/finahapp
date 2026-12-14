@@ -22,9 +22,9 @@ import { pathToFileURL } from 'node:url';
 import postgres from 'postgres';
 import {
   applySqlMigrations,
-  hasAppliedMigrationWhen,
   MigrationStepError,
   readExpectedMigration,
+  readLastAppliedWhen,
 } from './apply-migrations';
 import {
   type CatalogAuditSpec,
@@ -39,11 +39,16 @@ import {
 } from './catalog-audit';
 import { assertDatabaseName, CENTRAL_DB } from './central';
 import { centralDatabaseUrl } from './central-setup';
-import { quoteIdent, ROLES, sanitizeErrorMessage, transferSchemaObjectsOwner } from './roles';
+import {
+  HOUSEHOLD_MIGRATE_LOCK_KEY,
+  HouseholdMigrationLockError,
+  withCentralAdvisoryLock,
+} from './migrate-lock';
+import { applyDatabasePrivileges, ROLES, sanitizeErrorMessage } from './roles';
 import * as householdSchema from './schema';
 import { readSchemaVersion } from './schema-version';
 
-export { MigrationStepError };
+export { HOUSEHOLD_MIGRATE_LOCK_KEY, HouseholdMigrationLockError, MigrationStepError };
 
 export const HOUSEHOLD_STEPS = ['migrate', 'grants'] as const;
 export type HouseholdStep = (typeof HOUSEHOLD_STEPS)[number];
@@ -54,8 +59,8 @@ export function isHouseholdStep(value: string | undefined): value is HouseholdSt
 
 export const MIGRATED_HOUSEHOLD_STATUSES = ['active', 'blocked'] as const;
 
-/** Par de int32 fixo para `pg_try_advisory_lock` no central (evita dois migrates paralelos, E4). */
-export const HOUSEHOLD_MIGRATE_LOCK_KEY = [0x66696e61, 0x686d6967] as const;
+/** `lock_timeout` padrão das conexões de Família: uma tabela presa falha só aquela Família, não trava o laço. */
+export const HOUSEHOLD_LOCK_TIMEOUT_MS = 30_000;
 
 /** Todas as tabelas do esquema da Família em `src/db/schema.ts`, para conferência fechada em `grants` (E2). */
 export const HOUSEHOLD_SCHEMA_TABLES: readonly string[] = Object.values(householdSchema)
@@ -70,14 +75,6 @@ export function assertHouseholdDatabaseName(name: string, centralDb: string = CE
     throw new Error('Nome de banco inválido.');
   }
   return name;
-}
-
-export class HouseholdMigrationLockError extends Error {
-  readonly code = 'LOCK_BUSY';
-  constructor() {
-    super('Outro migrate de Famílias já está em andamento.');
-    this.name = 'HouseholdMigrationLockError';
-  }
 }
 
 export interface FormattedHouseholdError {
@@ -101,9 +98,21 @@ function readErrorCause(err: unknown): unknown {
   return undefined;
 }
 
+/** Classes SQLSTATE cujo `message` pode trazer valor de linha (22: dado inválido; 23: restrição violada). */
+const ROW_VALUE_SQLSTATE_CLASSES = new Set(['22', '23']);
+
+function readConstraintName(err: unknown): string | undefined {
+  if (typeof err === 'object' && err !== null && 'constraint_name' in err) {
+    const name = (err as { constraint_name?: unknown }).constraint_name;
+    if (typeof name === 'string' && /^[A-Za-z0-9_$]{1,63}$/.test(name)) return name;
+  }
+  return undefined;
+}
+
 /**
  * Extrai nome da migração, código e mensagem segura para log (E5): nunca lê `detail`/`where`/`query`,
- * remove URLs completas `postgres(ql)://...`, senhas e segredos informados.
+ * remove URLs completas `postgres(ql)://...`, senhas e segredos informados. Nas classes SQLSTATE 22 e 23 o
+ * `message` fica de fora (pode trazer o valor da linha): só código, migração e o nome da restrição.
  */
 export function formatHouseholdError(err: unknown, secrets: readonly string[] = []): FormattedHouseholdError {
   const migration = err instanceof MigrationStepError ? err.migration : '-';
@@ -116,6 +125,15 @@ export function formatHouseholdError(err: unknown, secrets: readonly string[] = 
         ? cause
         : unwrapped;
   const code = readErrorCode(root) ?? 'UNKNOWN';
+
+  if (ROW_VALUE_SQLSTATE_CLASSES.has(code.slice(0, 2))) {
+    const constraint = readConstraintName(root);
+    return {
+      migration,
+      code,
+      message: constraint ? `mensagem omitida, restrição ${constraint}` : 'mensagem omitida',
+    };
+  }
 
   // Só `message` (nunca `detail`, `hint`, `where` ou SQL). Passa por `sanitizeErrorMessage` e apaga qualquer URL.
   let message = sanitizeErrorMessage(root, secrets);
@@ -165,8 +183,8 @@ export interface HouseholdMigrationReport {
 export async function migrateHouseholds(
   deps: HouseholdMigrationDeps,
   version: string,
-  formatError: (err: unknown, household: HouseholdTarget) => FormattedHouseholdError = (err, h) =>
-    formatHouseholdError(err, [h.dbName]),
+  formatError: (err: unknown, household: HouseholdTarget) => FormattedHouseholdError = (err) =>
+    formatHouseholdError(err),
 ): Promise<HouseholdMigrationReport> {
   const log = deps.log ?? (() => {});
   const centralDb = deps.centralDb ?? CENTRAL_DB;
@@ -206,35 +224,6 @@ export function applyHouseholdMigrations(sql: postgres.Sql, migrationsFolder: st
   return applySqlMigrations(sql, migrationsFolder);
 }
 
-async function withCentralAdvisoryLock<T>(
-  central: postgres.Sql,
-  fn: (conn: postgres.ReservedSql) => Promise<T>,
-): Promise<T> {
-  const conn = await central.reserve();
-  let locked = false;
-  try {
-    const [row] = await conn.unsafe<{ locked: boolean }[]>(
-      `SELECT pg_try_advisory_lock($1::int4, $2::int4) AS locked`,
-      [HOUSEHOLD_MIGRATE_LOCK_KEY[0], HOUSEHOLD_MIGRATE_LOCK_KEY[1]],
-    );
-    if (!row?.locked) {
-      throw new HouseholdMigrationLockError();
-    }
-    locked = true;
-    return await fn(conn);
-  } finally {
-    if (locked) {
-      await conn
-        .unsafe(`SELECT pg_advisory_unlock($1::int4, $2::int4)`, [
-          HOUSEHOLD_MIGRATE_LOCK_KEY[0],
-          HOUSEHOLD_MIGRATE_LOCK_KEY[1],
-        ])
-        .catch(() => {});
-    }
-    conn.release();
-  }
-}
-
 async function listHouseholdsFromCentral(conn: postgres.ReservedSql): Promise<HouseholdTarget[]> {
   const rows = await conn.unsafe<{ id: string; db_name: string; schema_version: string | null }[]>(
     `SELECT id, db_name, schema_version FROM "public"."households"
@@ -248,7 +237,18 @@ async function listHouseholdsFromCentral(conn: postgres.ReservedSql): Promise<Ho
 export interface HouseholdMigrationOptions {
   centralDb?: string;
   migrationsFolder?: string;
+  /** `lock_timeout` das conexões de Família, em ms. Padrão: `HOUSEHOLD_LOCK_TIMEOUT_MS`. */
+  lockTimeoutMs?: number;
   log?: (line: string) => void;
+}
+
+/** Conexão de uma Família com `lock_timeout`: esperar uma trava além do limite falha só aquela Família (55P03). */
+function openHouseholdDb(databaseUrl: string, dbName: string, lockTimeoutMs = HOUSEHOLD_LOCK_TIMEOUT_MS) {
+  return postgres(centralDatabaseUrl(databaseUrl, dbName), {
+    max: 1,
+    onnotice: () => {},
+    connection: { lock_timeout: lockTimeoutMs },
+  });
 }
 
 /**
@@ -284,7 +284,7 @@ export async function migrateAllHouseholds(
           centralDb,
           listHouseholds: () => listHouseholdsFromCentral(conn),
           migrateHousehold: async (household) => {
-            const hhConn = open(household.dbName);
+            const hhConn = openHouseholdDb(databaseUrl, household.dbName, options.lockTimeoutMs);
             try {
               const [hhCtx] = await hhConn.unsafe<{ db_name: string; is_superuser: boolean }[]>(
                 `SELECT current_database() AS db_name, current_setting('is_superuser') = 'on' AS is_superuser`,
@@ -303,7 +303,7 @@ export async function migrateAllHouseholds(
           log: options.log,
         },
         version,
-        (err, household) => formatHouseholdError(err, [password, household.dbName]),
+        (err) => formatHouseholdError(err, [password]),
       );
     });
   } finally {
@@ -411,56 +411,9 @@ export async function applyHouseholdDatabasePrivileges(
       throw new Error('Conexão precisa ser superusuário.');
     }
 
-    const dbIdent = quoteIdent(ctx.db_name);
-    const appIdent = quoteIdent(ROLES.app);
-    const provIdent = quoteIdent(ROLES.provisioner);
-    const adminIdent = quoteIdent(ROLES.admin);
-
-    await tx.unsafe(
-      `REVOKE ALL ON DATABASE ${dbIdent} FROM PUBLIC, ${appIdent}, ${provIdent}, ${adminIdent}`,
-    );
-    await tx.unsafe(`GRANT CONNECT ON DATABASE ${dbIdent} TO ${appIdent}`);
-    await tx.unsafe(`GRANT CONNECT, CREATE ON DATABASE ${dbIdent} TO ${provIdent}`);
-
-    await tx.unsafe(`CREATE SCHEMA IF NOT EXISTS "drizzle" AUTHORIZATION ${provIdent}`);
-    await tx.unsafe(`CREATE SCHEMA IF NOT EXISTS "pgboss" AUTHORIZATION ${appIdent}`);
-    await tx.unsafe(`ALTER SCHEMA "public" OWNER TO ${provIdent}`);
-    await tx.unsafe(`ALTER SCHEMA "drizzle" OWNER TO ${provIdent}`);
-    await tx.unsafe(`ALTER SCHEMA "pgboss" OWNER TO ${appIdent}`);
-
-    await transferSchemaObjectsOwner(tx, 'public', ROLES.provisioner);
-    await transferSchemaObjectsOwner(tx, 'drizzle', ROLES.provisioner);
-    await transferSchemaObjectsOwner(tx, 'pgboss', ROLES.app);
-
-    await tx.unsafe(`REVOKE ALL ON SCHEMA "public" FROM PUBLIC, ${appIdent}, ${adminIdent}`);
-    await tx.unsafe(`GRANT USAGE ON SCHEMA "public" TO ${appIdent}`);
-
-    await tx.unsafe(`REVOKE ALL ON ALL TABLES IN SCHEMA "public" FROM PUBLIC, ${appIdent}, ${adminIdent}`);
-    await tx.unsafe(`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "public" TO ${appIdent}`);
-
-    await tx.unsafe(`REVOKE ALL ON ALL SEQUENCES IN SCHEMA "public" FROM PUBLIC, ${appIdent}, ${adminIdent}`);
-    await tx.unsafe(`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA "public" TO ${appIdent}`);
-
-    // Funções: zera PUBLIC, finah_app e finah_admin em public e drizzle; reaplica só a lista fechada em public.
-    await tx.unsafe(`REVOKE ALL ON ALL ROUTINES IN SCHEMA "public" FROM PUBLIC, ${appIdent}, ${adminIdent}`);
-    if (normalizedAppExec.size > 0) {
-      const publicRoutines = await tx.unsafe<{ regproc: string; signature: string }[]>(
-        `SELECT p.oid::regprocedure::text AS regproc,
-                n.nspname || '.' || p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' AS signature
-           FROM pg_proc p
-           JOIN pg_namespace n ON n.oid = p.pronamespace
-          WHERE n.nspname = 'public'
-          ORDER BY signature`,
-      );
-      for (const r of publicRoutines) {
-        if (normalizedAppExec.has(r.signature)) {
-          await tx.unsafe(`GRANT EXECUTE ON ROUTINE ${r.regproc} TO ${appIdent}`);
-        }
-      }
-    }
-    // Sem IN SCHEMA: o EXECUTE de PUBLIC é padrão global e não sai com ALTER DEFAULT PRIVILEGES de um esquema.
-    await tx.unsafe(`ALTER DEFAULT PRIVILEGES FOR ROLE ${provIdent} REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC`);
-    await tx.unsafe(`ALTER DEFAULT PRIVILEGES FOR ROLE ${appIdent} REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC`);
+    await applyDatabasePrivileges(tx, ctx.db_name, {
+      routines: { appExecuteFunctions: normalizedAppExec },
+    });
 
     const existingRows = await tx.unsafe<{ relname: string }[]>(
       `SELECT c.relname
@@ -470,36 +423,6 @@ export async function applyHouseholdDatabasePrivileges(
         ORDER BY c.relname`,
     );
     const existing = new Set(existingRows.map((r) => r.relname));
-
-    if (existing.has('audit_log')) {
-      await tx.unsafe(`REVOKE ALL ON TABLE "public"."audit_log" FROM PUBLIC, ${appIdent}, ${adminIdent}`);
-      await tx.unsafe(`GRANT SELECT, INSERT ON TABLE "public"."audit_log" TO ${appIdent}`);
-    }
-
-    await tx.unsafe(
-      `ALTER DEFAULT PRIVILEGES FOR ROLE ${provIdent} IN SCHEMA "public" REVOKE ALL ON TABLES FROM PUBLIC, ${appIdent}, ${adminIdent}`,
-    );
-    await tx.unsafe(
-      `ALTER DEFAULT PRIVILEGES FOR ROLE ${provIdent} IN SCHEMA "public" GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ${appIdent}`,
-    );
-    await tx.unsafe(
-      `ALTER DEFAULT PRIVILEGES FOR ROLE ${provIdent} IN SCHEMA "public" REVOKE ALL ON SEQUENCES FROM PUBLIC, ${appIdent}, ${adminIdent}`,
-    );
-    await tx.unsafe(
-      `ALTER DEFAULT PRIVILEGES FOR ROLE ${provIdent} IN SCHEMA "public" GRANT USAGE, SELECT ON SEQUENCES TO ${appIdent}`,
-    );
-
-    await tx.unsafe(`REVOKE ALL ON SCHEMA "drizzle" FROM PUBLIC, ${appIdent}, ${adminIdent}`);
-    await tx.unsafe(`REVOKE ALL ON ALL TABLES IN SCHEMA "drizzle" FROM PUBLIC, ${appIdent}, ${adminIdent}`);
-    await tx.unsafe(
-      `REVOKE ALL ON ALL SEQUENCES IN SCHEMA "drizzle" FROM PUBLIC, ${appIdent}, ${adminIdent}`,
-    );
-    await tx.unsafe(`REVOKE ALL ON ALL ROUTINES IN SCHEMA "drizzle" FROM PUBLIC, ${appIdent}, ${adminIdent}`);
-
-    await tx.unsafe(`REVOKE ALL ON SCHEMA "pgboss" FROM PUBLIC, ${adminIdent}`);
-    await tx.unsafe(`REVOKE ALL ON ALL TABLES IN SCHEMA "pgboss" FROM PUBLIC, ${adminIdent}`);
-    await tx.unsafe(`REVOKE ALL ON ALL SEQUENCES IN SCHEMA "pgboss" FROM PUBLIC, ${adminIdent}`);
-    await tx.unsafe(`REVOKE ALL ON ALL ROUTINES IN SCHEMA "pgboss" FROM PUBLIC, ${adminIdent}`);
 
     return existing;
   });
@@ -526,6 +449,8 @@ export interface HouseholdGrantsOptions {
   appExecuteFunctions?: ReadonlySet<string>;
   allowedExtensions?: ReadonlySet<string>;
   allowedTriggers?: ReadonlyMap<string, ExpectedTrigger>;
+  /** `lock_timeout` das conexões de Família, em ms. Padrão: `HOUSEHOLD_LOCK_TIMEOUT_MS`. */
+  lockTimeoutMs?: number;
   log?: (line: string) => void;
 }
 
@@ -565,8 +490,9 @@ export async function applyAllHouseholdGrants(
       for (const household of await listHouseholdsFromCentral(conn)) {
         try {
           assertHouseholdDatabaseName(household.dbName, centralDb);
-          const hhConn = open(household.dbName);
+          const hhConn = openHouseholdDb(databaseUrl, household.dbName, options.lockTimeoutMs);
           let hasMigrations = false;
+          let lastWhen: number | null = null;
           try {
             const [hhCtx] = await hhConn.unsafe<{ db_name: string }[]>(
               `SELECT current_database() AS db_name`,
@@ -574,7 +500,9 @@ export async function applyAllHouseholdGrants(
             if (hhCtx?.db_name !== household.dbName) {
               throw new Error('Banco conectado difere do esperado.');
             }
-            hasMigrations = await hasAppliedMigrationWhen(hhConn, expected.when);
+            // Comparação pela posição no journal (`when`), nunca pelo texto do tag.
+            lastWhen = await readLastAppliedWhen(hhConn);
+            hasMigrations = lastWhen !== null && lastWhen >= expected.when;
             const requireAllTables = options.requireAllTables ?? hasMigrations;
             await applyHouseholdDatabasePrivileges(hhConn, {
               requireAllTables,
@@ -587,7 +515,12 @@ export async function applyAllHouseholdGrants(
           } finally {
             await hhConn.end();
           }
-          if (hasMigrations) {
+          if (lastWhen !== null && lastWhen > expected.when) {
+            // Imagem mais antiga que o banco (rollback só de imagem): não rebaixa a versão gravada.
+            log(
+              `[households] grants manteve schema_version household=${household.id}: banco à frente de ${expected.version}.`,
+            );
+          } else if (hasMigrations) {
             await conn.unsafe(
               `UPDATE "public"."households"
                   SET schema_version = $1, updated_at = now()
@@ -598,7 +531,7 @@ export async function applyAllHouseholdGrants(
           report.applied.push({ householdId: household.id, dbName: household.dbName });
           log(`[households] grants ok household=${household.id}.`);
         } catch (err) {
-          const formatted = formatHouseholdError(err, [password, household.dbName]);
+          const formatted = formatHouseholdError(err, [password]);
           report.failed.push({
             householdId: household.id,
             dbName: household.dbName,
