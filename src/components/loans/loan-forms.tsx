@@ -128,6 +128,33 @@ export function LoanForm({ today, defaultFirstDue }: { today: string; defaultFir
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
+export type PayPreviewState = { kind: 'empty' } | { kind: 'invalid' } | { kind: 'diff'; diff: Cents };
+
+/** Prévia de "Pagar parcelas": valor `<= 0` é inválido (não vira desconto; o servidor recusa `paid <= 0`). */
+export function payPreviewState(scheduledSum: Cents, paidText: string | null): PayPreviewState {
+  if (paidText === null) return { kind: 'diff', diff: 0 };
+  const paid = tryParseBRL(paidText);
+  if (!paid.ok) return { kind: 'empty' };
+  if (paid.value <= 0) return { kind: 'invalid' };
+  return { kind: 'diff', diff: scheduledSum - paid.value };
+}
+
+export function PayPreview({ scheduledSum, paidText }: { scheduledSum: Cents; paidText: string | null }) {
+  const preview = payPreviewState(scheduledSum, paidText);
+  return (
+    <p className="text-sm text-muted-foreground" aria-live="polite" data-testid="pay-preview">
+      {preview.kind === 'diff' ? 'Programado' : 'Parcelas escolhidas:'} <Amount cents={scheduledSum} />
+      {preview.kind === 'invalid' && '. O valor pago precisa ser maior que zero.'}
+      {preview.kind === 'diff' && preview.diff === 0 && ', sem desconto'}
+      {preview.kind === 'diff' && preview.diff !== 0 && (
+        <>
+          , {preview.diff > 0 ? 'desconto' : 'acréscimo'} de <Amount cents={Math.abs(preview.diff)} />
+        </>
+      )}
+    </p>
+  );
+}
+
 /**
  * Parcelas do empréstimo numa lista só: as pagas com o que foi pago (adiantou/atrasou, desconto/acréscimo) e as
  * pendentes com seleção. "Pagar N parcelas" fica sempre à vista e abre o painel que pergunta quanto você pagou e
@@ -173,8 +200,6 @@ export function LoanInstallments({
   const scheduledSum = pendingList
     .filter((p) => selected.includes(p.id))
     .reduce((s, p) => s + p.scheduledCents, 0);
-  const paid = paidText === null ? null : tryParseBRL(paidText);
-  const diff = paid === null ? 0 : paid.ok ? scheduledSum - paid.value : null;
 
   // onSubmit (e não <form action>): o React não limpa o formulário quando o servidor pede o aporte. Antes de o React
   // assumir, o botão não envia
@@ -353,15 +378,7 @@ export function LoanInstallments({
                 <Input id="lp-date" name="date" type="date" required defaultValue={today} max={today} />
               </Field>
             </div>
-            <p className="text-sm text-muted-foreground" aria-live="polite" data-testid="pay-preview">
-              {diff === null ? 'Parcelas escolhidas:' : 'Programado'} <Amount cents={scheduledSum} />
-              {diff === 0 && ', sem desconto'}
-              {diff !== null && diff !== 0 && (
-                <>
-                  , {diff > 0 ? 'desconto' : 'acréscimo'} de <Amount cents={Math.abs(diff)} />
-                </>
-              )}
-            </p>
+            <PayPreview scheduledSum={scheduledSum} paidText={paidText} />
             {fundingShort !== undefined && (
               <FundingFields shortCents={fundingShort} idPrefix="loan" stale={stale} />
             )}
