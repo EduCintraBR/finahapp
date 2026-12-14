@@ -1,6 +1,6 @@
 # Finah — Controle Financeiro do Casal
 
-App web self-hosted para 2 usuários (Eduardo e esposa) controlarem uma conta principal compartilhada e cartões de crédito. Prioridade absoluta: **precisão contábil — nenhum centavo errado**. Segunda prioridade: uso rápido no celular (PWA).
+App web self-hosted para um casal (2 usuários) controlar uma conta principal compartilhada e cartões de crédito. Prioridade absoluta: **precisão contábil — nenhum centavo errado**. Segunda prioridade: uso rápido no celular (PWA).
 
 Leia antes de qualquer tarefa de domínio: `docs/SPEC.md` (regras e decisões) e `docs/ROADMAP.md` (fase atual e critérios de pronto).
 
