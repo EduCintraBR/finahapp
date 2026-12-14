@@ -2,11 +2,13 @@ import { randomBytes } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import type postgres from 'postgres';
 import {
+  applyDatabasePrivileges,
   applyRoles,
   buildScramSha256Verifier,
   rolesConfigFromEnv,
   sanitizeErrorMessage,
   verifyScramSha256Verifier,
+  type DatabasePrivilegesOptions,
 } from './roles';
 
 describe('rolesConfigFromEnv', () => {
@@ -151,5 +153,108 @@ describe('applyRoles (ordem e proteção de log sem senha em claro)', () => {
     expect(roleDdls.find((s) => s.includes('"finah_app"'))).toMatch(/PASSWORD 'SCRAM-SHA-256\$\d+:/);
     expect(roleDdls.find((s) => s.includes('"finah_provisioner"'))).toMatch(/PASSWORD 'SCRAM-SHA-256\$\d+:/);
     expect(roleDdls.find((s) => s.includes('"finah_admin"'))).toMatch(/NOLOGIN.*PASSWORD NULL/);
+  });
+});
+
+describe('applyDatabasePrivileges (opção pgboss)', () => {
+  // Lista de instruções de hoje (antes da opção `pgboss`), sem os SELECTs de leitura do catálogo.
+  const TODAY_DEFAULT = [
+    'REVOKE ALL ON DATABASE "hh_x" FROM PUBLIC, "finah_app", "finah_provisioner", "finah_admin"',
+    'GRANT CONNECT ON DATABASE "hh_x" TO "finah_app"',
+    'GRANT CONNECT, CREATE ON DATABASE "hh_x" TO "finah_provisioner"',
+    'CREATE SCHEMA IF NOT EXISTS "drizzle" AUTHORIZATION "finah_provisioner"',
+    'CREATE SCHEMA IF NOT EXISTS "pgboss" AUTHORIZATION "finah_app"',
+    'ALTER SCHEMA "public" OWNER TO "finah_provisioner"',
+    'ALTER SCHEMA "drizzle" OWNER TO "finah_provisioner"',
+    'ALTER SCHEMA "pgboss" OWNER TO "finah_app"',
+    'REVOKE ALL ON SCHEMA "public" FROM PUBLIC, "finah_app", "finah_admin"',
+    'GRANT USAGE ON SCHEMA "public" TO "finah_app"',
+    'REVOKE ALL ON ALL TABLES IN SCHEMA "public" FROM PUBLIC, "finah_app", "finah_admin"',
+    'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "public" TO "finah_app"',
+    'REVOKE ALL ON ALL SEQUENCES IN SCHEMA "public" FROM PUBLIC, "finah_app", "finah_admin"',
+    'GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA "public" TO "finah_app"',
+    'REVOKE ALL ON TABLE "public"."audit_log" FROM PUBLIC, "finah_app", "finah_admin"',
+    'GRANT SELECT, INSERT ON TABLE "public"."audit_log" TO "finah_app"',
+    'ALTER DEFAULT PRIVILEGES FOR ROLE "finah_provisioner" IN SCHEMA "public" REVOKE ALL ON TABLES FROM PUBLIC, "finah_app", "finah_admin"',
+    'ALTER DEFAULT PRIVILEGES FOR ROLE "finah_provisioner" IN SCHEMA "public" GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO "finah_app"',
+    'ALTER DEFAULT PRIVILEGES FOR ROLE "finah_provisioner" IN SCHEMA "public" REVOKE ALL ON SEQUENCES FROM PUBLIC, "finah_app", "finah_admin"',
+    'ALTER DEFAULT PRIVILEGES FOR ROLE "finah_provisioner" IN SCHEMA "public" GRANT USAGE, SELECT ON SEQUENCES TO "finah_app"',
+    'REVOKE ALL ON SCHEMA "drizzle" FROM PUBLIC, "finah_app", "finah_admin"',
+    'REVOKE ALL ON ALL TABLES IN SCHEMA "drizzle" FROM PUBLIC, "finah_app", "finah_admin"',
+    'REVOKE ALL ON ALL SEQUENCES IN SCHEMA "drizzle" FROM PUBLIC, "finah_app", "finah_admin"',
+    'REVOKE ALL ON SCHEMA "pgboss" FROM PUBLIC, "finah_admin"',
+    'REVOKE ALL ON ALL TABLES IN SCHEMA "pgboss" FROM PUBLIC, "finah_admin"',
+    'REVOKE ALL ON ALL SEQUENCES IN SCHEMA "pgboss" FROM PUBLIC, "finah_admin"',
+  ];
+  const TODAY_ROUTINES = [
+    'REVOKE ALL ON DATABASE "hh_x" FROM PUBLIC, "finah_app", "finah_provisioner", "finah_admin"',
+    'GRANT CONNECT ON DATABASE "hh_x" TO "finah_app"',
+    'GRANT CONNECT, CREATE ON DATABASE "hh_x" TO "finah_provisioner"',
+    'CREATE SCHEMA IF NOT EXISTS "drizzle" AUTHORIZATION "finah_provisioner"',
+    'CREATE SCHEMA IF NOT EXISTS "pgboss" AUTHORIZATION "finah_app"',
+    'ALTER SCHEMA "public" OWNER TO "finah_provisioner"',
+    'ALTER SCHEMA "drizzle" OWNER TO "finah_provisioner"',
+    'ALTER SCHEMA "pgboss" OWNER TO "finah_app"',
+    'REVOKE ALL ON SCHEMA "public" FROM PUBLIC, "finah_app", "finah_admin"',
+    'GRANT USAGE ON SCHEMA "public" TO "finah_app"',
+    'REVOKE ALL ON ALL TABLES IN SCHEMA "public" FROM PUBLIC, "finah_app", "finah_admin"',
+    'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "public" TO "finah_app"',
+    'REVOKE ALL ON ALL SEQUENCES IN SCHEMA "public" FROM PUBLIC, "finah_app", "finah_admin"',
+    'GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA "public" TO "finah_app"',
+    'REVOKE ALL ON ALL ROUTINES IN SCHEMA "public" FROM PUBLIC, "finah_app", "finah_admin"',
+    'ALTER DEFAULT PRIVILEGES FOR ROLE "finah_provisioner" REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC',
+    'ALTER DEFAULT PRIVILEGES FOR ROLE "finah_app" REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC',
+    'REVOKE ALL ON TABLE "public"."audit_log" FROM PUBLIC, "finah_app", "finah_admin"',
+    'GRANT SELECT, INSERT ON TABLE "public"."audit_log" TO "finah_app"',
+    'ALTER DEFAULT PRIVILEGES FOR ROLE "finah_provisioner" IN SCHEMA "public" REVOKE ALL ON TABLES FROM PUBLIC, "finah_app", "finah_admin"',
+    'ALTER DEFAULT PRIVILEGES FOR ROLE "finah_provisioner" IN SCHEMA "public" GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO "finah_app"',
+    'ALTER DEFAULT PRIVILEGES FOR ROLE "finah_provisioner" IN SCHEMA "public" REVOKE ALL ON SEQUENCES FROM PUBLIC, "finah_app", "finah_admin"',
+    'ALTER DEFAULT PRIVILEGES FOR ROLE "finah_provisioner" IN SCHEMA "public" GRANT USAGE, SELECT ON SEQUENCES TO "finah_app"',
+    'REVOKE ALL ON SCHEMA "drizzle" FROM PUBLIC, "finah_app", "finah_admin"',
+    'REVOKE ALL ON ALL TABLES IN SCHEMA "drizzle" FROM PUBLIC, "finah_app", "finah_admin"',
+    'REVOKE ALL ON ALL SEQUENCES IN SCHEMA "drizzle" FROM PUBLIC, "finah_app", "finah_admin"',
+    'REVOKE ALL ON ALL ROUTINES IN SCHEMA "drizzle" FROM PUBLIC, "finah_app", "finah_admin"',
+    'REVOKE ALL ON SCHEMA "pgboss" FROM PUBLIC, "finah_admin"',
+    'REVOKE ALL ON ALL TABLES IN SCHEMA "pgboss" FROM PUBLIC, "finah_admin"',
+    'REVOKE ALL ON ALL SEQUENCES IN SCHEMA "pgboss" FROM PUBLIC, "finah_admin"',
+    'REVOKE ALL ON ALL ROUTINES IN SCHEMA "pgboss" FROM PUBLIC, "finah_admin"',
+  ];
+
+  async function capture(opts: DatabasePrivilegesOptions = {}): Promise<string[]> {
+    const statements: string[] = [];
+    const fakeTx = {
+      async unsafe(query: string) {
+        if (query.includes("to_regclass('public.audit_log')")) return [{ exists: true }];
+        if (!/^\s*SELECT\b/.test(query)) statements.push(query);
+        return [];
+      },
+    } as unknown as Parameters<typeof applyDatabasePrivileges>[0];
+    await applyDatabasePrivileges(fakeTx, 'hh_x', opts);
+    return statements;
+  }
+
+  const routines = { appExecuteFunctions: new Set<string>() };
+  const isPgbossOnly = (s: string) =>
+    s.includes('"pgboss"') ||
+    s === 'ALTER DEFAULT PRIVILEGES FOR ROLE "finah_app" REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC';
+
+  it('padrão (sem opção e com pgboss: true) gera a mesma lista de hoje', async () => {
+    expect(await capture()).toEqual(TODAY_DEFAULT);
+    expect(await capture({ pgboss: true })).toEqual(TODAY_DEFAULT);
+    expect(await capture({ routines })).toEqual(TODAY_ROUTINES);
+    expect(await capture({ routines, pgboss: true })).toEqual(TODAY_ROUTINES);
+  });
+
+  it('pgboss: false tira só os passos do schema pgboss e o ALTER DEFAULT PRIVILEGES do finah_app', async () => {
+    const withoutDefault = await capture({ pgboss: false });
+    const withoutRoutines = await capture({ routines, pgboss: false });
+    expect(withoutDefault).toEqual(TODAY_DEFAULT.filter((s) => !isPgbossOnly(s)));
+    expect(withoutRoutines).toEqual(TODAY_ROUTINES.filter((s) => !isPgbossOnly(s)));
+    expect(TODAY_DEFAULT.length - withoutDefault.length).toBe(5);
+    expect(TODAY_ROUTINES.length - withoutRoutines.length).toBe(7);
+    for (const s of [...withoutDefault, ...withoutRoutines]) {
+      expect(s).not.toContain('pgboss');
+      expect(s).not.toMatch(/FOR ROLE "finah_app"/);
+    }
   });
 });
