@@ -96,6 +96,9 @@ SMOKE_CODE="smok-etst"
 SMOKE_HASH="$(printf '%s' smoketst | sha256sum | cut -d' ' -f1)"
 docker compose exec -T backup psql -d finah_central -v ON_ERROR_STOP=1 -qc \
   "update accounts set totp_enabled_at = now(), totp_secret = 'v1:smoke', recovery_code_hashes = array['$SMOKE_HASH']"
+# A cópia antiga em users recebe o mesmo código: o login pelo central não pode consumi-lo (conferido após os logins).
+docker compose exec -T backup psql -v ON_ERROR_STOP=1 -qc \
+  "update users set totp_enabled_at = now(), totp_secret = 'v1:smoke', recovery_code_hashes = array['$SMOKE_HASH']"
 
 login() { # login <email> <senha> <nome esperado>
   rm -f "$JAR"
