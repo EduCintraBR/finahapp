@@ -319,6 +319,11 @@ test('pagar parcela com o valor sugerido oculto grava a soma das parcelas', asyn
   await expect(paid).toHaveValue('1.522,63');
   await paid.fill('150000');
   await expect(sheet.getByTestId('pay-preview')).toContainText(/desconto de R\$\s22,63/);
+  await paid.fill('0');
+  await eye(sheet, 'Ocultar valores').click();
+  await expect(sheet.getByTestId('pay-preview')).toContainText('O valor pago precisa ser maior que zero.');
+  await noMoney(sheet, 'Pagar parcelas com valor zero oculto');
+  await eye(sheet, 'Mostrar valores').click();
   await paid.fill('152263');
   await eye(sheet, 'Ocultar valores').click();
   await sheet.getByRole('button', { name: 'Registrar pagamento' }).click();
