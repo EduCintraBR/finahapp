@@ -172,7 +172,9 @@ test('Lançamento novo: 0,00 é recusado pelo servidor e campo vazio segue obrig
   await pickCategory(page, 'Mercado');
   await page.getByRole('button', { name: 'Lançar' }).click();
 
-  await expect(page.getByRole('alert')).toContainText('O valor precisa ser maior que zero.');
+  await expect(
+    page.getByRole('alert').filter({ hasText: 'O valor precisa ser maior que zero.' }),
+  ).toBeVisible();
   await expect(page).toHaveURL(/\/lancamentos\/novo/);
 
   // apagar um dígito de 0,00 esvazia o campo e o obrigatório do navegador continua valendo
