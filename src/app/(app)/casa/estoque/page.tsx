@@ -7,7 +7,7 @@ import { StockSearchForm } from '@/components/stock/search-form';
 import { Button } from '@/components/ui/button';
 import { chipVariants } from '@/components/ui/chip';
 import { EmptyState } from '@/components/ui/states';
-import { getDb } from '@/db/client';
+import { getServiceCtx } from '@/server/session';
 import { listStockCategories, stockOverview, type ProductSummary } from '@/db/queries/stock';
 import { today } from '@/domain/dates';
 
@@ -19,7 +19,7 @@ export const metadata: Metadata = { title: 'Estoque' };
  */
 export default async function StockPage({ searchParams }: PageProps<'/casa/estoque'>) {
   const { categoria } = await searchParams;
-  const db = getDb();
+  const { db } = await getServiceCtx();
   const [categories, products] = await Promise.all([listStockCategories(db), stockOverview(db, today())]);
   const tops = categories.filter((c) => c.parentId === null);
   const selected = tops.find((c) => c.id === categoria);

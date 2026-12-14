@@ -11,7 +11,7 @@ import { checkTag, expiryTag } from '@/components/stock/stock-icons';
 import { CheckForm } from '@/components/stock/stock-forms';
 import { Button } from '@/components/ui/button';
 import { SheetAction } from '@/components/ui/sheet-action';
-import { getDb } from '@/db/client';
+import { getServiceCtx } from '@/server/session';
 import { lotDetail } from '@/db/queries/stock';
 import { today } from '@/domain/dates';
 import { ageText } from '@/domain/stock/rotation';
@@ -26,7 +26,8 @@ export const metadata: Metadata = { title: 'Lote' };
 export default async function LotPage({ params }: PageProps<'/casa/lotes/[id]'>) {
   const { id } = await params;
   const hoje = today();
-  const detail = await lotDetail(getDb(), id, hoje);
+  const { db } = await getServiceCtx();
+  const detail = await lotDetail(db, id, hoje);
   if (!detail) notFound();
   const { lot, product, sources, repacks, checks, movements } = detail;
   const opened = lot.origin === 'OPENED';

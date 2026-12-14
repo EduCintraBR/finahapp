@@ -3,13 +3,13 @@
  * nome, código e regra do banco. Dado fictício.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { runAction, UserError } from './context';
+import type { AnyDB } from '@/db/client';
+import { runAction, type ServiceCtx, UserError } from './context';
 import { ensureOccurrences } from './ensure-occurrences';
 
 const MARCADOR = 'MARCADOR-FICTICIO-456';
 
 vi.mock('next/server', () => ({ connection: async () => {} }));
-vi.mock('@/db/client', () => ({ getDb: () => ({}) }));
 vi.mock('./recurring', () => ({ generateOccurrences: () => Promise.reject(dbError()) }));
 vi.mock('./benefits', () => ({ generateBenefitCredits: () => Promise.reject(dbError()) }));
 
@@ -55,11 +55,15 @@ describe('log de erro no resumo padronizado', () => {
   });
 
   it('ensureOccurrences: os dois geradores logam só nome, código e regra', async () => {
-    await ensureOccurrences();
+    await ensureOccurrences({ db: {} as AnyDB, today: '2026-04-15' });
     expect(logged).toEqual([
       '[ocorrências] falha ao gerar: DrizzleQueryError 23514 regra recurring_amount_positive',
       '[benefícios] falha ao creditar: DrizzleQueryError 23514 regra recurring_amount_positive',
     ]);
     expect(logged.join('\n')).not.toContain(MARCADOR);
+  });
+
+  it('ensureOccurrences sem ctx.db lança erro (D2: sem reserva silenciosa)', async () => {
+    await expect(ensureOccurrences({} as ServiceCtx)).rejects.toThrow(/ctx\.db/);
   });
 });

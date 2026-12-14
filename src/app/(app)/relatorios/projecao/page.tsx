@@ -4,7 +4,6 @@ import { PageHeader } from '@/components/layout/page-header';
 import { Amount } from '@/components/money/amount';
 import { Button } from '@/components/ui/button';
 import { Figure } from '@/components/ui/figure';
-import { getDb } from '@/db/client';
 import { projection } from '@/db/queries/reports';
 import {
   addMonths,
@@ -12,10 +11,10 @@ import {
   formatMonthLabel,
   monthStart,
   parseMonthParam,
-  today,
   toMonthParam,
 } from '@/domain/dates';
 import { ensureOccurrences } from '@/server/ensure-occurrences';
+import { getServiceCtx } from '@/server/session';
 import { cn } from '@/lib/utils';
 
 export const metadata: Metadata = { title: 'Projeção' };
@@ -23,9 +22,10 @@ export const metadata: Metadata = { title: 'Projeção' };
 const MAX_MONTHS = 36;
 
 export default async function ProjectionPage({ searchParams }: PageProps<'/relatorios/projecao'>) {
-  await ensureOccurrences();
+  const ctx = await getServiceCtx();
+  await ensureOccurrences(ctx);
   const sp = await searchParams;
-  const hoje = today();
+  const { db, today: hoje } = ctx;
   const current = monthStart(hoje);
   const raw = typeof sp.ate === 'string' ? parseMonthParam(sp.ate) : null;
   const min = addMonths(current, 1);
@@ -34,7 +34,7 @@ export default async function ProjectionPage({ searchParams }: PageProps<'/relat
   if (compareDates(until, min) < 0) until = min;
   if (compareDates(until, maxMonth) > 0) until = maxMonth;
 
-  const rows = await projection(getDb(), hoje, until);
+  const rows = await projection(db, hoje, until);
   const last = rows.at(-1);
   const canMore = compareDates(until, maxMonth) < 0;
   const canLess = compareDates(until, addMonths(current, 3)) > 0;

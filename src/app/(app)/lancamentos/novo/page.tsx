@@ -3,7 +3,7 @@ import { EntryForm } from '@/components/entries/entry-form';
 import { PageHeader } from '@/components/layout/page-header';
 import { FormCard } from '@/components/forms/form-card';
 import { CardContent } from '@/components/ui/card';
-import { getDb } from '@/db/client';
+import { getServiceCtx } from '@/server/session';
 import { listBenefitCards } from '@/db/queries/benefits';
 import { getPrimaryAccount } from '@/db/queries/accounts';
 import { getPurchaseTarget, listActiveCards, listCardSummaries } from '@/db/queries/cards';
@@ -14,7 +14,7 @@ export const metadata: Metadata = { title: 'Novo lançamento' };
 
 export default async function NewEntryPage({ searchParams }: PageProps<'/lancamentos/novo'>) {
   const { tipo, cartao, carteira, fatura } = await searchParams;
-  const db = getDb();
+  const { db } = await getServiceCtx();
   const hoje = today();
   const [categories, users, cards, benefitCards, account] = await Promise.all([
     listCategories(db),

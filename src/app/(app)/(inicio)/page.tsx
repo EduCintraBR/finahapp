@@ -21,7 +21,6 @@ import { PendingList } from '@/components/entries/pending-list';
 import { monthSuffix } from '@/components/layout/month-link';
 import { Amount, directionOf } from '@/components/money/amount';
 import { Card, CardHeader, CardDescription, CardTitle } from '@/components/ui/card';
-import { getDb } from '@/db/client';
 import { getPrimaryAccount } from '@/db/queries/accounts';
 import { getAccountBalance } from '@/db/queries/balance';
 import { benefitCreditsTotal, listBenefitCards, payableWallets } from '@/db/queries/benefits';
@@ -48,7 +47,6 @@ import {
   formatMonthShort,
   monthEnd,
   monthStart,
-  today,
   toMonthParam,
 } from '@/domain/dates';
 import { pendingPayableCents } from '@/domain/pending-total';
@@ -56,11 +54,12 @@ import { reminderGroups } from '@/domain/reminders';
 import { resolveMonth } from '@/lib/month';
 import { cn } from '@/lib/utils';
 import { ensureOccurrences } from '@/server/ensure-occurrences';
+import { getServiceCtx } from '@/server/session';
 
 export default async function HomePage({ searchParams }: PageProps<'/'>) {
-  await ensureOccurrences();
-  const db = getDb();
-  const hoje = today();
+  const ctx = await getServiceCtx();
+  await ensureOccurrences(ctx);
+  const { db, today: hoje } = ctx;
   const [session, month, account] = await Promise.all([
     auth(),
     resolveMonth(searchParams),
