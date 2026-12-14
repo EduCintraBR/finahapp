@@ -71,11 +71,16 @@ bancos="$(listar_bancos)"
 [ -n "$bancos" ] || { echo "[backup] ERRO: nenhum banco listado"; exit 1; }
 
 # Banco de ensaio que tenha sobrado (contêiner morto no meio) é apagado, se não houver ensaio rodando.
-# Nunca um banco listado ou o banco em uso, mesmo que tenha esse nome.
-eh_banco_ensaio=0
-case " $(printf '%s' "$bancos" | tr '\n' ' ') " in
-  *" finah_ensaio "*) eh_banco_ensaio=1 ;;
-esac
+# Nunca o banco em uso nem o de uma Família não removida (inclusive em preparo ou em remoção), mesmo com esse nome.
+eh_banco_ensaio=1
+if protegidos="$(listar_bancos todos)"; then
+  case " $(printf '%s' "$protegidos" | tr '\n' ' ') " in
+    *" finah_ensaio "*) ;;
+    *) eh_banco_ensaio=0 ;;
+  esac
+else
+  echo "[backup] aviso: não conferi sobra de ensaio"
+fi
 if [ "${PGDATABASE:-}" != finah_ensaio ] && [ "$eh_banco_ensaio" = 0 ]; then
   PGOPTIONS='-c client_min_messages=warning' \
     flock -n /tmp/ensaio.lock psql -X -q -d postgres -c 'drop database if exists "finah_ensaio" with (force)' ||

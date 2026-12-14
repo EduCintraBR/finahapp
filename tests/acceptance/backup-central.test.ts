@@ -245,6 +245,16 @@ describe('backup e ensaio com banco central e várias Famílias (EDU-88)', () =>
     expect(readFileSync(path.join(dir, 'status/backup-status.json'), 'utf8')).toContain('"status":"error"');
   });
 
+  it('backup.sh só apaga a sobra de ensaio se nenhuma Família não removida usa o nome', () => {
+    const { run } = createSandbox();
+
+    expect(run('backup.sh').calls).toContain('drop database if exists "finah_ensaio"');
+
+    const emPreparo = run('backup.sh', [], { HOUSEHOLDS_ALL_ROWS: 'finah\nfinah_ensaio\n' });
+    expect(emPreparo.status).toBe(0);
+    expect(emPreparo.calls).not.toContain('drop database');
+  });
+
   it('ensaio.sh sem argumento testa central e todas as Famílias e grava ok', () => {
     const { dir, run } = createSandbox();
     expect(run('backup.sh').status).toBe(0);
