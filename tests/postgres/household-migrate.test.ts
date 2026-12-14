@@ -22,6 +22,7 @@ import {
 } from '@/db/household-migrate';
 import { applyRoles, ROLES } from '@/db/roles';
 import { EXPECTED_SCHEMA_VERSION, householdNeedsMaintenance } from '@/db/schema-version';
+import { forbiddenPrivilegeCommands, UNICODE_IDENTIFIER } from '../../scripts/migration-guard';
 
 if (existsSync('.env')) process.loadEnvFile('.env');
 
@@ -390,21 +391,88 @@ describe('migrate em N bancos, Postgres real (EDU-86a · E1–E5)', () => {
         `CREATE FUNCTION "public"."e2_definer_probe"() RETURNS int LANGUAGE sql SECURITY DEFINER AS 'SELECT 4'`,
       );
       await expect(withDb(OK_A, (sql) => applyHouseholdDatabasePrivileges(sql))).rejects.toThrow(
-        'Funções SECURITY DEFINER fora da lista revisada: e2_definer_probe.',
+        'Funções SECURITY DEFINER fora da lista revisada: e2_definer_probe().',
       );
       // Na lista revisada, passa e também fica sem EXECUTE para PUBLIC.
       await withDb(OK_A, (sql) =>
-        applyHouseholdDatabasePrivileges(sql, { securityDefinerFunctions: new Set(['e2_definer_probe']) }),
+        applyHouseholdDatabasePrivileges(sql, { securityDefinerFunctions: new Set(['e2_definer_probe()']) }),
       );
       expect(await canExecute('public', 'e2_definer_probe')).toBe(false);
+
+      // A revisão de uma assinatura não libera uma sobrecarga com o mesmo nome.
+      await asProvisioner(
+        `CREATE FUNCTION "public"."e2_definer_probe"(int) RETURNS int LANGUAGE sql SECURITY DEFINER AS 'SELECT 5'`,
+      );
+      await expect(
+        withDb(OK_A, (sql) =>
+          applyHouseholdDatabasePrivileges(sql, {
+            securityDefinerFunctions: new Set(['e2_definer_probe()']),
+          }),
+        ),
+      ).rejects.toThrow('Funções SECURITY DEFINER fora da lista revisada: e2_definer_probe(integer).');
+      await withDb(OK_A, (sql) =>
+        applyHouseholdDatabasePrivileges(sql, {
+          securityDefinerFunctions: new Set(['e2_definer_probe()', 'e2_definer_probe(integer)']),
+        }),
+      );
+      const overloadPublicExecute = await withDb(
+        OK_A,
+        async (sql) =>
+          (
+            await sql<{ ok: boolean }[]>`
+            SELECT has_function_privilege('public', 'public.e2_definer_probe(integer)', 'EXECUTE') AS ok`
+          )[0]!.ok,
+      );
+      expect(overloadPublicExecute).toBe(false);
     } finally {
       await withDb(OK_A, (sql) =>
         sql.unsafe(
           `DROP FUNCTION IF EXISTS "public"."e2_fn_old"(), "public"."e2_fn_app"(), "public"."e2_fn_new"(),
-                                   "public"."e2_definer_probe"()`,
+                                   "public"."e2_definer_probe"(), "public"."e2_definer_probe"(int)`,
         ),
       );
       await withDb(OK_A, (sql) => applyHouseholdDatabasePrivileges(sql));
+    }
+  });
+
+  it('E6: identificador Unicode exige revisão e tem o privilégio efetivo conferido no Postgres', async () => {
+    const commands = [
+      'GRANT SELECT ON TABLE "public"."e6_unicode_probe" TO U&"\\0070ublic";',
+      'GRANT SELECT ON TABLE "public"."e6_unicode_probe" TO U&"!0070ublic" UESCAPE \'!\';',
+    ];
+    for (const command of commands) {
+      expect(forbiddenPrivilegeCommands(command)).toEqual([UNICODE_IDENTIFIER]);
+    }
+
+    const provisioner = postgres(urlFor(OK_A, ROLES.provisioner, PROV_PASS), {
+      max: 1,
+      onnotice: () => {},
+    });
+    const publicCanSelect = () =>
+      withDb(
+        OK_A,
+        async (sql) =>
+          (
+            await sql<{ ok: boolean }[]>`
+            SELECT has_table_privilege('public', 'public.e6_unicode_probe', 'SELECT') AS ok`
+          )[0]!.ok,
+      );
+
+    try {
+      await withDb(OK_A, (sql) => sql.unsafe(`DROP TABLE IF EXISTS "public"."e6_unicode_probe"`));
+      await provisioner.unsafe(`CREATE TABLE "public"."e6_unicode_probe" ("id" int PRIMARY KEY)`);
+
+      for (const command of commands) {
+        await provisioner.unsafe(`REVOKE ALL ON TABLE "public"."e6_unicode_probe" FROM PUBLIC`);
+        expect(await publicCanSelect()).toBe(false);
+
+        // Prova do comportamento do banco em banco descartável; a guarda acima impede isso numa migração.
+        await provisioner.unsafe(command);
+        expect(await publicCanSelect()).toBe(true);
+      }
+    } finally {
+      await provisioner.end();
+      await withDb(OK_A, (sql) => sql.unsafe(`DROP TABLE IF EXISTS "public"."e6_unicode_probe"`));
     }
   });
 

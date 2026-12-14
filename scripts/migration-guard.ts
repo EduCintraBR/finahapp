@@ -12,7 +12,8 @@ export const APPROVAL_MARK = /^[ \t]*--[ \t]*destrutiva-aprovada:[ \t]*(EDU-\d+)
 
 /**
  * Lista fechada de migrações revisadas pela Cibersecurity autorizadas a usar comandos de permissão
- * (`GRANT ... TO PUBLIC`, `GRANT` de papel, `SECURITY DEFINER`, `ALTER/CREATE ROLE`, `EXECUTE` dinâmico), no formato `<pasta>/<arquivo>.sql` (E6).
+ * (`GRANT ... TO PUBLIC`, `GRANT` de papel, identificador Unicode `U&`, `SECURITY DEFINER`,
+ * `ALTER/CREATE ROLE`, `EXECUTE` dinâmico), no formato `<pasta>/<arquivo>.sql` (E6).
  * Só entra aqui com revisão explícita da Cibersecurity; `-- destrutiva-aprovada` não libera.
  */
 export const SECURITY_REVIEWED_MIGRATIONS: ReadonlySet<string> = new Set();
@@ -129,6 +130,7 @@ export function forbiddenCommands(sql: string): string[] {
 
 export const ROLE_GRANT = 'GRANT de papel (sem ON)';
 export const DYNAMIC_EXECUTE = 'EXECUTE dinâmico';
+export const UNICODE_IDENTIFIER = 'identificador Unicode U&';
 
 // EXECUTE de SQL montado em texto (DO, função). `EXECUTE FUNCTION/PROCEDURE` de gatilho e o privilégio
 // `EXECUTE ON` de GRANT/REVOKE não contam.
@@ -139,6 +141,9 @@ export function forbiddenPrivilegeCommands(sql: string): string[] {
   const found = new Set<string>();
   for (const split of [BODY_BREAK, STATEMENT_BREAK]) {
     for (const s of statementsOf(sql, split, true)) {
+      // O stripSql preserva o prefixo U& e troca o nome entre aspas por "_" (ou PUBLIC). Reprovar toda essa forma,
+      // inclusive com UESCAPE, evita depender de uma decodificação própria igual à do Postgres.
+      if (/\bU&(?:"|PUBLIC\b)/.test(s)) found.add(UNICODE_IDENTIFIER);
       if (/\bGRANT\b[\s\S]*?\bTO\b[\s\S]*?\bPUBLIC\b/.test(s)) found.add('GRANT ... TO PUBLIC');
       // GRANT sem ON antes do TO dá a outro papel a filiação (e os privilégios) de um papel.
       if (/\bGRANT\b(?:(?!\bON\b)[\s\S])*?\bTO\b/.test(s)) found.add(ROLE_GRANT);
@@ -235,8 +240,8 @@ export function checkMigrations(
       file: path,
       message:
         `abre permissão (${privs.join(', ')}). Migrações não podem conceder privilégios a PUBLIC, ` +
-        'conceder um papel a outro, usar SECURITY DEFINER, criar/alterar papéis nem rodar EXECUTE dinâmico ' +
-        'sem revisão da Cibersecurity (SECURITY_REVIEWED_MIGRATIONS).',
+        'conceder um papel a outro, usar identificadores Unicode U&, SECURITY DEFINER, criar/alterar papéis ' +
+        'nem rodar EXECUTE dinâmico sem revisão da Cibersecurity (SECURITY_REVIEWED_MIGRATIONS).',
     });
   }
 

@@ -373,13 +373,14 @@ export interface HouseholdDatabasePrivilegesOptions {
   requireAllTables?: boolean;
   /** Lista de tabelas exigidas quando `requireAllTables` é verdadeiro. Padrão: `HOUSEHOLD_SCHEMA_TABLES`. */
   expectedTables?: readonly string[];
-  /** Funções `SECURITY DEFINER` aceitas em `public`. Padrão: `SECURITY_DEFINER_REVIEWED_FUNCTIONS`. */
+  /** Funções `SECURITY DEFINER` aceitas em `public`, por assinatura (`nome(tipos)`). Padrão: `SECURITY_DEFINER_REVIEWED_FUNCTIONS`. */
   securityDefinerFunctions?: ReadonlySet<string>;
 }
 
 /**
- * Funções `SECURITY DEFINER` de `public` revisadas pela Cibersecurity (nome da função). Fora desta lista, o passo
- * `grants` falha fechado. Hoje vazia: as migrações das Famílias não criam funções.
+ * Funções `SECURITY DEFINER` de `public` revisadas pela Cibersecurity, por assinatura (`nome(tipos)`), para uma
+ * sobrecarga não herdar a revisão de outra. Fora desta lista, o passo `grants` falha fechado. Hoje vazia: as
+ * migrações das Famílias não criam funções.
  */
 export const SECURITY_DEFINER_REVIEWED_FUNCTIONS: ReadonlySet<string> = new Set<string>();
 
@@ -495,27 +496,27 @@ export async function applyHouseholdDatabasePrivileges(
       throw new Error('Privilégio CONNECT indevido no banco da Família.');
     }
 
-    const routines = await tx.unsafe<{ proname: string; definer: boolean; bad_execute: boolean }[]>(
-      `SELECT p.proname,
+    const routines = await tx.unsafe<{ signature: string; definer: boolean; bad_execute: boolean }[]>(
+      `SELECT p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' AS signature,
               p.prosecdef AS definer,
               has_function_privilege('public', p.oid, 'EXECUTE')
                 OR has_function_privilege($1, p.oid, 'EXECUTE') AS bad_execute
          FROM pg_proc p
          JOIN pg_namespace n ON n.oid = p.pronamespace
         WHERE n.nspname = 'public'
-        ORDER BY p.proname`,
+        ORDER BY signature`,
       [ROLES.admin],
     );
-    const unreviewed = routines.filter((r) => r.definer && !securityDefinerFunctions.has(r.proname));
+    const unreviewed = routines.filter((r) => r.definer && !securityDefinerFunctions.has(r.signature));
     if (unreviewed.length > 0) {
       throw new Error(
-        `Funções SECURITY DEFINER fora da lista revisada: ${unreviewed.map((r) => r.proname).join(', ')}.`,
+        `Funções SECURITY DEFINER fora da lista revisada: ${unreviewed.map((r) => r.signature).join(', ')}.`,
       );
     }
     const openRoutines = routines.filter((r) => r.bad_execute);
     if (openRoutines.length > 0) {
       throw new Error(
-        `Privilégio EXECUTE indevido nas funções: ${openRoutines.map((r) => r.proname).join(', ')}.`,
+        `Privilégio EXECUTE indevido nas funções: ${openRoutines.map((r) => r.signature).join(', ')}.`,
       );
     }
 

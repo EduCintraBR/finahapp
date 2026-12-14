@@ -9,6 +9,7 @@ import {
   type MigrationFiles,
   NOT_NULL_WITHOUT_DEFAULT,
   ROLE_GRANT,
+  UNICODE_IDENTIFIER,
 } from './migration-guard';
 
 const journal = (...tags: string[]) =>
@@ -257,6 +258,13 @@ describe('abertura de permissão em migração (E6)', () => {
       DYNAMIC_EXECUTE,
       'CREATE FUNCTION "f"() RETURNS void LANGUAGE plpgsql AS $$ BEGIN IF true THEN EXECUTE \'SELECT 1\'; END IF; END $$;',
     ],
+    [UNICODE_IDENTIFIER, 'GRANT SELECT ON TABLE "a" TO U&"\\0070ublic";'],
+    [UNICODE_IDENTIFIER, 'GRANT SELECT ON TABLE "a" TO U&"p\\0075blic";'],
+    [UNICODE_IDENTIFIER, 'GRANT SELECT ON TABLE "a" TO u&"\\+000070ublic";'],
+    [UNICODE_IDENTIFIER, 'GRANT SELECT ON TABLE "a" TO U&"!0070ublic" UESCAPE \'!\';'],
+    [UNICODE_IDENTIFIER, 'DO $$ BEGIN GRANT SELECT ON TABLE "a" TO U&"\\0070ublic"; END $$;'],
+    [UNICODE_IDENTIFIER, 'CREATE TABLE U&"\\0061" ("id" int);'],
+    [UNICODE_IDENTIFIER, 'CREATE TABLE U&"public" ("id" int);'],
   ])('%s: o CI falha mesmo com -- destrutiva-aprovada', (command, sql) => {
     expect(forbiddenPrivilegeCommands(sql)).toEqual([command]);
     const head = withNew(`-- destrutiva-aprovada: EDU-99\n${sql}`);
@@ -297,6 +305,10 @@ describe('abertura de permissão em migração (E6)', () => {
       'CREATE TRIGGER "t" BEFORE UPDATE ON "a" FOR EACH ROW EXECUTE FUNCTION "public"."f"();\nCREATE TRIGGER "u" BEFORE DELETE ON "a" FOR EACH ROW EXECUTE PROCEDURE f();',
     ],
     ['coluna com execute no nome', 'ALTER TABLE "a" ADD COLUMN execute_after date;'],
+    [
+      'Unicode só em comentário, string e nome comum',
+      '-- U&"\\0070ublic"\nSELECT \'U&"p\\0075blic"\', U&\'\\0070ublic\', "U&!0070ublic" FROM "a";',
+    ],
     [
       'termos só em comentário ou string',
       '-- GRANT ALL TO PUBLIC; SECURITY DEFINER; ALTER ROLE finah_app;\nALTER TABLE "a" ADD COLUMN "note" text DEFAULT \'GRANT SELECT TO PUBLIC; SECURITY DEFINER; ALTER ROLE x\';',
