@@ -1,6 +1,7 @@
 import { drizzle, type PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
 import postgres from 'postgres';
+import { sanitizeDatabaseUrl } from './central';
 import * as schema from './central-schema';
 
 /** Conexões do pool do central no app (entra no teto de `household-db.ts`). */
@@ -13,7 +14,8 @@ export type AnyCentralDB = PgDatabase<PgQueryResultHKT, CentralSchema>;
 export type CentralTx = Parameters<Parameters<AnyCentralDB['transaction']>[0]>[0];
 
 export function createCentralDb(url: string, options: postgres.Options<Record<string, never>> = {}) {
-  const client = postgres(url, { max: CENTRAL_POOL_MAX, onnotice: () => {}, ...options });
+  const safeUrl = sanitizeDatabaseUrl(url);
+  const client = postgres(safeUrl, { max: CENTRAL_POOL_MAX, onnotice: () => {}, ...options });
   return { db: drizzle(client, { schema }), client };
 }
 

@@ -14,7 +14,7 @@ import postgres from 'postgres';
 import type { ValidSession } from '@/server/auth/session-check';
 import { UserError } from '@/server/context';
 import { errorCode } from '@/server/error-code';
-import { assertDatabaseName, CENTRAL_DB } from './central';
+import { assertDatabaseName, CENTRAL_DB, sanitizeDatabaseUrl } from './central';
 import { CENTRAL_POOL_MAX } from './central-client';
 import type { AnyDB } from './client';
 import * as schema from './schema';
@@ -103,9 +103,7 @@ export function createHouseholdResolver(options: HouseholdResolverOptions): Hous
   const pools = new Map<string, Entry>();
 
   function urlFor(dbName: string): string {
-    const url = new URL(options.baseUrl);
-    url.pathname = `/${dbName}`;
-    return url.toString();
+    return sanitizeDatabaseUrl(options.baseUrl, dbName);
   }
 
   /** Tira do cache na hora (ninguém mais recebe esse pool) e fecha esperando as consultas em andamento. */
@@ -136,17 +134,25 @@ export function createHouseholdResolver(options: HouseholdResolverOptions): Hous
     }
     if (cached) evict(householdId);
 
+    let url: string;
+    try {
+      url = urlFor(dbName);
+    } catch {
+      refuse(householdId, 'url recusada');
+    }
+
     while (pools.size >= maxPools) {
       const oldest = pools.keys().next().value as string;
       evict(oldest);
     }
 
-    const pool = open(urlFor(dbName));
+    const pool = open(url);
     const entry = { dbName, pool } as Entry;
     // Conferência do banco uma vez, na criação; quem chega junto espera a mesma promessa.
     entry.ready = (async () => {
       try {
         if ((await pool.currentDatabase()) !== dbName) throw new Error('current_database diferente');
+        if (pools.get(householdId) !== entry) throw new Error('pool encerrado');
         return pool.db;
       } catch (err) {
         if (pools.get(householdId) === entry) evict(householdId);

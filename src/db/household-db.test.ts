@@ -44,11 +44,11 @@ function fakeOpen(force?: string) {
   return { open, opened };
 }
 
-function setup(opts: { maxPools?: number; force?: string } = {}) {
+function setup(opts: { baseUrl?: string; maxPools?: number; force?: string } = {}) {
   const fake = fakeOpen(opts.force);
   const logs: string[] = [];
   const resolver = createHouseholdResolver({
-    baseUrl: BASE_URL,
+    baseUrl: opts.baseUrl ?? BASE_URL,
     maxPools: opts.maxPools,
     open: fake.open,
     log: (l) => logs.push(l),
@@ -186,5 +186,35 @@ describe('getHouseholdDb (EDU-83)', () => {
       expect(all).not.toContain(secret);
     }
     expect(logs.some((l) => l.includes('familia-7'))).toBe(true);
+  });
+
+  it.each([
+    'dbname=finah_central',
+    'database=postgres',
+    'DBNAME=finah_central',
+    'user=finah',
+    'username=finah',
+    'password=x',
+    'host=outro-host',
+    'port=9999',
+    'options=-c%20role=finah',
+    'search_path=pg_catalog',
+  ])('C3 · query param %s na URL base é recusado sem conectar e sem vazar no log', async (qs) => {
+    const { resolver, open, logs } = setup({ baseUrl: `${BASE_URL}?${qs}` });
+    await expect(resolver.getHouseholdDb(session(1))).rejects.toBeInstanceOf(HouseholdUnavailableError);
+    expect(open).not.toHaveBeenCalled();
+    expect(logs.join('\n')).not.toContain('segredo-de-teste');
+    expect(logs.join('\n')).not.toContain('postgres://');
+  });
+
+  it('C3 · mantém só sslmode/connect_timeout e remove parâmetros extras e hash da URL', async () => {
+    const { resolver, opened } = setup({
+      baseUrl: `${BASE_URL}?sslmode=require&connect_timeout=5&extra=ignorado#frag`,
+    });
+    await resolver.getHouseholdDb(session(1));
+    const url = opened[0]!.url;
+    expect(url.pathname).toBe('/hh_teste_1');
+    expect(url.search).toBe('?sslmode=require&connect_timeout=5');
+    expect(url.hash).toBe('');
   });
 });
