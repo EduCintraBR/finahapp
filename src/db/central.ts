@@ -73,6 +73,7 @@ export interface CentralGrant {
   columns?: readonly string[];
 }
 
+/** Colunas de login que o app atualiza. `status` fica só com o painel (`finah_admin`), EDU-134. */
 const ACCOUNT_LOGIN_UPDATE = [
   'name',
   'password_hash',
@@ -83,7 +84,6 @@ const ACCOUNT_LOGIN_UPDATE = [
   'recovery_code_hashes',
   'pending_recovery_code_hashes',
   'session_version',
-  'status',
   'last_seen_at',
   'updated_at',
 ] as const;

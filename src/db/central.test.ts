@@ -83,6 +83,16 @@ describe('CENTRAL_GRANTS (condição C1)', () => {
     ]);
   });
 
+  it('status da conta: só finah_admin atualiza; finah_app não (EDU-134)', () => {
+    const update = (role: string) =>
+      CENTRAL_GRANTS.filter((g) => g.table === 'accounts' && g.role === role && g.privilege === 'UPDATE');
+    const appUpdate = update('finah_app');
+    expect(appUpdate).toHaveLength(1);
+    expect(appUpdate[0]?.columns).toBeDefined();
+    expect(appUpdate[0]?.columns).not.toContain('status');
+    expect(update('finah_admin').map((g) => g.columns)).toEqual([['status']]);
+  });
+
   it('finah_app só muda o status do pedido de exclusão e não grava status, prova nem conclusão ao criar', () => {
     const del = CENTRAL_GRANTS.filter((g) => g.table === 'deletion_requests' && g.role === 'finah_app');
     expect(del.find((g) => g.privilege === 'UPDATE')?.columns).toEqual(['status']);

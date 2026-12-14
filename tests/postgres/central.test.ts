@@ -173,7 +173,6 @@ const EXPECTED_PRIVILEGES = [
   'finah_app UPDATE accounts(pending_recovery_code_hashes)',
   'finah_app UPDATE accounts(recovery_code_hashes)',
   'finah_app UPDATE accounts(session_version)',
-  'finah_app UPDATE accounts(status)',
   'finah_app UPDATE accounts(totp_enabled_at)',
   'finah_app UPDATE accounts(totp_last_step)',
   'finah_app UPDATE accounts(totp_pending_secret)',
@@ -547,9 +546,13 @@ describe('banco central e permissões C1 (EDU-80)', () => {
     );
   });
 
-  it('conta: o app não bloqueia nem desbloqueia; o painel bloqueia', async () => {
-    await appDb`UPDATE accounts SET status = 'leaving' WHERE id = ${accountId}`;
-    await appDb`UPDATE accounts SET status = 'active' WHERE id = ${accountId}`;
+  it('conta: o app não muda status (nem active -> leaving); o painel bloqueia', async () => {
+    await expectInsufficientPrivilege(
+      () => appDb`UPDATE accounts SET status = 'leaving' WHERE id = ${accountId}`,
+    );
+    await expectInsufficientPrivilege(
+      () => appDb`UPDATE accounts SET status = 'active' WHERE id = ${accountId}`,
+    );
     await expectInsufficientPrivilege(
       () => appDb`UPDATE accounts SET status = 'blocked' WHERE id = ${accountId}`,
     );
