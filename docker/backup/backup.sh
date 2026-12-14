@@ -3,9 +3,10 @@
 #   /backups/central/{daily,weekly}/
 #   /backups/households/<household_id>/{daily,weekly}/
 # (e no Drive sob /central/ e /households/<household_id>/, sempre cifrado com age).
-# Backups legados do banco único em /backups/{daily,weekly}/ permanecem intactos.
+# Backups legados do banco único em /backups/{daily,weekly}/ permanecem intactos (local e remoto).
 # Retenção local por pasta de BACKUP_KEEP_DAILY diários e BACKUP_KEEP_WEEKLY semanais (somente após dump validado),
-# e cópia off-site opcional via rclone copy (nunca sync/delete/purge).
+# cópia off-site opcional via rclone copy (nunca sync/purge) e retenção remota por pasta (REMOTE_RETENTION_DAYS,
+# padrão 60 dias, piso rígido 14 dias, mantendo as 7 cópias mais novas, exigindo cópia < 48 h e --drive-use-trash=false).
 # A cópia off-site é SEMPRE cifrada com age para a chave pública BACKUP_AGE_RECIPIENT: o Drive/B2 só vê
 # arquivos .dump.age. A chave privada fica com o dono (fora da VPS). Sem a chave pública, nada é enviado.
 # Rodar na mão: docker compose exec backup backup.sh
@@ -15,12 +16,12 @@
 #
 # Status para a monitoria (BACKUP_STATUS_FILE, ex.: /ops-status/backup/backup-status.json, lido pelo GET /api/health/ops):
 #   {"status":"ok"|"error","timestamp":<epoch>,"offsite":"ok"|"skipped"|"error","last_ok":<epoch>|null}
+# Em erro de um ou mais alvos, acrescenta apenas "failed_count" e "failed_targets" (central/legado/<uuid>, sem db_name).
 # Gravado de forma atômica (mktemp na própria pasta, só do root, + mv). "ok" só no fim, depois de todos os bancos
-# e do off-site quando RCLONE_REMOTE está definido; qualquer falha (inclusive RCLONE_REMOTE sem BACKUP_AGE_RECIPIENT)
-# grava "error". last_ok guarda o último sucesso.
+# e do off-site quando RCLONE_REMOTE está definido; qualquer falha grava "error". last_ok guarda o último sucesso.
 #
-# Código de saída: 0 = tudo certo; 75 = dumps locais gerados, validados e cifrados, mas o envio off-site falhou (o deploy
-# avisa e segue); qualquer outro = sem backup confiável (o deploy para).
+# Código de saída: 0 = tudo certo; 75 = dumps locais gerados, validados e cifrados, mas o envio/retenção off-site falhou
+# (o deploy avisa e segue); qualquer outro = sem backup confiável (o deploy para).
 set -eu
 # Dumps, cópias cifradas e temporários só para o root (0600); o status é liberado para leitura logo abaixo.
 umask 077
@@ -30,19 +31,39 @@ BIN_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 STATUS_FILE="${BACKUP_STATUS_FILE:-}"
 offsite=skipped
-[ -n "${RCLONE_REMOTE:-}" ] && offsite=error # só vira "ok" depois do rclone
+[ -n "${RCLONE_REMOTE:-}" ] && offsite=error # só vira "ok" depois do envio e retenção off-site
+
+REMOTE_MIN_KEEP=7
+REMOTE_FRESH_MAX_AGE=172800 # 48 horas em segundos
 
 CUR_DUMP_PARTIAL=""
 CUR_RETRATO_PARTIAL=""
 CUR_ENC_PARTIAL=""
+CUR_PRUNE_TMP=""
+CUR_FILTER_TMP=""
+
+failed_count=0
+failed_targets=""
+
+add_failed_target() { # add_failed_target <central|legado|uuid>
+  case " $failed_targets " in
+    *" $1 "*) return 0 ;;
+  esac
+  failed_targets="${failed_targets:+$failed_targets }$1"
+  failed_count=$((failed_count + 1))
+}
 
 cleanup_partials() {
   [ -z "$CUR_DUMP_PARTIAL" ] || rm -f "$CUR_DUMP_PARTIAL" "$CUR_DUMP_PARTIAL.ok"
   [ -z "$CUR_RETRATO_PARTIAL" ] || rm -f "$CUR_RETRATO_PARTIAL"
   [ -z "$CUR_ENC_PARTIAL" ] || rm -f "$CUR_ENC_PARTIAL"
+  [ -z "$CUR_PRUNE_TMP" ] || rm -f "$CUR_PRUNE_TMP"
+  [ -z "$CUR_FILTER_TMP" ] || rm -f "$CUR_FILTER_TMP"
   CUR_DUMP_PARTIAL=""
   CUR_RETRATO_PARTIAL=""
   CUR_ENC_PARTIAL=""
+  CUR_PRUNE_TMP=""
+  CUR_FILTER_TMP=""
 }
 
 write_status() { # write_status <ok|error>
@@ -53,7 +74,14 @@ write_status() { # write_status <ok|error>
   status_dir="$(dirname "$STATUS_FILE")"
   mkdir -p "$status_dir" && chmod 755 "$status_dir" # o app (outro usuário, só leitura) precisa entrar
   tmp="$(mktemp "$status_dir/.backup-status.XXXXXX")"
-  printf '{"status":"%s","timestamp":%s,"offsite":"%s","last_ok":%s}\n' "$1" "$now" "$offsite" "${last_ok:-null}" > "$tmp"
+  if [ "$1" = error ] && [ "$failed_count" -gt 0 ]; then
+    _ft_json="$(json_lista_alvos "$failed_targets")"
+    printf '{"status":"%s","timestamp":%s,"offsite":"%s","last_ok":%s,"failed_count":%s,"failed_targets":%s}\n' \
+      "$1" "$now" "$offsite" "${last_ok:-null}" "$failed_count" "$_ft_json" > "$tmp"
+  else
+    printf '{"status":"%s","timestamp":%s,"offsite":"%s","last_ok":%s}\n' \
+      "$1" "$now" "$offsite" "${last_ok:-null}" > "$tmp"
+  fi
   chmod 644 "$tmp"
   mv -f "$tmp" "$STATUS_FILE"
 }
@@ -74,16 +102,29 @@ if [ -n "${RCLONE_REMOTE:-}" ] && [ -z "${BACKUP_AGE_RECIPIENT:-}" ]; then
   exit 1
 fi
 
+REMOTE_NORM=""
+if [ -n "${RCLONE_REMOTE:-}" ]; then
+  if ! remoto_valido "$RCLONE_REMOTE"; then
+    echo "[backup] ERRO: RCLONE_REMOTE inválido (recusado vazio, raiz ou traversal)"
+    exit 1
+  fi
+  REMOTE_NORM="$(normalizar_remoto "$RCLONE_REMOTE")"
+fi
+
 KEEP_DAILY="${BACKUP_KEEP_DAILY:-14}"
 KEEP_WEEKLY="${BACKUP_KEEP_WEEKLY:-8}"
+# Sem dois-pontos: se REMOTE_RETENTION_DAYS vier explicitamente vazio (""), falha fechado; ausente usa 60.
+RETENTION_DAYS="${REMOTE_RETENTION_DAYS-60}"
 case "$KEEP_DAILY" in '' | *[!0-9]*) echo "[backup] ERRO: BACKUP_KEEP_DAILY inválido: $KEEP_DAILY"; exit 1 ;; esac
 case "$KEEP_WEEKLY" in '' | *[!0-9]*) echo "[backup] ERRO: BACKUP_KEEP_WEEKLY inválido: $KEEP_WEEKLY"; exit 1 ;; esac
+case "$RETENTION_DAYS" in '' | *[!0-9]* | 0*) echo "[backup] ERRO: REMOTE_RETENTION_DAYS inválido: $RETENTION_DAYS"; exit 1 ;; esac
 [ "$KEEP_DAILY" -ge 1 ] || { echo "[backup] ERRO: BACKUP_KEEP_DAILY deve ser >= 1"; exit 1; }
 [ "$KEEP_WEEKLY" -ge 1 ] || { echo "[backup] ERRO: BACKUP_KEEP_WEEKLY deve ser >= 1"; exit 1; }
+[ "$RETENTION_DAYS" -ge 14 ] || { echo "[backup] ERRO: REMOTE_RETENTION_DAYS deve ser >= 14"; exit 1; }
 
 DIR=/backups
 
-# Valida todos os alvos (inclusive household_id como UUID estrito) antes de criar qualquer pasta ou rodar dump.
+# Valida todos os alvos (inclusive household_id como UUID estrito) antes de criar qualquer pasta, rodar dump ou podar.
 alvos="$(listar_alvos)"
 [ -n "$alvos" ] || { echo "[backup] ERRO: nenhum banco listado"; exit 1; }
 
@@ -119,22 +160,20 @@ dow="$(date +%u)"
 garantir_pastas() { # garantir_pastas <base> <subpasta>
   _base="$1"
   _sub="$2"
-  mkdir -p "$_base"
-  chmod 700 "$_base"
+  mkdir -p "$_base" && chmod 700 "$_base" || return 1
   case "$_sub" in
     .)
-      mkdir -p "$_base/daily" "$_base/weekly"
-      chmod 700 "$_base/daily" "$_base/weekly"
+      mkdir -p "$_base/daily" "$_base/weekly" && chmod 700 "$_base/daily" "$_base/weekly"
       ;;
     central)
-      mkdir -p "$_base/central/daily" "$_base/central/weekly"
-      chmod 700 "$_base/central" "$_base/central/daily" "$_base/central/weekly"
+      mkdir -p "$_base/central/daily" "$_base/central/weekly" &&
+        chmod 700 "$_base/central" "$_base/central/daily" "$_base/central/weekly"
       ;;
     households/*)
       _hh="${_sub#households/}"
       uuid_valido "$_hh" || { echo "[backup] ERRO: household_id inválido: $_hh"; return 1; }
-      mkdir -p "$_base/$_sub/daily" "$_base/$_sub/weekly"
-      chmod 700 "$_base/households" "$_base/$_sub" "$_base/$_sub/daily" "$_base/$_sub/weekly"
+      mkdir -p "$_base/$_sub/daily" "$_base/$_sub/weekly" &&
+        chmod 700 "$_base/households" "$_base/$_sub" "$_base/$_sub/daily" "$_base/$_sub/weekly"
       ;;
     *)
       echo "[backup] ERRO: subpasta inválida: $_sub"
@@ -156,12 +195,14 @@ pruneage() { # pruneage <dir> <prefixo_banco> <quantos manter>
   done
 }
 
-backup_banco() { # backup_banco <tipo_alvo> <db> <subpasta>
+# Cada passo checa erro explicitamente porque backup_banco é chamada em condição (if), onde POSIX sh ignora set -e.
+backup_banco() { # backup_banco <tipo_alvo> <db> <subpasta> <alvo_id>
   alvo_tipo="$1"
   db="$2"
   subpasta="$3"
+  alvo_id="$4"
 
-  garantir_pastas "$DIR" "$subpasta"
+  garantir_pastas "$DIR" "$subpasta" || { echo "[backup] ERRO: preparo de pastas falhou ($alvo_id)"; return 1; }
   base_local="$(alvo_caminho "$DIR" "$subpasta")"
   daily_dir="$base_local/daily"
   weekly_dir="$base_local/weekly"
@@ -179,7 +220,7 @@ backup_banco() { # backup_banco <tipo_alvo> <db> <subpasta>
   CUR_DUMP_PARTIAL="$file.partial"
   CUR_RETRATO_PARTIAL="$retrato.partial"
 
-  echo "[backup] $(date -Iseconds) gerando $file ($db)"
+  echo "[backup] $(date -Iseconds) gerando $alvo_id"
   # A transação exporta o snapshot e o pg_dump lê dele: dump e retrato enxergam exatamente os mesmos dados.
   export DUMP="$file.partial"
   export DUMP_DB="$db"
@@ -196,7 +237,7 @@ SQL
   then
     rm -f "$retrato.partial"
     CUR_RETRATO_PARTIAL=""
-    echo "[backup] aviso: não consegui gravar o retrato de $db; o ensaio deste backup vai falhar"
+    echo "[backup] aviso: não consegui gravar o retrato ($alvo_id); o ensaio deste backup vai falhar"
   fi
   # O backup nunca depende do retrato: sem a marca de dump terminado, gera de novo do jeito simples.
   if [ -f "$DUMP.ok" ]; then
@@ -204,52 +245,263 @@ SQL
   else
     rm -f "$retrato.partial"
     CUR_RETRATO_PARTIAL=""
-    pg_dump --dbname="$db" --format=custom --no-owner --no-privileges --file="$file.partial"
+    if ! pg_dump --dbname="$db" --format=custom --no-owner --no-privileges --file="$file.partial"; then
+      cleanup_partials
+      echo "[backup] ERRO: pg_dump falhou ($alvo_id); dumps anteriores preservados"
+      return 1
+    fi
   fi
   # Garante que o arquivo é legível pelo pg_restore antes de considerá-lo válido (retenção só roda depois).
-  pg_restore --list "$file.partial" > /dev/null
+  if ! pg_restore --list "$file.partial" > /dev/null; then
+    cleanup_partials
+    echo "[backup] ERRO: validação do dump falhou ($alvo_id); dumps anteriores preservados"
+    return 1
+  fi
   # O retrato entra antes: o ensaio.sh nunca vê um dump novo ainda sem o retrato dele.
   if [ -f "$retrato.partial" ]; then
-    chmod 600 "$retrato.partial"
-    mv "$retrato.partial" "$retrato"
+    if ! chmod 600 "$retrato.partial" || ! mv "$retrato.partial" "$retrato"; then
+      cleanup_partials
+      echo "[backup] ERRO: não consegui gravar o retrato ($alvo_id)"
+      return 1
+    fi
     CUR_RETRATO_PARTIAL=""
   fi
-  mv "$file.partial" "$file"
+  if ! mv "$file.partial" "$file" || ! chmod 600 "$file"; then
+    cleanup_partials
+    echo "[backup] ERRO: não consegui finalizar o dump ($alvo_id)"
+    return 1
+  fi
   CUR_DUMP_PARTIAL=""
-  chmod 600 "$file"
 
   if [ "$dow" = "7" ]; then
-    cp "$file" "$weekly_dir/"
-    chmod 600 "$weekly_dir/$(basename "$file")"
-    echo "[backup] cópia semanal criada ($db)"
+    if ! cp "$file" "$weekly_dir/" || ! chmod 600 "$weekly_dir/$(basename "$file")"; then
+      echo "[backup] ERRO: cópia semanal falhou ($alvo_id)"
+      return 1
+    fi
+    echo "[backup] cópia semanal criada ($alvo_id)"
   fi
 
   prune "$daily_dir" "$db" "$KEEP_DAILY"
   prune "$weekly_dir" "$db" "$KEEP_WEEKLY"
 
-  if [ -n "${RCLONE_REMOTE:-}" ]; then
-    garantir_pastas "$DIR/offsite" "$subpasta"
+  if [ -n "$REMOTE_NORM" ]; then
+    if ! garantir_pastas "$DIR/offsite" "$subpasta"; then
+      echo "[backup] ERRO: preparo de pasta off-site falhou ($alvo_id)"
+      return 1
+    fi
     base_offsite="$(alvo_caminho "$DIR/offsite" "$subpasta")"
     offsite_daily="$base_offsite/daily"
     offsite_weekly="$base_offsite/weekly"
     enc="$offsite_daily/$(basename "$file").age"
     CUR_ENC_PARTIAL="$enc.partial"
-    age --encrypt --recipient "$BACKUP_AGE_RECIPIENT" --output "$enc.partial" "$file"
-    mv "$enc.partial" "$enc"
+    if ! age --encrypt --recipient "$BACKUP_AGE_RECIPIENT" --output "$enc.partial" "$file" ||
+      ! mv "$enc.partial" "$enc" ||
+      ! chmod 600 "$enc"; then
+      cleanup_partials
+      echo "[backup] ERRO: cifra off-site falhou ($alvo_id); cópias anteriores preservadas"
+      return 1
+    fi
     CUR_ENC_PARTIAL=""
-    chmod 600 "$enc"
     if [ "$dow" = "7" ]; then
-      cp "$enc" "$offsite_weekly/"
-      chmod 600 "$offsite_weekly/$(basename "$enc")"
+      if ! cp "$enc" "$offsite_weekly/" || ! chmod 600 "$offsite_weekly/$(basename "$enc")"; then
+        echo "[backup] ERRO: cópia semanal off-site falhou ($alvo_id)"
+        return 1
+      fi
     fi
     pruneage "$offsite_daily" "$db" "$KEEP_DAILY"
     pruneage "$offsite_weekly" "$db" "$KEEP_WEEKLY"
   fi
 
-  echo "[backup] ok $db ($(du -h "$file" | cut -f1))"
+  echo "[backup] ok $alvo_id ($(du -h "$file" | cut -f1))"
+  return 0
 }
 
-count=0
+# Retenção remota segura (C13): só central/ e households/<uuid>/ (nunca raiz/legado), piso >= 14d,
+# trava < 48 h com tamanho > 0, proteção das 7 cópias mais novas (daily e weekly de mesmo nome contam uma vez), rclone delete com --min-age e --drive-use-trash=false.
+podar_remoto() { # podar_remoto <remote_norm> <subpasta> <alvo_id>
+  _r_base="$1"
+  _r_sub="$2"
+  _r_id="$3"
+
+  remoto_valido "$_r_base" || { echo "[backup] ERRO: caminho remoto inválido na retenção ($_r_id)"; return 1; }
+  subpasta_remota_valida "$_r_sub" || { echo "[backup] ERRO: subpasta inválida na retenção remota ($_r_id)"; return 1; }
+  case "$RETENTION_DAYS" in '' | *[!0-9]* | 0*) echo "[backup] ERRO: REMOTE_RETENTION_DAYS inválido"; return 1 ;; esac
+  [ "$RETENTION_DAYS" -ge 14 ] || { echo "[backup] ERRO: REMOTE_RETENTION_DAYS abaixo do piso de 14 dias"; return 1; }
+
+  # Defesa contra disco local vazio: exige ao menos 1 .dump.age local > 0 bytes na pasta do alvo.
+  _local_daily="$(alvo_caminho "$DIR/offsite" "$_r_sub")/daily"
+  _local_has_file=0
+  for _lf in "$_local_daily"/*.dump.age; do
+    if [ -s "$_lf" ]; then
+      _local_has_file=1
+      break
+    fi
+  done
+  if [ "$_local_has_file" != 1 ]; then
+    echo "[backup] alerta: retenção remota recusada ($_r_id): pasta local sem .dump.age válido; 0 arquivo(s) apagado(s)"
+    return 1
+  fi
+
+  _remote_dir="$(normalizar_remoto "$_r_base")/$_r_sub"
+  _list_raw="$(rclone lsf --config /config/rclone/rclone.conf --recursive --files-only --include "*.dump.age" --format "tsp" --separator "|" "$_remote_dir")" || {
+    echo "[backup] ERRO: não consegui listar arquivos remotos ($_r_id)"
+    return 1
+  }
+
+  _now_epoch="$(date +%s)"
+  _min_age_sec=$((RETENTION_DAYS * 86400))
+  _fresh_found=0
+  _total_files=0
+  CUR_PRUNE_TMP="$(mktemp /tmp/backup-prune-list.XXXXXX)" || return 1
+
+  _p_ifs="$IFS"
+  IFS='
+'
+  set -f
+  for _row in $_list_raw; do
+    set +f
+    IFS="$_p_ifs"
+    [ -n "$_row" ] || {
+      IFS='
+'
+      set -f
+      continue
+    }
+    _mtime="${_row%%|*}"
+    _rest="${_row#*|}"
+    if [ "$_mtime" = "$_row" ] || [ "$_rest" = "${_rest#*|}" ]; then
+      cleanup_partials
+      echo "[backup] ERRO: formato inesperado na listagem remota ($_r_id); poda abortada"
+      return 1
+    fi
+    _size="${_rest%%|*}"
+    _rel="${_rest#*|}"
+    case "$_rel" in
+      *'|'*)
+        cleanup_partials
+        echo "[backup] ERRO: formato inesperado na listagem remota ($_r_id); poda abortada"
+        return 1
+        ;;
+    esac
+    _mtime_clean="${_mtime%%.*}"
+    case "$_mtime_clean" in
+      [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' '[0-9][0-9]:[0-9][0-9]:[0-9][0-9]) ;;
+      *)
+        cleanup_partials
+        echo "[backup] ERRO: data inválida na listagem remota ($_r_id); poda abortada"
+        return 1
+        ;;
+    esac
+    case "$_size" in
+      '' | *[!0-9]*)
+        cleanup_partials
+        echo "[backup] ERRO: tamanho inválido na listagem remota ($_r_id); poda abortada"
+        return 1
+        ;;
+    esac
+    if ! rel_dump_age_valido "$_rel"; then
+      cleanup_partials
+      echo "[backup] ERRO: caminho relativo inválido na listagem remota ($_r_id); poda abortada"
+      return 1
+    fi
+    _ep="$(date -d "$_mtime_clean" +%s 2>/dev/null)" || {
+      cleanup_partials
+      echo "[backup] ERRO: não consegui converter data remota ($_r_id); poda abortada"
+      return 1
+    }
+    case "$_ep" in
+      '' | *[!0-9]*)
+        cleanup_partials
+        echo "[backup] ERRO: época inválida na listagem remota ($_r_id); poda abortada"
+        return 1
+        ;;
+    esac
+
+    _total_files=$((_total_files + 1))
+    _age=$((_now_epoch - _ep))
+    if [ "$_size" -gt 0 ] && [ "$_age" -lt "$REMOTE_FRESH_MAX_AGE" ]; then
+      _fresh_found=1
+    fi
+    printf '%s|%s\n' "$_ep" "$_rel" >> "$CUR_PRUNE_TMP"
+
+    IFS='
+'
+    set -f
+  done
+  set +f
+  IFS="$_p_ifs"
+
+  if [ "$_fresh_found" != 1 ]; then
+    cleanup_partials
+    echo "[backup] alerta: retenção remota recusada ($_r_id): nenhum .dump.age remoto com menos de 48 h e tamanho > 0; 0 arquivo(s) apagado(s)"
+    return 1
+  fi
+
+  if [ "$_total_files" -le "$REMOTE_MIN_KEEP" ]; then
+    cleanup_partials
+    echo "[backup] retenção remota $_r_id: 0 arquivo(s) apagado(s) ($_total_files cópia(s) protegida(s))"
+    return 0
+  fi
+
+  _eligible="$(LC_ALL=C sort -t'|' -k1,1nr -k2,2r "$CUR_PRUNE_TMP" | awk -F'|' -v now="$_now_epoch" -v min_age="$_min_age_sec" -v keep="$REMOTE_MIN_KEEP" '
+    { n = $2; sub(/.*\//, "", n); if (!(n in ordem)) ordem[n] = ++total }
+    ordem[n] > keep && (now - $1) >= min_age { print $2 }
+  ')"
+  rm -f "$CUR_PRUNE_TMP"
+  CUR_PRUNE_TMP=""
+
+  if [ -z "$_eligible" ]; then
+    echo "[backup] retenção remota $_r_id: 0 arquivo(s) apagado(s)"
+    return 0
+  fi
+
+  CUR_FILTER_TMP="$(mktemp /tmp/backup-prune-filter.XXXXXX)" || return 1
+  _del_count=0
+  _f_ifs="$IFS"
+  IFS='
+'
+  set -f
+  for _rel in $_eligible; do
+    set +f
+    IFS="$_f_ifs"
+    [ -n "$_rel" ] || {
+      IFS='
+'
+      set -f
+      continue
+    }
+    printf '+ /%s\n' "$_rel" >> "$CUR_FILTER_TMP" || return 1
+    _del_count=$((_del_count + 1))
+    IFS='
+'
+    set -f
+  done
+  set +f
+  IFS="$_f_ifs"
+  # Sem esta última linha o rclone apagaria todo o resto acima do prazo: não seguir se não gravar.
+  printf -- '- *\n' >> "$CUR_FILTER_TMP" || return 1
+
+  if ! rclone delete "$_remote_dir" \
+    --config /config/rclone/rclone.conf \
+    --filter-from "$CUR_FILTER_TMP" \
+    --min-age "${RETENTION_DAYS}d" \
+    --drive-use-trash=false; then
+    cleanup_partials
+    echo "[backup] ERRO: retenção remota falhou ($_r_id)"
+    return 1
+  fi
+  rm -f "$CUR_FILTER_TMP"
+  CUR_FILTER_TMP=""
+  echo "[backup] retenção remota $_r_id: $_del_count arquivo(s) apagado(s)"
+  return 0
+}
+
+ok_count=0
+local_failed=0
+offsite_targets=""
+_nl='
+'
+
 _old_ifs="$IFS"
 IFS='
 '
@@ -267,8 +519,18 @@ for linha in $alvos; do
   _l_resto="${linha#* }"
   _l_db="${_l_resto%% *}"
   _l_sub="${_l_resto#* }"
-  backup_banco "$_l_tipo" "$_l_db" "$_l_sub"
-  count=$((count + 1))
+  case "$_l_tipo" in
+    central) _l_id=central ;;
+    familia) _l_id="${_l_sub#households/}" ;;
+    *) _l_id=legado ;;
+  esac
+  if backup_banco "$_l_tipo" "$_l_db" "$_l_sub" "$_l_id"; then
+    ok_count=$((ok_count + 1))
+    offsite_targets="${offsite_targets:+$offsite_targets$_nl}$_l_tipo $_l_sub $_l_id"
+  else
+    local_failed=$((local_failed + 1))
+    add_failed_target "$_l_id"
+  fi
   IFS='
 '
   set -f
@@ -276,16 +538,80 @@ done
 set +f
 IFS="$_old_ifs"
 
-if [ -n "${RCLONE_REMOTE:-}" ]; then
-  # copy (nunca sync/delete/purge): um disco local vazio nunca apaga os backups remotos. Só .dump.age sai.
-  # 75 (EX_TEMPFAIL) é fixo: os códigos do próprio rclone (1 a 10) se confundiriam com os dos outros comandos.
-  if ! rclone copy "$DIR/offsite" "$RCLONE_REMOTE" --config /config/rclone/rclone.conf; then
-    echo "[backup] ERRO: o envio off-site falhou; os backups locais estão preservados em $DIR"
-    exit 75
+offsite_failed=0
+if [ -n "$REMOTE_NORM" ]; then
+  if [ "$ok_count" -gt 0 ]; then
+    _o_ifs="$IFS"
+    IFS='
+'
+    set -f
+    for _ot in $offsite_targets; do
+      set +f
+      IFS="$_o_ifs"
+      [ -n "$_ot" ] || {
+        IFS='
+'
+        set -f
+        continue
+      }
+      _o_tipo="${_ot%% *}"
+      _o_resto="${_ot#* }"
+      _o_sub="${_o_resto%% *}"
+      _o_id="${_o_resto#* }"
+
+      if [ "$_o_sub" = "." ]; then
+        # Legado na raiz: copia apenas daily/ (e weekly/ se houver), sem invadir central/ nem households/ e sem poda remota (K5).
+        if ! rclone copy "$DIR/offsite/daily" "$REMOTE_NORM/daily" --config /config/rclone/rclone.conf; then
+          echo "[backup] ERRO: envio off-site falhou ($_o_id)"
+          offsite_failed=$((offsite_failed + 1))
+          add_failed_target "$_o_id"
+        elif [ -d "$DIR/offsite/weekly" ] && [ -n "$(ls -A "$DIR/offsite/weekly" 2>/dev/null)" ]; then
+          if ! rclone copy "$DIR/offsite/weekly" "$REMOTE_NORM/weekly" --config /config/rclone/rclone.conf; then
+            echo "[backup] ERRO: envio semanal off-site falhou ($_o_id)"
+            offsite_failed=$((offsite_failed + 1))
+            add_failed_target "$_o_id"
+          fi
+        fi
+      else
+        # copy por subpasta validada (nunca sync/purge): só alvos com dump+cifra válidos sobem e passam por retenção.
+        if ! rclone copy "$DIR/offsite/$_o_sub" "$REMOTE_NORM/$_o_sub" --config /config/rclone/rclone.conf; then
+          echo "[backup] ERRO: envio off-site falhou ($_o_id); retenção remota pulada"
+          offsite_failed=$((offsite_failed + 1))
+          add_failed_target "$_o_id"
+        else
+          if ! podar_remoto "$REMOTE_NORM" "$_o_sub" "$_o_id"; then
+            offsite_failed=$((offsite_failed + 1))
+            add_failed_target "$_o_id"
+          fi
+        fi
+      fi
+
+      IFS='
+'
+      set -f
+    done
+    set +f
+    IFS="$_o_ifs"
+
+    if [ "$offsite_failed" -eq 0 ]; then
+      echo "[backup] cópias cifradas enviadas para $REMOTE_NORM ($ok_count banco(s))"
+      offsite=ok
+    fi
+  else
+    offsite_failed=1
   fi
-  echo "[backup] cópias cifradas enviadas para $RCLONE_REMOTE ($count banco(s))"
-  offsite=ok
+fi
+
+if [ "$local_failed" -gt 0 ]; then
+  echo "[backup] ERRO: $local_failed banco(s) falharam ($ok_count concluído(s))"
+  exit 1
+fi
+
+if [ "$offsite_failed" -gt 0 ]; then
+  # 75 (EX_TEMPFAIL) é fixo: os códigos do próprio rclone (1 a 10) se confundiriam com os dos outros comandos.
+  echo "[backup] ERRO: o envio ou a retenção off-site falhou; os backups locais estão preservados em $DIR"
+  exit 75
 fi
 
 write_status ok
-echo "[backup] ok ($count banco(s))"
+echo "[backup] ok ($ok_count banco(s))"
