@@ -344,6 +344,70 @@ describe('migrate em N bancos, Postgres real (EDU-86a · E1–E5)', () => {
     }
   });
 
+  it('E2: funções de public ficam sem EXECUTE de PUBLIC e SECURITY DEFINER fora da lista revisada falha fechado', async () => {
+    const asProvisioner = async (query: string) => {
+      const conn = postgres(urlFor(OK_A, ROLES.provisioner, PROV_PASS), { max: 1, onnotice: () => {} });
+      try {
+        await conn.unsafe(query);
+      } finally {
+        await conn.end();
+      }
+    };
+    const canExecute = (role: string, fn: string) =>
+      withDb(
+        OK_A,
+        async (sql) =>
+          (
+            await sql<{ ok: boolean }[]>`
+            SELECT has_function_privilege(${role}, ${`public.${fn}()`}, 'EXECUTE') AS ok`
+          )[0]!.ok,
+      );
+
+    try {
+      // Volta o padrão do Postgres (EXECUTE para PUBLIC) para provar que o passo grants o tira.
+      await withDb(OK_A, (sql) =>
+        sql.unsafe(
+          `ALTER DEFAULT PRIVILEGES FOR ROLE "finah_provisioner" GRANT EXECUTE ON FUNCTIONS TO PUBLIC`,
+        ),
+      );
+      await asProvisioner(`CREATE FUNCTION "public"."e2_fn_old"() RETURNS int LANGUAGE sql AS 'SELECT 1'`);
+      await asProvisioner(`CREATE FUNCTION "public"."e2_fn_app"() RETURNS int LANGUAGE sql AS 'SELECT 2'`);
+      await asProvisioner(`GRANT EXECUTE ON FUNCTION "public"."e2_fn_app"() TO "finah_app"`);
+      expect(await canExecute('public', 'e2_fn_old')).toBe(true);
+
+      await withDb(OK_A, (sql) => applyHouseholdDatabasePrivileges(sql));
+      expect(await canExecute('public', 'e2_fn_old')).toBe(false);
+      expect(await canExecute('finah_app', 'e2_fn_old')).toBe(false);
+      expect(await canExecute('finah_admin', 'e2_fn_old')).toBe(false);
+      // GRANT explícito a finah_app numa migração continua valendo.
+      expect(await canExecute('finah_app', 'e2_fn_app')).toBe(true);
+
+      // Função criada depois do passo grants já nasce sem EXECUTE para PUBLIC.
+      await asProvisioner(`CREATE FUNCTION "public"."e2_fn_new"() RETURNS int LANGUAGE sql AS 'SELECT 3'`);
+      expect(await canExecute('public', 'e2_fn_new')).toBe(false);
+
+      await asProvisioner(
+        `CREATE FUNCTION "public"."e2_definer_probe"() RETURNS int LANGUAGE sql SECURITY DEFINER AS 'SELECT 4'`,
+      );
+      await expect(withDb(OK_A, (sql) => applyHouseholdDatabasePrivileges(sql))).rejects.toThrow(
+        'Funções SECURITY DEFINER fora da lista revisada: e2_definer_probe.',
+      );
+      // Na lista revisada, passa e também fica sem EXECUTE para PUBLIC.
+      await withDb(OK_A, (sql) =>
+        applyHouseholdDatabasePrivileges(sql, { securityDefinerFunctions: new Set(['e2_definer_probe']) }),
+      );
+      expect(await canExecute('public', 'e2_definer_probe')).toBe(false);
+    } finally {
+      await withDb(OK_A, (sql) =>
+        sql.unsafe(
+          `DROP FUNCTION IF EXISTS "public"."e2_fn_old"(), "public"."e2_fn_app"(), "public"."e2_fn_new"(),
+                                   "public"."e2_definer_probe"()`,
+        ),
+      );
+      await withDb(OK_A, (sql) => applyHouseholdDatabasePrivileges(sql));
+    }
+  });
+
   it('E4: duas execuções paralelas — a 2ª é recusada pela trava no central', async () => {
     const locker = postgres(urlFor(CENTRAL, ROLES.provisioner, PROV_PASS), { max: 1, onnotice: () => {} });
     const reserved = await locker.reserve();

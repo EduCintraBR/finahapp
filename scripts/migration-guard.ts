@@ -12,7 +12,7 @@ export const APPROVAL_MARK = /^[ \t]*--[ \t]*destrutiva-aprovada:[ \t]*(EDU-\d+)
 
 /**
  * Lista fechada de migrações revisadas pela Cibersecurity autorizadas a usar comandos de permissão
- * (`GRANT ... TO PUBLIC`, `SECURITY DEFINER`, `ALTER/CREATE ROLE`), no formato `<pasta>/<arquivo>.sql` (E6).
+ * (`GRANT ... TO PUBLIC`, `GRANT` de papel, `SECURITY DEFINER`, `ALTER/CREATE ROLE`, `EXECUTE` dinâmico), no formato `<pasta>/<arquivo>.sql` (E6).
  * Só entra aqui com revisão explícita da Cibersecurity; `-- destrutiva-aprovada` não libera.
  */
 export const SECURITY_REVIEWED_MIGRATIONS: ReadonlySet<string> = new Set();
@@ -26,10 +26,22 @@ const isMigration = (path: string) => /^[^/]+\.sql$/.test(path);
 // escape (E'...'), texto, nome entre aspas.
 const SQL_TOKENS = /\/\*[\s\S]*?\*\/|--[^\n]*|\b[Ee]'(?:[^'\\]|\\[\s\S]|'')*'|'(?:[^']|'')*'|"(?:[^"]|"")*"/g;
 
-/** Tira comentários e troca textos e nomes entre aspas, para um nome como "rename" não contar como comando. */
-function stripSql(sql: string): string {
+// O Postgres lê o nome `"public"` entre aspas como o PUBLIC de um GRANT.
+const QUOTED_PUBLIC = /^"public"$/i;
+
+/**
+ * Tira comentários e troca textos e nomes entre aspas, para um nome como "rename" não contar como comando.
+ * Com `quotedPublic`, o nome `"public"` vira `PUBLIC` (conferência de permissão).
+ */
+function stripSql(sql: string, quotedPublic = false): string {
   return sql.replace(SQL_TOKENS, (t) =>
-    t.startsWith('"') ? '"_"' : t.startsWith('/*') || t.startsWith('--') ? ' ' : "''",
+    t.startsWith('"')
+      ? quotedPublic && QUOTED_PUBLIC.test(t)
+        ? 'PUBLIC'
+        : '"_"'
+      : t.startsWith('/*') || t.startsWith('--')
+        ? ' '
+        : "''",
   );
 }
 
@@ -44,8 +56,8 @@ const BODY_BREAK = /;|\$\w*\$/;
 
 export const NOT_NULL_WITHOUT_DEFAULT = 'ADD COLUMN NOT NULL sem DEFAULT';
 
-const statementsOf = (sql: string, split: RegExp) =>
-  stripSql(sql)
+const statementsOf = (sql: string, split: RegExp, quotedPublic = false) =>
+  stripSql(sql, quotedPublic)
     .split(split)
     .map((s) => s.replace(/\s+/g, ' ').trim().toUpperCase())
     .filter(Boolean);
@@ -115,15 +127,28 @@ export function forbiddenCommands(sql: string): string[] {
   return [...found];
 }
 
+export const ROLE_GRANT = 'GRANT de papel (sem ON)';
+export const DYNAMIC_EXECUTE = 'EXECUTE dinâmico';
+
+// EXECUTE de SQL montado em texto (DO, função). `EXECUTE FUNCTION/PROCEDURE` de gatilho e o privilégio
+// `EXECUTE ON` de GRANT/REVOKE não contam.
+const EXECUTE_DYNAMIC = /\bEXECUTE\b(?! (?:FUNCTION|PROCEDURE|ON)\b)/;
+
 /** Comandos que abrem permissão ou mexem em papéis (E6): proibidos fora de `SECURITY_REVIEWED_MIGRATIONS`. */
 export function forbiddenPrivilegeCommands(sql: string): string[] {
   const found = new Set<string>();
   for (const split of [BODY_BREAK, STATEMENT_BREAK]) {
-    for (const s of statementsOf(sql, split)) {
+    for (const s of statementsOf(sql, split, true)) {
       if (/\bGRANT\b[\s\S]*?\bTO\b[\s\S]*?\bPUBLIC\b/.test(s)) found.add('GRANT ... TO PUBLIC');
+      // GRANT sem ON antes do TO dá a outro papel a filiação (e os privilégios) de um papel.
+      if (/\bGRANT\b(?:(?!\bON\b)[\s\S])*?\bTO\b/.test(s)) found.add(ROLE_GRANT);
+      // O texto de um EXECUTE dinâmico some no stripSql: o comando dentro dele não seria lido.
+      if (split === STATEMENT_BREAK && EXECUTE_DYNAMIC.test(s)) {
+        found.add(DYNAMIC_EXECUTE);
+      }
       if (/\bSECURITY\s+DEFINER\b/.test(s)) found.add('SECURITY DEFINER');
-      if (/\bALTER\s+(?:ROLE|USER)\b/.test(s)) found.add('ALTER ROLE');
-      if (/\bCREATE\s+(?:ROLE|USER)\b/.test(s)) found.add('CREATE ROLE');
+      if (/\bALTER\s+(?:ROLE|USER|GROUP)\b/.test(s)) found.add('ALTER ROLE');
+      if (/\bCREATE\s+(?:ROLE|USER|GROUP)\b/.test(s)) found.add('CREATE ROLE');
     }
   }
   return [...found];
@@ -210,7 +235,8 @@ export function checkMigrations(
       file: path,
       message:
         `abre permissão (${privs.join(', ')}). Migrações não podem conceder privilégios a PUBLIC, ` +
-        'usar SECURITY DEFINER nem criar/alterar papéis sem revisão da Cibersecurity (SECURITY_REVIEWED_MIGRATIONS).',
+        'conceder um papel a outro, usar SECURITY DEFINER, criar/alterar papéis nem rodar EXECUTE dinâmico ' +
+        'sem revisão da Cibersecurity (SECURITY_REVIEWED_MIGRATIONS).',
     });
   }
 

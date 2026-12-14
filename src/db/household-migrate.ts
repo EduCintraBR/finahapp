@@ -373,13 +373,21 @@ export interface HouseholdDatabasePrivilegesOptions {
   requireAllTables?: boolean;
   /** Lista de tabelas exigidas quando `requireAllTables` é verdadeiro. Padrão: `HOUSEHOLD_SCHEMA_TABLES`. */
   expectedTables?: readonly string[];
+  /** Funções `SECURITY DEFINER` aceitas em `public`. Padrão: `SECURITY_DEFINER_REVIEWED_FUNCTIONS`. */
+  securityDefinerFunctions?: ReadonlySet<string>;
 }
+
+/**
+ * Funções `SECURITY DEFINER` de `public` revisadas pela Cibersecurity (nome da função). Fora desta lista, o passo
+ * `grants` falha fechado. Hoje vazia: as migrações das Famílias não criam funções.
+ */
+export const SECURITY_DEFINER_REVIEWED_FUNCTIONS: ReadonlySet<string> = new Set<string>();
 
 /**
  * Reaplica donos e privilégios mínimos num banco de Família (E2), sem criar/alterar papéis nem ler senhas.
  * Exige superusuário e confere fechado: todas as tabelas esperadas presentes, `audit_log` append-only,
- * `finah_app` com exatamente os privilégios esperados em todas as tabelas de `public`, e `finah_admin`/`PUBLIC`
- * sem `CONNECT` nem acesso às tabelas.
+ * `finah_app` com exatamente os privilégios esperados em todas as tabelas de `public`, `finah_admin`/`PUBLIC`
+ * sem `CONNECT` nem acesso às tabelas nem `EXECUTE` nas funções, e nenhuma `SECURITY DEFINER` fora da lista revisada.
  */
 export async function applyHouseholdDatabasePrivileges(
   sql: postgres.Sql,
@@ -387,6 +395,7 @@ export async function applyHouseholdDatabasePrivileges(
 ): Promise<void> {
   const requireAllTables = options.requireAllTables ?? true;
   const expectedTables = options.expectedTables ?? HOUSEHOLD_SCHEMA_TABLES;
+  const securityDefinerFunctions = options.securityDefinerFunctions ?? SECURITY_DEFINER_REVIEWED_FUNCTIONS;
 
   await sql.begin(async (tx) => {
     const [ctx] = await tx.unsafe<{ is_superuser: boolean; db_name: string }[]>(
@@ -425,6 +434,12 @@ export async function applyHouseholdDatabasePrivileges(
 
     await tx.unsafe(`REVOKE ALL ON ALL SEQUENCES IN SCHEMA "public" FROM PUBLIC, ${appIdent}, ${adminIdent}`);
     await tx.unsafe(`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA "public" TO ${appIdent}`);
+
+    // Funções: o Postgres dá EXECUTE a PUBLIC por padrão. Um GRANT explícito a `finah_app` numa migração fica.
+    // Gatilho não confere EXECUTE ao disparar.
+    await tx.unsafe(`REVOKE ALL ON ALL ROUTINES IN SCHEMA "public" FROM PUBLIC, ${adminIdent}`);
+    // Sem IN SCHEMA: o EXECUTE de PUBLIC é padrão global e não sai com ALTER DEFAULT PRIVILEGES de um esquema.
+    await tx.unsafe(`ALTER DEFAULT PRIVILEGES FOR ROLE ${provIdent} REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC`);
 
     const existingRows = await tx.unsafe<{ relname: string }[]>(
       `SELECT c.relname
@@ -478,6 +493,30 @@ export async function applyHouseholdDatabasePrivileges(
     );
     if (dbCheck?.admin_connect || dbCheck?.public_connect) {
       throw new Error('Privilégio CONNECT indevido no banco da Família.');
+    }
+
+    const routines = await tx.unsafe<{ proname: string; definer: boolean; bad_execute: boolean }[]>(
+      `SELECT p.proname,
+              p.prosecdef AS definer,
+              has_function_privilege('public', p.oid, 'EXECUTE')
+                OR has_function_privilege($1, p.oid, 'EXECUTE') AS bad_execute
+         FROM pg_proc p
+         JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname = 'public'
+        ORDER BY p.proname`,
+      [ROLES.admin],
+    );
+    const unreviewed = routines.filter((r) => r.definer && !securityDefinerFunctions.has(r.proname));
+    if (unreviewed.length > 0) {
+      throw new Error(
+        `Funções SECURITY DEFINER fora da lista revisada: ${unreviewed.map((r) => r.proname).join(', ')}.`,
+      );
+    }
+    const openRoutines = routines.filter((r) => r.bad_execute);
+    if (openRoutines.length > 0) {
+      throw new Error(
+        `Privilégio EXECUTE indevido nas funções: ${openRoutines.map((r) => r.proname).join(', ')}.`,
+      );
     }
 
     const privCheck = await tx.unsafe<{ relname: string; bad: boolean }[]>(

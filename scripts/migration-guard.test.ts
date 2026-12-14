@@ -3,10 +3,12 @@ import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   checkMigrations,
+  DYNAMIC_EXECUTE,
   forbiddenCommands,
   forbiddenPrivilegeCommands,
   type MigrationFiles,
   NOT_NULL_WITHOUT_DEFAULT,
+  ROLE_GRANT,
 } from './migration-guard';
 
 const journal = (...tags: string[]) =>
@@ -243,6 +245,18 @@ describe('abertura de permissão em migração (E6)', () => {
     ['ALTER ROLE', 'ALTER USER finah_app SUPERUSER;'],
     ['CREATE ROLE', 'CREATE ROLE evil LOGIN;'],
     ['CREATE ROLE', 'CREATE USER evil LOGIN;'],
+    ['GRANT ... TO PUBLIC', 'GRANT SELECT ON TABLE "a" TO "public";'],
+    ['GRANT ... TO PUBLIC', 'GRANT USAGE ON SCHEMA "x" TO finah_app, "PUBLIC";'],
+    [ROLE_GRANT, 'GRANT finah_admin TO finah_app;'],
+    ['ALTER ROLE', 'ALTER GROUP finah_admin ADD USER finah_app;'],
+    ['CREATE ROLE', 'CREATE GROUP g;'],
+    [ROLE_GRANT, 'GRANT "finah_admin" TO "finah_app" WITH ADMIN OPTION;'],
+    [DYNAMIC_EXECUTE, "DO $$ BEGIN EXECUTE 'GRANT SELECT ON TABLE a TO PUBLIC'; END $$;"],
+    [DYNAMIC_EXECUTE, "DO $$ BEGIN EXECUTE format('ALTER ROLE %I SUPERUSER', 'x'); END $$;"],
+    [
+      DYNAMIC_EXECUTE,
+      'CREATE FUNCTION "f"() RETURNS void LANGUAGE plpgsql AS $$ BEGIN IF true THEN EXECUTE \'SELECT 1\'; END IF; END $$;',
+    ],
   ])('%s: o CI falha mesmo com -- destrutiva-aprovada', (command, sql) => {
     expect(forbiddenPrivilegeCommands(sql)).toEqual([command]);
     const head = withNew(`-- destrutiva-aprovada: EDU-99\n${sql}`);
@@ -272,6 +286,17 @@ describe('abertura de permissão em migração (E6)', () => {
   it.each([
     ['GRANT para papel específico em schema public', 'GRANT SELECT ON TABLE public.users TO finah_app;'],
     ['REVOKE FROM PUBLIC', 'REVOKE ALL ON FUNCTION "public"."accounts_guard"() FROM PUBLIC;'],
+    ['nome "public" de esquema antes do TO', 'GRANT SELECT ON TABLE "public"."users" TO "finah_app";'],
+    ['GRANT EXECUTE de função a papel', 'GRANT EXECUTE ON FUNCTION "public"."f"() TO finah_app;'],
+    [
+      'REVOKE EXECUTE padrão de funções',
+      'ALTER DEFAULT PRIVILEGES FOR ROLE finah_provisioner REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;',
+    ],
+    [
+      'gatilho com EXECUTE FUNCTION e EXECUTE PROCEDURE',
+      'CREATE TRIGGER "t" BEFORE UPDATE ON "a" FOR EACH ROW EXECUTE FUNCTION "public"."f"();\nCREATE TRIGGER "u" BEFORE DELETE ON "a" FOR EACH ROW EXECUTE PROCEDURE f();',
+    ],
+    ['coluna com execute no nome', 'ALTER TABLE "a" ADD COLUMN execute_after date;'],
     [
       'termos só em comentário ou string',
       '-- GRANT ALL TO PUBLIC; SECURITY DEFINER; ALTER ROLE finah_app;\nALTER TABLE "a" ADD COLUMN "note" text DEFAULT \'GRANT SELECT TO PUBLIC; SECURITY DEFINER; ALTER ROLE x\';',
