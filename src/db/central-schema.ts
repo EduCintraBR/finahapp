@@ -199,3 +199,13 @@ export const adminAudit = pgTable(
   },
   (t) => [index('admin_audit_household_idx').on(t.householdId)],
 );
+
+/**
+ * Metadados e marcas do banco central (EDU-81). O `finah_provisioner` é o dono; o `finah_app` só tem SELECT.
+ * A migração da EDU-82 grava `backfill_closed` para fechar a cópia de `users` → `accounts` (A1): dali em diante
+ * o central é a fonte do login, e copiar de novo reviveria contas apagadas ou senhas antigas.
+ */
+export const centralMeta = pgTable('central_meta', {
+  key: varchar('key', { length: 60 }).primaryKey(),
+  setAt: timestamp('set_at', { withTimezone: true }).notNull().defaultNow(),
+});
