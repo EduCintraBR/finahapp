@@ -3,7 +3,7 @@ import { NewSubcategoryForm } from '@/components/categories/category-forms';
 import { FormCard } from '@/components/forms/form-card';
 import { PageHeader } from '@/components/layout/page-header';
 import { CardContent, CardDescription, CardHeader } from '@/components/ui/card';
-import { getDb } from '@/db/client';
+import { getServiceCtx } from '@/server/session';
 import { listManagedCategories } from '@/db/queries/lookups';
 
 export const metadata: Metadata = { title: 'Nova subcategoria' };
@@ -13,7 +13,8 @@ export default async function NewSubcategoryPage({
   searchParams,
 }: PageProps<'/categorias/subcategorias/nova'>) {
   const { categoria } = await searchParams;
-  const all = await listManagedCategories(getDb());
+  const { db } = await getServiceCtx();
+  const all = await listManagedCategories(db);
   const parents = all
     .filter((c) => c.parentId === null && !c.archived)
     .map((c) => ({ id: c.id, name: c.name, kind: c.kind, icon: c.icon }));

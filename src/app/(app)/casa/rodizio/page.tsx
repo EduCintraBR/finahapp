@@ -4,7 +4,7 @@ import { PageHeader } from '@/components/layout/page-header';
 import { RotationList } from '@/components/stock/rotation-list';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/states';
-import { getDb } from '@/db/client';
+import { getServiceCtx } from '@/server/session';
 import { rotationLots, type RotationLot } from '@/db/queries/stock';
 import { today } from '@/domain/dates';
 
@@ -43,7 +43,8 @@ function Section({
  */
 export default async function RotationPage() {
   const hoje = today();
-  const lots = await rotationLots(getDb(), hoje);
+  const { db } = await getServiceCtx();
+  const lots = await rotationLots(db, hoje);
   const attention = lots.filter((l) => l.expiry === 'expired' || l.expiry === 'soon' || l.checkDue);
   const rest = lots.filter((l) => !attention.includes(l));
 

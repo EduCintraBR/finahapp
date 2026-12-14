@@ -1,6 +1,10 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { defineConfig, globalIgnores } from 'eslint/config';
 import nextVitals from 'eslint-config-next/core-web-vitals';
 import nextTs from 'eslint-config-next/typescript';
+
+const ROOT_DIR = fileURLToPath(new URL('.', import.meta.url));
 
 // O `cn` sem o tema do Concreto descarta classes (text-figure-* vira cor): só o de @/lib/utils.
 const CN_IMPORT = { name: 'cn', message: "Use `cn` de '@/lib/utils' (tem o tema do Concreto)." };
@@ -15,11 +19,47 @@ const DOMAIN_MESSAGE =
 const COMPONENT_MESSAGE =
   'Componente não importa valor de @/db nem de @/server (tipo pode): a tela recebe os dados por props ou server action.';
 const STOCK_MESSAGE = 'O estoque (Casa) não depende de módulos financeiros.';
+const DIRECT_DB_MESSAGE =
+  'Acesso direto a getDb/createDb ou ao driver Postgres é proibido fora da lista fechada (EDU-84): use ctx.db / getServiceCtx().';
+const REEXPORT_DB_MESSAGE =
+  'Não reexporte getDb, createDb nem o driver Postgres (EDU-84): o acesso fica restrito à lista fechada.';
+
+// Lista fechada (EDU-84, D1): únicos arquivos que podem importar getDb/createDb de src/db/client.ts.
+// Sem curingas e sem nenhum arquivo em src/app/. O worker sai daqui na EDU-85.
+export const DIRECT_DB_CLIENT_FILES = [
+  'src/db/client.ts',
+  'src/db/household-db.ts',
+  'src/db/migrate.ts',
+  'src/db/seed.ts',
+  'src/db/backfill-central.ts',
+  'src/worker/index.ts',
+  'scripts/ui-shots.ts',
+];
+
+// Lista fechada (EDU-84, D1): únicos arquivos que podem importar postgres ou drizzle-orm/postgres-js como valor.
+export const DIRECT_DB_DRIVER_FILES = [
+  ...DIRECT_DB_CLIENT_FILES,
+  'src/db/central-client.ts',
+  'src/db/roles.ts',
+  'src/db/central-setup.ts',
+];
+
+const DIRECT_DB_CLIENT_SET = new Set(DIRECT_DB_CLIENT_FILES);
+const DIRECT_DB_DRIVER_SET = new Set(DIRECT_DB_DRIVER_FILES);
 
 // Pacotes que o domínio não importa (nem com `import()`/`require()`).
 const DOMAIN_PACKAGES = ['next', 'react', 'react-dom', 'drizzle-orm', 'next-auth', 'postgres', 'pg-boss'];
 // Componente não importa valor de db/server, por `@/`, `../` ou `./../`.
 const COMPONENT_IMPORT_REGEX = '^(@/|(\\.{1,2}/)+)(db|server)(/|$)';
+
+const staticString = (node) =>
+  node?.type === 'Literal'
+    ? typeof node.value === 'string'
+      ? node.value
+      : null
+    : node?.type === 'TemplateLiteral' && node.expressions.length === 0
+      ? node.quasis[0].value.cooked
+      : null;
 
 /**
  * `import()` e `require()` escapam do `no-restricted-imports`. Regra própria, para não usar o `no-restricted-syntax`:
@@ -30,12 +70,7 @@ const noDynamicImport = {
   create(context) {
     const patterns = context.options[0] ?? [];
     const check = (node, source) => {
-      const value =
-        source?.type === 'Literal'
-          ? source.value
-          : source?.type === 'TemplateLiteral' && source.expressions.length === 0
-            ? source.quasis[0].value.cooked
-            : null;
+      const value = staticString(source);
       if (typeof value !== 'string') return;
       const hit = patterns.find((p) => new RegExp(p.regex).test(value));
       if (hit) context.report({ node, message: hit.message });
@@ -48,7 +83,116 @@ const noDynamicImport = {
   },
 };
 
-const FINAH_PLUGIN = { rules: { 'no-dynamic-import': noDynamicImport } };
+/**
+ * EDU-84 (D1): bloqueia acesso direto a `getDb`/`createDb` (`src/db/client.ts`), `postgres` e
+ * `drizzle-orm/postgres-js` fora das listas fechadas, cobrindo import estático, caminho relativo, `import()`,
+ * `require()` e reexportação (inclusive dentro da lista fechada). `import type` segue permitido.
+ */
+const noDirectDb = {
+  meta: { type: 'problem', schema: [] },
+  create(context) {
+    const rel = path.relative(ROOT_DIR, context.filename).replaceAll('\\', '/');
+    const isClientDef = rel === 'src/db/client.ts';
+    const clientAllowed = DIRECT_DB_CLIENT_SET.has(rel);
+    const driverAllowed = DIRECT_DB_DRIVER_SET.has(rel);
+    const dir = path.dirname(context.filename);
+    const clientBindings = new Set();
+
+    const isClientSource = (src) => {
+      if (typeof src !== 'string') return false;
+      const clean = src.replace(/\.[cm]?[jt]sx?$/, '');
+      if (clean === '@/db/client') return true;
+      if (!clean.startsWith('.')) return false;
+      const resolved = path.relative(ROOT_DIR, path.resolve(dir, clean)).replaceAll('\\', '/');
+      return resolved === 'src/db/client';
+    };
+
+    const isDriverSource = (src) =>
+      typeof src === 'string' &&
+      (src === 'postgres' ||
+        src.startsWith('postgres/') ||
+        src === 'drizzle-orm/postgres-js' ||
+        src.startsWith('drizzle-orm/postgres-js/'));
+
+    const refsClientBinding = (expr) => {
+      if (!expr) return false;
+      if (expr.type === 'Identifier') return clientBindings.has(expr.name);
+      if (expr.type === 'MemberExpression') return refsClientBinding(expr.object);
+      if (expr.type === 'ObjectExpression') {
+        return expr.properties.some((p) => p.type === 'Property' && refsClientBinding(p.value));
+      }
+      return false;
+    };
+
+    const checkDynamic = (node, arg) => {
+      const src = staticString(arg);
+      if (!src) return;
+      if (isClientSource(src) && !clientAllowed) context.report({ node, message: DIRECT_DB_MESSAGE });
+      else if (isDriverSource(src) && !driverAllowed) context.report({ node, message: DIRECT_DB_MESSAGE });
+    };
+
+    return {
+      ImportDeclaration(node) {
+        if (node.importKind === 'type') return;
+        const src = node.source.value;
+        if (isClientSource(src)) {
+          let hasValue = node.specifiers.length === 0;
+          for (const s of node.specifiers) {
+            if (s.type === 'ImportSpecifier' && s.importKind === 'type') continue;
+            hasValue = true;
+            clientBindings.add(s.local.name);
+          }
+          if (hasValue && !clientAllowed) context.report({ node, message: DIRECT_DB_MESSAGE });
+          return;
+        }
+        if (isDriverSource(src)) {
+          const hasValue =
+            node.specifiers.length === 0 ||
+            node.specifiers.some((s) => s.type !== 'ImportSpecifier' || s.importKind !== 'type');
+          if (hasValue && !driverAllowed) context.report({ node, message: DIRECT_DB_MESSAGE });
+        }
+      },
+      ExportNamedDeclaration(node) {
+        if (node.exportKind === 'type' || isClientDef) return;
+        if (node.source) {
+          const src = node.source.value;
+          const hasValue = node.specifiers.some((s) => s.exportKind !== 'type');
+          if (!hasValue) return;
+          if (isClientSource(src) || isDriverSource(src)) {
+            context.report({ node, message: REEXPORT_DB_MESSAGE });
+          }
+          return;
+        }
+        for (const s of node.specifiers) {
+          if (s.exportKind !== 'type' && clientBindings.has(s.local.name)) {
+            context.report({ node, message: REEXPORT_DB_MESSAGE });
+          }
+        }
+        if (node.declaration?.type === 'VariableDeclaration') {
+          for (const d of node.declaration.declarations) {
+            if (refsClientBinding(d.init)) context.report({ node: d, message: REEXPORT_DB_MESSAGE });
+          }
+        }
+      },
+      ExportAllDeclaration(node) {
+        if (node.exportKind === 'type' || isClientDef) return;
+        const src = node.source.value;
+        if (isClientSource(src) || isDriverSource(src)) {
+          context.report({ node, message: REEXPORT_DB_MESSAGE });
+        }
+      },
+      ExportDefaultDeclaration(node) {
+        if (isClientDef) return;
+        if (refsClientBinding(node.declaration)) context.report({ node, message: REEXPORT_DB_MESSAGE });
+      },
+      ImportExpression: (node) => checkDynamic(node, node.source),
+      "CallExpression[callee.type='Identifier'][callee.name='require']": (node) =>
+        checkDynamic(node, node.arguments[0]),
+    };
+  },
+};
+
+const FINAH_PLUGIN = { rules: { 'no-dynamic-import': noDynamicImport, 'no-direct-db': noDirectDb } };
 
 // Classificação dos módulos (o teste de aceitação lê o disco e cobra que cada um esteja numa lista).
 // Código do estoque.
@@ -265,6 +409,13 @@ export default defineConfig([
       ],
       'finah/no-dynamic-import': ['error', [{ regex: COMPONENT_IMPORT_REGEX, message: COMPONENT_MESSAGE }]],
     },
+  },
+  {
+    // EDU-84 (D1): acesso direto ao banco/driver fora das listas fechadas e reexportação de getDb/createDb.
+    files: ['src/**/*.{ts,tsx}', 'scripts/**/*.{ts,tsx,mjs}'],
+    ignores: ['**/*.test.{ts,tsx}', '**/*.spec.{ts,tsx}'],
+    plugins: { finah: FINAH_PLUGIN },
+    rules: { 'finah/no-direct-db': 'error' },
   },
   {
     files: ['src/lib/utils.ts'],

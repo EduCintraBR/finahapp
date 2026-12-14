@@ -13,16 +13,16 @@ import { monthSuffix } from '@/components/layout/month-link';
 import { PageHeader } from '@/components/layout/page-header';
 import { FilterChip } from '@/components/ui/filter-chip';
 import { Input } from '@/components/ui/input';
-import { getDb } from '@/db/client';
 import { listEntries, type EntryFilters } from '@/db/queries/entries';
 import { listCategories, listUsers } from '@/db/queries/lookups';
 import { cashSummary } from '@/db/queries/reports';
 import { categoryLabel } from '@/domain/categories';
-import { monthStart, today, toMonthParam } from '@/domain/dates';
+import { monthStart, toMonthParam } from '@/domain/dates';
 import { ACCOUNT_PAYMENT_METHODS, PAYMENT_METHOD_LABEL } from '@/lib/labels';
 import { resolveMonth } from '@/lib/month';
 import { cn } from '@/lib/utils';
 import { ensureOccurrences } from '@/server/ensure-occurrences';
+import { getServiceCtx } from '@/server/session';
 
 export const metadata: Metadata = { title: 'Lançamentos' };
 
@@ -32,11 +32,11 @@ const oneOf = <T extends string>(v: string | undefined, allowed: readonly T[]) =
 const uuidOrUndefined = (v: string | undefined) => (v && /^[0-9a-f-]{36}$/i.test(v) ? v : undefined);
 
 export default async function EntriesPage({ searchParams }: PageProps<'/lancamentos'>) {
-  await ensureOccurrences();
+  const ctx = await getServiceCtx();
+  await ensureOccurrences(ctx);
   const sp = await searchParams;
   const month = await resolveMonth(searchParams);
-  const db = getDb();
-  const hoje = today();
+  const { db, today: hoje } = ctx;
 
   const filters: EntryFilters = {
     month,
@@ -239,7 +239,13 @@ export default async function EntriesPage({ searchParams }: PageProps<'/lancamen
           >
             <DetailErrorBoundary key={detailId} closeHref={listHref}>
               <Suspense key={detailId} fallback={<EntryDetailSkeleton />}>
-                <EntryDetailPane id={detailId} listHref={listHref} paneHref={paneHref} users={users} />
+                <EntryDetailPane
+                  db={db}
+                  id={detailId}
+                  listHref={listHref}
+                  paneHref={paneHref}
+                  users={users}
+                />
               </Suspense>
             </DetailErrorBoundary>
           </aside>

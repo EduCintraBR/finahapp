@@ -9,8 +9,8 @@ import { OpeningBalanceForm } from '@/components/settings/opening-balance-form';
 import { ThemeSwitch } from '@/components/theme/theme-controls';
 import { PageHeader } from '@/components/layout/page-header';
 import { SheetAction } from '@/components/ui/sheet-action';
-import { getDb } from '@/db/client';
 import { getCentralDb } from '@/db/central-client';
+import { getHouseholdDb, HouseholdUnavailableError } from '@/db/household-db';
 import { bankAccounts } from '@/db/schema';
 import { recoveryCodesSummary } from '@/server/auth/mfa';
 import { currentUser } from '@/server/session';
@@ -29,7 +29,14 @@ export const dynamic = 'force-dynamic';
 
 export default async function SettingsPage() {
   const user = await currentUser();
-  const [account] = await getDb().select().from(bankAccounts).where(eq(bankAccounts.isPrimary, true));
+  // Família fora de active segue podendo sair e trocar senha/2FA nos Ajustes (sem consultar o banco da Família).
+  const db = user
+    ? await getHouseholdDb(user).catch((err) => {
+        if (err instanceof HouseholdUnavailableError) return null;
+        throw err;
+      })
+    : null;
+  const [account] = db ? await db.select().from(bankAccounts).where(eq(bankAccounts.isPrimary, true)) : [];
   const mfa = user ? await recoveryCodesSummary(getCentralDb(), user.id) : null;
 
   async function logout() {

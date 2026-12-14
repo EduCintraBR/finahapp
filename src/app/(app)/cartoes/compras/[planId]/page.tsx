@@ -8,7 +8,7 @@ import { PageHeader } from '@/components/layout/page-header';
 import { Amount } from '@/components/money/amount';
 import { SheetAction } from '@/components/ui/sheet-action';
 import { Tag, type TagTone } from '@/components/ui/tag';
-import { getDb } from '@/db/client';
+import { getServiceCtx } from '@/server/session';
 import { getPlanDetail } from '@/db/queries/cards';
 import { listCategories, listUsers } from '@/db/queries/lookups';
 import { INVOICE_STATE_LABEL } from '@/domain/card/invoices';
@@ -30,7 +30,7 @@ const ITEM_STATUS: Record<string, string> = { ANTICIPATED: 'antecipada', CANCELL
 export default async function PlanPage({ params }: PageProps<'/cartoes/compras/[planId]'>) {
   const { planId } = await params;
   if (!/^[0-9a-f-]{36}$/i.test(planId)) notFound();
-  const db = getDb();
+  const { db } = await getServiceCtx();
   const hoje = today();
   const [d, users] = await Promise.all([getPlanDetail(db, planId, hoje), listUsers(db)]);
   if (!d) notFound();

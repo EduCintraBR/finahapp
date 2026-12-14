@@ -4,7 +4,7 @@ import { ActionButton } from '@/components/forms/action-button';
 import { PageHeader } from '@/components/layout/page-header';
 import { NewStockPersonForm, RenameForm } from '@/components/stock/catalog-forms';
 import { SheetAction } from '@/components/ui/sheet-action';
-import { getDb } from '@/db/client';
+import { getServiceCtx } from '@/server/session';
 import { listStockPeople } from '@/db/queries/stock';
 import { SUGGESTED_PEOPLE } from '@/domain/stock/catalog';
 import { archiveStockPersonAction, createSuggestedStockPeopleAction } from '../actions';
@@ -18,7 +18,8 @@ const H2 = 'text-[1.1875rem] font-semibold tracking-[-0.01em]';
  * usuários do app. Remover arquiva; os produtos que já eram dela continuam mostrando o nome.
  */
 export default async function StockPeoplePage() {
-  const people = await listStockPeople(getDb());
+  const { db } = await getServiceCtx();
+  const people = await listStockPeople(db);
   return (
     <div className="mx-auto max-w-2xl space-y-5">
       <PageHeader

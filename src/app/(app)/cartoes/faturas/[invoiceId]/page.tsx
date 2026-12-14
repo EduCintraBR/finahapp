@@ -17,7 +17,7 @@ import { Button } from '@/components/ui/button';
 import { SheetAction } from '@/components/ui/sheet-action';
 import { EmptyState } from '@/components/ui/states';
 import { Tag } from '@/components/ui/tag';
-import { getDb } from '@/db/client';
+import { getServiceCtx } from '@/server/session';
 import { getPrimaryAccount } from '@/db/queries/accounts';
 import { getInvoiceDetail, listCardSummaries } from '@/db/queries/cards';
 import { compareDates, formatDateBR, formatMonthLabel, parseISODate, today } from '@/domain/dates';
@@ -38,10 +38,11 @@ export default async function InvoicePage({ params }: PageProps<'/cartoes/fatura
   const { invoiceId } = await params;
   if (!/^[0-9a-f-]{36}$/i.test(invoiceId)) notFound();
   const hoje = today();
+  const { db } = await getServiceCtx();
   const [d, session, account] = await Promise.all([
-    getInvoiceDetail(getDb(), invoiceId, hoje),
+    getInvoiceDetail(db, invoiceId, hoje),
     auth(),
-    getPrimaryAccount(getDb()),
+    getPrimaryAccount(db),
   ]);
   if (!d) notFound();
   const { card, summary: inv, items, payments } = d;
@@ -74,7 +75,7 @@ export default async function InvoicePage({ params }: PageProps<'/cartoes/fatura
   const withYear = (date: string) => parseISODate(date).year !== parseISODate(hoje).year;
   const payAction = canAdvance || canPay;
   // EDU-41: o limite de hoje (a mesma conta de /cartoes), só onde há o que decidir; cartão arquivado vem vazio
-  const [limit] = payAction || current ? await listCardSummaries(getDb(), hoje, { cardId: card.id }) : [];
+  const [limit] = payAction || current ? await listCardSummaries(db, hoje, { cardId: card.id }) : [];
   const showLimit = limit && limit.limitTotalCents !== null && limit.availableCents !== null;
 
   return (
