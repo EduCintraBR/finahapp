@@ -16,6 +16,7 @@ import {
   CENTRAL_DEFAULT_ACL_GRANTS,
   columnGrantKey,
   DEFAULT_ALLOWED_EXTENSIONS,
+  type ExpectedTrigger,
   tableGrantKey,
   verifyDatabaseCatalog,
 } from './catalog-audit';
@@ -195,7 +196,7 @@ export interface ApplyCentralGrantsOptions {
   /** Extensões permitidas no central. Padrão: `DEFAULT_ALLOWED_EXTENSIONS`. */
   allowedExtensions?: ReadonlySet<string>;
   /** Gatilhos não-internos permitidos no central. Padrão: `CENTRAL_ALLOWED_TRIGGERS`. */
-  allowedTriggers?: ReadonlySet<string>;
+  allowedTriggers?: ReadonlyMap<string, ExpectedTrigger>;
 }
 
 export const CENTRAL_SECURITY_DEFINER_FUNCTIONS: ReadonlySet<string> = new Set<string>();
@@ -261,7 +262,9 @@ export async function applyCentralGrants(
   sql: postgres.Sql,
   options: ApplyCentralGrantsOptions = {},
 ): Promise<void> {
-  await sql.begin(async (tx) => {
+  // 1) Zera e reaplica a lista fechada e faz commit: o passo só aperta, então gravar antes da conferência é seguro
+  //    e garante que uma conferência reprovada não devolva o que ele zerou.
+  const { columnsOf, missing } = await sql.begin(async (tx) => {
     const [ctx] = await tx.unsafe<{ is_superuser: boolean; db_name: string }[]>(
       `SELECT current_setting('is_superuser') = 'on' AS is_superuser, current_database() AS db_name`,
     );
@@ -335,9 +338,6 @@ export async function applyCentralGrants(
       if (!cols) missing.add(g.table);
       else for (const c of g.columns ?? []) if (!cols.has(c)) missing.add(`${g.table}.${c}`);
     }
-    if (options.requireAllTables && missing.size > 0) {
-      throw new Error(`Tabelas ou colunas do central ausentes: ${[...missing].sort().join(', ')}.`);
-    }
     for (const grant of grants) {
       const cols = columnsOf.get(grant.table);
       if (!cols) continue;
@@ -350,7 +350,14 @@ export async function applyCentralGrants(
         await tx.unsafe(grantStatement({ ...grant, columns: present }));
       }
     }
+    return { columnsOf, missing };
+  });
 
+  // 2) Conferência fechada em transação própria, só de leitura.
+  if (options.requireAllTables && missing.size > 0) {
+    throw new Error(`Tabelas ou colunas do central ausentes: ${[...missing].sort().join(', ')}.`);
+  }
+  await sql.begin('read only', async (tx) => {
     await verifyDatabaseCatalog(tx, buildCentralCatalogSpec(columnsOf, options));
   });
 }

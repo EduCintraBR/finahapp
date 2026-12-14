@@ -745,11 +745,106 @@ describe('banco central e permissões C1 (EDU-80)', () => {
     ).rejects.toThrow('superusuário');
   });
 
+  it('catálogo no central (combinado): o que o grants zera fica zerado mesmo quando a conferência reprova', async () => {
+    const privs = async () =>
+      (
+        await central<{ pub: boolean; app: boolean; schema: boolean }[]>`
+        SELECT has_table_privilege('public', 'public.admin_audit', 'UPDATE') AS pub,
+               has_table_privilege('finah_app', 'public.admin_audit', 'UPDATE') AS app,
+               EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'c_combo_schema') AS schema`
+      )[0]!;
+    await central.unsafe(`GRANT UPDATE ON TABLE "public"."admin_audit" TO PUBLIC`);
+    await central.unsafe(`CREATE SCHEMA "c_combo_schema" AUTHORIZATION "finah_provisioner"`);
+    try {
+      expect(await privs()).toEqual({ pub: true, app: true, schema: true });
+      await expect(applyCentralGrants(central, { requireAllTables: true })).rejects.toThrow(
+        'Schemas fora da lista permitida: c_combo_schema.',
+      );
+      expect(await privs()).toEqual({ pub: false, app: false, schema: true });
+    } finally {
+      await central.unsafe(`DROP SCHEMA IF EXISTS "c_combo_schema" CASCADE`);
+      await central.unsafe(`REVOKE UPDATE ON TABLE "public"."admin_audit" FROM PUBLIC`);
+    }
+    await applyCentralGrants(central, { requireAllTables: true });
+    expect(await privilegeCatalog(central)).toEqual(EXPECTED_PRIVILEGES);
+  });
+
   it('catálogo no central: applyCentralGrants reprova schema extra, view, SECURITY DEFINER, regra, gatilho extra, default ACL, extensão e large object', async () => {
+    // Gatilhos de trava (A6): desligar, trocar o corpo, apagar ou mudar o gatilho reprova.
+    const [guardDef] = await central<{ def: string }[]>`
+      SELECT pg_get_functiondef('public.accounts_guard()'::regprocedure) AS def`;
+    const restoreTrigger = async () => {
+      await central.unsafe(`DROP TRIGGER IF EXISTS "accounts_guard" ON "public"."accounts"`);
+      await central.unsafe(
+        `CREATE TRIGGER "accounts_guard" BEFORE INSERT OR UPDATE ON "public"."accounts" FOR EACH ROW EXECUTE FUNCTION "public"."accounts_guard"()`,
+      );
+    };
+    const changed = 'Gatilhos diferentes do esperado: public.accounts.accounts_guard';
+    const triggerCases = [
+      {
+        name: 'DISABLE TRIGGER do gatilho de trava',
+        setup: () => central.unsafe(`ALTER TABLE "public"."accounts" DISABLE TRIGGER "accounts_guard"`),
+        cleanup: () => central.unsafe(`ALTER TABLE "public"."accounts" ENABLE TRIGGER "accounts_guard"`),
+        expectedError: changed,
+      },
+      {
+        name: 'DISABLE TRIGGER USER',
+        setup: () => central.unsafe(`ALTER TABLE "public"."accounts" DISABLE TRIGGER USER`),
+        cleanup: () => central.unsafe(`ALTER TABLE "public"."accounts" ENABLE TRIGGER USER`),
+        expectedError: changed,
+      },
+      {
+        name: 'ENABLE REPLICA TRIGGER',
+        setup: () =>
+          central.unsafe(`ALTER TABLE "public"."accounts" ENABLE REPLICA TRIGGER "accounts_guard"`),
+        cleanup: () => central.unsafe(`ALTER TABLE "public"."accounts" ENABLE TRIGGER "accounts_guard"`),
+        expectedError: changed,
+      },
+      {
+        name: 'ENABLE ALWAYS TRIGGER',
+        setup: () => central.unsafe(`ALTER TABLE "public"."accounts" ENABLE ALWAYS TRIGGER "accounts_guard"`),
+        cleanup: () => central.unsafe(`ALTER TABLE "public"."accounts" ENABLE TRIGGER "accounts_guard"`),
+        expectedError: changed,
+      },
+      {
+        name: 'CREATE OR REPLACE FUNCTION troca o corpo da trava',
+        setup: () =>
+          central.unsafe(
+            `CREATE OR REPLACE FUNCTION "public"."accounts_guard"() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$ BEGIN RETURN NEW; END $$`,
+          ),
+        cleanup: () => central.unsafe(guardDef!.def),
+        expectedError: changed,
+      },
+      {
+        name: 'DROP TRIGGER do gatilho de trava',
+        setup: () => central.unsafe(`DROP TRIGGER "accounts_guard" ON "public"."accounts"`),
+        cleanup: restoreTrigger,
+        expectedError: 'Gatilhos esperados ausentes: public.accounts.accounts_guard.',
+      },
+      {
+        name: 'gatilho de trava com WHEN',
+        setup: () =>
+          central.unsafe(
+            `CREATE OR REPLACE TRIGGER "accounts_guard" BEFORE INSERT OR UPDATE ON "public"."accounts" FOR EACH ROW WHEN (NEW.id IS NULL) EXECUTE FUNCTION "public"."accounts_guard"()`,
+          ),
+        cleanup: restoreTrigger,
+        expectedError: changed,
+      },
+      {
+        name: 'gatilho de trava só em INSERT',
+        setup: () =>
+          central.unsafe(
+            `CREATE OR REPLACE TRIGGER "accounts_guard" BEFORE INSERT ON "public"."accounts" FOR EACH ROW EXECUTE FUNCTION "public"."accounts_guard"()`,
+          ),
+        cleanup: restoreTrigger,
+        expectedError: changed,
+      },
+    ];
+
     const cases: {
       name: string;
-      setup: () => Promise<void>;
-      cleanup: () => Promise<void>;
+      setup: () => Promise<unknown>;
+      cleanup: () => Promise<unknown>;
       expectedError: string;
     }[] = [
       {
@@ -852,6 +947,7 @@ describe('banco central e permissões C1 (EDU-80)', () => {
         },
         expectedError: 'Large objects fora da lista permitida',
       },
+      ...triggerCases,
     ];
 
     for (const c of cases) {

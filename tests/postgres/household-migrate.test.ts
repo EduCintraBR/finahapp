@@ -958,6 +958,79 @@ describe('migrate em N bancos, Postgres real (EDU-86a · E1–E5)', () => {
     }
   });
 
+  it('catálogo (combinado): o que o grants zera fica zerado mesmo quando a conferência reprova', async () => {
+    // Migração com GRANT a PUBLIC em tabela de public + schema extra: o grants zera o GRANT (commit próprio),
+    // a conferência reprova pelo schema, a versão não avança e o schema extra continua (C2/C3).
+    const tempDir = makeTempMigrationsWithExtra(
+      '0099_cat_combinado',
+      [`GRANT UPDATE ON TABLE "public"."audit_log" TO PUBLIC;`, `CREATE SCHEMA "cat_combo_schema";`].join(
+        '\n--> statement-breakpoint\n',
+      ),
+    );
+    const privs = (db: string) =>
+      withDb(
+        db,
+        async (sql) =>
+          (
+            await sql<{ pub: boolean; app: boolean; schema: boolean }[]>`
+            SELECT has_table_privilege('public', 'public.audit_log', 'UPDATE') AS pub,
+                   has_table_privilege('finah_app', 'public.audit_log', 'UPDATE') AS app,
+                   EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'cat_combo_schema') AS schema`
+          )[0]!,
+      );
+    try {
+      const mig = await migrateAllHouseholds(provisionerUrl(), {
+        centralDb: CENTRAL,
+        migrationsFolder: tempDir,
+      });
+      expect(mig.failed).toEqual([]);
+      expect(await privs(OK_A)).toEqual({ pub: true, app: true, schema: true });
+
+      const report = await applyAllHouseholdGrants(adminUrl(), {
+        centralDb: CENTRAL,
+        migrationsFolder: tempDir,
+      });
+      expect(report.applied).toEqual([]);
+      expect(report.failed.map((f) => f.dbName)).toEqual(FAMILIES);
+      for (const f of report.failed) {
+        expect(f.error).toContain('Schemas fora da lista permitida: cat_combo_schema.');
+      }
+
+      const vers = await versions();
+      for (const db of FAMILIES) {
+        expect(vers[db], db).toBe(EXPECTED_SCHEMA_VERSION);
+        expect(await privs(db), db).toEqual({ pub: false, app: false, schema: true });
+      }
+
+      const exitCode = await runHouseholdsCli(
+        'grants',
+        { DATABASE_URL: adminUrl() },
+        { grants: async () => report },
+      );
+      expect(exitCode).toBe(1);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+      for (const db of FAMILIES) {
+        await withDb(db, async (sql) => {
+          await sql.unsafe(`DROP SCHEMA IF EXISTS "cat_combo_schema" CASCADE`);
+          await sql.unsafe(
+            `DELETE FROM "drizzle"."__drizzle_migrations" WHERE id NOT IN (
+               SELECT id FROM "drizzle"."__drizzle_migrations" ORDER BY created_at ASC LIMIT $1
+             )`,
+            [MIGRATIONS],
+          );
+        });
+      }
+      await withDb(CENTRAL, (sql) =>
+        sql.unsafe(`UPDATE households SET schema_version = $1 WHERE db_name = ANY($2)`, [
+          EXPECTED_SCHEMA_VERSION,
+          FAMILIES,
+        ]),
+      );
+      await applyAllHouseholdGrants(adminUrl(), { centralDb: CENTRAL });
+    }
+  });
+
   it('catálogo (conferência direta): reprova cada forma de abertura sem limpeza prévia', async () => {
     // Garante estado limpo antes e lê as tabelas reais de public.
     await withDb(OK_A, (sql) => applyHouseholdDatabasePrivileges(sql));

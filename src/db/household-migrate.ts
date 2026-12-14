@@ -31,6 +31,7 @@ import {
   DEFAULT_ALLOWED_EXTENSIONS,
   HOUSEHOLD_ALLOWED_SCHEMAS,
   HOUSEHOLD_ALLOWED_TRIGGERS,
+  type ExpectedTrigger,
   HOUSEHOLD_DEFAULT_ACL_GRANTS,
   normalizeFunctionSignature,
   tableGrantKey,
@@ -322,7 +323,7 @@ export interface HouseholdDatabasePrivilegesOptions {
   /** Extensões permitidas. Padrão: `DEFAULT_ALLOWED_EXTENSIONS`. */
   allowedExtensions?: ReadonlySet<string>;
   /** Gatilhos não-internos permitidos. Padrão: `HOUSEHOLD_ALLOWED_TRIGGERS`. */
-  allowedTriggers?: ReadonlySet<string>;
+  allowedTriggers?: ReadonlyMap<string, ExpectedTrigger>;
 }
 
 /**
@@ -398,7 +399,9 @@ export async function applyHouseholdDatabasePrivileges(
   const appExecuteFunctions = options.appExecuteFunctions ?? HOUSEHOLD_APP_EXECUTE_FUNCTIONS;
   const normalizedAppExec = new Set([...appExecuteFunctions].map(normalizeFunctionSignature));
 
-  await sql.begin(async (tx) => {
+  // 1) Zera e reaplica a lista fechada e faz commit: o passo só aperta, então gravar antes da conferência é seguro
+  //    e garante que uma conferência reprovada não devolva o que ele zerou.
+  const existing = await sql.begin(async (tx) => {
     const [ctx] = await tx.unsafe<{ is_superuser: boolean; db_name: string }[]>(
       `SELECT current_setting('is_superuser') = 'on' AS is_superuser, current_database() AS db_name`,
     );
@@ -496,14 +499,17 @@ export async function applyHouseholdDatabasePrivileges(
     await tx.unsafe(`REVOKE ALL ON ALL SEQUENCES IN SCHEMA "pgboss" FROM PUBLIC, ${adminIdent}`);
     await tx.unsafe(`REVOKE ALL ON ALL ROUTINES IN SCHEMA "pgboss" FROM PUBLIC, ${adminIdent}`);
 
-    // Conferência fechada: tabelas esperadas e catálogo completo do Postgres.
-    if (requireAllTables) {
-      const missing = expectedTables.filter((t) => !existing.has(t));
-      if (missing.length > 0) {
-        throw new Error(`Tabelas da Família ausentes: ${missing.join(', ')}.`);
-      }
-    }
+    return existing;
+  });
 
+  // 2) Conferência fechada em transação própria, só de leitura: tabelas esperadas e catálogo completo do Postgres.
+  if (requireAllTables) {
+    const missing = expectedTables.filter((t) => !existing.has(t));
+    if (missing.length > 0) {
+      throw new Error(`Tabelas da Família ausentes: ${missing.join(', ')}.`);
+    }
+  }
+  await sql.begin('read only', async (tx) => {
     await verifyDatabaseCatalog(tx, buildHouseholdCatalogSpec(existing, options));
   });
 }
@@ -516,7 +522,7 @@ export interface HouseholdGrantsOptions {
   securityDefinerFunctions?: ReadonlySet<string>;
   appExecuteFunctions?: ReadonlySet<string>;
   allowedExtensions?: ReadonlySet<string>;
-  allowedTriggers?: ReadonlySet<string>;
+  allowedTriggers?: ReadonlyMap<string, ExpectedTrigger>;
   log?: (line: string) => void;
 }
 
