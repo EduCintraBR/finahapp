@@ -42,7 +42,7 @@ Cada fase termina com o app **rodando e utilizável**. Marque os itens à medida
 - [x] `audit_log` em todas as mutações
 - [x] **Bot mínimo:** Telegram em modo webhook, só despesa à vista na conta, só texto, com confirmação e desfazer. Antecipado da Fase 5 para que vocês comecem a usar no dia a dia.
 
-**Pronto quando:** depois de um mês real, o saldo do app bate com o extrato do banco. ✅ 01/11/2026: conferido pelo Eduardo, os saldos batem.
+**Pronto quando:** depois de um mês real, o saldo do app bate com o extrato do banco. ✅ 01/11/2026: conferido pelo dono da conta, os saldos batem.
 
 > Status (17/10/2026): todos os itens implementados e testados — 160 testes de unidade, 47 de aceitação (PGlite) e 9 E2E no navegador (Chromium, tela de 375px) cobrindo lançar, fixo, baixa em 2 toques, estorno, conferência e filtros; stack Docker local atualizada e conferida. _(Nota 02/12/2026: o bot do Telegram implementado nesta fase foi removido por decisão do usuário.)_
 
