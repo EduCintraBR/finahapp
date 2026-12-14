@@ -317,7 +317,7 @@ SQL
 }
 
 # Retenção remota segura (C13): só central/ e households/<uuid>/ (nunca raiz/legado), piso >= 14d,
-# trava < 48 h com tamanho > 0, proteção das 7 cópias mais novas, rclone delete com --min-age e --drive-use-trash=false.
+# trava < 48 h com tamanho > 0, proteção das 7 cópias mais novas (daily e weekly de mesmo nome contam uma vez), rclone delete com --min-age e --drive-use-trash=false.
 podar_remoto() { # podar_remoto <remote_norm> <subpasta> <alvo_id>
   _r_base="$1"
   _r_sub="$2"
@@ -444,7 +444,8 @@ podar_remoto() { # podar_remoto <remote_norm> <subpasta> <alvo_id>
   fi
 
   _eligible="$(LC_ALL=C sort -t'|' -k1,1nr -k2,2r "$CUR_PRUNE_TMP" | awk -F'|' -v now="$_now_epoch" -v min_age="$_min_age_sec" -v keep="$REMOTE_MIN_KEEP" '
-    NR > keep && (now - $1) >= min_age { print $2 }
+    { n = $2; sub(/.*\//, "", n); if (!(n in ordem)) ordem[n] = ++total }
+    ordem[n] > keep && (now - $1) >= min_age { print $2 }
   ')"
   rm -f "$CUR_PRUNE_TMP"
   CUR_PRUNE_TMP=""

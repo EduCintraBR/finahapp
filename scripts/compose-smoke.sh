@@ -412,11 +412,10 @@ docker compose exec -T backup sh -ec '
   touch -d "2025-01-01 03:00:00" /tmp/offsite-smoke/daily/finah-20250101-030000.dump.age
 '
 saida_ret="$(offsite_backup /tmp/offsite-smoke 2>&1)" || fail "retenção remota com rclone real falhou: $saida_ret"
-novos_central="$(docker compose exec -T backup sh -c 'find /backups/offsite/central -type f -name "*.dump.age" | wc -l')"
-esperado_apagados=$((novos_central + 9 - 7))
+esperado_apagados=3 # 1 nome novo + 9 antigos; a semanal de domingo repete o nome da diária
 echo "$saida_ret" | grep -q "retenção remota central: ${esperado_apagados} arquivo(s) apagado(s)" \
   || fail "contagem da retenção remota não apareceu no log (esperado $esperado_apagados): $saida_ret"
-restantes="$(docker compose exec -T backup sh -c 'find /tmp/offsite-smoke/central -type f -name "*.dump.age" | wc -l')"
+restantes="$(docker compose exec -T backup sh -c 'find /tmp/offsite-smoke/central -type f -name "*.dump.age" | sed "s|.*/||" | sort -u | wc -l')"
 [ "$restantes" = 7 ] || fail "retenção remota deveria manter 7 cópias em central (veio: $restantes)"
 docker compose exec -T backup test -f /tmp/offsite-smoke/daily/finah-20250101-030000.dump.age \
   || fail "retenção remota tocou arquivo legado na raiz"

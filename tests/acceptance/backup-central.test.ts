@@ -576,19 +576,19 @@ describe('backup, retenção remota e ensaio por Família (EDU-88, EDU-92 e EDU-
     });
     expect(res.status).toBe(0);
 
-    // Em dia útil são 1 novo + 9 antigos = 10 (apaga 3); no domingo são 2 novos + 9 antigos = 11 (apaga 4). Em ambos ficam exatamente 7.
-    const novosHh1 = walkFiles(path.join(dir, `backups/offsite/households/${HH_1}`)).length;
-    const apagadosEsperados = novosHh1 + 9 - 7;
+    // 1 cópia nova + 9 antigas = 10 nomes: apaga 3. No domingo a semanal repete o nome da diária e não conta de novo.
+    const apagadosEsperados = 3;
+    const nomes = (p: string) => new Set(walkFiles(path.join(dir, p)).map((f) => path.basename(f)));
 
-    expect(walkFiles(path.join(dir, `remote/households/${HH_1}`))).toHaveLength(7);
+    expect(nomes(`remote/households/${HH_1}`).size).toBe(7);
     // Os 3 mais antigos (20250101, 20250102, 20250103) foram apagados; o mais novo dos antigos (20250109) permaneceu.
     expect(existsSync(path.join(hh1Remote, 'finah-20250101-030000.dump.age'))).toBe(false);
     expect(existsSync(path.join(hh1Remote, 'finah-20250102-030000.dump.age'))).toBe(false);
     expect(existsSync(path.join(hh1Remote, 'finah-20250103-030000.dump.age'))).toBe(false);
     expect(existsSync(path.join(hh1Remote, 'finah-20250109-030000.dump.age'))).toBe(true);
 
-    // Central tinha <= 7 (ou no domingo 2 + 6 = 8, apaga 1 e mantém 7).
-    expect(walkFiles(path.join(dir, 'remote/central'))).toHaveLength(7);
+    // Central tinha 7 nomes: nada é apagado.
+    expect(nomes('remote/central').size).toBe(7);
 
     // Chamada rclone delete traz obrigatoriamente --min-age 60d e --drive-use-trash=false na pasta explícita da Família.
     const delLines = res.calls.split('\n').filter((l) => l.startsWith('rclone delete '));
@@ -606,6 +606,30 @@ describe('backup, retenção remota e ensaio por Família (EDU-88, EDU-92 e EDU-
     // Legado na raiz remota 100% intocado (K5).
     expect(existsSync(legacyRemote)).toBe(true);
     expect(res.calls).not.toContain('DELETED gdrive:finah-backups/daily/');
+  });
+
+  it('cópia semanal com o mesmo nome da diária não ocupa vaga entre as 7 protegidas (K1)', () => {
+    const { dir, run } = createSandbox();
+    const hh1 = path.join(dir, `remote/households/${HH_1}`);
+    for (let i = 1; i <= 9; i++) {
+      writeAgedFile(path.join(hh1, `daily/finah-2025010${i}-030000.dump.age`), `old-${i}`, 70 - i);
+    }
+    for (const pasta of ['daily', 'weekly']) {
+      writeAgedFile(path.join(hh1, pasta, 'finah-20261214-030000.dump.age'), 'recente', 0.1);
+    }
+    const central = path.join(dir, 'remote/central/daily/finah_central-20261214-030000.dump.age');
+    writeAgedFile(central, 'recente', 0.1);
+
+    const res = run('backup.sh', [], {
+      HOUSEHOLDS_ROWS: `${HH_1}|finah\n`,
+      RCLONE_REMOTE: 'gdrive:finah-backups',
+      BACKUP_AGE_RECIPIENT: 'age1teste',
+      RCLONE_SKIP_COPY_WRITE: '1',
+    });
+    expect(res.status).toBe(0);
+    expect(res.stdout).toContain(`retenção remota ${HH_1}: 3 arquivo(s) apagado(s)`);
+    expect(walkFiles(hh1)).toHaveLength(8);
+    expect(existsSync(path.join(hh1, 'daily/finah-20250104-030000.dump.age'))).toBe(true);
   });
 
   it('retenção remota com <= 7 cópias antigas ou sem cópia < 48 h (ou tamanho 0) não apaga nada (K1)', () => {
