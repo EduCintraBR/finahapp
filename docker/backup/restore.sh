@@ -94,6 +94,13 @@ case "$latest_kind" in
         exit 1
       }
     elif [ "$sub" = "." ]; then
+      # Com backup já nas pastas novas, o de /backups/daily pode estar velho: exigir o alvo explícito.
+      for novo in /backups/central/*/*.dump /backups/households/*/*/*.dump; do
+        [ ! -e "$novo" ] || {
+          echo "[restore] há backup em central/ ou households/: use latest:<household_id> ou latest:legado"
+          exit 1
+        }
+      done
       src="$(ls -1t /backups/daily/"$latest_arg"-*.dump 2>/dev/null | head -n 1)"
       [ -n "$src" ] || { echo "[restore] nenhum backup local encontrado em /backups/daily para $latest_arg"; exit 1; }
     else

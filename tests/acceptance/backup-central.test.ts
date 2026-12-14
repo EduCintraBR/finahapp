@@ -237,6 +237,9 @@ case "$cmd" in
       mkdir -p "$dest_local"
       cp -a "$src"/. "$dest_local"/
     fi
+    if [ -n "\${RCLONE_WIPE_LOCAL:-}" ]; then
+      find "$src" -type f -name '*.dump.age' -delete
+    fi
     ;;
   lsf)
     for a; do target="$a"; done
@@ -297,6 +300,9 @@ case "$cmd" in
             ;;
         esac
       done < "$filter_file"
+      if ! grep -qx -- '- \\*' "$filter_file"; then
+        find "$dest_local" -type f -mtime +"\${min_age%d}" -print -delete | sed 's/^/DELETED /' >> "$LOG"
+      fi
     fi
     ;;
   *)
@@ -630,6 +636,76 @@ describe('backup, retenção remota e ensaio por Família (EDU-88, EDU-92 e EDU-
     expect(res.stdout).toContain(`retenção remota ${HH_1}: 3 arquivo(s) apagado(s)`);
     expect(walkFiles(hh1)).toHaveLength(8);
     expect(existsSync(path.join(hh1, 'daily/finah-20250104-030000.dump.age'))).toBe(true);
+  });
+
+  it('com a pasta off-site local vazia na hora da poda, não apaga nada no remoto (K1)', () => {
+    const { dir, run } = createSandbox();
+    const hh1 = path.join(dir, `remote/households/${HH_1}/daily`);
+    for (let i = 1; i <= 9; i++) {
+      writeAgedFile(path.join(hh1, `finah-2025010${i}-030000.dump.age`), `old-${i}`, 70 - i);
+    }
+
+    const res = run('backup.sh', [], {
+      HOUSEHOLDS_ROWS: `${HH_1}|finah\n`,
+      RCLONE_REMOTE: 'gdrive:finah-backups',
+      BACKUP_AGE_RECIPIENT: 'age1teste',
+      RCLONE_WIPE_LOCAL: '1',
+    });
+    expect(res.status).toBe(75);
+    expect(res.stdout).toContain('pasta local sem .dump.age válido');
+    expect(res.calls).not.toContain('rclone delete ');
+  });
+
+  it('a poda recusa subpasta fora de central/ e households/<uuid>/ antes de chamar o rclone (K1)', () => {
+    const { dir, run } = createSandbox();
+    const fn = /^podar_remoto\(\).*?^}$/ms.exec(readFileSync('docker/backup/backup.sh', 'utf8'))![0];
+    writeFileSync(
+      path.join(dir, 'podar.sh'),
+      `#!/bin/sh
+. "${dir}/banco-novo.sh"
+RETENTION_DAYS=60 REMOTE_MIN_KEEP=7 REMOTE_FRESH_MAX_AGE=172800 DIR="${dir}/backups"
+CUR_PRUNE_TMP= CUR_FILTER_TMP=
+cleanup_partials() { :; }
+${fn}
+podar_remoto gdrive:finah-backups "$1" alvo
+`,
+    );
+    chmodSync(path.join(dir, 'podar.sh'), 0o755);
+    writeAgedFile(path.join(dir, 'backups/offsite/weekly/daily/x.dump.age'), 'x', 0.1);
+
+    const res = run('podar.sh', ['weekly']);
+    expect(res.status).toBe(1);
+    expect(res.stdout).toContain('subpasta inválida');
+    expect(res.calls).toBe('');
+  });
+
+  it('prazo remoto com zero na frente é recusado antes de qualquer envio (K1)', () => {
+    const { run } = createSandbox();
+    for (const dias of ['060', '090']) {
+      const res = run('backup.sh', [], {
+        RCLONE_REMOTE: 'gdrive:finah-backups',
+        BACKUP_AGE_RECIPIENT: 'age1teste',
+        REMOTE_RETENTION_DAYS: dias,
+      });
+      expect(res.status, dias).toBe(1);
+      expect(res.stdout).toContain('REMOTE_RETENTION_DAYS inválido');
+      expect(res.calls).not.toContain('rclone ');
+    }
+  });
+
+  it('latest do banco principal fora da lista de Famílias recusa o legado quando há backup novo (K4)', () => {
+    const { dir, run } = createSandbox();
+    expect(run('backup.sh').status).toBe(0);
+    writeAgedFile(path.join(dir, 'backups/daily/finah-20250101-030000.dump'), 'legado', 300);
+
+    const res = run('restore.sh', ['latest', 'finah_dr'], { CENTRAL_EXISTS: '0' });
+    expect(res.status).toBe(1);
+    expect(res.stdout).toContain('use latest:<household_id> ou latest:legado');
+    expect(res.calls).not.toContain('pg_restore');
+
+    const legado = run('restore.sh', ['latest:legado', 'finah_dr'], { CENTRAL_EXISTS: '0' });
+    expect(legado.status).toBe(0);
+    expect(legado.calls).toContain('/backups/daily/finah-20250101-030000.dump');
   });
 
   it('retenção remota com <= 7 cópias antigas ou sem cópia < 48 h (ou tamanho 0) não apaga nada (K1)', () => {
@@ -1089,7 +1165,9 @@ describe('backup, retenção remota e ensaio por Família (EDU-88, EDU-92 e EDU-
     expect(legadoOk.status).toBe(0);
     expect(legadoOk.calls).toContain('/backups/daily/finah-20250101-030000.dump');
 
-    // Pré-fase 1 (subpasta "."): latest segue usando /backups/daily normalmente.
+    // Pré-fase 1 (subpasta ".", sem pastas novas): latest segue usando /backups/daily normalmente.
+    rmSync(path.join(dir, 'backups/central'), { recursive: true, force: true });
+    rmSync(path.join(dir, 'backups/households'), { recursive: true, force: true });
     const preFase1 = run('restore.sh', ['latest', 'finah_pre_f1'], { CENTRAL_EXISTS: '0' });
     expect(preFase1.status).toBe(0);
     expect(preFase1.calls).toContain('/backups/daily/finah-20250101-030000.dump');

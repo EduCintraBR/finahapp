@@ -117,7 +117,7 @@ KEEP_WEEKLY="${BACKUP_KEEP_WEEKLY:-8}"
 RETENTION_DAYS="${REMOTE_RETENTION_DAYS-60}"
 case "$KEEP_DAILY" in '' | *[!0-9]*) echo "[backup] ERRO: BACKUP_KEEP_DAILY inválido: $KEEP_DAILY"; exit 1 ;; esac
 case "$KEEP_WEEKLY" in '' | *[!0-9]*) echo "[backup] ERRO: BACKUP_KEEP_WEEKLY inválido: $KEEP_WEEKLY"; exit 1 ;; esac
-case "$RETENTION_DAYS" in '' | *[!0-9]*) echo "[backup] ERRO: REMOTE_RETENTION_DAYS inválido: $RETENTION_DAYS"; exit 1 ;; esac
+case "$RETENTION_DAYS" in '' | *[!0-9]* | 0*) echo "[backup] ERRO: REMOTE_RETENTION_DAYS inválido: $RETENTION_DAYS"; exit 1 ;; esac
 [ "$KEEP_DAILY" -ge 1 ] || { echo "[backup] ERRO: BACKUP_KEEP_DAILY deve ser >= 1"; exit 1; }
 [ "$KEEP_WEEKLY" -ge 1 ] || { echo "[backup] ERRO: BACKUP_KEEP_WEEKLY deve ser >= 1"; exit 1; }
 [ "$RETENTION_DAYS" -ge 14 ] || { echo "[backup] ERRO: REMOTE_RETENTION_DAYS deve ser >= 14"; exit 1; }
@@ -325,7 +325,7 @@ podar_remoto() { # podar_remoto <remote_norm> <subpasta> <alvo_id>
 
   remoto_valido "$_r_base" || { echo "[backup] ERRO: caminho remoto inválido na retenção ($_r_id)"; return 1; }
   subpasta_remota_valida "$_r_sub" || { echo "[backup] ERRO: subpasta inválida na retenção remota ($_r_id)"; return 1; }
-  case "$RETENTION_DAYS" in '' | *[!0-9]*) echo "[backup] ERRO: REMOTE_RETENTION_DAYS inválido"; return 1 ;; esac
+  case "$RETENTION_DAYS" in '' | *[!0-9]* | 0*) echo "[backup] ERRO: REMOTE_RETENTION_DAYS inválido"; return 1 ;; esac
   [ "$RETENTION_DAYS" -ge 14 ] || { echo "[backup] ERRO: REMOTE_RETENTION_DAYS abaixo do piso de 14 dias"; return 1; }
 
   # Defesa contra disco local vazio: exige ao menos 1 .dump.age local > 0 bytes na pasta do alvo.
@@ -470,7 +470,7 @@ podar_remoto() { # podar_remoto <remote_norm> <subpasta> <alvo_id>
       set -f
       continue
     }
-    printf '+ /%s\n' "$_rel" >> "$CUR_FILTER_TMP"
+    printf '+ /%s\n' "$_rel" >> "$CUR_FILTER_TMP" || return 1
     _del_count=$((_del_count + 1))
     IFS='
 '
@@ -478,7 +478,8 @@ podar_remoto() { # podar_remoto <remote_norm> <subpasta> <alvo_id>
   done
   set +f
   IFS="$_f_ifs"
-  printf -- '- *\n' >> "$CUR_FILTER_TMP"
+  # Sem esta última linha o rclone apagaria todo o resto acima do prazo: não seguir se não gravar.
+  printf -- '- *\n' >> "$CUR_FILTER_TMP" || return 1
 
   if ! rclone delete "$_remote_dir" \
     --config /config/rclone/rclone.conf \
