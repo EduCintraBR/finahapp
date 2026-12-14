@@ -182,13 +182,13 @@ Para usar a imagem publicada pelo workflow `Imagem` (amd64 + arm64): `FINAH_IMAG
 Cada execução grava o resultado em `/ops-status/backup/backup-status.json` (volume `ops_status`), que o app expõe em `GET /api/health/ops` para a monitoria. Alertas de backup falho, worker parado e app fora do ar: [MONITORAMENTO.md](MONITORAMENTO.md).
 
 O serviço `backup` roda `pg_dump` todo dia às 03:00 (America/Sao_Paulo), um banco por vez, em pastas separadas: `./backups/central/daily` para o banco central (`finah_central`, quando existir) e `./backups/households/<household_id>/daily` para cada Família registrada em `households` (ativas e bloqueadas). Aos domingos, cria cópia semanal em `weekly/` dentro de cada pasta e mantém 14 diários + 8 semanais por pasta (ajustável no `.env`), removendo arquivos antigos só depois de validar o dump novo. Backups anteriores do banco único em `./backups/daily` e `./backups/weekly` permanecem intactos.
-Cópia off-site opcional: coloque um `rclone.conf` em `docker/backup/rclone/` e defina `RCLONE_REMOTE` (ex.: `b2:finah-backups`). O remoto espelha a mesma estrutura (`central/` e `households/<household_id>/`) usando `rclone copy`: um disco local vazio nunca apaga o que já está na nuvem.
+Cópia off-site opcional: coloque um `rclone.conf` em `docker/backup/rclone/` e defina `RCLONE_REMOTE` (ex.: `b2:finah-backups`). O remoto espelha a mesma estrutura (`central/` e `households/<household_id>/`) usando `rclone copy` (nunca `sync` nem `purge`): um disco local vazio nunca apaga o que já está na nuvem. Após cada cópia validada, a retenção remota remove `.dump.age` mais velhos que `REMOTE_RETENTION_DAYS` (padrão: 60 dias, piso mínimo de 14 dias) com `--drive-use-trash=false`, protegendo sempre as 7 cópias mais novas de cada pasta e recusando podar se não houver uma cópia com menos de 48 h; backups legados na raiz do remoto permanecem intactos.
 
 **A cópia off-site sai cifrada** (age) para a chave pública `BACKUP_AGE_RECIPIENT` do `.env`: o Drive só guarda arquivos `.dump.age`, ilegíveis sem a chave privada (`AGE-SECRET-KEY-...`), que fica **só com você** (gerenciador de senhas + cópia offline), nunca na VPS. Com `RCLONE_REMOTE` e sem a chave pública, o backup não envia nada (falha avisando). Os dumps locais da VPS (`./backups/central/` e `./backups/households/`) ficam sem cifra, para restaurar rápido.
 
 **Restaurar um backup do Drive**: baixe o `.dump.age`, copie-o e a chave privada para `/opt/finah/backups/` na VPS e rode `docker compose exec -e AGE_IDENTITY=/backups/chave.txt backup restore.sh /backups/<arquivo>.dump.age` (restaura num banco novo e compara as contagens). **Apague a chave da VPS em seguida** (`rm /opt/finah/backups/chave.txt`). Para só decifrar na sua máquina: `age -d -i chave.txt -o backup.dump arquivo.dump.age`.
 
-**Produção (Google Drive):** `RCLONE_REMOTE=gdrive:finah-backups`, com escopo `drive.file` (o backup só enxerga os arquivos que ele mesmo criou, nunca o resto do Drive). O Drive **não apaga** backups antigos sozinho: de vez em quando, limpe a pasta `finah-backups`.
+**Produção (Google Drive):** `RCLONE_REMOTE=gdrive:finah-backups`, com escopo `drive.file` (o backup só enxerga os arquivos que ele mesmo criou, nunca o resto do Drive). Nas pastas `central/` e `households/<household_id>/`, a retenção remota apaga automaticamente cópias com mais de `REMOTE_RETENTION_DAYS` dias (padrão 60, sem lixeira) mantendo as 7 mais novas e exigindo cópia recente (< 48 h); arquivos legados gravados na raiz antes dessa estrutura ficam intocados.
 
 O acesso usa um **cadastro próprio no Google** (client_id e client secret do dono dos backups), não o compartilhado do rclone, que [deixa de funcionar durante 2026](https://rclone.org/drive/#making-your-own-client-id). Para criar ou refazer a autorização:
 
@@ -213,6 +213,7 @@ docker compose exec backup backup.sh                                   # backup 
 docker compose exec backup restore.sh latest                           # restaura o último da Família principal em finah_restore
 docker compose exec backup restore.sh latest:finah_central central_chk # restaura o último do banco central
 docker compose exec backup restore.sh latest:<household_id> hh_chk     # restaura o último de uma Família pelo UUID
+docker compose exec backup restore.sh latest:legado finah_legado_chk   # restaura o último backup legado em /backups/daily
 docker compose exec backup restore.sh /backups/households/<id>/daily/<arquivo>.dump outro_nome
 ```
 
