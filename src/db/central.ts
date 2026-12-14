@@ -128,6 +128,14 @@ export const CENTRAL_GRANTS: readonly CentralGrant[] = [
   { table: 'accounts', role: app, privilege: 'INSERT' },
   { table: 'accounts', role: app, privilege: 'UPDATE', columns: ACCOUNT_LOGIN_UPDATE },
   { table: 'accounts', role: app, privilege: 'DELETE' },
+  // Só de acréscimo (sem id/created_at e sem UPDATE/DELETE); finah_admin e PUBLIC sem acesso nesta fase (EDU-82).
+  { table: 'account_audit', role: app, privilege: 'SELECT' },
+  {
+    table: 'account_audit',
+    role: app,
+    privilege: 'INSERT',
+    columns: ['account_id', 'action', 'after'],
+  },
   { table: 'households', role: app, privilege: 'SELECT' },
   { table: 'central_meta', role: app, privilege: 'SELECT' },
   { table: 'memberships', role: app, privilege: 'SELECT' },

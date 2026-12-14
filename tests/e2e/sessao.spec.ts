@@ -6,8 +6,8 @@ import { readdirSync } from 'node:fs';
 import { type APIRequestContext, type APIResponse, expect, test } from '@playwright/test';
 import { eq } from 'drizzle-orm';
 import { encode } from 'next-auth/jwt';
-import { createDb } from '../../src/db/client';
-import { users } from '../../src/db/schema';
+import { createCentralDb } from '../../src/db/central-client';
+import { accounts, memberships } from '../../src/db/central-schema';
 import { e2eEnv } from './env';
 
 const COOKIE = 'authjs.session-token';
@@ -89,19 +89,21 @@ test('sem sessão: outros métodos e endereço inexistente; o retorno guarda os 
   await expectOnlyRedirect(await get(request, filtered), loginFor(filtered), filtered);
 });
 
-/** Monta cookies de sessão do Eduardo: válidos, ou com o defeito pedido em `over`. */
+/** Monta cookies de sessão do Eduardo (do central): válidos, ou com o defeito pedido em `over`. */
 async function tokenFactory() {
-  const { db, client } = createDb(e2eEnv.databaseUrl, { max: 1 });
-  const [user] = await db.select().from(users).where(eq(users.email, e2eEnv.users.eduardo.email));
+  const { db, client } = createCentralDb(e2eEnv.centralDatabaseUrl, { max: 1 });
+  const [user] = await db.select().from(accounts).where(eq(accounts.email, e2eEnv.users.eduardo.email));
   await client.end();
-  const token = (over: { sv?: number; maxAge?: number; secret?: string } = {}) =>
+  const token = (
+    over: { sv?: number; maxAge?: number; secret?: string; extra?: Record<string, unknown> } = {},
+  ) =>
     encode({
       salt: COOKIE,
       secret: over.secret ?? e2eEnv.authSecret,
       maxAge: over.maxAge ?? 600,
-      token: { sub: user!.id, sv: over.sv ?? user!.sessionVersion },
+      token: { sub: user!.id, sv: over.sv ?? user!.sessionVersion, ...over.extra },
     });
-  return { token, sessionVersion: user!.sessionVersion };
+  return { token, accountId: user!.id, sessionVersion: user!.sessionVersion };
 }
 
 test('cookie inválido, adulterado, vencido ou revogado não abre nenhuma tela', async ({ request }) => {
@@ -278,4 +280,41 @@ test('sem sessão, o login volta para a tela pedida', async ({ page }) => {
   await page.goto('/lancamentos?mes=2026-11');
   await expect(page).toHaveURL(/\/login\?callbackUrl=/);
   await expect(page.locator('input[name="callbackUrl"]')).toHaveValue('/lancamentos?mes=2026-11');
+});
+
+test('EDU-82: vínculo removido ou conta bloqueada derrubam a sessão; householdId no cookie/URL é ignorado', async ({
+  request,
+}) => {
+  const { token, accountId } = await tokenFactory();
+  const fakeHousehold = '00000000-0000-4000-8000-999999999999';
+  const forged = await token({ extra: { householdId: fakeHousehold } });
+
+  // Cookie com householdId extra ou query string com outro householdId não muda nada: a sessão segue válida
+  // para a Família real do vínculo.
+  const okRes = await get(request, `/ajustes?householdId=${fakeHousehold}`, {
+    Cookie: `${COOKIE}=${forged}; householdId=${fakeHousehold}`,
+  });
+  expect(okRes.status()).toBe(200);
+
+  const { db, client } = createCentralDb(e2eEnv.centralDatabaseUrl, { max: 1 });
+  try {
+    await db.update(memberships).set({ leftAt: new Date() }).where(eq(memberships.accountId, accountId));
+    await expectOnlyRedirect(
+      await get(request, '/ajustes', { Cookie: `${COOKIE}=${forged}` }),
+      '/sair',
+      'vínculo encerrado',
+    );
+    await db.update(memberships).set({ leftAt: null }).where(eq(memberships.accountId, accountId));
+
+    await db.update(accounts).set({ status: 'blocked' }).where(eq(accounts.id, accountId));
+    await expectOnlyRedirect(
+      await get(request, '/ajustes', { Cookie: `${COOKIE}=${forged}` }),
+      '/sair',
+      'conta bloqueada',
+    );
+  } finally {
+    await db.update(memberships).set({ leftAt: null }).where(eq(memberships.accountId, accountId));
+    await db.update(accounts).set({ status: 'active' }).where(eq(accounts.id, accountId));
+    await client.end();
+  }
 });

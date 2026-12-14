@@ -1,6 +1,6 @@
 import NextAuth from 'next-auth';
 import { type NextFetchEvent, type NextRequest, NextResponse } from 'next/server';
-import { getDb } from '@/db/client';
+import { getCentralDb } from '@/db/central-client';
 import { validSession } from '@/server/auth/session-check';
 import { authConfig, isPublicPath } from './auth.config';
 import { buildCsp } from './lib/csp';
@@ -24,7 +24,7 @@ const guard = auth(async (req, _event: NextFetchEvent) => {
     return NextResponse.redirect(login);
   }
   if (req.auth?.user && !isPublicPath(pathname) && pathname !== '/sair') {
-    const valid = await validSession(getDb(), req.auth.user.id, req.auth.sessionVersion);
+    const valid = await validSession(getCentralDb(), req.auth.user.id, req.auth.sessionVersion);
     if (!valid) {
       if (pathname.startsWith('/api/')) {
         return Response.json({ ok: false, error: 'Sessão expirada.' }, { status: 401 });

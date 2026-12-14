@@ -5,6 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { and, eq, isNull } from 'drizzle-orm';
+import { FOUNDING_HOUSEHOLD_ID } from '../../src/db/backfill-central';
 import { createDb } from '../../src/db/client';
 import { bankAccounts, benefitWallets, categories, transactions, users } from '../../src/db/schema';
 import { addMonths, diffMonths, monthStart, today } from '../../src/domain/dates';
@@ -52,7 +53,7 @@ export type OcultarIds = {
 async function context() {
   const { db, client } = createDb(e2eEnv.databaseUrl, { max: 1 });
   const [user] = await db.select().from(users).where(eq(users.email, e2eEnv.users.eduardo.email));
-  return { db, client, ctx: { db, userId: user!.id, today: today() } };
+  return { db, client, ctx: { db, userId: user!.id, householdId: FOUNDING_HOUSEHOLD_ID, today: today() } };
 }
 
 export async function seedOcultar(): Promise<OcultarIds> {

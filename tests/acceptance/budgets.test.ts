@@ -15,7 +15,7 @@ import { createCard } from '@/server/cards';
 import { createCategory, setCategoryArchived } from '@/server/categories';
 import type { ServiceCtx } from '@/server/context';
 import { createEntry } from '@/server/entries';
-import { freshDb } from './helpers';
+import { freshDb, TEST_HOUSEHOLD_ID } from './helpers';
 
 let pg: PGlite;
 let db: AnyDB;
@@ -58,7 +58,7 @@ beforeEach(async () => {
   for (const r of await q<{ id: string; name: string }>(`select id, name from categories`))
     cat[r.name] = r.id;
   const eduardo = (await q<{ id: string }>(`select id from users where name = 'Eduardo'`))[0]!.id;
-  ctx = { db, userId: eduardo, today: '2026-10-17' };
+  ctx = { db, userId: eduardo, householdId: TEST_HOUSEHOLD_ID, today: '2026-10-17' };
   horti = (
     await createCategory(ctx, { kind: 'EXPENSE', name: 'Hortifruti', aliases: [], parentId: cat['Mercado']! })
   ).id;

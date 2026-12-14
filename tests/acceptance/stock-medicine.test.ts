@@ -25,7 +25,7 @@ import {
   updateStockProduct,
 } from '@/server/stock';
 import { stockLotInput, stockOpenInput, stockProductInput, stockUseInput } from '@/server/stock-schemas';
-import { freshDb } from './helpers';
+import { freshDb, TEST_HOUSEHOLD_ID } from './helpers';
 
 let pg: PGlite;
 let db: AnyDB;
@@ -83,7 +83,7 @@ beforeEach(async () => {
     }),
   );
   const eduardo = (await q<{ id: string }>(`select id from users where name = 'Eduardo'`))[0]!.id;
-  ctx = { db, userId: eduardo, today: HOJE };
+  ctx = { db, userId: eduardo, householdId: TEST_HOUSEHOLD_ID, today: HOJE };
   await createSuggestedStockCategories(ctx);
   remedios = (await q<{ id: string }>(`select id from stock_categories where name = 'Remédios'`))[0]!.id;
 });

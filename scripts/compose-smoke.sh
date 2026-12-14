@@ -87,6 +87,19 @@ SMOKE_HASH="$(printf '%s' smoketst | sha256sum | cut -d' ' -f1)"
 docker compose exec -T backup psql -v ON_ERROR_STOP=1 -qc \
   "update users set totp_enabled_at = now(), totp_secret = 'v1:smoke', recovery_code_hashes = array['$SMOKE_HASH']"
 
+# EDU-82: login lê e grava no finah_central (a migração 0003 já fechou o backfill com backfill_closed).
+# Popula o central com os mesmos 2 usuários fictícios do seed para validar o fluxo real de login da stack.
+{
+  printf "insert into households (id, db_name, status) values ('00000000-0000-4000-8000-000000000001', '%s', 'active') on conflict (id) do nothing;\n" "$PG_DB"
+  docker compose exec -T backup psql -v ON_ERROR_STOP=1 -X -q -tA -c "
+    select format(
+      'insert into accounts (id, email, name, password_hash, totp_secret, totp_enabled_at, recovery_code_hashes, session_version, created_at) values (%L, %L, %L, %L, %L, %L, %L::text[], %s, %L);'
+      || ' insert into memberships (account_id, household_id, role, joined_at) values (%L, ''00000000-0000-4000-8000-000000000001'', %L, %L);',
+      id, lower(email), name, password_hash, totp_secret, totp_enabled_at, recovery_code_hashes, session_version, created_at,
+      id, case when row_number() over (order by created_at asc, id asc) = 1 then 'titular' else 'conjuge' end, created_at
+    ) from users order by created_at asc, id asc"
+} | docker compose exec -T backup psql -d finah_central -v ON_ERROR_STOP=1 -X -q
+
 login() { # login <email> <senha> <nome esperado>
   rm -f "$JAR"
   local csrf
@@ -110,6 +123,10 @@ step "Logins"
 [ "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/privacy/x")" = 307 ] || fail "/privacy/x sem sessão deveria redirecionar para /login"
 login "$SEED_USER1_EMAIL" "$SEED_USER1_PASSWORD" "$SEED_USER1_NAME"
 login "$SEED_USER2_EMAIL" "$SEED_USER2_PASSWORD" "$SEED_USER2_NAME"
+central_audit="$(docker compose exec -T backup psql -d finah_central -X -q -tA -v ON_ERROR_STOP=1 -c "select count(*) from account_audit where after->>'mfa' = 'recovery_code_used'")"
+[ "$central_audit" = 2 ] || fail "esperava 2 registros em account_audit após os 2 logins (encontrei: $central_audit)"
+users_left="$(docker compose exec -T backup psql -X -q -tA -v ON_ERROR_STOP=1 -c "select count(*) from users where cardinality(recovery_code_hashes) = 1")"
+[ "$users_left" = 2 ] || fail "login pelo central não deveria mexer em users (intocados: $users_left)"
 
 step "PWA"
 curl -fsS "$BASE/manifest.webmanifest" | grep -q '"display":"standalone"' || fail "manifest inválido"
@@ -151,6 +168,10 @@ for svc in app worker; do
   [ -n "$svc_url" ] || fail "$svc sem DATABASE_URL"
   role_check="$(docker compose exec -T -e CHECK_DB_URL="$svc_url" backup sh -c 'env -u PGUSER -u PGPASSWORD -u PGHOST -u PGDATABASE psql "$CHECK_DB_URL" -X -q -tA -v ON_ERROR_STOP=1 -c "select current_user || '\''|'\'' || rolsuper from pg_roles where rolname = current_user"')"
   [ "$role_check" = "finah_app|false" ] || fail "$svc conectou como '$role_check' (esperado: finah_app|false)"
+  svc_central_url="$(docker compose exec -T "$svc" sh -c 'printf %s "$CENTRAL_DATABASE_URL"')"
+  [ -n "$svc_central_url" ] || fail "$svc sem CENTRAL_DATABASE_URL"
+  central_role_check="$(docker compose exec -T -e CHECK_DB_URL="$svc_central_url" backup sh -c 'env -u PGUSER -u PGPASSWORD -u PGHOST -u PGDATABASE psql "$CHECK_DB_URL" -X -q -tA -v ON_ERROR_STOP=1 -c "select current_user || '\''|'\'' || current_database() || '\''|'\'' || rolsuper from pg_roles where rolname = current_user"')"
+  [ "$central_role_check" = "finah_app|finah_central|false" ] || fail "$svc conectou no central como '$central_role_check' (esperado: finah_app|finah_central|false)"
 done
 app_url="$(docker compose exec -T app sh -c 'printf %s "$DATABASE_URL"')"
 if docker compose exec -T -e CHECK_DB_URL="$app_url" backup sh -c 'env -u PGUSER -u PGPASSWORD -u PGHOST -u PGDATABASE psql "$CHECK_DB_URL" -X -q -v ON_ERROR_STOP=1 -c "create table _smoke_proibido (id int)"' >/dev/null 2>&1; then
@@ -183,21 +204,25 @@ if docker compose exec -T -e CHECK_DB_URL="${app_url%/*}/postgres" backup sh -c 
 fi
 echo "✓ central com $central_applied migrações e sem TEMP; PUBLIC sem CONNECT em banco nenhum; finah_admin só no central; finah_app sem o banco postgres"
 
-step "Serviço backfill em perfil próprio (EDU-81): fora do up, sem POSTGRES_PASSWORD nem AUTH_SECRET"
+step "Serviço backfill em perfil próprio (EDU-81/82): fora do up, sem POSTGRES_PASSWORD/AUTH_SECRET e fechado por backfill_closed"
 docker compose config --services | grep -qx backfill && fail "serviço backfill não deveria aparecer sem --profile backfill"
 docker compose --profile backfill config --services | grep -qx backfill || fail "serviço backfill ausente com --profile backfill"
 backfill_env="$(docker compose --profile backfill run --rm --no-deps --entrypoint env backfill)"
 grep -q '^POSTGRES_PASSWORD=' <<<"$backfill_env" && fail "backfill não deveria ter POSTGRES_PASSWORD no ambiente"
 grep -q '^AUTH_SECRET=' <<<"$backfill_env" && fail "backfill não deveria ter AUTH_SECRET no ambiente"
 grep -Fq -- "$PG_PASS" <<<"$backfill_env" && fail "backfill não deveria ter a senha do superusuário no ambiente"
+closed_rc=0
+closed_out="$(docker compose --profile backfill run --rm --no-deps backfill 2>&1)" || closed_rc=$?
+[ "$closed_rc" = 1 ] || fail "backfill com backfill_closed deveria sair com 1 (saiu com $closed_rc): $closed_out"
+grep -q 'backfill_closed' <<<"$closed_out" || fail "backfill com backfill_closed deveria citar a marca: $closed_out"
 conferir_rc=0
 conferir_out="$(docker compose --profile backfill run --rm --no-deps backfill --conferir 2>&1)" || conferir_rc=$?
-[ "$conferir_rc" = 1 ] || fail "backfill --conferir antes da cópia deveria sair com 1 (saiu com $conferir_rc): $conferir_out"
-grep -q 'DIFERENTE' <<<"$conferir_out" || fail "backfill --conferir antes da cópia deveria imprimir DIFERENTE: $conferir_out"
+[ "$conferir_rc" = 1 ] || fail "backfill --conferir após login no central deveria sair com 1 (saiu com $conferir_rc): $conferir_out"
+grep -q 'DIFERENTE' <<<"$conferir_out" || fail "backfill --conferir após login no central deveria imprimir DIFERENTE: $conferir_out"
 for secret in "$SEED_USER1_EMAIL" "$SEED_USER2_EMAIL" "$PG_PASS" "$APP_DB_PASS" "$PROV_DB_PASS"; do
   grep -Fq -- "$secret" <<<"$conferir_out" && fail "backfill --conferir vazou valor sensível na saída"
 done
-echo "✓ backfill fora do up, sem POSTGRES_PASSWORD/AUTH_SECRET, --conferir operacional sem vazar valores"
+echo "✓ backfill fora do up, sem POSTGRES_PASSWORD/AUTH_SECRET, recusado por backfill_closed e --conferir sem vazar valores"
 
 # ops_health <token|-> → imprime "<código HTTP> <corpo>"; "-" = sem cabeçalho Authorization
 ops_health() {
