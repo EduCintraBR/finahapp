@@ -93,7 +93,7 @@ export function NewStockPersonForm() {
   return (
     <form ref={ref} action={action} className="flex items-start gap-2">
       <div className="min-w-0 flex-1 space-y-1.5">
-        <Input aria-label="Nome" name="name" required maxLength={60} placeholder="Ex.: Liz, Molly" />
+        <Input aria-label="Nome" name="name" required maxLength={60} placeholder="Ex.: Maria, Rex" />
         <FormError message={state && !state.ok ? state.error : null} />
       </div>
       <Button type="submit" disabled={pending}>
