@@ -100,6 +100,7 @@ Testes de navegador (Playwright, tela de celular): `docker compose up -d db` e d
    1. Na sua máquina, com o Docker local ligado e o banco local com os dois usuários: `VPS=deploy@<ip-da-vps> bash scripts/sync-db-to-vps.sh` (detalhes em "Copiar os dados do banco local para a VPS", abaixo). O script substitui o banco da VPS pelo local e confere as contagens.
    2. O script termina com `docker compose up -d` na VPS: o `migrate` recria os papéis do banco e troca os donos a cada subida. Se ele parar no meio, rode na VPS `cd /opt/finah && docker compose up -d` antes de testar.
 5. Acesse `https://<DOMAIN>` e entre com cada um dos dois usuários. O 2FA copiado só vale se o `AUTH_SECRET` da VPS for o mesmo da sua máquina; se for diferente, zere o 2FA dos dois (comando em "Segurança") e cada um cadastra o autenticador de novo no 1º login.
+6. **Troque as duas senhas logo no 1º login.** A cópia leva para a produção as senhas que estão no banco local, e ele foi criado pelo seed: se vocês nunca trocaram, são as senhas de teste dos `SEED_*` do seu `.env` local. Cada um entra em **Ajustes → Segurança → trocar a senha** (pelo menos 12 caracteres, diferente da de teste); a troca derruba todas as sessões. Faça o mesmo de novo se um dia refizer a produção a partir do local.
 
 O seed (`pnpm db:seed`) é só para desenvolvimento e testes: ele fica fora da imagem de produção e só roda com `NODE_ENV=development` ou `NODE_ENV=test` (qualquer outro valor, inclusive vazio, é recusado). O `pnpm db:seed` usa `development` por padrão (`scripts/seed-dev.env`); um `NODE_ENV` do ambiente ou do `.env` vence esse padrão.
 
@@ -260,7 +261,7 @@ Na VPS de dev: código em `/opt/finah-dev` (checkout git da `dev`; dono: usuári
   bash scripts/seed-dev.sh finah-dev
   ```
 
-  O `seed-dev.sh` faz o build do estágio `build` do Dockerfile (o seed não vai na imagem final) e roda o seed com `NODE_ENV=development`, como `finah_app`, com os `SEED_*` do `.env` de dev (o mesmo caminho do `compose-smoke.sh`). Ele recusa o projeto `finah` (produção), um `.env` com `NODE_ENV=production` e um projeto sem o app no ar. O login também pede 2FA: cada um cadastra um autenticador de dev no 1º login.
+  O `seed-dev.sh` faz o build do estágio `build` do Dockerfile (o seed não vai na imagem final) e roda o seed com `NODE_ENV=development`, como `finah_app`, com os `SEED_*` do `.env` de dev (o mesmo caminho do `compose-smoke.sh`). Ele só aceita o projeto `finah-dev` ou `finah-dev-<nome>` (lista permitida: `finah`, da produção, ensaios como `finah-ensaio-f0` e qualquer outro nome são recusados) e recusa também um `.env` com `NODE_ENV=production` e um projeto sem o app no ar. A senha do `finah_app` vai codificada na URL do banco, então caracteres especiais não quebram a conexão. O login também pede 2FA: cada um cadastra um autenticador de dev no 1º login.
 
 **Atualizar a produção** (na sua máquina, na raiz do projeto):
 
