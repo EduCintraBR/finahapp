@@ -64,6 +64,10 @@ describe('migração nova com comando que a versão anterior não aguenta', () =
     ['DROP TABLE', 'UPDATE "a" SET "n" = \'/*\';\nDROP TABLE "b"; -- */'],
     ['DROP TABLE', 'UPDATE "a" SET "n" = E\'\\\'--\';\nDROP TABLE "b";'],
     ['DROP TABLE', 'UPDATE "a" SET "n" = \'a"b\';\nDROP TABLE "b"; -- "'],
+    // aspa solta dentro de texto com cifrão ou de comentário de bloco aninhado não esconde o comando seguinte
+    ['DROP TABLE', 'SELECT $x$\'$x$; DROP TABLE "t2"; -- \''],
+    ['DROP TABLE', 'DO $$ BEGIN PERFORM $q$\'$q$; END $$; DROP TABLE "t2"; -- \''],
+    ['DROP TABLE', '/* /* */ \' */ DROP TABLE "t2"; -- \''],
     // CASE ... THEN dentro de um CHECK não esconde o DROP COLUMN seguinte no mesmo ALTER TABLE
     [
       'DROP COLUMN',
@@ -265,6 +269,13 @@ describe('abertura de permissão em migração (E6)', () => {
     [UNICODE_IDENTIFIER, 'DO $$ BEGIN GRANT SELECT ON TABLE "a" TO U&"\\0070ublic"; END $$;'],
     [UNICODE_IDENTIFIER, 'CREATE TABLE U&"\\0061" ("id" int);'],
     [UNICODE_IDENTIFIER, 'CREATE TABLE U&"public" ("id" int);'],
+    // aspa solta dentro de texto com cifrão ou de comentário de bloco aninhado não esconde o comando seguinte
+    ['GRANT ... TO PUBLIC', 'SELECT $x$\'$x$; GRANT SELECT ON TABLE "t" TO PUBLIC; -- \''],
+    [
+      'GRANT ... TO PUBLIC',
+      'DO $$ BEGIN PERFORM $q$\'$q$; END $$; GRANT SELECT ON TABLE "t" TO PUBLIC; -- \'',
+    ],
+    ['GRANT ... TO PUBLIC', '/* /* */ \' */ GRANT SELECT ON TABLE "t" TO PUBLIC; -- \''],
   ])('%s: o CI falha mesmo com -- destrutiva-aprovada', (command, sql) => {
     expect(forbiddenPrivilegeCommands(sql)).toEqual([command]);
     const head = withNew(`-- destrutiva-aprovada: EDU-99\n${sql}`);
@@ -312,6 +323,11 @@ describe('abertura de permissão em migração (E6)', () => {
     [
       'termos só em comentário ou string',
       '-- GRANT ALL TO PUBLIC; SECURITY DEFINER; ALTER ROLE finah_app;\nALTER TABLE "a" ADD COLUMN "note" text DEFAULT \'GRANT SELECT TO PUBLIC; SECURITY DEFINER; ALTER ROLE x\';',
+    ],
+    ['corpo $$ com texto entre aspas', "DO $$ BEGIN RAISE NOTICE 'it''s'; END $$;"],
+    [
+      'termos só em comentário de bloco aninhado ou texto com cifrão',
+      '/* fora /* dentro */ GRANT ALL ON TABLE a TO PUBLIC; DROP TABLE a; */ SELECT $t$it\'s$t$, "a$b$" FROM "a";',
     ],
   ])('%s: passa sem falso positivo', (_name, sql) => {
     expect(forbiddenPrivilegeCommands(sql)).toEqual([]);

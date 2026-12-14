@@ -22,28 +22,88 @@ const JOURNAL = 'meta/_journal.json';
 const isSnapshot = (path: string) => /^meta\/\d+_snapshot\.json$/.test(path);
 const isMigration = (path: string) => /^[^/]+\.sql$/.test(path);
 
-// Uma só varredura, da esquerda para a direita: assim `--` dentro de um texto não vira comentário,
-// e aspas dentro de um comentário não viram texto. Ordem: comentário de bloco, de linha, texto com
-// escape (E'...'), texto, nome entre aspas.
-const SQL_TOKENS = /\/\*[\s\S]*?\*\/|--[^\n]*|\b[Ee]'(?:[^'\\]|\\[\s\S]|'')*'|'(?:[^']|'')*'|"(?:[^"]|"")*"/g;
-
 // O Postgres lê o nome `"public"` entre aspas como o PUBLIC de um GRANT.
 const QUOTED_PUBLIC = /^"public"$/i;
+
+// Abertura de texto com cifrão (`$$`, `$tag$`). `$1` é parâmetro, não abre texto.
+const DOLLAR_TAG = /\$(?:[A-Za-z_\u0080-\uFFFF][\w\u0080-\uFFFF]*)?\$/y;
+// Caractere que continua um nome: `a$b$` é um nome só, não abre texto com cifrão.
+const IDENT_CHAR = /[\w$\u0080-\uFFFF]/;
+
+/** Fim (exclusivo) de um texto ou nome entre `quote` a partir de `start`; sem fechamento, vai até o fim. */
+function quotedEnd(sql: string, start: number, quote: string, backslashEscapes = false): number {
+  let j = start + 1;
+  while (j < sql.length) {
+    const ch = sql[j];
+    if (backslashEscapes && ch === '\\') j += 2;
+    else if (ch === quote) {
+      if (sql[j + 1] !== quote) return j + 1;
+      j += 2;
+    } else j++;
+  }
+  return sql.length;
+}
 
 /**
  * Tira comentários e troca textos e nomes entre aspas, para um nome como "rename" não contar como comando.
  * Com `quotedPublic`, o nome `"public"` vira `PUBLIC` (conferência de permissão).
+ *
+ * Uma só varredura, da esquerda para a direita, lendo como o Postgres: `--` dentro de um texto não vira
+ * comentário, aspas dentro de um comentário não viram texto, comentário de bloco aninha (`/* /* *\/ *\/`)
+ * e texto com cifrão termina só no mesmo cifrão. O conteúdo do texto com cifrão (corpo de `DO`/função)
+ * continua lido, com as bordas `$tag$` mantidas para o corte de comandos.
  */
 function stripSql(sql: string, quotedPublic = false): string {
-  return sql.replace(SQL_TOKENS, (t) =>
-    t.startsWith('"')
-      ? quotedPublic && QUOTED_PUBLIC.test(t)
-        ? 'PUBLIC'
-        : '"_"'
-      : t.startsWith('/*') || t.startsWith('--')
-        ? ' '
-        : "''",
-  );
+  let out = '';
+  let i = 0;
+  while (i < sql.length) {
+    const ch = sql[i]!;
+    const next = sql[i + 1];
+    if (ch === '-' && next === '-') {
+      const end = sql.indexOf('\n', i);
+      i = end === -1 ? sql.length : end;
+      out += ' ';
+    } else if (ch === '/' && next === '*') {
+      let depth = 1;
+      i += 2;
+      while (i < sql.length && depth > 0) {
+        if (sql.startsWith('/*', i)) {
+          depth++;
+          i += 2;
+        } else if (sql.startsWith('*/', i)) {
+          depth--;
+          i += 2;
+        } else i++;
+      }
+      out += ' ';
+    } else if (ch === "'") {
+      // E'...' aceita barra invertida como escape.
+      const escapes = /[Ee]/.test(sql[i - 1] ?? '') && !IDENT_CHAR.test(sql[i - 2] ?? '');
+      i = quotedEnd(sql, i, "'", escapes);
+      out += "''";
+    } else if (ch === '"') {
+      const end = quotedEnd(sql, i, '"');
+      out += quotedPublic && QUOTED_PUBLIC.test(sql.slice(i, end)) ? 'PUBLIC' : '"_"';
+      i = end;
+    } else if (ch === '$' && !IDENT_CHAR.test(sql[i - 1] ?? '')) {
+      DOLLAR_TAG.lastIndex = i;
+      const tag = DOLLAR_TAG.exec(sql)?.[0];
+      if (tag === undefined) {
+        out += ch;
+        i++;
+        continue;
+      }
+      const bodyStart = i + tag.length;
+      const close = sql.indexOf(tag, bodyStart);
+      const bodyEnd = close === -1 ? sql.length : close;
+      out += tag + stripSql(sql.slice(bodyStart, bodyEnd), quotedPublic) + tag;
+      i = close === -1 ? sql.length : close + tag.length;
+    } else {
+      out += ch;
+      i++;
+    }
+  }
+  return out;
 }
 
 // DROP de outra coisa que não estas, dentro de ALTER TABLE, apaga coluna (a palavra COLUMN é opcional).
