@@ -36,6 +36,53 @@ export function centralDatabaseUrl(url: string, name: string = CENTRAL_DB): stri
   return u.toString();
 }
 
+async function tableExists(sql: postgres.Sql, qualifiedName: string): Promise<boolean> {
+  const [row] = await sql.unsafe<{ exists: boolean }[]>('SELECT to_regclass($1) IS NOT NULL AS exists', [
+    qualifiedName,
+  ]);
+  return Boolean(row?.exists);
+}
+
+/**
+ * Trava fail-closed (EDU-82): antes de aplicar `drizzle-central/` (que inclui a 0003 gravando `backfill_closed`),
+ * recusa seguir se já há usuários em `public.users` na Família, `backfill_closed` ainda não existe em
+ * `central_meta` e `public.accounts` ainda não existe ou está vazia. Banco novo (`users` vazia) e ambiente já
+ * migrado (`accounts` populada ou `backfill_closed` presente) passam normalmente.
+ */
+async function assertCentralMigrateSafe(
+  familyUrl: string,
+  central: postgres.Sql,
+  open: (url: string) => postgres.Sql,
+): Promise<void> {
+  if (await tableExists(central, 'public.central_meta')) {
+    const [closed] = await central.unsafe<{ ok: boolean }[]>(
+      `SELECT EXISTS (SELECT 1 FROM public.central_meta WHERE key = 'backfill_closed') AS ok`,
+    );
+    if (closed?.ok) return;
+  }
+  if (await tableExists(central, 'public.accounts')) {
+    const [hasAccounts] = await central.unsafe<{ ok: boolean }[]>(
+      `SELECT EXISTS (SELECT 1 FROM public.accounts LIMIT 1) AS ok`,
+    );
+    if (hasAccounts?.ok) return;
+  }
+
+  const family = open(familyUrl);
+  try {
+    if (!(await tableExists(family, 'public.users'))) return;
+    const [hasUsers] = await family.unsafe<{ ok: boolean }[]>(
+      `SELECT EXISTS (SELECT 1 FROM public.users LIMIT 1) AS ok`,
+    );
+    if (hasUsers?.ok) {
+      throw new Error(
+        'Migração do banco central recusada: public.users já tem usuários, mas public.accounts está vazia e backfill_closed ainda não existe. Rode o backfill e --conferir antes de publicar esta versão.',
+      );
+    }
+  } finally {
+    await family.end();
+  }
+}
+
 export interface CentralStepOptions {
   dbName?: string;
   migrationsFolder?: string;
@@ -68,6 +115,7 @@ export async function runCentralStep(
   const central = open(centralDatabaseUrl(databaseUrl, dbName));
   try {
     if (step === 'migrate') {
+      await assertCentralMigrateSafe(databaseUrl, central, open);
       await migrate(drizzle(central), {
         migrationsFolder: options.migrationsFolder ?? process.env.CENTRAL_MIGRATIONS_DIR ?? 'drizzle-central',
       });

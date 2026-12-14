@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, readdirSync } from 'node:fs';
 import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/postgres-js';
+import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -20,7 +21,9 @@ import {
 } from '@/db/central';
 import * as centralSchema from '@/db/central-schema';
 import { runCentralStep } from '@/db/central-setup';
+import * as familySchema from '@/db/schema';
 import { applyRoles, ROLES } from '@/db/roles';
+import { seed, seedConfigFromEnv, seedHousehold } from '@/db/seed';
 import { changePassword, logoutEverywhere, regenerateRecoveryCodes } from '@/server/auth/account-security';
 import { authenticate, beginLogin } from '@/server/auth/authenticate';
 import { hashPassword } from '@/server/auth/password';
@@ -40,7 +43,9 @@ const CENTRAL = 'finah_central_test';
 const FAMILY = 'finah_central_family_test';
 const NEW_FAMILY = 'hh_central_test_new';
 const PLAIN = 'finah_central_plain_test';
-const TEST_DBS = [CENTRAL, FAMILY, NEW_FAMILY, PLAIN];
+const GUARD_FAMILY = 'finah_central_guard_fam_test';
+const GUARD_CENTRAL = 'finah_central_guard_cen_test';
+const TEST_DBS = [CENTRAL, FAMILY, NEW_FAMILY, PLAIN, GUARD_FAMILY, GUARD_CENTRAL];
 const APP_PASS = randomBytes(16).toString('hex');
 const PROV_PASS = randomBytes(16).toString('hex');
 
@@ -922,5 +927,185 @@ describe('banco central e permissões C1 (EDU-80)', () => {
     await expect(
       runCentralStep('grants', urlFor(FAMILY, ROLES.app, APP_PASS), { dbName: CENTRAL }),
     ).rejects.toThrow('superusuário');
+  });
+
+  describe('P2-3 · trava fail-closed do migrate central contra 0003 sem backfill', () => {
+    async function resetGuardDbs() {
+      await admin.unsafe(`DROP DATABASE IF EXISTS ${GUARD_FAMILY} WITH (FORCE)`);
+      await admin.unsafe(`DROP DATABASE IF EXISTS ${GUARD_CENTRAL} WITH (FORCE)`);
+      await admin.unsafe(`CREATE DATABASE ${GUARD_FAMILY}`);
+      const fam = postgres(urlFor(GUARD_FAMILY), { max: 1, onnotice: () => {} });
+      try {
+        await applyRoles(fam, { appPassword: APP_PASS, provisionerPassword: PROV_PASS });
+        await migrate(drizzle(fam), { migrationsFolder: 'drizzle' });
+        await applyRoles(fam, { appPassword: APP_PASS, provisionerPassword: PROV_PASS });
+      } finally {
+        await fam.end();
+      }
+      await runCentralStep('prepare', urlFor(GUARD_FAMILY), { dbName: GUARD_CENTRAL });
+    }
+
+    it('cenário 1 (bloqueado): users >= 1 e accounts vazia/ausente sem backfill_closed recusa sem aplicar 0003', async () => {
+      await resetGuardDbs();
+      const fam = postgres(urlFor(GUARD_FAMILY), { max: 1, onnotice: () => {} });
+      try {
+        await fam`INSERT INTO users (name, email, password_hash) VALUES ('Eduardo', 'guard1@central.invalid', 'hash-ficticio')`;
+      } finally {
+        await fam.end();
+      }
+      await expect(
+        runCentralStep('migrate', urlFor(GUARD_FAMILY, ROLES.provisioner, PROV_PASS), {
+          dbName: GUARD_CENTRAL,
+        }),
+      ).rejects.toThrow(/public\.users.*public\.accounts.*backfill_closed/);
+
+      const cen = postgres(urlFor(GUARD_CENTRAL), { max: 1, onnotice: () => {} });
+      try {
+        const [meta] = await cen<
+          { exists: boolean }[]
+        >`SELECT to_regclass('public.central_meta') IS NOT NULL AS exists`;
+        expect(meta?.exists).toBe(false);
+      } finally {
+        await cen.end();
+      }
+    });
+
+    it('cenário 2 (banco novo/vazio): users = 0 passa normalmente e aplica a 0003', async () => {
+      await resetGuardDbs();
+      await runCentralStep('migrate', urlFor(GUARD_FAMILY, ROLES.provisioner, PROV_PASS), {
+        dbName: GUARD_CENTRAL,
+      });
+      const cen = postgres(urlFor(GUARD_CENTRAL), { max: 1, onnotice: () => {} });
+      try {
+        const [closed] = await cen<{ ok: boolean }[]>`
+          SELECT EXISTS (SELECT 1 FROM central_meta WHERE key = 'backfill_closed') AS ok
+        `;
+        expect(closed?.ok).toBe(true);
+      } finally {
+        await cen.end();
+      }
+    });
+
+    it('cenário 3 (pós-backfill / já migrado): accounts >= 1 passa e grava backfill_closed; reexecução passa mesmo com accounts vazia', async () => {
+      await resetGuardDbs();
+      const fam = postgres(urlFor(GUARD_FAMILY), { max: 1, onnotice: () => {} });
+      let uid: string;
+      try {
+        const [u] = await fam<{ id: string }[]>`
+          INSERT INTO users (name, email, password_hash)
+          VALUES ('Eduardo', 'guard3b@central.invalid', 'hash-ficticio')
+          RETURNING id
+        `;
+        uid = u!.id;
+      } finally {
+        await fam.end();
+      }
+      const cenSuper = postgres(urlFor(GUARD_CENTRAL), { max: 1, onnotice: () => {} });
+      try {
+        await migrate(drizzle(cenSuper), { migrationsFolder: 'drizzle-central' });
+        await applyCentralGrants(cenSuper, { requireAllTables: true });
+        await cenSuper`DELETE FROM central_meta WHERE key = 'backfill_closed'`;
+        // Sem backfill_closed e sem accounts, mas com users >= 1 -> DEVE recusar!
+        await expect(
+          runCentralStep('migrate', urlFor(GUARD_FAMILY, ROLES.provisioner, PROV_PASS), {
+            dbName: GUARD_CENTRAL,
+          }),
+        ).rejects.toThrow(/public\.users.*public\.accounts.*backfill_closed/);
+        // Com accounts >= 1 (pós-backfill) e sem backfill_closed -> passa!
+        await cenSuper`
+          INSERT INTO accounts (id, email, name, password_hash)
+          VALUES (${uid}, 'guard3b@central.invalid', 'Eduardo', 'hash-ficticio')
+        `;
+        await runCentralStep('migrate', urlFor(GUARD_FAMILY, ROLES.provisioner, PROV_PASS), {
+          dbName: GUARD_CENTRAL,
+        });
+        // Com backfill_closed presente, mesmo se accounts fosse esvaziada -> passa!
+        await cenSuper`INSERT INTO central_meta (key) VALUES ('backfill_closed') ON CONFLICT DO NOTHING`;
+        await cenSuper`DELETE FROM accounts`;
+        await runCentralStep('migrate', urlFor(GUARD_FAMILY, ROLES.provisioner, PROV_PASS), {
+          dbName: GUARD_CENTRAL,
+        });
+      } finally {
+        await cenSuper.end();
+      }
+    });
+  });
+
+  it('P2-2 · seed com papéis mínimos (provisioner para households, finah_app para users/accounts/memberships) → login sem cópia manual', async () => {
+    await admin.unsafe(`DROP DATABASE IF EXISTS ${GUARD_FAMILY} WITH (FORCE)`);
+    await admin.unsafe(`DROP DATABASE IF EXISTS ${GUARD_CENTRAL} WITH (FORCE)`);
+    await admin.unsafe(`CREATE DATABASE ${GUARD_FAMILY}`);
+    const famSuper = postgres(urlFor(GUARD_FAMILY), { max: 1, onnotice: () => {} });
+    try {
+      await applyRoles(famSuper, { appPassword: APP_PASS, provisionerPassword: PROV_PASS });
+      await migrate(drizzle(famSuper), { migrationsFolder: 'drizzle' });
+      await applyRoles(famSuper, { appPassword: APP_PASS, provisionerPassword: PROV_PASS });
+    } finally {
+      await famSuper.end();
+    }
+    await runCentralStep('prepare', urlFor(GUARD_FAMILY), { dbName: GUARD_CENTRAL });
+    await runCentralStep('migrate', urlFor(GUARD_FAMILY, ROLES.provisioner, PROV_PASS), {
+      dbName: GUARD_CENTRAL,
+    });
+    await runCentralStep('grants', urlFor(GUARD_FAMILY), { dbName: GUARD_CENTRAL });
+
+    const provCen = postgres(urlFor(GUARD_CENTRAL, ROLES.provisioner, PROV_PASS), {
+      max: 1,
+      onnotice: () => {},
+    });
+    const famApp = postgres(urlFor(GUARD_FAMILY, ROLES.app, APP_PASS), { max: 1, onnotice: () => {} });
+    const cenApp = postgres(urlFor(GUARD_CENTRAL, ROLES.app, APP_PASS), { max: 1, onnotice: () => {} });
+    try {
+      // finah_app continua sem INSERT em households
+      await expectInsufficientPrivilege(
+        () => cenApp`INSERT INTO households (db_name, status) VALUES ('hh_proibido', 'active')`,
+      );
+      // Passo 1: finah_provisioner registra a Família em households
+      await seedHousehold(drizzle(provCen, { schema: centralSchema }), GUARD_FAMILY);
+      // Passo 2: finah_app roda o seed (Família + accounts/memberships no central) sem superusuário
+      const cfg = seedConfigFromEnv({
+        SEED_USER1_NAME: 'Eduardo',
+        SEED_USER1_EMAIL: 'seed.eduardo@central.invalid',
+        SEED_USER1_PASSWORD: 'senha-seed-ficticia-1',
+        SEED_USER2_NAME: 'Esposa',
+        SEED_USER2_EMAIL: 'seed.esposa@central.invalid',
+        SEED_USER2_PASSWORD: 'senha-seed-ficticia-2',
+        SEED_OPENING_BALANCE: '1.000,00',
+        SEED_OPENING_BALANCE_DATE: '2026-10-01',
+      });
+      const cdbApp = drizzle(cenApp, { schema: centralSchema });
+      const fdbApp = drizzle(famApp, { schema: familySchema });
+      await seed(fdbApp, cfg, { db: cdbApp, ensureHousehold: false });
+      // 2ª rodada idempotente como finah_app
+      await seed(fdbApp, cfg, { db: cdbApp, ensureHousehold: false });
+
+      // Login real como finah_app no central, sem cópia manual
+      const keys = deriveKeys('auth-secret-seed-min-roles');
+      const nowMs = 1_800_000_000_000;
+      const limiter = new LoginRateLimiter();
+      const begin = await beginLogin(
+        cdbApp,
+        limiter,
+        { email: 'seed.eduardo@central.invalid', password: 'senha-seed-ficticia-1', ip: '127.0.0.1' },
+        keys,
+      );
+      expect(begin.ok && begin.step).toBe('enroll');
+      if (!begin.ok || begin.step !== 'enroll') return;
+      const code = totpCode(begin.enrollment.secret, totpStep(nowMs));
+      const authRes = await authenticate(
+        cdbApp,
+        limiter,
+        { email: 'seed.eduardo@central.invalid', password: 'senha-seed-ficticia-1', code, ip: '127.0.0.1' },
+        { ...keys, nowMs },
+      );
+      expect(authRes.ok).toBe(true);
+      if (authRes.ok) {
+        expect(await validSession(cdbApp, authRes.user.id, authRes.user.sessionVersion)).toEqual(
+          expect.objectContaining({ dbName: GUARD_FAMILY, householdStatus: 'active' }),
+        );
+      }
+    } finally {
+      await Promise.all([provCen.end(), famApp.end(), cenApp.end()]);
+    }
   });
 });

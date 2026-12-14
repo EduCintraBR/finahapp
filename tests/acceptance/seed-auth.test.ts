@@ -244,4 +244,44 @@ describe('login com 2FA obrigatório pelo central (D64, EDU-82)', () => {
     expect(await validSession(cdb, id, 1)).toBeNull(); // trocou a senha / saiu de todos os aparelhos
     expect(await validSession(cdb, id, 2)).not.toBeNull();
   });
+
+  it('P2-2 · seed popula o central direto (mesmo id de users) e o login funciona sem cópia manual', async () => {
+    ({ pg: cpg, db: cdb } = await freshCentralDb());
+    await seed(db, seedConfigFromEnv(env), { db: cdb, dbName: 'finah_dev' });
+
+    const familyUsers = (
+      await pg.query<{ id: string; email: string }>(`select id, email from users order by email`)
+    ).rows;
+    const centralAccounts = (
+      await cpg.query<{ id: string; email: string }>(`select id, email from accounts order by email`)
+    ).rows;
+    expect(centralAccounts).toEqual(familyUsers);
+
+    const limiter = new LoginRateLimiter();
+    const { secret } = await enroll(limiter, 'eduardo@example.com', 'senha-do-eduardo');
+    const later = NOW + 30_000;
+    const login = await auth('eduardo@example.com', 'senha-do-eduardo', codeAt(secret, later), later);
+    expect(login.ok).toBe(true);
+    if (login.ok) {
+      expect(await validSession(cdb, login.user.id, login.user.sessionVersion)).toEqual(
+        expect.objectContaining({ id: familyUsers[0]!.id, dbName: 'finah_dev', householdStatus: 'active' }),
+      );
+    }
+
+    // 2ª rodada do seed é idempotente no central e atualiza a senha sem duplicar households/memberships
+    await seed(db, seedConfigFromEnv({ ...env, SEED_USER2_PASSWORD: 'nova-senha-da-esposa' }), {
+      db: cdb,
+      dbName: 'finah_dev',
+    });
+    expect((await cpg.query<{ n: number }>(`select count(*)::int n from households`)).rows[0]!.n).toBe(1);
+    expect((await cpg.query<{ n: number }>(`select count(*)::int n from accounts`)).rows[0]!.n).toBe(2);
+    expect((await cpg.query<{ n: number }>(`select count(*)::int n from memberships`)).rows[0]!.n).toBe(2);
+    const beginNew = await beginLogin(
+      cdb,
+      new LoginRateLimiter(),
+      { email: 'esposa@example.com', password: 'nova-senha-da-esposa', ip: 'x' },
+      keys,
+    );
+    expect(beginNew.ok && beginNew.step).toBe('enroll');
+  });
 });

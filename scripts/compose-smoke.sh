@@ -43,16 +43,19 @@ for i in $(seq 1 60); do
 done
 echo "✓ app saudável"
 
-step "Seed (fora da imagem de produção; roda pelo estágio build em dev)"
+step "Seed (fora da imagem de produção; roda pelo estágio build em dev com papéis mínimos)"
 docker compose exec -T app sh -c 'test ! -e /app/dist/seed.mjs && test ! -e /app/dist/seed.mjs.map' \
   || fail "dist/seed.mjs não deveria estar na imagem de produção"
-SEED_DATABASE_URL="postgres://${PG_USER}:${PG_PASS}@db:5432/${PG_DB}"
+SEED_PROV_URL="postgres://finah_provisioner:${PROV_DB_PASS}@db:5432/${PG_DB}"
+SEED_PROV_CENTRAL_URL="postgres://finah_provisioner:${PROV_DB_PASS}@db:5432/finah_central"
+SEED_APP_URL="postgres://finah_app:${APP_DB_PASS}@db:5432/${PG_DB}"
+SEED_APP_CENTRAL_URL="postgres://finah_app:${APP_DB_PASS}@db:5432/finah_central"
 docker build --target build -q -t finah-seed-smoke:local . >/dev/null
 # Prova que o seed se recusa a rodar com NODE_ENV=production antes de conectar: sai com 1 e a mensagem é a da guarda
 # (qualquer outra falha, como imagem quebrada ou erro de conexão, não conta como recusa).
 seed_rc=0
 seed_err="$(docker run --rm --network "container:$(docker compose ps -q app)" \
-  -e NODE_ENV=production -e DATABASE_URL="$SEED_DATABASE_URL" \
+  -e NODE_ENV=production -e DATABASE_URL="$SEED_APP_URL" \
   finah-seed-smoke:local node dist/seed.mjs 2>&1 >/dev/null)" || seed_rc=$?
 [ "$seed_rc" = 1 ] || fail "seed com NODE_ENV=production deveria sair com 1 (saiu com $seed_rc)"
 case "$seed_err" in
@@ -64,7 +67,14 @@ case "$seed_err" in
 esac
 docker run --rm --network "container:$(docker compose ps -q app)" \
   -e NODE_ENV=development \
-  -e DATABASE_URL="$SEED_DATABASE_URL" \
+  -e DATABASE_URL="$SEED_PROV_URL" \
+  -e CENTRAL_DATABASE_URL="$SEED_PROV_CENTRAL_URL" \
+  finah-seed-smoke:local node dist/seed.mjs household
+docker run --rm --network "container:$(docker compose ps -q app)" \
+  -e NODE_ENV=development \
+  -e DATABASE_URL="$SEED_APP_URL" \
+  -e CENTRAL_DATABASE_URL="$SEED_APP_CENTRAL_URL" \
+  -e SEED_SKIP_HOUSEHOLD=1 \
   -e SEED_USER1_NAME="$SEED_USER1_NAME" \
   -e SEED_USER1_EMAIL="$SEED_USER1_EMAIL" \
   -e SEED_USER1_PASSWORD="$SEED_USER1_PASSWORD" \
@@ -78,27 +88,14 @@ docker run --rm --network "container:$(docker compose ps -q app)" \
   -e SEED_OPENING_BALANCE_DATE="$(envget SEED_OPENING_BALANCE_DATE)" \
   finah-seed-smoke:local node dist/seed.mjs
 docker rmi -f finah-seed-smoke:local >/dev/null 2>&1 || true
-echo "✓ seed ausente da imagem de produção, recusado em NODE_ENV=production e aplicado em dev"
+echo "✓ seed ausente da imagem de produção, recusado em NODE_ENV=production e aplicado em dev (Família + central)"
 
-# 2FA obrigatório (D64): ativa o 2FA dos dois usuários de teste com um código de recuperação conhecido
-# (gravado no formato anterior dos códigos, que o app ainda aceita). O login abaixo usa senha + esse código.
+# 2FA obrigatório (D64): ativa o 2FA dos dois usuários criados pelo seed no central com um código de recuperação
+# conhecido (o seed já gravou households, accounts e memberships sem cópia manual). O login usa senha + esse código.
 SMOKE_CODE="smok-etst"
 SMOKE_HASH="$(printf '%s' smoketst | sha256sum | cut -d' ' -f1)"
-docker compose exec -T backup psql -v ON_ERROR_STOP=1 -qc \
-  "update users set totp_enabled_at = now(), totp_secret = 'v1:smoke', recovery_code_hashes = array['$SMOKE_HASH']"
-
-# EDU-82: login lê e grava no finah_central (a migração 0003 já fechou o backfill com backfill_closed).
-# Popula o central com os mesmos 2 usuários fictícios do seed para validar o fluxo real de login da stack.
-{
-  printf "insert into households (id, db_name, status) values ('00000000-0000-4000-8000-000000000001', '%s', 'active') on conflict (id) do nothing;\n" "$PG_DB"
-  docker compose exec -T backup psql -v ON_ERROR_STOP=1 -X -q -tA -c "
-    select format(
-      'insert into accounts (id, email, name, password_hash, totp_secret, totp_enabled_at, recovery_code_hashes, session_version, created_at) values (%L, %L, %L, %L, %L, %L, %L::text[], %s, %L);'
-      || ' insert into memberships (account_id, household_id, role, joined_at) values (%L, ''00000000-0000-4000-8000-000000000001'', %L, %L);',
-      id, lower(email), name, password_hash, totp_secret, totp_enabled_at, recovery_code_hashes, session_version, created_at,
-      id, case when row_number() over (order by created_at asc, id asc) = 1 then 'titular' else 'conjuge' end, created_at
-    ) from users order by created_at asc, id asc"
-} | docker compose exec -T backup psql -d finah_central -v ON_ERROR_STOP=1 -X -q
+docker compose exec -T backup psql -d finah_central -v ON_ERROR_STOP=1 -qc \
+  "update accounts set totp_enabled_at = now(), totp_secret = 'v1:smoke', recovery_code_hashes = array['$SMOKE_HASH']"
 
 login() { # login <email> <senha> <nome esperado>
   rm -f "$JAR"
