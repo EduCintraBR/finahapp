@@ -326,7 +326,7 @@ export async function verifyDatabaseCatalog(tx: SqlExecutor, spec: CatalogAuditS
     `SELECT n.nspname || '.' || c.relname || '.' || t.tgname AS trigger_id,
             fn.nspname || '.' || p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')'
               || ' type=' || t.tgtype::int
-              || ' enabled=' || t.tgenabled
+              || ' enabled=' || t.tgenabled::text
               || ' when=' || CASE WHEN t.tgqual IS NULL THEN 'no' ELSE 'yes' END
               || ' cols=' || cardinality(t.tgattr::int2[])
               || ' body=' || encode(sha256(convert_to(p.prosrc, 'UTF8')), 'hex') AS descriptor

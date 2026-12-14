@@ -123,7 +123,7 @@ describe('migrate em N bancos, Postgres real (EDU-86a · E1–E5)', () => {
 
     // Central como no deploy: 1ª passada de privilégios, migrações como provisioner, 2ª passada.
     await createRestrictedDatabase(admin, CENTRAL);
-    await withDb(CENTRAL, (sql) => applyCentralGrants(sql));
+    await withDb(CENTRAL, (sql) => applyCentralGrants(sql, { verifyCatalog: false }));
     await runCentralStep('migrate', urlFor('postgres', ROLES.provisioner, PROV_PASS), { dbName: CENTRAL });
     await runCentralStep('grants', urlFor('postgres'), { dbName: CENTRAL });
 

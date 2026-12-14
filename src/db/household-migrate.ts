@@ -324,6 +324,8 @@ export interface HouseholdDatabasePrivilegesOptions {
   allowedExtensions?: ReadonlySet<string>;
   /** Gatilhos não-internos permitidos. Padrão: `HOUSEHOLD_ALLOWED_TRIGGERS`. */
   allowedTriggers?: ReadonlyMap<string, ExpectedTrigger>;
+  /** Confere o catálogo inteiro depois de aplicar (padrão: sim). Um passo antes das migrações passa `false`. */
+  verifyCatalog?: boolean;
 }
 
 /**
@@ -509,6 +511,7 @@ export async function applyHouseholdDatabasePrivileges(
       throw new Error(`Tabelas da Família ausentes: ${missing.join(', ')}.`);
     }
   }
+  if (options.verifyCatalog === false) return;
   await sql.begin('read only', async (tx) => {
     await verifyDatabaseCatalog(tx, buildHouseholdCatalogSpec(existing, options));
   });

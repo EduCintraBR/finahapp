@@ -197,6 +197,11 @@ export interface ApplyCentralGrantsOptions {
   allowedExtensions?: ReadonlySet<string>;
   /** Gatilhos não-internos permitidos no central. Padrão: `CENTRAL_ALLOWED_TRIGGERS`. */
   allowedTriggers?: ReadonlyMap<string, ExpectedTrigger>;
+  /**
+   * Confere o catálogo inteiro depois de aplicar (padrão: sim). O passo `prepare`, antes das migrações, só zera e
+   * reaplica: o banco ainda é o da versão anterior, e a conferência completa fica com o `grants`.
+   */
+  verifyCatalog?: boolean;
 }
 
 export const CENTRAL_SECURITY_DEFINER_FUNCTIONS: ReadonlySet<string> = new Set<string>();
@@ -357,6 +362,7 @@ export async function applyCentralGrants(
   if (options.requireAllTables && missing.size > 0) {
     throw new Error(`Tabelas ou colunas do central ausentes: ${[...missing].sort().join(', ')}.`);
   }
+  if (options.verifyCatalog === false) return;
   await sql.begin('read only', async (tx) => {
     await verifyDatabaseCatalog(tx, buildCentralCatalogSpec(columnsOf, options));
   });

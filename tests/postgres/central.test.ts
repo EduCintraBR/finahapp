@@ -346,7 +346,7 @@ describe('banco central e permissões C1 (EDU-80)', () => {
         SELECT has_database_privilege('public', ${PLAIN}, 'CONNECT') AS pub
       `;
       expect(pubBefore[0]?.pub).toBe(true);
-      await applyCentralGrants(plain);
+      await applyCentralGrants(plain, { verifyCatalog: false });
       const pubAfter = await admin<{ pub: boolean }[]>`
         SELECT has_database_privilege('public', ${PLAIN}, 'CONNECT') AS pub
       `;
@@ -1016,6 +1016,44 @@ describe('banco central e permissões C1 (EDU-80)', () => {
 
     // Depois da limpeza, o central segue passando.
     await applyCentralGrants(central, { requireAllTables: true });
+  });
+
+  it('central da versão anterior com trava diferente: prepare não confere, e prepare → migrate → grants corrige', async () => {
+    const [guardDef] = await central<{ def: string }[]>`
+      SELECT pg_get_functiondef('public.accounts_guard()'::regprocedure) AS def`;
+    const changed = 'Gatilhos diferentes do esperado: public.accounts.accounts_guard';
+    const dir = mkdtempSync(join(tmpdir(), 'finah-central-fix-'));
+    cpSync('drizzle-central', dir, { recursive: true });
+    const journalPath = join(dir, 'meta', '_journal.json');
+    const journal = JSON.parse(readFileSync(journalPath, 'utf8')) as {
+      entries: { idx: number; version: string; when: number; tag: string; breakpoints: boolean }[];
+    };
+    const last = journal.entries.at(-1)!;
+    const tag = '0099_central_fix_guard';
+    const when = last.when + 10_000;
+    journal.entries.push({ idx: last.idx + 1, version: last.version, when, tag, breakpoints: true });
+    writeFileSync(journalPath, JSON.stringify(journal, null, 2));
+    writeFileSync(join(dir, `${tag}.sql`), guardDef!.def);
+
+    // Banco como o de uma versão anterior: a trava com outro corpo.
+    await central.unsafe(
+      `CREATE OR REPLACE FUNCTION "public"."accounts_guard"() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$ BEGIN RETURN NEW; END $$`,
+    );
+    try {
+      await expect(applyCentralGrants(central, { requireAllTables: true })).rejects.toThrow(changed);
+      // O prepare só aperta permissões e não trava a publicação; a migração nova corrige a trava.
+      await runCentralStep('prepare', urlFor(FAMILY), { dbName: CENTRAL });
+      await runCentralStep('migrate', urlFor(FAMILY, ROLES.provisioner, PROV_PASS), {
+        dbName: CENTRAL,
+        migrationsFolder: dir,
+      });
+      await runCentralStep('grants', urlFor(FAMILY), { dbName: CENTRAL });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      await central.unsafe(guardDef!.def);
+      await central.unsafe(`DELETE FROM "drizzle"."__drizzle_migrations" WHERE created_at = $1`, [when]);
+    }
+    expect(await privilegeCatalog(central)).toEqual(EXPECTED_PRIVILEGES);
   });
 
   it('migrate do central: cada bloco roda com o ajuste padrão de texto, mesmo se o bloco anterior o mudar', async () => {
