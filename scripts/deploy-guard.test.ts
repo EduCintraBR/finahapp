@@ -428,6 +428,29 @@ describe.skipIf(!hasDocker)('rollback', () => {
     nothingChanged();
   });
 
+  it.each([
+    ['cópia da fase 0', COMPOSE_NEW, false],
+    ['1ª publicação (cópia antiga)', COMPOSE_OLD, true],
+  ])('se o mv do Compose falha, desfaz a imagem e o Compose fica (%s)', (_nome, yml, travada) => {
+    guardada(yml);
+    expect(guard(['start-publish', app, state]).status).toBe(0);
+    mkdirSync(join(dir, 'sem-mv'));
+    write(join(dir, 'sem-mv', 'mv'), '#!/usr/bin/env bash\nexit 1\n');
+    chmodSync(join(dir, 'sem-mv', 'mv'), 0o755);
+    const r = guard(['rollback', app, state], `${join(dir, 'sem-mv')}:`);
+    expect(r.status).toBe(1);
+    expect(out(r)).toContain('a imagem foi desfeita');
+    noSecrets(out(r));
+    expect(calls().match(/^tag .*$/gm)).toEqual([
+      'tag finah:previous finah:local',
+      'tag sha256:atual finah:local',
+    ]);
+    expect(calls()).not.toMatch(/compose up/);
+    expect(read(join(app, 'docker-compose.yml'))).toBe(COMPOSE_NEW + '# versão nova do deploy\n');
+    expect(existsSync(join(state, 'publicacao-pendente'))).toBe(true);
+    expect(existsSync(join(state, 'rollback-travado'))).toBe(travada);
+  });
+
   it('não deixa arquivo temporário no diretório do app', () => {
     guardada(COMPOSE_NEW);
     guard(['rollback', app, state]);
@@ -458,6 +481,19 @@ describe('deploy.yml', () => {
       'name: Grava a marca da fase 0',
     ].map(at);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
+  });
+
+  // Linha inteira do `run`: comando comentado, com `|| true` ou em passo que pode ser pulado não conta.
+  it.each([
+    ['Confere que o ramo traz o roles.mjs', 'run: bash scripts/deploy-guard.sh check-branch .'],
+    [
+      'Marca publicação em andamento',
+      `run: ssh vps "bash -s -- start-publish '$APP_DIR' '$STATE_DIR'" < scripts/deploy-guard.sh`,
+    ],
+  ])('o passo "%s" roda o comando, sem if nem continue-on-error', (nome, comando) => {
+    const passo = yml.slice(at(`- name: ${nome}`)).split('\n      - ')[0] ?? '';
+    expect(passo.split('\n').map((l) => l.trim())).toContain(comando);
+    expect(passo).not.toMatch(/^\s+(if|continue-on-error):/m);
   });
 
   it('a volta exige imagem e cópia do Compose guardadas e o envio iniciado', () => {
