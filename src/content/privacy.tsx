@@ -150,7 +150,8 @@ export const PRIVACY_SECTIONS: { id: string; title: string; body: ReactNode }[] 
           <li>
             <strong>Limpeza no Drive:</strong> na pasta de cada banco de dados, o Finah apaga sozinho as
             cópias com mais de 60 dias. As 7 mais novas sempre ficam, mesmo depois desse prazo. O que ele
-            apaga não passa pela lixeira do Drive.
+            apaga não passa pela lixeira do Drive. As cópias feitas antes da separação por Família ficam fora
+            dessa limpeza até o responsável apagá-las.
           </li>
         </ul>
         <p>
@@ -207,7 +208,8 @@ export const PRIVACY_SECTIONS: { id: string; title: string; body: ReactNode }[] 
         <li>
           <strong>Cópias no Google Drive:</strong> na pasta de cada banco de dados, as cópias com mais de 60
           dias são apagadas sozinhas, e as 7 mais novas sempre ficam. Por isso, um dado que saiu do banco
-          ainda pode existir em cópias antigas.
+          ainda pode existir em cópias antigas. As cópias feitas antes da separação por Família ficam fora
+          dessa limpeza até o responsável apagá-las.
         </li>
         <li>
           <strong>Registros técnicos:</strong> o servidor os guarda e os apaga automaticamente em rodízio, por
@@ -232,7 +234,8 @@ export const PRIVACY_SECTIONS: { id: string; title: string; body: ReactNode }[] 
         <p>
           Uma exclusão no banco do servidor não apaga na hora as cópias de backup que já existem nem os
           registros técnicos. As cópias saem quando as antigas são apagadas, no servidor e no Drive, como
-          explicado em <a href="#prazo">&quot;Por quanto tempo ficam&quot;</a>.
+          explicado em <a href="#prazo">&quot;Por quanto tempo ficam&quot;</a>. As cópias feitas antes da
+          separação por Família ficam fora dessa limpeza até o responsável apagá-las.
         </p>
       </>
     ),
