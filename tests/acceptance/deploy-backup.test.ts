@@ -48,11 +48,13 @@ const STUBS: Record<string, string> = {
   sleep: 'exit 0',
   docker: `
 case "$*" in
-  # renderização do Compose (conferência do deploy-guard, sem log): usuário do banco conforme o arquivo -f
+  # renderização do Compose (conferência do deploy-guard, sem log): usuário do banco conforme o arquivo -f e
+  # senhas conforme o --env-file
   *" config --format json"*)
-    for a; do [ "$prev" = -f ] && f="$a"; prev="$a"; done
+    for a; do [ "$prev" = -f ] && f="$a"; [ "$prev" = --env-file ] && e="$a"; prev="$a"; done
     if grep -q 'finah_app:' "$f"; then u=finah_app; else u=finah; fi
-    printf '{"services":{"app":{"environment":{"DATABASE_URL":"postgres://%s:x@db/f"}},"worker":{"environment":{"DATABASE_URL":"postgres://%s:x@db/f"}}}}' "$u" "$u"
+    v() { grep "^$1=" "$e" | cut -d= -f2-; }
+    printf '{"services":{"app":{"environment":{"DATABASE_URL":"postgres://%s:x@db/f"}},"worker":{"environment":{"DATABASE_URL":"postgres://%s:x@db/f"}},"db":{"environment":{"POSTGRES_PASSWORD":"%s"}},"migrate":{"environment":{"FINAH_APP_DB_PASSWORD":"%s","FINAH_PROVISIONER_DB_PASSWORD":"%s"}}}}' "$u" "$u" "$(v POSTGRES_PASSWORD)" "$(v FINAH_APP_DB_PASSWORD)" "$(v FINAH_PROVISIONER_DB_PASSWORD)"
     exit 0 ;;
 esac
 echo "docker $*" >> "$T/calls"
@@ -62,7 +64,7 @@ case "$*" in
   "image inspect finah:"*) [ -f "$T/images/\${3#finah:}" ] ;;
   "tag finah:"*) [ -z "\${TAG_FAILS:-}" ] && cp "$T/images/\${2#finah:}" "$T/images/\${3#finah:}" ;;
   "compose up -d --build"*) [ -z "\${BUILD_FAILS:-}" ] && echo nova > "$T/images/local" && echo nova > "$T/running" ;;
-  "compose up -d --no-build") cp "$T/images/local" "$T/running" ;;
+  "compose up -d --no-build --remove-orphans") cp "$T/images/local" "$T/running" ;;
   "compose ps"*) echo "app running healthy" ;;
   *) echo "docker: não esperado: $*" >&2; exit 98 ;;
 esac`,
