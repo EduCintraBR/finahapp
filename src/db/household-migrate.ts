@@ -1,11 +1,12 @@
 /**
- * Migrate em N bancos (EDU-86a, Famílias F1-7a): aplica `drizzle/` no banco de cada Família, uma de cada vez, grava
- * a versão aplicada em `households.schema_version` no central e reaplica os privilégios mínimos em cada Família.
+ * Migrate em N bancos (EDU-86a, Famílias F1-7a): aplica `drizzle/` no banco de cada Família, uma de cada vez,
+ * reaplica os privilégios mínimos, confere o catálogo fechado e grava a versão aplicada em
+ * `households.schema_version` no central.
  *
  * Docker: últimos dois passos do serviço one-shot `migrate`, cada um em subshell com só a credencial que precisa:
  *
- *   node dist/households.mjs migrate   finah_provisioner (nunca superusuário): aplica `drizzle/` e grava `schema_version`
- *   node dist/households.mjs grants    superusuário: reaplica donos/GRANTs em cada Família e confere fechado
+ *   node dist/households.mjs migrate   finah_provisioner (nunca superusuário): aplica `drizzle/` em cada Família
+ *   node dist/households.mjs grants    superusuário: reaplica donos/GRANTs, confere fechado e grava `schema_version`
  *
  * `DATABASE_URL` aponta para qualquer banco do cluster; o script troca só o nome do banco com a API `URL`.
  *
@@ -17,16 +18,31 @@
  * (EDU-87); `deleting` e `deleted` ficam de fora.
  */
 import { getTableName, isTable } from 'drizzle-orm';
-import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import postgres from 'postgres';
+import {
+  applySqlMigrations,
+  hasAppliedMigrationWhen,
+  MigrationStepError,
+  readExpectedMigration,
+} from './apply-migrations';
+import {
+  type CatalogAuditSpec,
+  DEFAULT_ALLOWED_EXTENSIONS,
+  HOUSEHOLD_ALLOWED_SCHEMAS,
+  HOUSEHOLD_ALLOWED_TRIGGERS,
+  HOUSEHOLD_DEFAULT_ACL_GRANTS,
+  normalizeFunctionSignature,
+  tableGrantKey,
+  verifyDatabaseCatalog,
+} from './catalog-audit';
 import { assertDatabaseName, CENTRAL_DB } from './central';
 import { centralDatabaseUrl } from './central-setup';
 import { quoteIdent, ROLES, sanitizeErrorMessage, transferSchemaObjectsOwner } from './roles';
 import * as householdSchema from './schema';
 import { readSchemaVersion } from './schema-version';
+
+export { MigrationStepError };
 
 export const HOUSEHOLD_STEPS = ['migrate', 'grants'] as const;
 export type HouseholdStep = (typeof HOUSEHOLD_STEPS)[number];
@@ -60,17 +76,6 @@ export class HouseholdMigrationLockError extends Error {
   constructor() {
     super('Outro migrate de Famílias já está em andamento.');
     this.name = 'HouseholdMigrationLockError';
-  }
-}
-
-export class MigrationStepError extends Error {
-  readonly migration: string;
-  override readonly cause: unknown;
-  constructor(migration: string, cause: unknown) {
-    super(cause instanceof Error ? cause.message : String(cause));
-    this.name = 'MigrationStepError';
-    this.migration = migration;
-    this.cause = cause;
   }
 }
 
@@ -143,8 +148,8 @@ export interface HouseholdMigrationDeps {
   listHouseholds(): Promise<HouseholdTarget[]>;
   /** Aplica as migrações no banco da Família. Lança se falhar. */
   migrateHousehold(household: HouseholdTarget): Promise<void>;
-  /** Grava no central a versão que a Família tem agora (só pós-commit da migração). */
-  recordSchemaVersion(householdId: string, version: string): Promise<void>;
+  /** Opcional: no fluxo real a versão é gravada no passo `grants`, depois da conferência do catálogo. */
+  recordSchemaVersion?: (householdId: string, version: string) => Promise<void>;
   centralDb?: string;
   log?: (line: string) => void;
 }
@@ -170,7 +175,9 @@ export async function migrateHouseholds(
     try {
       assertHouseholdDatabaseName(household.dbName, centralDb);
       await deps.migrateHousehold(household);
-      await deps.recordSchemaVersion(household.id, version);
+      if (deps.recordSchemaVersion) {
+        await deps.recordSchemaVersion(household.id, version);
+      }
       report.migrated.push({ householdId: household.id, dbName: household.dbName });
       log(`[households] migrate ok household=${household.id} version=${version}.`);
     } catch (err) {
@@ -190,73 +197,12 @@ export async function migrateHouseholds(
   return report;
 }
 
-interface JournalFile {
-  entries: readonly { tag: string; when: number }[];
-}
-
-interface ParsedMigration {
-  tag: string;
-  when: number;
-  hash: string;
-  statements: string[];
-}
-
-function readMigrations(migrationsFolder: string): ParsedMigration[] {
-  const journal = JSON.parse(
-    readFileSync(join(migrationsFolder, 'meta', '_journal.json'), 'utf8'),
-  ) as JournalFile;
-  return journal.entries.map((entry) => {
-    const content = readFileSync(join(migrationsFolder, `${entry.tag}.sql`), 'utf8');
-    return {
-      tag: entry.tag,
-      when: entry.when,
-      hash: createHash('sha256').update(content).digest('hex'),
-      statements: content.split('--> statement-breakpoint'),
-    };
-  });
-}
-
 /**
  * Aplica as migrações pendentes de `migrationsFolder` no mesmo formato e transação única do Drizzle
  * (`drizzle.__drizzle_migrations`, hash SHA-256, `created_at = when`), guardando o `tag` da migração se falhar (E5).
  */
-export async function applyHouseholdMigrations(sql: postgres.Sql, migrationsFolder: string): Promise<void> {
-  const migrations = readMigrations(migrationsFolder);
-  await sql.unsafe(`CREATE SCHEMA IF NOT EXISTS "drizzle"`);
-  await sql.unsafe(`
-    CREATE TABLE IF NOT EXISTS "drizzle"."__drizzle_migrations" (
-      id SERIAL PRIMARY KEY,
-      hash text NOT NULL,
-      created_at bigint
-    )
-  `);
-  const [last] = await sql.unsafe<{ created_at: string | number | null }[]>(
-    `SELECT created_at FROM "drizzle"."__drizzle_migrations" ORDER BY created_at DESC LIMIT 1`,
-  );
-  const lastWhen = last?.created_at != null ? Number(last.created_at) : null;
-
-  let currentTag = '-';
-  try {
-    await sql.begin(async (tx) => {
-      for (const m of migrations) {
-        if (lastWhen !== null && lastWhen >= m.when) continue;
-        currentTag = m.tag;
-        for (const stmt of m.statements) {
-          if (stmt.trim().length > 0) {
-            // Cada bloco é lido com o ajuste padrão de texto, o mesmo que a conferência das migrações supõe.
-            await tx.unsafe('SET LOCAL standard_conforming_strings = on');
-            await tx.unsafe(stmt);
-          }
-        }
-        await tx.unsafe(
-          `INSERT INTO "drizzle"."__drizzle_migrations" ("hash", "created_at") VALUES ($1, $2)`,
-          [m.hash, m.when],
-        );
-      }
-    });
-  } catch (err) {
-    throw new MigrationStepError(currentTag, err);
-  }
+export function applyHouseholdMigrations(sql: postgres.Sql, migrationsFolder: string): Promise<void> {
+  return applySqlMigrations(sql, migrationsFolder);
 }
 
 async function withCentralAdvisoryLock<T>(
@@ -305,8 +251,8 @@ export interface HouseholdMigrationOptions {
 }
 
 /**
- * Passo `migrate`: roda como `finah_provisioner` (nunca superusuário), segura a trava global no central,
- * aplica `drizzle/` em cada Família e grava `schema_version` só após o commit da migração.
+ * Passo `migrate`: roda como `finah_provisioner` (nunca superusuário), segura a trava global no central
+ * e aplica `drizzle/` em cada Família. `schema_version` só avança no passo `grants`, após a conferência.
  */
 export async function migrateAllHouseholds(
   databaseUrl: string,
@@ -353,12 +299,6 @@ export async function migrateAllHouseholds(
               await hhConn.end();
             }
           },
-          recordSchemaVersion: async (householdId, v) => {
-            await conn.unsafe(
-              `UPDATE "public"."households" SET schema_version = $1, updated_at = now() WHERE id = $2`,
-              [v, householdId],
-            );
-          },
           log: options.log,
         },
         version,
@@ -375,22 +315,79 @@ export interface HouseholdDatabasePrivilegesOptions {
   requireAllTables?: boolean;
   /** Lista de tabelas exigidas quando `requireAllTables` é verdadeiro. Padrão: `HOUSEHOLD_SCHEMA_TABLES`. */
   expectedTables?: readonly string[];
-  /** Funções `SECURITY DEFINER` aceitas em `public`, por assinatura (`nome(tipos)`). Padrão: `SECURITY_DEFINER_REVIEWED_FUNCTIONS`. */
+  /** Funções `SECURITY DEFINER` aceitas, por assinatura (`schema.nome(tipos)` ou `nome(tipos)` em `public`). */
   securityDefinerFunctions?: ReadonlySet<string>;
+  /** Funções em `public` com `EXECUTE` permitido a `finah_app`, por assinatura. Padrão: vazio. */
+  appExecuteFunctions?: ReadonlySet<string>;
+  /** Extensões permitidas. Padrão: `DEFAULT_ALLOWED_EXTENSIONS`. */
+  allowedExtensions?: ReadonlySet<string>;
+  /** Gatilhos não-internos permitidos. Padrão: `HOUSEHOLD_ALLOWED_TRIGGERS`. */
+  allowedTriggers?: ReadonlySet<string>;
 }
 
 /**
- * Funções `SECURITY DEFINER` de `public` revisadas pela Cibersecurity, por assinatura (`nome(tipos)`), para uma
+ * Funções `SECURITY DEFINER` revisadas pela Cibersecurity, por assinatura (`schema.nome(tipos)`), para uma
  * sobrecarga não herdar a revisão de outra. Fora desta lista, o passo `grants` falha fechado. Hoje vazia: as
  * migrações das Famílias não criam funções.
  */
 export const SECURITY_DEFINER_REVIEWED_FUNCTIONS: ReadonlySet<string> = new Set<string>();
 
+/** Funções em `public` com `EXECUTE` permitido a `finah_app`. Hoje vazia. */
+export const HOUSEHOLD_APP_EXECUTE_FUNCTIONS: ReadonlySet<string> = new Set<string>();
+
+/** Monta a especificação esperada do catálogo de uma Família a partir das tabelas presentes em `public`. */
+export function buildHouseholdCatalogSpec(
+  existingPublicTables: ReadonlySet<string>,
+  options: Pick<
+    HouseholdDatabasePrivilegesOptions,
+    'securityDefinerFunctions' | 'appExecuteFunctions' | 'allowedExtensions' | 'allowedTriggers'
+  > = {},
+): CatalogAuditSpec {
+  const expectedTableAndColumnGrants = new Set<string>();
+  for (const table of existingPublicTables) {
+    const privs =
+      table === 'audit_log'
+        ? (['SELECT', 'INSERT'] as const)
+        : (['SELECT', 'INSERT', 'UPDATE', 'DELETE'] as const);
+    for (const priv of privs) {
+      expectedTableAndColumnGrants.add(tableGrantKey('public', table, ROLES.app, priv));
+    }
+  }
+  return {
+    allowedSchemas: HOUSEHOLD_ALLOWED_SCHEMAS,
+    schemaOwners: {
+      public: ROLES.provisioner,
+      drizzle: ROLES.provisioner,
+      pgboss: ROLES.app,
+    },
+    largeObjectOwner: ROLES.provisioner,
+    databaseGrants: {
+      [ROLES.app]: ['CONNECT'],
+      [ROLES.provisioner]: ['CONNECT', 'CREATE'],
+    },
+    schemaGrants: {
+      public: { [ROLES.app]: ['USAGE'] },
+      drizzle: {},
+      pgboss: {},
+    },
+    expectedTableAndColumnGrants,
+    sequenceGrantsBySchema: {
+      public: { [ROLES.app]: ['SELECT', 'USAGE'] },
+      drizzle: {},
+      pgboss: {},
+    },
+    appExecuteFunctions: options.appExecuteFunctions ?? HOUSEHOLD_APP_EXECUTE_FUNCTIONS,
+    securityDefinerFunctions: options.securityDefinerFunctions ?? SECURITY_DEFINER_REVIEWED_FUNCTIONS,
+    allowedExtensions: options.allowedExtensions ?? DEFAULT_ALLOWED_EXTENSIONS,
+    allowedTriggers: options.allowedTriggers ?? HOUSEHOLD_ALLOWED_TRIGGERS,
+    allowedDefaultAclGrants: HOUSEHOLD_DEFAULT_ACL_GRANTS,
+  };
+}
+
 /**
  * Reaplica donos e privilégios mínimos num banco de Família (E2), sem criar/alterar papéis nem ler senhas.
- * Exige superusuário e confere fechado: todas as tabelas esperadas presentes, `audit_log` append-only,
- * `finah_app` com exatamente os privilégios esperados em todas as tabelas de `public`, `finah_admin`/`PUBLIC`
- * sem `CONNECT` nem acesso às tabelas nem `EXECUTE` nas funções, e nenhuma `SECURITY DEFINER` fora da lista revisada.
+ * Exige superusuário e confere fechado todo o catálogo (schemas, donos, ACLs explícitas, funções, extensões,
+ * regras, gatilhos, privilégios padrão e large objects).
  */
 export async function applyHouseholdDatabasePrivileges(
   sql: postgres.Sql,
@@ -398,7 +395,8 @@ export async function applyHouseholdDatabasePrivileges(
 ): Promise<void> {
   const requireAllTables = options.requireAllTables ?? true;
   const expectedTables = options.expectedTables ?? HOUSEHOLD_SCHEMA_TABLES;
-  const securityDefinerFunctions = options.securityDefinerFunctions ?? SECURITY_DEFINER_REVIEWED_FUNCTIONS;
+  const appExecuteFunctions = options.appExecuteFunctions ?? HOUSEHOLD_APP_EXECUTE_FUNCTIONS;
+  const normalizedAppExec = new Set([...appExecuteFunctions].map(normalizeFunctionSignature));
 
   await sql.begin(async (tx) => {
     const [ctx] = await tx.unsafe<{ is_superuser: boolean; db_name: string }[]>(
@@ -438,11 +436,26 @@ export async function applyHouseholdDatabasePrivileges(
     await tx.unsafe(`REVOKE ALL ON ALL SEQUENCES IN SCHEMA "public" FROM PUBLIC, ${appIdent}, ${adminIdent}`);
     await tx.unsafe(`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA "public" TO ${appIdent}`);
 
-    // Funções: o Postgres dá EXECUTE a PUBLIC por padrão. Um GRANT explícito a `finah_app` numa migração fica.
-    // Gatilho não confere EXECUTE ao disparar.
-    await tx.unsafe(`REVOKE ALL ON ALL ROUTINES IN SCHEMA "public" FROM PUBLIC, ${adminIdent}`);
+    // Funções: zera PUBLIC, finah_app e finah_admin em public e drizzle; reaplica só a lista fechada em public.
+    await tx.unsafe(`REVOKE ALL ON ALL ROUTINES IN SCHEMA "public" FROM PUBLIC, ${appIdent}, ${adminIdent}`);
+    if (normalizedAppExec.size > 0) {
+      const publicRoutines = await tx.unsafe<{ regproc: string; signature: string }[]>(
+        `SELECT p.oid::regprocedure::text AS regproc,
+                n.nspname || '.' || p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' AS signature
+           FROM pg_proc p
+           JOIN pg_namespace n ON n.oid = p.pronamespace
+          WHERE n.nspname = 'public'
+          ORDER BY signature`,
+      );
+      for (const r of publicRoutines) {
+        if (normalizedAppExec.has(r.signature)) {
+          await tx.unsafe(`GRANT EXECUTE ON ROUTINE ${r.regproc} TO ${appIdent}`);
+        }
+      }
+    }
     // Sem IN SCHEMA: o EXECUTE de PUBLIC é padrão global e não sai com ALTER DEFAULT PRIVILEGES de um esquema.
     await tx.unsafe(`ALTER DEFAULT PRIVILEGES FOR ROLE ${provIdent} REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC`);
+    await tx.unsafe(`ALTER DEFAULT PRIVILEGES FOR ROLE ${appIdent} REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC`);
 
     const existingRows = await tx.unsafe<{ relname: string }[]>(
       `SELECT c.relname
@@ -476,12 +489,14 @@ export async function applyHouseholdDatabasePrivileges(
     await tx.unsafe(
       `REVOKE ALL ON ALL SEQUENCES IN SCHEMA "drizzle" FROM PUBLIC, ${appIdent}, ${adminIdent}`,
     );
+    await tx.unsafe(`REVOKE ALL ON ALL ROUTINES IN SCHEMA "drizzle" FROM PUBLIC, ${appIdent}, ${adminIdent}`);
 
     await tx.unsafe(`REVOKE ALL ON SCHEMA "pgboss" FROM PUBLIC, ${adminIdent}`);
     await tx.unsafe(`REVOKE ALL ON ALL TABLES IN SCHEMA "pgboss" FROM PUBLIC, ${adminIdent}`);
     await tx.unsafe(`REVOKE ALL ON ALL SEQUENCES IN SCHEMA "pgboss" FROM PUBLIC, ${adminIdent}`);
+    await tx.unsafe(`REVOKE ALL ON ALL ROUTINES IN SCHEMA "pgboss" FROM PUBLIC, ${adminIdent}`);
 
-    // Conferência fechada: tabelas esperadas e privilégios efetivos no catálogo do Postgres.
+    // Conferência fechada: tabelas esperadas e catálogo completo do Postgres.
     if (requireAllTables) {
       const missing = expectedTables.filter((t) => !existing.has(t));
       if (missing.length > 0) {
@@ -489,66 +504,7 @@ export async function applyHouseholdDatabasePrivileges(
       }
     }
 
-    const [dbCheck] = await tx.unsafe<{ admin_connect: boolean; public_connect: boolean }[]>(
-      `SELECT has_database_privilege($1, current_database(), 'CONNECT') AS admin_connect,
-              has_database_privilege('public', current_database(), 'CONNECT') AS public_connect`,
-      [ROLES.admin],
-    );
-    if (dbCheck?.admin_connect || dbCheck?.public_connect) {
-      throw new Error('Privilégio CONNECT indevido no banco da Família.');
-    }
-
-    const routines = await tx.unsafe<{ signature: string; definer: boolean; bad_execute: boolean }[]>(
-      `SELECT p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' AS signature,
-              p.prosecdef AS definer,
-              has_function_privilege('public', p.oid, 'EXECUTE')
-                OR has_function_privilege($1, p.oid, 'EXECUTE') AS bad_execute
-         FROM pg_proc p
-         JOIN pg_namespace n ON n.oid = p.pronamespace
-        WHERE n.nspname = 'public'
-        ORDER BY signature`,
-      [ROLES.admin],
-    );
-    const unreviewed = routines.filter((r) => r.definer && !securityDefinerFunctions.has(r.signature));
-    if (unreviewed.length > 0) {
-      throw new Error(
-        `Funções SECURITY DEFINER fora da lista revisada: ${unreviewed.map((r) => r.signature).join(', ')}.`,
-      );
-    }
-    const openRoutines = routines.filter((r) => r.bad_execute);
-    if (openRoutines.length > 0) {
-      throw new Error(
-        `Privilégio EXECUTE indevido nas funções: ${openRoutines.map((r) => r.signature).join(', ')}.`,
-      );
-    }
-
-    const privCheck = await tx.unsafe<{ relname: string; bad: boolean }[]>(
-      `SELECT c.relname,
-              CASE
-                WHEN c.relname = 'audit_log' THEN NOT (
-                  has_table_privilege($1, c.oid, 'SELECT')
-                  AND has_table_privilege($1, c.oid, 'INSERT')
-                  AND NOT has_table_privilege($1, c.oid, 'UPDATE')
-                  AND NOT has_table_privilege($1, c.oid, 'DELETE')
-                )
-                ELSE NOT (
-                  has_table_privilege($1, c.oid, 'SELECT')
-                  AND has_table_privilege($1, c.oid, 'INSERT')
-                  AND has_table_privilege($1, c.oid, 'UPDATE')
-                  AND has_table_privilege($1, c.oid, 'DELETE')
-                )
-              END
-              OR has_table_privilege($2, c.oid, 'SELECT')
-              OR has_table_privilege('public', c.oid, 'SELECT') AS bad
-         FROM pg_class c
-         JOIN pg_namespace n ON n.oid = c.relnamespace
-        WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')`,
-      [ROLES.app, ROLES.admin],
-    );
-    const mismatched = privCheck.filter((r) => r.bad).map((r) => r.relname);
-    if (mismatched.length > 0) {
-      throw new Error(`Privilégios incorretos nas tabelas: ${mismatched.join(', ')}.`);
-    }
+    await verifyDatabaseCatalog(tx, buildHouseholdCatalogSpec(existing, options));
   });
 }
 
@@ -557,6 +513,10 @@ export interface HouseholdGrantsOptions {
   migrationsFolder?: string;
   requireAllTables?: boolean;
   expectedTables?: readonly string[];
+  securityDefinerFunctions?: ReadonlySet<string>;
+  appExecuteFunctions?: ReadonlySet<string>;
+  allowedExtensions?: ReadonlySet<string>;
+  allowedTriggers?: ReadonlySet<string>;
   log?: (line: string) => void;
 }
 
@@ -566,9 +526,9 @@ export interface HouseholdGrantsReport {
 }
 
 /**
- * Passo `grants`: roda como superusuário em subshell própria, segura a mesma trava do central e reaplica
- * `applyHouseholdDatabasePrivileges` em cada Família `active`/`blocked`. Exige todas as tabelas esperadas nas
- * Famílias na versão da imagem (falha fechado).
+ * Passo `grants`: roda como superusuário em subshell própria, segura a mesma trava do central, reaplica
+ * `applyHouseholdDatabasePrivileges` em cada Família `active`/`blocked` e só avança `schema_version` no
+ * central depois que a conferência do catálogo passa.
  */
 export async function applyAllHouseholdGrants(
   databaseUrl: string,
@@ -576,7 +536,7 @@ export async function applyAllHouseholdGrants(
 ): Promise<HouseholdGrantsReport> {
   const migrationsFolder = options.migrationsFolder ?? process.env.MIGRATIONS_DIR ?? 'drizzle';
   const centralDb = options.centralDb ?? CENTRAL_DB;
-  const expectedVersion = readSchemaVersion(migrationsFolder);
+  const expected = readExpectedMigration(migrationsFolder);
   const log = options.log ?? (() => {});
   const open = (dbName: string) =>
     postgres(centralDatabaseUrl(databaseUrl, dbName), { max: 1, onnotice: () => {} });
@@ -597,6 +557,7 @@ export async function applyAllHouseholdGrants(
         try {
           assertHouseholdDatabaseName(household.dbName, centralDb);
           const hhConn = open(household.dbName);
+          let hasMigrations = false;
           try {
             const [hhCtx] = await hhConn.unsafe<{ db_name: string }[]>(
               `SELECT current_database() AS db_name`,
@@ -604,13 +565,26 @@ export async function applyAllHouseholdGrants(
             if (hhCtx?.db_name !== household.dbName) {
               throw new Error('Banco conectado difere do esperado.');
             }
-            const requireAllTables = options.requireAllTables ?? household.schemaVersion === expectedVersion;
+            hasMigrations = await hasAppliedMigrationWhen(hhConn, expected.when);
+            const requireAllTables = options.requireAllTables ?? hasMigrations;
             await applyHouseholdDatabasePrivileges(hhConn, {
               requireAllTables,
               expectedTables: options.expectedTables,
+              securityDefinerFunctions: options.securityDefinerFunctions,
+              appExecuteFunctions: options.appExecuteFunctions,
+              allowedExtensions: options.allowedExtensions,
+              allowedTriggers: options.allowedTriggers,
             });
           } finally {
             await hhConn.end();
+          }
+          if (hasMigrations) {
+            await conn.unsafe(
+              `UPDATE "public"."households"
+                  SET schema_version = $1, updated_at = now()
+                WHERE id = $2 AND schema_version IS DISTINCT FROM $1`,
+              [expected.version, household.id],
+            );
           }
           report.applied.push({ householdId: household.id, dbName: household.dbName });
           log(`[households] grants ok household=${household.id}.`);

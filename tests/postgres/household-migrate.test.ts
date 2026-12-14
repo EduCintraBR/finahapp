@@ -9,16 +9,20 @@ import { randomBytes } from 'node:crypto';
 import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PgBoss } from 'pg-boss';
 import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { verifyDatabaseCatalog } from '@/db/catalog-audit';
 import { applyCentralGrants, createRestrictedDatabase } from '@/db/central';
 import { runCentralStep } from '@/db/central-setup';
 import {
   applyAllHouseholdGrants,
   applyHouseholdDatabasePrivileges,
+  buildHouseholdCatalogSpec,
   HOUSEHOLD_MIGRATE_LOCK_KEY,
   HouseholdMigrationLockError,
   migrateAllHouseholds,
+  runHouseholdsCli,
 } from '@/db/household-migrate';
 import { applyRoles, ROLES } from '@/db/roles';
 import { EXPECTED_SCHEMA_VERSION, householdNeedsMaintenance } from '@/db/schema-version';
@@ -169,14 +173,14 @@ describe('migrate em N bancos, Postgres real (EDU-86a · E1–E5)', () => {
     expect(logText).not.toContain('postgres://');
     expect(logText).not.toContain(BROKEN);
 
+    // C2: `schema_version` ainda não avança no passo `migrate`; só depois que `grants` e a conferência passam.
     expect(await versions()).toEqual({
-      [OK_A]: EXPECTED_SCHEMA_VERSION,
+      [OK_A]: null,
       [BROKEN]: null,
-      [BLOCKED]: EXPECTED_SCHEMA_VERSION,
+      [BLOCKED]: null,
       [PROVISIONING]: null,
       [DELETING]: null,
     });
-    expect(householdNeedsMaintenance({ schemaVersion: (await versions())[BROKEN] ?? null })).toBe(true);
 
     expect(await appliedCount(OK_A)).toBe(MIGRATIONS);
     expect(await appliedCount(BLOCKED)).toBe(MIGRATIONS);
@@ -205,6 +209,16 @@ describe('migrate em N bancos, Postgres real (EDU-86a · E1–E5)', () => {
     const grantsFirst = await applyAllHouseholdGrants(adminUrl(), { centralDb: CENTRAL });
     expect(grantsFirst.failed).toEqual([]);
     expect(grantsFirst.applied.map((a) => a.dbName)).toEqual([OK_A, BROKEN, BLOCKED]);
+
+    // Agora sim `schema_version` avançou apenas nas Famílias que migraram e passaram na conferência.
+    expect(await versions()).toEqual({
+      [OK_A]: EXPECTED_SCHEMA_VERSION,
+      [BROKEN]: null,
+      [BLOCKED]: EXPECTED_SCHEMA_VERSION,
+      [PROVISIONING]: null,
+      [DELETING]: null,
+    });
+    expect(householdNeedsMaintenance({ schemaVersion: (await versions())[BROKEN] ?? null })).toBe(true);
 
     for (const db of [OK_A, BLOCKED]) {
       const [auditPriv] = await withDb(
@@ -235,11 +249,12 @@ describe('migrate em N bancos, Postgres real (EDU-86a · E1–E5)', () => {
     expect(second.failed).toEqual([]);
     expect(second.migrated.map((m) => m.dbName)).toEqual([OK_A, BROKEN, BLOCKED]);
     expect(await appliedCount(BROKEN)).toBe(MIGRATIONS);
-    expect((await versions())[BROKEN]).toBe(EXPECTED_SCHEMA_VERSION);
+    expect((await versions())[BROKEN]).toBeNull();
 
     const grantsSecond = await applyAllHouseholdGrants(adminUrl(), { centralDb: CENTRAL });
     expect(grantsSecond.failed).toEqual([]);
     expect(grantsSecond.applied.map((a) => a.dbName)).toEqual([OK_A, BROKEN, BLOCKED]);
+    expect((await versions())[BROKEN]).toBe(EXPECTED_SCHEMA_VERSION);
   });
 
   it('E1: linha em households com db_name=finah_central ou postgres é pulada sem conectar nem migrar', async () => {
@@ -380,8 +395,14 @@ describe('migrate em N bancos, Postgres real (EDU-86a · E1–E5)', () => {
       expect(await canExecute('public', 'e2_fn_old')).toBe(false);
       expect(await canExecute('finah_app', 'e2_fn_old')).toBe(false);
       expect(await canExecute('finah_admin', 'e2_fn_old')).toBe(false);
-      // GRANT explícito a finah_app numa migração continua valendo.
+      // Fora da lista fechada, EXECUTE de finah_app é zerado; na lista, é mantido.
+      expect(await canExecute('finah_app', 'e2_fn_app')).toBe(false);
+      await withDb(OK_A, (sql) =>
+        applyHouseholdDatabasePrivileges(sql, { appExecuteFunctions: new Set(['public.e2_fn_app()']) }),
+      );
       expect(await canExecute('finah_app', 'e2_fn_app')).toBe(true);
+      await withDb(OK_A, (sql) => applyHouseholdDatabasePrivileges(sql));
+      expect(await canExecute('finah_app', 'e2_fn_app')).toBe(false);
 
       // Função criada depois do passo grants já nasce sem EXECUTE para PUBLIC.
       await asProvisioner(`CREATE FUNCTION "public"."e2_fn_new"() RETURNS int LANGUAGE sql AS 'SELECT 3'`);
@@ -391,28 +412,45 @@ describe('migrate em N bancos, Postgres real (EDU-86a · E1–E5)', () => {
         `CREATE FUNCTION "public"."e2_definer_probe"() RETURNS int LANGUAGE sql SECURITY DEFINER AS 'SELECT 4'`,
       );
       await expect(withDb(OK_A, (sql) => applyHouseholdDatabasePrivileges(sql))).rejects.toThrow(
-        'Funções SECURITY DEFINER fora da lista revisada: e2_definer_probe().',
+        'Funções SECURITY DEFINER fora da lista revisada: public.e2_definer_probe().',
       );
-      // Na lista revisada, passa e também fica sem EXECUTE para PUBLIC.
+      // Mesmo na lista revisada, sem search_path fixo reprova (A5).
+      await expect(
+        withDb(OK_A, (sql) =>
+          applyHouseholdDatabasePrivileges(sql, {
+            securityDefinerFunctions: new Set(['public.e2_definer_probe()']),
+          }),
+        ),
+      ).rejects.toThrow('Funções SECURITY DEFINER sem search_path fixo: public.e2_definer_probe().');
+
+      // Com search_path fixo e na lista revisada, passa e fica sem EXECUTE para PUBLIC.
+      await asProvisioner(
+        `ALTER FUNCTION "public"."e2_definer_probe"() SET search_path = pg_catalog, pg_temp`,
+      );
       await withDb(OK_A, (sql) =>
-        applyHouseholdDatabasePrivileges(sql, { securityDefinerFunctions: new Set(['e2_definer_probe()']) }),
+        applyHouseholdDatabasePrivileges(sql, {
+          securityDefinerFunctions: new Set(['public.e2_definer_probe()']),
+        }),
       );
       expect(await canExecute('public', 'e2_definer_probe')).toBe(false);
 
       // A revisão de uma assinatura não libera uma sobrecarga com o mesmo nome.
       await asProvisioner(
-        `CREATE FUNCTION "public"."e2_definer_probe"(int) RETURNS int LANGUAGE sql SECURITY DEFINER AS 'SELECT 5'`,
+        `CREATE FUNCTION "public"."e2_definer_probe"(int) RETURNS int LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS 'SELECT 5'`,
       );
       await expect(
         withDb(OK_A, (sql) =>
           applyHouseholdDatabasePrivileges(sql, {
-            securityDefinerFunctions: new Set(['e2_definer_probe()']),
+            securityDefinerFunctions: new Set(['public.e2_definer_probe()']),
           }),
         ),
-      ).rejects.toThrow('Funções SECURITY DEFINER fora da lista revisada: e2_definer_probe(integer).');
+      ).rejects.toThrow('Funções SECURITY DEFINER fora da lista revisada: public.e2_definer_probe(integer).');
       await withDb(OK_A, (sql) =>
         applyHouseholdDatabasePrivileges(sql, {
-          securityDefinerFunctions: new Set(['e2_definer_probe()', 'e2_definer_probe(integer)']),
+          securityDefinerFunctions: new Set([
+            'public.e2_definer_probe()',
+            'public.e2_definer_probe(integer)',
+          ]),
         }),
       );
       const overloadPublicExecute = await withDb(
@@ -571,5 +609,543 @@ describe('migrate em N bancos, Postgres real (EDU-86a · E1–E5)', () => {
     } finally {
       await app.end();
     }
+  });
+
+  it('papéis do Finah não têm ADMIN OPTION em nenhum papel do cluster', async () => {
+    const [row] = await admin<{ n: number }[]>`
+      SELECT count(*)::int AS n
+        FROM pg_auth_members m
+        JOIN pg_roles r ON r.oid = m.member
+       WHERE r.rolname IN (${ROLES.provisioner}, ${ROLES.app}, ${ROLES.admin})
+         AND m.admin_option
+    `;
+    expect(row!.n).toBe(0);
+  });
+
+  it('catálogo: sem falso positivo com pg-boss inicializado no schema pgboss', async () => {
+    const boss = new PgBoss({
+      connectionString: urlFor(OK_A, ROLES.app, APP_PASS),
+      schema: 'pgboss',
+      createSchema: false,
+    });
+    await boss.start();
+    await boss.stop({ graceful: false });
+
+    // Funções e tabelas do pg-boss ficam sem EXECUTE de PUBLIC e passam na conferência fechada.
+    await withDb(OK_A, (sql) => applyHouseholdDatabasePrivileges(sql));
+    const [openPgBoss] = await withDb(
+      OK_A,
+      (sql) =>
+        sql<{ n: number }[]>`
+        SELECT count(*)::int AS n
+          FROM pg_proc p
+          JOIN pg_namespace n ON n.oid = p.pronamespace
+         WHERE n.nspname = 'pgboss'
+           AND has_function_privilege('public', p.oid, 'EXECUTE')`,
+    );
+    expect(openPgBoss!.n).toBe(0);
+  });
+
+  it('catálogo (grants consertou): privilégio extra em public é zerado no passo grants e a versão avança', async () => {
+    const tempDir = makeTempMigrationsWithExtra(
+      '0099_cat_grants_conserta',
+      [
+        `GRANT SELECT ON TABLE "public"."users" TO PUBLIC;`,
+        `GRANT UPDATE ON TABLE "public"."audit_log" TO "finah_app";`,
+        `GRANT SELECT ON TABLE "public"."users" TO U&"\\0070ublic";`,
+        `-- ajuste\rGRANT INSERT ON TABLE "public"."users" TO PUBLIC;`,
+        `DO 'BEGIN GRANT SELECT ON TABLE "public"."users" TO "finah_admin"; END';`,
+      ].join('\n--> statement-breakpoint\n'),
+    );
+    try {
+      const mig = await migrateAllHouseholds(provisionerUrl(), {
+        centralDb: CENTRAL,
+        migrationsFolder: tempDir,
+      });
+      expect(mig.failed).toEqual([]);
+      // C2: versão ainda não avançou antes do passo grants.
+      expect((await versions())[OK_A]).toBe(EXPECTED_SCHEMA_VERSION);
+
+      // Confirma que o privilégio estava presente antes do passo grants.
+      const before = await withDb(
+        OK_A,
+        async (sql) =>
+          (
+            await sql<{ pub: boolean; upd: boolean; adm: boolean }[]>`
+            SELECT has_table_privilege('public', 'public.users', 'SELECT') AS pub,
+                   has_table_privilege('finah_app', 'public.audit_log', 'UPDATE') AS upd,
+                   has_table_privilege('finah_admin', 'public.users', 'SELECT') AS adm`
+          )[0]!,
+      );
+      expect(before).toEqual({ pub: true, upd: true, adm: true });
+
+      const grants = await applyAllHouseholdGrants(adminUrl(), {
+        centralDb: CENTRAL,
+        migrationsFolder: tempDir,
+      });
+      expect(grants.failed).toEqual([]);
+      expect((await versions())[OK_A]).toBe('0099_cat_grants_conserta');
+
+      // Privilégios sumiram no catálogo.
+      const after = await withDb(
+        OK_A,
+        async (sql) =>
+          (
+            await sql<{ pub: boolean; upd: boolean; adm: boolean }[]>`
+            SELECT has_table_privilege('public', 'public.users', 'SELECT') AS pub,
+                   has_table_privilege('finah_app', 'public.audit_log', 'UPDATE') AS upd,
+                   has_table_privilege('finah_admin', 'public.users', 'SELECT') AS adm`
+          )[0]!,
+      );
+      expect(after).toEqual({ pub: false, upd: false, adm: false });
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+      for (const db of FAMILIES) {
+        await withDb(db, (sql) =>
+          sql.unsafe(
+            `DELETE FROM "drizzle"."__drizzle_migrations" WHERE id NOT IN (
+               SELECT id FROM "drizzle"."__drizzle_migrations" ORDER BY created_at ASC LIMIT $1
+             )`,
+            [MIGRATIONS],
+          ),
+        );
+      }
+      await withDb(CENTRAL, (sql) =>
+        sql.unsafe(`UPDATE households SET schema_version = $1 WHERE db_name = ANY($2)`, [
+          EXPECTED_SCHEMA_VERSION,
+          FAMILIES,
+        ]),
+      );
+    }
+  });
+
+  it('catálogo (conferência reprovou): item fora da lista sai com 1, versão não avança, resíduo permanece e outras Famílias seguem', async () => {
+    // Injeta problemas só em BROKEN (schema extra, SECURITY DEFINER em drizzle, default ACL fora de public,
+    // large object, view, regra pg_rewrite e gatilho não listado) e confirma que OK_A e BLOCKED avançam enquanto
+    // BROKEN falha, não avança a versão e mantém o resíduo no banco (C2/C3).
+    const cases: {
+      name: string;
+      setup: (sql: postgres.Sql) => Promise<void>;
+      cleanup: (sql: postgres.Sql) => Promise<void>;
+      residueCheck: (sql: postgres.Sql) => Promise<boolean>;
+      expectedError: string;
+    }[] = [
+      {
+        name: 'schema extra',
+        setup: async (sql) => {
+          await sql.unsafe(`CREATE SCHEMA "cat_extra_schema" AUTHORIZATION "finah_provisioner"`);
+        },
+        cleanup: async (sql) => {
+          await sql.unsafe(`DROP SCHEMA IF EXISTS "cat_extra_schema" CASCADE`);
+        },
+        residueCheck: async (sql) =>
+          (
+            await sql<{ ok: boolean }[]>`
+            SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'cat_extra_schema') AS ok`
+          )[0]!.ok,
+        expectedError: 'Schemas fora da lista permitida: cat_extra_schema.',
+      },
+      {
+        name: 'SECURITY DEFINER em drizzle',
+        setup: async (sql) => {
+          await sql.unsafe(
+            `CREATE FUNCTION "drizzle"."cat_definer"() RETURNS int LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS 'SELECT 1'`,
+          );
+          await sql.unsafe(`ALTER FUNCTION "drizzle"."cat_definer"() OWNER TO "finah_provisioner"`);
+        },
+        cleanup: async (sql) => {
+          await sql.unsafe(`DROP FUNCTION IF EXISTS "drizzle"."cat_definer"()`);
+        },
+        residueCheck: async (sql) =>
+          (
+            await sql<{ ok: boolean }[]>`
+            SELECT EXISTS (
+              SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+               WHERE n.nspname = 'drizzle' AND p.proname = 'cat_definer'
+            ) AS ok`
+          )[0]!.ok,
+        expectedError: 'Funções SECURITY DEFINER fora da lista revisada: drizzle.cat_definer().',
+      },
+      {
+        name: 'default ACL para PUBLIC fora de public',
+        setup: async (sql) => {
+          await sql.unsafe(
+            `ALTER DEFAULT PRIVILEGES FOR ROLE "finah_provisioner" IN SCHEMA "drizzle" GRANT SELECT ON TABLES TO PUBLIC`,
+          );
+        },
+        cleanup: async (sql) => {
+          await sql.unsafe(
+            `ALTER DEFAULT PRIVILEGES FOR ROLE "finah_provisioner" IN SCHEMA "drizzle" REVOKE ALL ON TABLES FROM PUBLIC`,
+          );
+        },
+        residueCheck: async (sql) =>
+          (
+            await sql<{ ok: boolean }[]>`
+            SELECT EXISTS (
+              SELECT 1 FROM pg_default_acl d
+                JOIN pg_namespace n ON n.oid = d.defaclnamespace
+               CROSS JOIN LATERAL aclexplode(d.defaclacl) a
+               WHERE n.nspname = 'drizzle' AND a.grantee = 0
+            ) AS ok`
+          )[0]!.ok,
+        expectedError: 'Privilégios padrão fora da lista permitida',
+      },
+      {
+        name: 'large object com GRANT a PUBLIC',
+        setup: async (sql) => {
+          await sql.unsafe(`SELECT lo_create(990001)`);
+          await sql.unsafe(`ALTER LARGE OBJECT 990001 OWNER TO "finah_provisioner"`);
+          await sql.unsafe(`GRANT SELECT ON LARGE OBJECT 990001 TO PUBLIC`);
+        },
+        cleanup: async (sql) => {
+          await sql.unsafe(
+            `SELECT lo_unlink(990001) WHERE EXISTS (SELECT 1 FROM pg_largeobject_metadata WHERE oid = 990001)`,
+          );
+        },
+        residueCheck: async (sql) =>
+          (
+            await sql<{ ok: boolean }[]>`
+            SELECT EXISTS (SELECT 1 FROM pg_largeobject_metadata WHERE oid = 990001) AS ok`
+          )[0]!.ok,
+        expectedError: 'Large objects fora da lista permitida',
+      },
+      {
+        name: 'view em public',
+        setup: async (sql) => {
+          await sql.unsafe(`CREATE VIEW "public"."cat_view_probe" AS SELECT 1 AS v`);
+          await sql.unsafe(`ALTER VIEW "public"."cat_view_probe" OWNER TO "finah_provisioner"`);
+        },
+        cleanup: async (sql) => {
+          await sql.unsafe(`DROP VIEW IF EXISTS "public"."cat_view_probe"`);
+        },
+        residueCheck: async (sql) =>
+          (
+            await sql<{ ok: boolean }[]>`
+            SELECT EXISTS (
+              SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+               WHERE n.nspname = 'public' AND c.relname = 'cat_view_probe'
+            ) AS ok`
+          )[0]!.ok,
+        expectedError: 'Views ou tabelas externas fora da lista permitida: public.cat_view_probe.',
+      },
+      {
+        name: 'regra pg_rewrite em tabela comum (A2)',
+        setup: async (sql) => {
+          await sql.unsafe(
+            `CREATE RULE "cat_rule_probe" AS ON INSERT TO "public"."audit_log" DO INSTEAD NOTHING`,
+          );
+        },
+        cleanup: async (sql) => {
+          await sql.unsafe(`DROP RULE IF EXISTS "cat_rule_probe" ON "public"."audit_log"`);
+        },
+        residueCheck: async (sql) =>
+          (
+            await sql<{ ok: boolean }[]>`
+            SELECT EXISTS (SELECT 1 FROM pg_rewrite WHERE rulename = 'cat_rule_probe') AS ok`
+          )[0]!.ok,
+        expectedError: 'Regras de reescrita não permitidas: public.audit_log.cat_rule_probe.',
+      },
+      {
+        name: 'gatilho não listado em tabela (A6)',
+        setup: async (sql) => {
+          await sql.unsafe(
+            `CREATE FUNCTION "public"."cat_trg_fn"() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NULL; END'`,
+          );
+          await sql.unsafe(
+            `CREATE TRIGGER "cat_trg_probe" BEFORE INSERT ON "public"."audit_log" FOR EACH ROW EXECUTE FUNCTION "public"."cat_trg_fn"()`,
+          );
+        },
+        cleanup: async (sql) => {
+          await sql.unsafe(`DROP TRIGGER IF EXISTS "cat_trg_probe" ON "public"."audit_log"`);
+          await sql.unsafe(`DROP FUNCTION IF EXISTS "public"."cat_trg_fn"()`);
+        },
+        residueCheck: async (sql) =>
+          (
+            await sql<{ ok: boolean }[]>`
+            SELECT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'cat_trg_probe' AND NOT tgisinternal) AS ok`
+          )[0]!.ok,
+        expectedError: 'Gatilhos fora da lista permitida: public.audit_log.cat_trg_probe.',
+      },
+      {
+        name: 'extensão fora da lista (A3)',
+        setup: async (sql) => {
+          await sql.unsafe(`CREATE EXTENSION "citext" SCHEMA "public"`);
+        },
+        cleanup: async (sql) => {
+          await sql.unsafe(`DROP EXTENSION IF EXISTS "citext"`);
+        },
+        residueCheck: async (sql) =>
+          (
+            await sql<{ ok: boolean }[]>`
+            SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'citext') AS ok`
+          )[0]!.ok,
+        expectedError: 'Extensões fora da lista permitida: citext.',
+      },
+    ];
+
+    const tempDir = makeTempMigrationsWithExtra('0099_cat_reprova', `SELECT 1;`);
+    try {
+      // Aplica a migração em todas as Famílias (sem avançar versão).
+      const mig = await migrateAllHouseholds(provisionerUrl(), {
+        centralDb: CENTRAL,
+        migrationsFolder: tempDir,
+      });
+      expect(mig.failed).toEqual([]);
+
+      for (const c of cases) {
+        // Reseta versão no central para confirmar quem avança e quem fica parado.
+        await withDb(CENTRAL, (sql) =>
+          sql.unsafe(`UPDATE households SET schema_version = $1 WHERE db_name = ANY($2)`, [
+            EXPECTED_SCHEMA_VERSION,
+            FAMILIES,
+          ]),
+        );
+        await withDb(BROKEN, c.setup);
+        try {
+          const report = await applyAllHouseholdGrants(adminUrl(), {
+            centralDb: CENTRAL,
+            migrationsFolder: tempDir,
+          });
+          expect(
+            report.applied.map((a) => a.dbName),
+            c.name,
+          ).toEqual([OK_A, BLOCKED]);
+          expect(
+            report.failed.map((f) => f.dbName),
+            c.name,
+          ).toEqual([BROKEN]);
+          expect(report.failed[0]!.error, c.name).toContain(c.expectedError);
+
+          // C2: versão avançou só nas Famílias que passaram; BROKEN fica na antiga.
+          const vers = await versions();
+          expect(vers[OK_A], c.name).toBe('0099_cat_reprova');
+          expect(vers[BLOCKED], c.name).toBe('0099_cat_reprova');
+          expect(vers[BROKEN], c.name).toBe(EXPECTED_SCHEMA_VERSION);
+
+          // C3: o resíduo continua no banco até correção explícita.
+          expect(await withDb(BROKEN, c.residueCheck), c.name).toBe(true);
+
+          // CLI devolve código 1 quando qualquer Família falha no grants.
+          const exitCode = await runHouseholdsCli(
+            'grants',
+            { DATABASE_URL: adminUrl() },
+            { grants: async () => report },
+          );
+          expect(exitCode, c.name).toBe(1);
+        } finally {
+          await withDb(BROKEN, c.cleanup);
+        }
+      }
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+      for (const db of FAMILIES) {
+        await withDb(db, (sql) =>
+          sql.unsafe(
+            `DELETE FROM "drizzle"."__drizzle_migrations" WHERE id NOT IN (
+               SELECT id FROM "drizzle"."__drizzle_migrations" ORDER BY created_at ASC LIMIT $1
+             )`,
+            [MIGRATIONS],
+          ),
+        );
+      }
+      await withDb(CENTRAL, (sql) =>
+        sql.unsafe(`UPDATE households SET schema_version = $1 WHERE db_name = ANY($2)`, [
+          EXPECTED_SCHEMA_VERSION,
+          FAMILIES,
+        ]),
+      );
+      await applyAllHouseholdGrants(adminUrl(), { centralDb: CENTRAL });
+    }
+  });
+
+  it('catálogo (conferência direta): reprova cada forma de abertura sem limpeza prévia', async () => {
+    // Garante estado limpo antes e lê as tabelas reais de public.
+    await withDb(OK_A, (sql) => applyHouseholdDatabasePrivileges(sql));
+    const existingPublicTables = await withDb(
+      OK_A,
+      async (sql) =>
+        new Set(
+          (
+            await sql<{ relname: string }[]>`
+            SELECT c.relname
+              FROM pg_class c
+              JOIN pg_namespace n ON n.oid = c.relnamespace
+             WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')`
+          ).map((r) => r.relname),
+        ),
+    );
+    const baseSpec = () => buildHouseholdCatalogSpec(existingPublicTables);
+    await withDb(OK_A, (sql) => verifyDatabaseCatalog(sql, baseSpec()));
+
+    const checkInRollback = async (
+      name: string,
+      mutate: (tx: postgres.TransactionSql) => Promise<void>,
+      expectedError: string,
+    ) => {
+      await withDb(OK_A, async (sql) => {
+        let auditErr: unknown;
+        await sql
+          .begin(async (tx) => {
+            await mutate(tx);
+            try {
+              await verifyDatabaseCatalog(tx, baseSpec());
+            } catch (err) {
+              auditErr = err;
+            }
+            throw new Error('rollback');
+          })
+          .catch(() => {});
+        expect(auditErr, `esperava reprovação em: ${name}`).toBeInstanceOf(Error);
+        expect((auditErr as Error).message, name).toContain(expectedError);
+      });
+    };
+
+    await checkInRollback(
+      'GRANT a PUBLIC em tabela',
+      async (tx) => {
+        await tx.unsafe(`GRANT SELECT ON TABLE "public"."users" TO PUBLIC`);
+      },
+      'Privilégios de tabelas ou colunas fora da lista esperada',
+    );
+
+    await checkInRollback(
+      'GRANT a PUBLIC em tabela com U&',
+      async (tx) => {
+        await tx.unsafe(`GRANT SELECT ON TABLE "public"."users" TO U&"\\0070ublic"`);
+      },
+      'Privilégios de tabelas ou colunas fora da lista esperada',
+    );
+
+    await checkInRollback(
+      'GRANT a PUBLIC em tabela via texto sem standard_conforming_strings',
+      async (tx) => {
+        await tx.unsafe(`SET LOCAL standard_conforming_strings = off`);
+        await tx.unsafe(`SELECT 'a\\' '; GRANT SELECT ON TABLE "public"."users" TO PUBLIC; -- '`);
+      },
+      'Privilégios de tabelas ou colunas fora da lista esperada',
+    );
+
+    await checkInRollback(
+      'GRANT a PUBLIC em tabela após \\r em comentário',
+      async (tx) => {
+        await tx.unsafe(`-- nota\rGRANT SELECT ON TABLE "public"."users" TO PUBLIC`);
+      },
+      'Privilégios de tabelas ou colunas fora da lista esperada',
+    );
+
+    await checkInRollback(
+      'GRANT a PUBLIC em tabela via DO entre aspas',
+      async (tx) => {
+        await tx.unsafe(`DO 'BEGIN GRANT SELECT ON TABLE "public"."users" TO PUBLIC; END'`);
+      },
+      'Privilégios de tabelas ou colunas fora da lista esperada',
+    );
+
+    await checkInRollback(
+      'GRANT a PUBLIC em sequência',
+      async (tx) => {
+        await tx.unsafe(`CREATE SEQUENCE "public"."cat_seq_probe"`);
+        await tx.unsafe(`ALTER SEQUENCE "public"."cat_seq_probe" OWNER TO "finah_provisioner"`);
+        await tx.unsafe(`GRANT SELECT ON SEQUENCE "public"."cat_seq_probe" TO PUBLIC`);
+      },
+      'Privilégios de sequências fora da lista esperada',
+    );
+
+    await checkInRollback(
+      'GRANT a PUBLIC em coluna',
+      async (tx) => {
+        await tx.unsafe(`GRANT SELECT ("id") ON TABLE "public"."users" TO PUBLIC`);
+      },
+      'Privilégios de tabelas ou colunas fora da lista esperada',
+    );
+
+    await checkInRollback(
+      'GRANT a PUBLIC em schema',
+      async (tx) => {
+        await tx.unsafe(`GRANT USAGE ON SCHEMA "public" TO PUBLIC`);
+      },
+      'Privilégios de schema fora da lista esperada',
+    );
+
+    await checkInRollback(
+      'função com proacl NULL (padrão aberto a PUBLIC)',
+      async (tx) => {
+        await tx.unsafe(`CREATE FUNCTION "public"."cat_null_acl"() RETURNS int LANGUAGE sql AS 'SELECT 1'`);
+        await tx.unsafe(`ALTER FUNCTION "public"."cat_null_acl"() OWNER TO "finah_provisioner"`);
+      },
+      'Privilégios de funções fora da lista esperada',
+    );
+
+    await checkInRollback(
+      'GRANT EXECUTE explícito a PUBLIC em função',
+      async (tx) => {
+        await tx.unsafe(`CREATE FUNCTION "public"."cat_pub_fn"() RETURNS int LANGUAGE sql AS 'SELECT 1'`);
+        await tx.unsafe(`ALTER FUNCTION "public"."cat_pub_fn"() OWNER TO "finah_provisioner"`);
+        await tx.unsafe(`GRANT EXECUTE ON FUNCTION "public"."cat_pub_fn"() TO PUBLIC`);
+      },
+      'Privilégios de funções fora da lista esperada',
+    );
+
+    await checkInRollback(
+      'GRANT EXECUTE extra ao finah_app em função fora da lista',
+      async (tx) => {
+        await tx.unsafe(`CREATE FUNCTION "public"."cat_app_fn"() RETURNS int LANGUAGE sql AS 'SELECT 1'`);
+        await tx.unsafe(`ALTER FUNCTION "public"."cat_app_fn"() OWNER TO "finah_provisioner"`);
+        await tx.unsafe(`REVOKE ALL ON FUNCTION "public"."cat_app_fn"() FROM PUBLIC`);
+        await tx.unsafe(`GRANT EXECUTE ON FUNCTION "public"."cat_app_fn"() TO "finah_app"`);
+      },
+      'Privilégios de funções fora da lista esperada',
+    );
+
+    await checkInRollback(
+      'GRANT UPDATE em audit_log ao finah_app',
+      async (tx) => {
+        await tx.unsafe(`GRANT UPDATE ON TABLE "public"."audit_log" TO "finah_app"`);
+      },
+      'Privilégios de tabelas ou colunas fora da lista esperada',
+    );
+
+    await checkInRollback(
+      'ALTER DEFAULT PRIVILEGES TO PUBLIC',
+      async (tx) => {
+        await tx.unsafe(
+          `ALTER DEFAULT PRIVILEGES FOR ROLE "finah_provisioner" IN SCHEMA "public" GRANT SELECT ON TABLES TO PUBLIC`,
+        );
+      },
+      'Privilégios padrão fora da lista permitida',
+    );
+
+    await checkInRollback(
+      'tabela com dono finah_app em public (A1)',
+      async (tx) => {
+        await tx.unsafe(`CREATE TABLE "public"."cat_owner_probe" (id int)`);
+        await tx.unsafe(`ALTER TABLE "public"."cat_owner_probe" OWNER TO "finah_app"`);
+      },
+      'Donos de objetos fora da lista esperada: class:public.cat_owner_probe(finah_app)',
+    );
+
+    await checkInRollback(
+      'datacl com TEMPORARY para PUBLIC (A4)',
+      async (tx) => {
+        await tx.unsafe(`GRANT TEMPORARY ON DATABASE "${OK_A}" TO PUBLIC`);
+      },
+      'Privilégios do banco fora da lista esperada',
+    );
+
+    await checkInRollback(
+      'datacl com CONNECT para PUBLIC (A4)',
+      async (tx) => {
+        await tx.unsafe(`GRANT CONNECT ON DATABASE "${OK_A}" TO PUBLIC`);
+      },
+      'Privilégios do banco fora da lista esperada',
+    );
+
+    await checkInRollback(
+      'FDW não permitido (A3)',
+      async (tx) => {
+        await tx.unsafe(`CREATE FOREIGN DATA WRAPPER "cat_fdw_probe"`);
+      },
+      'Objetos externos não permitidos: fdw:cat_fdw_probe.',
+    );
   });
 });

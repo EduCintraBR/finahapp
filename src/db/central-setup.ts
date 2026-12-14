@@ -9,10 +9,9 @@
  *
  * `DATABASE_URL` aponta para qualquer banco do cluster (o da Família); o script troca só o nome do banco.
  */
-import { drizzle } from 'drizzle-orm/postgres-js';
-import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import { pathToFileURL } from 'node:url';
 import postgres from 'postgres';
+import { applySqlMigrations } from './apply-migrations';
 import {
   applyCentralGrants,
   assertDatabaseName,
@@ -68,9 +67,10 @@ export async function runCentralStep(
   const central = open(centralDatabaseUrl(databaseUrl, dbName));
   try {
     if (step === 'migrate') {
-      await migrate(drizzle(central), {
-        migrationsFolder: options.migrationsFolder ?? process.env.CENTRAL_MIGRATIONS_DIR ?? 'drizzle-central',
-      });
+      await applySqlMigrations(
+        central,
+        options.migrationsFolder ?? process.env.CENTRAL_MIGRATIONS_DIR ?? 'drizzle-central',
+      );
     } else {
       await applyCentralGrants(central, { requireAllTables: step === 'grants' });
     }
