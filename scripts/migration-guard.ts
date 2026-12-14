@@ -130,7 +130,7 @@ export const QUOTED_BODY = 'corpo de DO ou função sem $$';
 
 // Corpo em texto entre aspas (`DO '...'`, `AS '...'`): o stripSql não lê o que roda dentro dele. Fora de texto
 // não sobra aspa, então a aspa depois de `DO` ou do `AS` da função é o corpo.
-const QUOTED_BODY_STATEMENT = /^(?:DO\b.*'|CREATE (?:OR REPLACE )?(?:FUNCTION|PROCEDURE)\b.*\bAS E?')/;
+const QUOTED_BODY_STATEMENT = /^(?:DO\b.*'|CREATE (?:OR REPLACE )?(?:FUNCTION|PROCEDURE)\b.*\bAS (?:E|U&)?')/;
 
 /** Achados de leitura que valem nas duas conferências: o texto pode ser lido de outro jeito pelo banco. */
 function readingFindings(s: string, found: Set<string>): void {
@@ -207,6 +207,7 @@ export function forbiddenCommands(sql: string): string[] {
     if (/\bALTER (?:COLUMN )?\S+ (?:SET DATA )?TYPE\b/.test(s)) found.add('mudança de tipo de coluna');
     if (/\bSET NOT NULL\b/.test(s)) found.add('SET NOT NULL');
     if (/^TRUNCATE\b/.test(s)) found.add('TRUNCATE');
+    readingFindings(s, found);
     if (/\bDELETE FROM\b/.test(s)) found.add('DELETE');
   }
   return [...found];
@@ -228,7 +229,7 @@ export function forbiddenPrivilegeCommands(sql: string): string[] {
       // O stripSql preserva o prefixo U& e troca o nome entre aspas por "_" (ou PUBLIC). Reprovar toda essa forma,
       // inclusive com UESCAPE, evita depender de uma decodificação própria igual à do Postgres.
       if (/\bU&(?:"|PUBLIC\b)/.test(s)) found.add(UNICODE_IDENTIFIER);
-      if (split === BODY_BREAK) readingFindings(s, found);
+      readingFindings(s, found);
       if (/\bGRANT\b[\s\S]*?\bTO\b[\s\S]*?\bPUBLIC\b/.test(s)) found.add('GRANT ... TO PUBLIC');
       // GRANT sem ON antes do TO dá a outro papel a filiação (e os privilégios) de um papel.
       if (/\bGRANT\b(?:(?!\bON\b)[\s\S])*?\bTO\b/.test(s)) found.add(ROLE_GRANT);
@@ -325,7 +326,7 @@ export function checkMigrations(
       file: path,
       message:
         `abre permissão (${privs.join(', ')}). Migrações não podem conceder privilégios a PUBLIC, ` +
-        'conceder um papel a outro, usar identificadores Unicode U&, SECURITY DEFINER, criar/alterar papéis ' +
+        'conceder um papel a outro, usar identificadores Unicode U&, SECURITY DEFINER, criar/alterar papéis, ' +
         'rodar EXECUTE dinâmico, usar barra invertida em texto sem E nem corpo de DO/função entre aspas sem revisão da Cibersecurity (SECURITY_REVIEWED_MIGRATIONS).',
     });
   }

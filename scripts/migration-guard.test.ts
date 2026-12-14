@@ -363,6 +363,17 @@ describe('texto que o banco pode ler de outro jeito', () => {
       "CREATE OR REPLACE FUNCTION f() RETURNS void LANGUAGE plpgsql AS 'BEGIN DROP TABLE t2; END';",
     ],
     [QUOTED_BODY, "CREATE PROCEDURE p() LANGUAGE sql AS 'GRANT SELECT ON TABLE t TO PUBLIC';"],
+    // corpo entre aspas no meio de um bloco ou com prefixo U&
+    [QUOTED_BODY, "DO $$ BEGIN DO 'BEGIN GRANT SELECT ON TABLE t TO PUBLIC; END'; END $$;"],
+    [QUOTED_BODY, "DO $$ BEGIN IF true THEN DO 'BEGIN DROP TABLE t2; END'; END IF; END $$;"],
+    [
+      QUOTED_BODY,
+      "DO $$ BEGIN CREATE FUNCTION f() RETURNS void LANGUAGE sql AS 'GRANT SELECT ON TABLE t TO PUBLIC'; PERFORM f(); END $$;",
+    ],
+    [
+      QUOTED_BODY,
+      "CREATE FUNCTION f() RETURNS void LANGUAGE sql AS U&'GRANT SELECT ON TABLE t TO PUBLIC'; SELECT f();",
+    ],
   ])('%s: as duas conferências reprovam, mesmo com -- destrutiva-aprovada', (finding, sql) => {
     expect(forbiddenCommands(sql)).toEqual([finding]);
     expect(forbiddenPrivilegeCommands(sql)).toEqual([finding]);
