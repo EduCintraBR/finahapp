@@ -12,7 +12,7 @@ import { login, loginForm } from './login';
 test('saldo inicial: digitar e salvar antes de o React assumir a página mantém o valor salvo', async ({
   page,
 }) => {
-  await login(page, e2eEnv.users.eduardo);
+  await login(page, e2eEnv.users.rodrigo);
   await page.goto('/ajustes');
   const field = page.getByLabel('Saldo inicial');
   await waitHydrated(field);

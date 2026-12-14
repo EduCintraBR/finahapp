@@ -74,7 +74,7 @@ test.afterAll(async () => {
 });
 
 test.beforeEach(async ({ page }) => {
-  await login(page, e2eEnv.users.eduardo);
+  await login(page, e2eEnv.users.rodrigo);
 });
 
 test('Conferir saldo: digitar 0 mostra 0,00, apagar esvazia, salvar 0,00 persiste ao reabrir', async ({

@@ -15,7 +15,7 @@ export type SplitEntry = { id: string; description: string };
 export async function createSplitEntries(tag: string): Promise<SplitEntry[]> {
   const { db, client } = createDb(e2eEnv.databaseUrl, { max: 1 });
   try {
-    const [user] = await db.select().from(users).where(eq(users.email, e2eEnv.users.eduardo.email));
+    const [user] = await db.select().from(users).where(eq(users.email, e2eEnv.users.rodrigo.email));
     const [cat] = await db
       .select()
       .from(categories)
@@ -56,7 +56,7 @@ export async function createSplitEntries(tag: string): Promise<SplitEntry[]> {
 export async function removeSplitEntries(entries: SplitEntry[]) {
   const { db, client } = createDb(e2eEnv.databaseUrl, { max: 1 });
   try {
-    const [user] = await db.select().from(users).where(eq(users.email, e2eEnv.users.eduardo.email));
+    const [user] = await db.select().from(users).where(eq(users.email, e2eEnv.users.rodrigo.email));
     for (const e of entries) {
       const [row] = await db.select().from(transactions).where(eq(transactions.id, e.id));
       if (row && row.deletedAt === null)

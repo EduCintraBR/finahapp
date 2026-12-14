@@ -9,7 +9,7 @@ import { pickCategory } from './forms';
 import { login } from './login';
 
 test.beforeEach(async ({ page }) => {
-  await login(page, e2eEnv.users.eduardo);
+  await login(page, e2eEnv.users.rodrigo);
   await page.goto('/lancamentos/novo');
 });
 
