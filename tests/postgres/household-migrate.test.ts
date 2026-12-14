@@ -357,6 +357,15 @@ describe('migrate em N bancos, Postgres real (EDU-86a · E1–E5)', () => {
     ).rejects.toThrow(`Passo migrate das Famílias precisa rodar como ${ROLES.provisioner}.`);
   });
 
+  it('prepare e grants recusam papel não superusuário, cada um com o próprio rótulo', async () => {
+    await expect(prepareAllHouseholds(provisionerUrl(), { centralDb: CENTRAL })).rejects.toThrow(
+      'Passo prepare das Famílias precisa rodar como superusuário.',
+    );
+    await expect(applyAllHouseholdGrants(provisionerUrl(), { centralDb: CENTRAL })).rejects.toThrow(
+      'Passo grants das Famílias precisa rodar como superusuário.',
+    );
+  });
+
   it('E2: grants exige todas as tabelas só na Família com schema_version igual ao da imagem', async () => {
     const expectedTables = ['users', 'tabela_que_nao_existe'];
     await withDb(CENTRAL, (sql) =>
@@ -498,12 +507,16 @@ describe('migrate em N bancos, Postgres real (EDU-86a · E1–E5)', () => {
       );
 
       // Um `up`: os três passos do bloco das Famílias do serviço migrate, uma vez cada.
+      const prepareLines: string[] = [];
       const prepared = await prepareAllHouseholds(adminUrl(), {
         centralDb: CENTRAL,
         migrationsFolder: tempDir,
         expectedTables,
+        log: (l) => prepareLines.push(l),
       });
       expect(prepared.failed).toEqual([]);
+      expect(prepareLines.length).toBeGreaterThan(0);
+      expect(prepareLines.every((l) => l.startsWith('[households] prepare ok household='))).toBe(true);
       const migrated = await migrateAllHouseholds(provisionerUrl(), {
         centralDb: CENTRAL,
         migrationsFolder: tempDir,

@@ -517,6 +517,8 @@ export interface HouseholdGrantsOptions {
   requireAllTables?: boolean;
   expectedTables?: readonly string[];
   log?: (line: string) => void;
+  /** Rótulo do passo nos logs e erros (`prepare` delega para cá). Padrão: `grants`. */
+  stepName?: 'prepare' | 'grants';
 }
 
 export interface HouseholdGrantsReport {
@@ -537,6 +539,7 @@ export async function applyAllHouseholdGrants(
   const centralDb = options.centralDb ?? CENTRAL_DB;
   const expectedVersion = readSchemaVersion(migrationsFolder);
   const log = options.log ?? (() => {});
+  const stepName = options.stepName ?? 'grants';
   const open = (dbName: string) =>
     postgres(centralDatabaseUrl(databaseUrl, dbName), { max: 1, onnotice: () => {} });
   const password = URL.canParse(databaseUrl) ? new URL(databaseUrl).password : '';
@@ -548,7 +551,7 @@ export async function applyAllHouseholdGrants(
         `SELECT current_setting('is_superuser') = 'on' AS is_superuser`,
       );
       if (!ctx?.is_superuser) {
-        throw new Error('Passo grants das Famílias precisa rodar como superusuário.');
+        throw new Error(`Passo ${stepName} das Famílias precisa rodar como superusuário.`);
       }
 
       const report: HouseholdGrantsReport = { applied: [], failed: [] };
@@ -572,7 +575,7 @@ export async function applyAllHouseholdGrants(
             await hhConn.end();
           }
           report.applied.push({ householdId: household.id, dbName: household.dbName });
-          log(`[households] grants ok household=${household.id}.`);
+          log(`[households] ${stepName} ok household=${household.id}.`);
         } catch (err) {
           const formatted = formatHouseholdError(err, [password, household.dbName]);
           report.failed.push({
@@ -583,7 +586,7 @@ export async function applyAllHouseholdGrants(
             error: formatted.message,
           });
           log(
-            `[households] grants falhou household=${household.id} code=${formatted.code} (${formatted.message}).`,
+            `[households] ${stepName} falhou household=${household.id} code=${formatted.code} (${formatted.message}).`,
           );
         }
       }
@@ -601,9 +604,9 @@ export async function applyAllHouseholdGrants(
  */
 export function prepareAllHouseholds(
   databaseUrl: string,
-  options: Omit<HouseholdGrantsOptions, 'requireAllTables'> = {},
+  options: Omit<HouseholdGrantsOptions, 'requireAllTables' | 'stepName'> = {},
 ): Promise<HouseholdGrantsReport> {
-  return applyAllHouseholdGrants(databaseUrl, { ...options, requireAllTables: false });
+  return applyAllHouseholdGrants(databaseUrl, { ...options, requireAllTables: false, stepName: 'prepare' });
 }
 
 export interface HouseholdsCliRunners {

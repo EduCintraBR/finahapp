@@ -25,9 +25,20 @@ function householdsBlock(): string {
 }
 
 // `node dist/households.mjs <passo>`: grava passo e credencial e sai com o código pedido em RC_<passo>.
+// Variável de outro papel que siga definida depois do `unset` da subshell: grava `vazou:` e sai com 97.
 const FAKE_NODE = `#!/bin/sh
 step="$2"
 case "$DATABASE_URL" in admin*) who=admin ;; prov*) who=prov ;; *) who=outro ;; esac
+case "$step" in migrate) other=ADMIN_DATABASE_URL ;; *) other=PROVISIONER_DATABASE_URL ;; esac
+leak=""
+for v in $other FINAH_APP_DB_PASSWORD FINAH_PROVISIONER_DB_PASSWORD; do
+  eval "isset=\\\${$v+x}"
+  [ -z "$isset" ] || leak="$leak $v"
+done
+if [ -n "$leak" ]; then
+  echo "$step $who vazou:$leak" >> "$CALLS"
+  exit 97
+fi
 echo "$step $who" >> "$CALLS"
 eval "rc=\\\${RC_$step:-0}"
 exit "$rc"
@@ -38,7 +49,10 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
-function run(rc: Partial<Record<'prepare' | 'migrate' | 'grants', number>> = {}) {
+function run(
+  rc: Partial<Record<'prepare' | 'migrate' | 'grants', number>> = {},
+  block: string = householdsBlock(),
+) {
   const dir = mkdtempSync(join(tmpdir(), 'finah-compose-migrate-'));
   dirs.push(dir);
   mkdirSync(join(dir, 'bin'));
@@ -48,7 +62,7 @@ function run(rc: Partial<Record<'prepare' | 'migrate' | 'grants', number>> = {})
   chmodSync(join(dir, 'bin', 'node'), 0o755);
   const calls = join(dir, 'calls');
   writeFileSync(calls, '');
-  const r = spawnSync('sh', ['-ec', householdsBlock()], {
+  const r = spawnSync('sh', ['-ec', block], {
     cwd: dir,
     encoding: 'utf8',
     env: {
@@ -57,6 +71,8 @@ function run(rc: Partial<Record<'prepare' | 'migrate' | 'grants', number>> = {})
       CALLS: calls,
       ADMIN_DATABASE_URL: 'admin://ficticio',
       PROVISIONER_DATABASE_URL: 'prov://ficticio',
+      FINAH_APP_DB_PASSWORD: 'senha-ficticia-app',
+      FINAH_PROVISIONER_DB_PASSWORD: 'senha-ficticia-prov',
       ...Object.fromEntries(Object.entries(rc).map(([k, v]) => [`RC_${k}`, String(v)])),
     },
   });
@@ -91,5 +107,21 @@ describe('bloco das Famílias do serviço migrate (docker-compose.yml)', () => {
 
   it('falha no grants faz o bloco sair com erro', () => {
     expect(run({ grants: 1 }).status).not.toBe(0);
+  });
+
+  it('cada subshell limpa as variáveis dos outros papéis: sem o unset, o passo falha e o bloco sai com erro', () => {
+    const block = householdsBlock();
+    for (const [step, unset] of [
+      ['prepare', 'unset PROVISIONER_DATABASE_URL FINAH_APP_DB_PASSWORD FINAH_PROVISIONER_DB_PASSWORD; '],
+      ['migrate', 'unset ADMIN_DATABASE_URL FINAH_APP_DB_PASSWORD FINAH_PROVISIONER_DB_PASSWORD; '],
+      ['grants', 'unset PROVISIONER_DATABASE_URL FINAH_APP_DB_PASSWORD FINAH_PROVISIONER_DB_PASSWORD; '],
+    ] as const) {
+      const line = block.split('\n').find((l) => l.includes(`node dist/households.mjs ${step})`));
+      expect(line).toContain(unset);
+      const mutated = block.replace(line!, line!.replace(unset, ''));
+      const r = run({}, mutated);
+      expect(r.status).not.toBe(0);
+      expect(r.calls.find((c) => c.startsWith(`${step} `))).toMatch(/ vazou: /);
+    }
   });
 });
