@@ -243,6 +243,8 @@ export async function applyHouseholdMigrations(sql: postgres.Sql, migrationsFold
         currentTag = m.tag;
         for (const stmt of m.statements) {
           if (stmt.trim().length > 0) {
+            // Cada bloco é lido com o ajuste padrão de texto, o mesmo que a conferência das migrações supõe.
+            await tx.unsafe('SET LOCAL standard_conforming_strings = on');
             await tx.unsafe(stmt);
           }
         }

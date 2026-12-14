@@ -541,6 +541,27 @@ describe('migrate em N bancos, Postgres real (EDU-86a · E1–E5)', () => {
     }
   });
 
+  it('E6: cada bloco da migração roda com o ajuste padrão de texto, mesmo se o bloco anterior o mudar', async () => {
+    // Com o ajuste desligado, o 2º bloco seria um texto válido; com o ajuste padrão, é texto sem fim (42601).
+    const tempDir = makeTempMigrationsWithExtra(
+      '0099_ajuste_texto',
+      `SET standard_conforming_strings = off;\n--> statement-breakpoint\nSELECT 'x\\' ';`,
+    );
+    try {
+      const report = await migrateAllHouseholds(provisionerUrl(), {
+        centralDb: CENTRAL,
+        migrationsFolder: tempDir,
+        log: () => {},
+      });
+      expect(report.failed.map((f) => [f.migration, f.code])).toEqual(
+        FAMILIES.map(() => ['0099_ajuste_texto', '42601']),
+      );
+      for (const db of FAMILIES) expect(await appliedCount(db)).toBe(MIGRATIONS);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
   it('E3: o app (finah_app) não grava a versão no central', async () => {
     const app = postgres(urlFor(CENTRAL, ROLES.app, APP_PASS), { max: 1, onnotice: () => {} });
     try {

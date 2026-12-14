@@ -8,6 +8,8 @@ import {
   forbiddenPrivilegeCommands,
   type MigrationFiles,
   NOT_NULL_WITHOUT_DEFAULT,
+  PLAIN_BACKSLASH,
+  QUOTED_BODY,
   ROLE_GRANT,
   UNICODE_IDENTIFIER,
 } from './migration-guard';
@@ -68,6 +70,9 @@ describe('migração nova com comando que a versão anterior não aguenta', () =
     ['DROP TABLE', 'SELECT $x$\'$x$; DROP TABLE "t2"; -- \''],
     ['DROP TABLE', 'DO $$ BEGIN PERFORM $q$\'$q$; END $$; DROP TABLE "t2"; -- \''],
     ['DROP TABLE', '/* /* */ \' */ DROP TABLE "t2"; -- \''],
+    // comentário de linha termina em \r; nome com cifrão não abre texto com cifrão
+    ['DROP TABLE', '-- x\rDROP TABLE "t2";'],
+    ['DROP TABLE', 'SELECT a$b$ FROM "t"; SELECT \'$b$\'; DROP TABLE "t2"; -- \''],
     // CASE ... THEN dentro de um CHECK não esconde o DROP COLUMN seguinte no mesmo ALTER TABLE
     [
       'DROP COLUMN',
@@ -276,6 +281,11 @@ describe('abertura de permissão em migração (E6)', () => {
       'DO $$ BEGIN PERFORM $q$\'$q$; END $$; GRANT SELECT ON TABLE "t" TO PUBLIC; -- \'',
     ],
     ['GRANT ... TO PUBLIC', '/* /* */ \' */ GRANT SELECT ON TABLE "t" TO PUBLIC; -- \''],
+    ['GRANT ... TO PUBLIC', '-- x\rGRANT SELECT ON TABLE "t" TO PUBLIC;'],
+    [
+      'GRANT ... TO PUBLIC',
+      'SELECT a$b$ FROM "t"; SELECT \'$b$\'; GRANT SELECT ON TABLE "t" TO PUBLIC; -- \'',
+    ],
   ])('%s: o CI falha mesmo com -- destrutiva-aprovada', (command, sql) => {
     expect(forbiddenPrivilegeCommands(sql)).toEqual([command]);
     const head = withNew(`-- destrutiva-aprovada: EDU-99\n${sql}`);
@@ -330,6 +340,48 @@ describe('abertura de permissão em migração (E6)', () => {
       '/* fora /* dentro */ GRANT ALL ON TABLE a TO PUBLIC; DROP TABLE a; */ SELECT $t$it\'s$t$, "a$b$" FROM "a";',
     ],
   ])('%s: passa sem falso positivo', (_name, sql) => {
+    expect(forbiddenPrivilegeCommands(sql)).toEqual([]);
+    expect(checkMigrations(BASE, withNew(sql), { dir: 'drizzle' })).toEqual([]);
+  });
+});
+
+describe('texto que o banco pode ler de outro jeito', () => {
+  it.each([
+    // a barra invertida antes da aspa muda onde o texto termina se o ajuste padrão de texto for desligado
+    [PLAIN_BACKSLASH, "SELECT 'a\\' '; GRANT SELECT ON TABLE t TO PUBLIC; -- ';"],
+    [
+      PLAIN_BACKSLASH,
+      "SELECT set_config('standard_conforming_strings', 'off', false);--> statement-breakpoint\nSELECT 'a\\' '; GRANT SELECT ON TABLE t TO PUBLIC; -- ';",
+    ],
+    [PLAIN_BACKSLASH, "SELECT 'a\\' '; DROP TABLE t2; -- ';"],
+    // corpo entre aspas não é lido pela conferência
+    [QUOTED_BODY, "DO 'BEGIN GRANT SELECT ON TABLE t TO PUBLIC; END';"],
+    [QUOTED_BODY, "DO E'BEGIN DROP TABLE t2; END';"],
+    [QUOTED_BODY, "DO LANGUAGE plpgsql 'BEGIN GRANT SELECT ON TABLE t TO PUBLIC; END';"],
+    [
+      QUOTED_BODY,
+      "CREATE OR REPLACE FUNCTION f() RETURNS void LANGUAGE plpgsql AS 'BEGIN DROP TABLE t2; END';",
+    ],
+    [QUOTED_BODY, "CREATE PROCEDURE p() LANGUAGE sql AS 'GRANT SELECT ON TABLE t TO PUBLIC';"],
+  ])('%s: as duas conferências reprovam, mesmo com -- destrutiva-aprovada', (finding, sql) => {
+    expect(forbiddenCommands(sql)).toEqual([finding]);
+    expect(forbiddenPrivilegeCommands(sql)).toEqual([finding]);
+    const findings = checkMigrations(BASE, withNew(`-- destrutiva-aprovada: EDU-99\n${sql}`), {
+      dir: 'drizzle',
+    });
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.message).toContain(finding);
+  });
+
+  it.each([
+    ['texto com E e aspa dobrada', "SELECT E'a\\\\b', E'it\\'s', 'it''s' FROM \"a\";"],
+    ['barra que não muda o fim do texto', "SELECT 'C:\\pasta', U&'\\0070ublic' FROM \"a\";"],
+    [
+      'corpo com cifrão em DO e função',
+      "DO LANGUAGE plpgsql $$ BEGIN NULL; END $$;--> statement-breakpoint\nCREATE FUNCTION f(a text DEFAULT 'x') RETURNS text LANGUAGE sql AS $$ SELECT a $$;--> statement-breakpoint\nCREATE FUNCTION g() RETURNS int LANGUAGE sql RETURN 1;",
+    ],
+  ])('%s: passa sem falso positivo', (_name, sql) => {
+    expect(forbiddenCommands(sql)).toEqual([]);
     expect(forbiddenPrivilegeCommands(sql)).toEqual([]);
     expect(checkMigrations(BASE, withNew(sql), { dir: 'drizzle' })).toEqual([]);
   });
