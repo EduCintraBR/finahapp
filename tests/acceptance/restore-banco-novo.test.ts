@@ -33,6 +33,8 @@ function sandbox() {
     'psql',
     `echo "psql $*" >> "$LOG"
 case "$*" in
+  *"create database"*) [ -z "\${FAIL_CREATE:-}" ] || exit 2 ;;
+  *"revoke all on database"*) [ -z "\${FAIL_REVOKE:-}" ] || exit 2 ;;
   *"pg_database where datname"*) echo 0 ;;
   *pg_catalog.pg_class*) echo users ;;
   *has_database_privilege*) echo "\${ABERTO:-f}" ;;
@@ -75,19 +77,35 @@ esac`,
   return { dump, run };
 }
 
-const criado = (name: string) =>
-  `-c create database "${name}" template template0 -c revoke all on database "${name}" from public`;
+const criado = (name: string) => `-c create database "${name}" template template0`;
+const revogado = (name: string) => `-c revoke all on database "${name}" from public`;
 
 describe('banco novo na restauração e no ensaio', () => {
-  it('restore.sh cria fechado, antes de restaurar, e confere depois', () => {
+  it('restore.sh cria fechado (PUBLIC e finah_admin), antes de restaurar, e confere depois', () => {
     const { dump, run } = sandbox();
     const { code, calls } = run('restore.sh', [dump, 'meu_teste']);
     expect(code).toBe(0);
     const create = calls.indexOf(criado('meu_teste'));
+    const revoke = calls.indexOf(revogado('meu_teste'));
     const restore = calls.indexOf('pg_restore ');
+    const check = calls.indexOf('has_database_privilege');
     expect(create).toBeGreaterThan(-1);
-    expect(restore).toBeGreaterThan(create);
-    expect(calls.indexOf('has_database_privilege')).toBeGreaterThan(restore);
+    expect(revoke).toBeGreaterThan(create);
+    expect(calls).toContain('from finah_admin');
+    expect(restore).toBeGreaterThan(revoke);
+    expect(check).toBeGreaterThan(restore);
+    expect(calls).toContain("rolname = 'finah_admin'");
+  });
+
+  it('criar_banco_fechado apaga o banco recém-criado se o revoke falhar e não apaga se o create falhar', () => {
+    const { dump, run } = sandbox();
+    const revokeFail = run('restore.sh', [dump, 'meu_teste'], { FAIL_REVOKE: '1' });
+    expect(revokeFail.code).not.toBe(0);
+    expect(revokeFail.calls).toContain('drop database if exists "meu_teste" with (force)');
+
+    const createFail = run('restore.sh', [dump, 'meu_teste'], { FAIL_CREATE: '1' });
+    expect(createFail.code).not.toBe(0);
+    expect(createFail.calls).not.toContain('drop database if exists "meu_teste" with (force)');
   });
 
   it('restore.sh falha e apaga o banco se ele ficar aberto', () => {
@@ -122,6 +140,8 @@ describe('banco novo na restauração e no ensaio', () => {
     expect(out).toContain('PASSOU');
     expect(code).toBe(0);
     expect(calls).toContain(criado('finah_ensaio'));
+    expect(calls).toContain(revogado('finah_ensaio'));
+    expect(calls).toContain("rolname = 'finah_admin'");
   });
 
   it('ensaio.sh falha e apaga o temporário se ele ficar aberto', () => {

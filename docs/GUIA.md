@@ -181,8 +181,8 @@ Para usar a imagem publicada pelo workflow `Imagem` (amd64 + arm64): `FINAH_IMAG
 
 Cada execução grava o resultado em `/ops-status/backup/backup-status.json` (volume `ops_status`), que o app expõe em `GET /api/health/ops` para a monitoria. Alertas de backup falho, worker parado e app fora do ar: [MONITORAMENTO.md](MONITORAMENTO.md).
 
-O serviço `backup` roda `pg_dump` todo dia às 03:00 (America/Sao_Paulo) em `./backups/daily` para o banco central (`finah_central`, quando existir) e cada Família (`finah` e as registradas em `households`), copia o de domingo para `./backups/weekly` e mantém 14 diários + 8 semanais por banco (ajustável no `.env`).
-Cópia off-site opcional: coloque um `rclone.conf` em `docker/backup/rclone/` e defina `RCLONE_REMOTE` (ex.: `b2:finah-backups`). A cópia é um `rclone copy`: um disco local vazio nunca apaga o que já está na nuvem.
+O serviço `backup` roda `pg_dump` todo dia às 03:00 (America/Sao_Paulo), um banco por vez, em pastas separadas: `./backups/central/daily` para o banco central (`finah_central`, quando existir) e `./backups/households/<household_id>/daily` para cada Família registrada em `households` (ativas e bloqueadas). Aos domingos, cria cópia semanal em `weekly/` dentro de cada pasta e mantém 14 diários + 8 semanais por pasta (ajustável no `.env`), removendo arquivos antigos só depois de validar o dump novo. Backups anteriores do banco único em `./backups/daily` e `./backups/weekly` permanecem intactos.
+Cópia off-site opcional: coloque um `rclone.conf` em `docker/backup/rclone/` e defina `RCLONE_REMOTE` (ex.: `b2:finah-backups`). O remoto espelha a mesma estrutura (`central/` e `households/<household_id>/`) usando `rclone copy`: um disco local vazio nunca apaga o que já está na nuvem.
 
 **A cópia off-site sai cifrada** (age) para a chave pública `BACKUP_AGE_RECIPIENT` do `.env`: o Drive só guarda arquivos `.dump.age`, ilegíveis sem a chave privada (`AGE-SECRET-KEY-...`), que fica **só com você** (gerenciador de senhas + cópia offline), nunca na VPS. Com `RCLONE_REMOTE` e sem a chave pública, o backup não envia nada (falha avisando). Os dumps locais da VPS (`./backups/daily`) ficam sem cifra, para restaurar rápido.
 
@@ -209,9 +209,11 @@ Token revogado ou conta trocada: repita a partir do passo 4 (com outra conta, de
 **Se só o envio ao Drive falhar**, o backup local continua valendo: o deploy mostra um aviso no GitHub Actions e segue, e a monitoria marca a falha. Se o dump, a validação ou a cifra falhar, o deploy para antes de mexer na produção.
 
 ```bash
-docker compose exec backup backup.sh                 # backup agora
-docker compose exec backup restore.sh latest         # restaura o último num banco NOVO (finah_restore) e compara as contagens
-docker compose exec backup restore.sh /backups/daily/finah-AAAAMMDD-HHMMSS.dump outro_nome
+docker compose exec backup backup.sh                                   # backup agora (central + cada Família)
+docker compose exec backup restore.sh latest                           # restaura o último da Família principal em finah_restore
+docker compose exec backup restore.sh latest:finah_central central_chk # restaura o último do banco central
+docker compose exec backup restore.sh latest:<household_id> hh_chk     # restaura o último de uma Família pelo UUID
+docker compose exec backup restore.sh /backups/households/<id>/daily/<arquivo>.dump outro_nome
 ```
 
 ### Ensaio mensal de restauração
@@ -229,19 +231,19 @@ O resultado vai para `/ops-status/backup/restore-drill.json` e o `GET /api/healt
 
 O ensaio da VPS não prova que a cópia do Drive abre com a sua chave. A cada 3 meses, o dono dos backups faz, **no próprio computador** (a chave privada nunca vai para a VPS). Primeira data: **15/01/2027**; depois 15/04, 15/07 e 15/10.
 
-1. Baixe do Drive, da pasta `finah-backups/daily`, o `.dump.age` mais recente.
+1. Baixe do Drive, da pasta `finah-backups/central/daily` ou `finah-backups/households/<id>/daily`, o `.dump.age` mais recente.
 2. Decifre: `age -d -i chave.txt -o backup.dump finah-AAAAMMDD-HHMMSS.dump.age`.
 3. Se tiver o `pg_restore` na máquina, rode `pg_restore --list backup.dump`: a lista de tabelas precisa aparecer sem erro. Sem ele, o passo 2 sem erro já vale.
 4. Apague o `backup.dump` (tem seus dados sem cifra) e anote a data e o resultado.
 
 ### Restaurar
 
-O `restore.sh` nunca toca em nenhum banco em uso (Família ou `finah_central`). Para testar o último backup do central num banco novo: `docker compose exec backup restore.sh latest:finah_central finah_central_restore`. O banco que ele cria (e o do ensaio) nasce do `template0` e fechado para `PUBLIC`; o nome do destino aceita só letras minúsculas, números e `_`. **Restaurar de verdade** (desastre; o `up -d` do fim roda o `migrate`, que libera o app no banco novo):
+O `restore.sh` nunca toca em nenhum banco em uso (Família ou `finah_central`). Para testar o último backup do central num banco novo: `docker compose exec backup restore.sh latest:finah_central finah_central_restore` (ou `latest:<household_id>` para uma Família específica). O banco que ele cria (e o do ensaio) nasce do `template0` e fechado para `PUBLIC` e `finah_admin`; o nome do destino aceita só letras minúsculas, números e `_`. **Restaurar de verdade** (desastre; o `up -d` do fim roda o `migrate`, que libera o app no banco novo):
 
 ```bash
 docker compose stop app worker
 docker compose exec backup psql -d postgres -v ON_ERROR_STOP=1 -c 'drop database finah' -c 'create database finah template template0' -c 'revoke all on database finah from public'
-docker compose exec backup pg_restore --no-owner --no-privileges --exit-on-error -d finah /backups/daily/<arquivo>.dump
+docker compose exec backup pg_restore --no-owner --no-privileges --exit-on-error -d finah /backups/households/<id>/daily/<arquivo>.dump
 docker compose up -d
 ```
 

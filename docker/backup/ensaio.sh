@@ -20,7 +20,7 @@ say() { echo "[ensaio] $*"; }
 fail() { say "$*"; exit 1; }
 
 nome_de_banco_valido "$TMPDB" || fail "nome de banco temporário inválido"
-[ "$TMPDB" != "${PGDATABASE:-}" ] || fail "o banco em uso não pode se chamar $TMPDB"
+[ "$TMPDB" != "${PGDATABASE:-finah}" ] || fail "o banco em uso não pode se chamar $TMPDB"
 [ "$TMPDB" != "$CENTRAL_DB" ] || fail "o banco central não pode se chamar $TMPDB"
 # Um por vez (o backup.sh usa a mesma trava antes de apagar sobra de ensaio).
 exec 9>/tmp/ensaio.lock
@@ -92,7 +92,7 @@ ensaiar_arquivo() { # ensaiar_arquivo <rotulo> <arquivo.dump>
   PGOPTIONS='-c log_min_messages=panic -c log_min_error_statement=panic' \
     pg_restore --no-owner --no-privileges --exit-on-error --dbname="$TMPDB" "$file" >/dev/null 2>&1 ||
     fail "o arquivo não restaurou ($label)"
-  banco_fechado "$TMPDB" 2>/dev/null || fail "o banco temporário ficou aberto para PUBLIC ($label)"
+  banco_fechado "$TMPDB" 2>/dev/null || fail "o banco temporário ficou aberto para PUBLIC ou finah_admin ($label)"
 
   WORK="$(mktemp -d)"
   {
@@ -135,20 +135,50 @@ ensaiar_arquivo() { # ensaiar_arquivo <rotulo> <arquivo.dump>
   drop_db || fail "não consegui apagar o banco temporário ($label)"
 }
 
-bancos="$(listar_bancos 2>/dev/null)" || fail "não consegui listar os bancos"
-[ -n "$bancos" ] || fail "nenhum banco listado"
+alvos="$(listar_alvos 2>/dev/null)" || fail "não consegui listar os bancos"
+[ -n "$alvos" ] || fail "nenhum banco listado"
 bancos_protegidos="$(listar_bancos todos 2>/dev/null)" || fail "não consegui listar os bancos protegidos"
 case " $(printf '%s' "$bancos_protegidos" | tr '\n' ' ') " in
   *" $TMPDB "*) fail "nenhum banco listado pode se chamar $TMPDB" ;;
 esac
 CAN_DROP=1
-check_space "$bancos"
+
+bancos_espaco="$(printf '%s\n' "$alvos" | awk '{print $2}')"
+check_space "$bancos_espaco"
+
+ensaiar_alvo() { # ensaiar_alvo <tipo> <db> <subpasta>
+  _db="$2"
+  _sub="$3"
+  _daily="$(alvo_caminho /backups "$_sub")/daily"
+  dump="$(ls -1t "$_daily"/"$_db"-*.dump 2>/dev/null | head -n 1)"
+  ensaiar_arquivo "$_db" "$dump"
+}
 
 if [ $# -ge 1 ]; then
   ensaiar_arquivo "$(basename "$1")" "$1"
 else
-  for db in $bancos; do
-    dump="$(ls -1t /backups/daily/"$db"-*.dump 2>/dev/null | head -n 1)"
-    ensaiar_arquivo "$db" "$dump"
+  _old_ifs="$IFS"
+  IFS='
+'
+  set -f
+  for linha in $alvos; do
+    set +f
+    IFS="$_old_ifs"
+    [ -n "$linha" ] || {
+      IFS='
+'
+      set -f
+      continue
+    }
+    _l_tipo="${linha%% *}"
+    _l_resto="${linha#* }"
+    _l_db="${_l_resto%% *}"
+    _l_sub="${_l_resto#* }"
+    ensaiar_alvo "$_l_tipo" "$_l_db" "$_l_sub"
+    IFS='
+'
+    set -f
   done
+  set +f
+  IFS="$_old_ifs"
 fi
