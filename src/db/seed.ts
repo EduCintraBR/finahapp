@@ -23,7 +23,6 @@ import { accounts, households, memberships } from './central-schema';
 import { centralDatabaseUrl } from './central-setup';
 import { createDb, type AnyDB } from './client';
 import { ROLES } from './roles';
-import { EXPECTED_SCHEMA_VERSION } from './schema-version';
 import { auditLog, bankAccounts, categories, users } from './schema';
 import { seedCategories } from './seed-data';
 
@@ -139,6 +138,8 @@ export async function seedHousehold(
   if (validName === CENTRAL_DB) {
     throw new Error('O banco da Família não pode ser o banco central.');
   }
+  // Import tardio: o módulo importa um JSON, que o carregador do Playwright (o E2E usa `seed` daqui) não aceita.
+  const { EXPECTED_SCHEMA_VERSION } = await import('./schema-version');
   const inserted = await centralDb
     .insert(households)
     .values({

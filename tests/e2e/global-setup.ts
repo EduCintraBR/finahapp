@@ -8,12 +8,11 @@ import { createDb } from '../../src/db/client';
 import { seed, seedConfigFromEnv } from '../../src/db/seed';
 import { monthStart, today } from '../../src/domain/dates';
 import { users } from '../../src/db/schema';
-import { EXPECTED_SCHEMA_VERSION } from '../../src/db/schema-version';
 import { hashRecoveryCode } from '../../src/server/auth/recovery-codes';
 import { deriveKey, deriveRecoveryKey, seal } from '../../src/server/auth/secret-box';
 import { totpCode, totpStep } from '../../src/server/auth/totp';
 import { asc } from 'drizzle-orm';
-import { E2E_CENTRAL_DB, E2E_DB, e2eEnv } from './env';
+import { E2E_CENTRAL_DB, E2E_DB, E2E_SCHEMA_VERSION, e2eEnv } from './env';
 import { E2E_TOTP_SECRET, RECOVERY_POOL, resetLoginCounter } from './login';
 
 /** Recria os bancos finah_e2e e finah_e2e_central do zero: migrações + seed com os usuários de teste. */
@@ -54,7 +53,7 @@ export default async function globalSetup() {
       id: FOUNDING_HOUSEHOLD_ID,
       dbName: E2E_DB,
       status: 'active',
-      schemaVersion: EXPECTED_SCHEMA_VERSION,
+      schemaVersion: E2E_SCHEMA_VERSION,
     });
 
     // Eduardo já com o autenticador ativo no central; Viviane cadastra o dela pela tela (fase2)

@@ -5,8 +5,7 @@
 import { expect, type Page, test } from '@playwright/test';
 import { createCentralDb } from '../../src/db/central-client';
 import { households } from '../../src/db/central-schema';
-import { EXPECTED_SCHEMA_VERSION } from '../../src/db/schema-version';
-import { E2E_DB, e2eEnv } from './env';
+import { E2E_DB, E2E_SCHEMA_VERSION, e2eEnv } from './env';
 import { login } from './login';
 
 async function setSchemaVersion(schemaVersion: string | null) {
@@ -18,7 +17,7 @@ async function setSchemaVersion(schemaVersion: string | null) {
   }
 }
 
-test.afterEach(() => setSchemaVersion(EXPECTED_SCHEMA_VERSION));
+test.afterEach(() => setSchemaVersion(E2E_SCHEMA_VERSION));
 
 const notice = (page: Page) => page.getByTestId('maintenance-state');
 
@@ -40,7 +39,7 @@ test('Família atrasada ou sem versão: só o aviso em qualquer tela, sem detalh
       await expectOnlyNotice(page);
       await expect(page.getByRole('navigation')).toHaveCount(0);
       const html = await page.content();
-      for (const secret of [old, EXPECTED_SCHEMA_VERSION, E2E_DB]) expect(html).not.toContain(secret);
+      for (const secret of [old, E2E_SCHEMA_VERSION, E2E_DB]) expect(html).not.toContain(secret);
     }
   }
   await notice(page).getByRole('button', { name: 'Sair' }).click();
@@ -59,7 +58,7 @@ test('Família que fica atrasada com o app aberto vê o aviso ao ir para Ajustes
   await expectOnlyNotice(page);
   await expect(page.getByText('Conta principal')).toHaveCount(0);
 
-  await setSchemaVersion(EXPECTED_SCHEMA_VERSION);
+  await setSchemaVersion(E2E_SCHEMA_VERSION);
   await page.goto('/ajustes');
   await expect(page.getByRole('heading', { name: 'Ajustes', exact: true })).toBeVisible();
   await expect(notice(page)).toHaveCount(0);
