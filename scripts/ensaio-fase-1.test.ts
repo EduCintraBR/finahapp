@@ -1,0 +1,424 @@
+/**
+ * Testes do scripts/ensaio-fase-1.sh (EDU-89): travas contra produção, fluxo completo com `docker` e `curl`
+ * de mentira (com memória: cópia das contas, sessões, central fora do ar) e mutações que têm que reprovar.
+ * O SQL do script é conferido no esquema real em tests/acceptance/ensaio-fase-1-sql.test.ts.
+ */
+import { spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.setConfig({ testTimeout: 90_000, hookTimeout: 60_000 });
+
+const SCRIPT = join(import.meta.dirname, 'ensaio-fase-1.sh');
+
+const COMPOSE = 'name: finah\nservices:\n  db:\n    image: postgres:16-alpine\n';
+
+// Memória comum dos dois stubs, em arquivos ao lado deles (o script roda o compose com `env -i`).
+const COMUM = `#!/usr/bin/env node
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const dir = __dirname;
+const cfg = JSON.parse(fs.readFileSync(path.join(dir, 'cfg.json'), 'utf8'));
+const stateFile = path.join(dir, 'state.json');
+const st = fs.existsSync(stateFile)
+  ? JSON.parse(fs.readFileSync(stateFile, 'utf8'))
+  : { stage: '', envf: '', logs: [], users: { sv: 1, codes: {} },
+      central: { accounts: 0, sv: 1, codes: {}, closed: false, down: false, accountBlocked: false, householdBlocked: false } };
+const total = (codes) => Object.values(codes).reduce((n, list) => n + list.length, 0);
+const save = () => fs.writeFileSync(stateFile, JSON.stringify(st));
+const out = (s) => process.stdout.write(s + '\\n');
+const die = (msg, code = 1) => { save(); process.stderr.write(msg + '\\n'); process.exit(code); };
+const argv = process.argv.slice(2);
+const all = argv.join(' ');
+fs.appendFileSync(path.join(dir, 'calls.log'), path.basename(process.argv[1]) + ' ' + all + '\\n');
+`;
+
+const DOCKER_STUB = `${COMUM}
+const envOf = (file) => Object.fromEntries(fs.readFileSync(file, 'utf8').split('\\n').filter(Boolean)
+  .map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
+const cmd = argv[0];
+if (cmd === 'ps') {
+  if (all.includes('label=com.docker.compose.project=')) {
+    if (cfg.existing && all.includes('project=' + cfg.existing)) out('cid-1');
+  } else if (cfg.prodLine) out(cfg.prodLine);
+} else if (cmd === 'volume' || cmd === 'network') {
+} else if (cmd === 'image') {
+  if (argv[1] === 'inspect' && /-app:(mid|new)$/.test(argv[2]) && !cfg.imageExists) process.exit(1);
+} else if (cmd === 'build') {
+} else if (cmd === 'inspect') {
+  if (all.includes('State.Health')) out('healthy');
+  else if (all.includes('State.ExitCode')) out('0');
+  else if (all.includes('Config.Env')) {
+    const env = envOf(st.envf);
+    const url = 'postgres://finah_app:' + env.FINAH_APP_DB_PASSWORD + '@db:5432/';
+    out('DATABASE_URL=' + url + 'finah');
+    out('CENTRAL_DATABASE_URL=' + url + 'finah_central');
+    if (cfg.leakSuper) out('POSTGRES_PASSWORD=' + env.POSTGRES_PASSWORD);
+  }
+} else if (cmd === 'compose') {
+  const opt = {};
+  let i = 1;
+  while (['-p', '--project-directory', '-f', '--env-file'].includes(argv[i])) { opt[argv[i]] = argv[i + 1]; i += 2; }
+  let rest = argv.slice(i);
+  if (rest[0] === '--profile') rest = rest.slice(2);
+  const [sub, ...args] = rest;
+  const project = opt['-p'];
+  const stage = path.basename(opt['--project-directory']);
+  const env = envOf(opt['--env-file']);
+  st.envf = opt['--env-file'];
+  fs.writeFileSync(path.join(dir, 'segredos.json'), JSON.stringify(
+    [env.POSTGRES_PASSWORD, env.FINAH_APP_DB_PASSWORD, env.FINAH_PROVISIONER_DB_PASSWORD, env.AUTH_SECRET, env.OPS_HEALTH_TOKEN]));
+  if (process.env.BACKUP_DIR || process.env.COMPOSE_PROFILES) die('ambiente do shell vazou para o compose');
+  if (sub === 'config' && args.includes('--services')) {
+    out(['db', 'migrate', 'app', 'worker', 'backup', ...(cfg.backfillNoProfile && stage !== 'f0' ? ['backfill'] : [])].join('\\n'));
+  } else if (sub === 'config') {
+    const services = {
+      db: { ports: [{ host_ip: cfg.openPort ? '0.0.0.0' : '127.0.0.1', published: env.DB_PORT }] },
+      migrate: {}, worker: {},
+      app: { ports: [{ host_ip: '127.0.0.1', published: env.APP_PORT }] },
+      backup: { environment: { RCLONE_REMOTE: cfg.rclone || '' }, volumes: [
+        { type: 'bind', source: cfg.badMount || env.BACKUP_DIR }, { type: 'bind', source: env.RCLONE_CONFIG_DIR },
+        { type: 'volume', source: 'ops_status' }] },
+    };
+    if (stage !== 'f0') services.backfill = { ...(cfg.backfillNoProfile ? {} : { profiles: ['backfill'] }),
+      environment: { APP_DATABASE_URL: 'a', PROVISIONER_DATABASE_URL: 'p', TZ: 'America/Sao_Paulo',
+        ...(cfg.backfillSuper ? { POSTGRES_PASSWORD: 'x' } : {}) } };
+    out(JSON.stringify({ name: project, services,
+      volumes: { pgdata: { name: project + '_pgdata', external: Boolean(cfg.externalVolume) } },
+      networks: { default: { name: project + '_default' } } }));
+  } else if (sub === 'up') {
+    if (args.includes('migrate')) {
+      if (stage === 'f1' && st.central.accounts > 0) st.central.closed = true;
+      st.stage = stage;
+    }
+  } else if (sub === 'ps') {
+    if (args.includes('-q')) out('cid-' + args.at(-1));
+    else out('app running healthy\\ndb running healthy\\nworker running healthy');
+  } else if (sub === 'logs') {
+    out(st.logs.join('\\n'));
+  } else if (sub === 'down') {
+    fs.appendFileSync(path.join(dir, 'calls.log'), 'DOWN\\n');
+  } else if (sub === 'run' && args.includes('migrate')) {
+    if (st.central.accounts === 0 && !cfg.migratePasses)
+      die('Migração do banco central recusada: public.users já tem usuários, mas public.accounts está vazia.');
+  } else if (sub === 'run') {
+    const conferir = args.includes('--conferir');
+    if (cfg.backfillLeaks) out('[backfill] pessoa@exemplo.invalid');
+    if (conferir) out('[backfill] ' + (cfg.different ? 'DIFERENTE' : 'IGUAL') + ' (users: 2, accounts: ' + st.central.accounts + ')');
+    else {
+      if (st.central.closed && !cfg.backfillIgnoresClose) die('[backfill] Cópia fechada (marca backfill_closed presente no central). Nada foi alterado.');
+      const novas = 2 - st.central.accounts;
+      if (!st.central.accounts) Object.assign(st.central, { accounts: 2, sv: st.users.sv, codes: { ...st.users.codes } });
+      out('[backfill] passo 2 (accounts): IGUAL (users: 2, accounts: 2, memberships: 2, novas: ' + novas + ' contas, ' + novas + ' vínculos).');
+    }
+  } else if (sub === 'exec') {
+    if (args.includes('node')) out('$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA');
+    else if (args.includes('sh')) fs.readFileSync(0);
+    else {
+      const sql = fs.readFileSync(0, 'utf8');
+      if (sql.includes('set name =')) {
+        const codes = [...sql.matchAll(/'([0-9a-f]{64})'/g)].map((m) => m[1]);
+        st.users.codes = { 1: codes, 2: codes };
+      }
+      else if (sql.includes('update public.users set session_version')) st.users.sv += sql.includes('+ 1') ? 1 : 0;
+      else if (sql.includes('pg_catalog.pg_class')) out('public.audit_log 7\\npublic.transactions 42\\npublic.users 2');
+      else if (sql.includes("'conta '")) out('conta 111 ' + (cfg.totalsChange && st.stage === 'f1' ? 987654322 : 987654321) + '\\nMARCADOR-NOME-REAL');
+      else if (sql.includes('cardinality') && sql.includes('public.accounts')) out(String(total(st.central.codes)));
+      else if (sql.includes('cardinality')) out(String(total(st.users.codes)));
+      else if (sql.includes('select count(*) from public.users')) out('2');
+      else if (sql.includes('select count(*) from public.accounts')) out(String(st.central.accounts));
+      else if (sql.includes('backfill_closed')) out(st.central.closed ? '1' : '0');
+      else if (sql.includes('md5(coalesce')) out('d41d8cd98f00b204e9800998ecf8427e');
+      else if (sql.includes('allow_connections false')) st.central.down = true;
+      else if (sql.includes('allow_connections true')) st.central.down = false;
+      else if (sql.includes("public.accounts set status = 'blocked'")) st.central.accountBlocked = true;
+      else if (sql.includes("public.accounts set status = 'active'")) st.central.accountBlocked = false;
+      else if (sql.includes("public.households set status = 'blocked'")) st.central.householdBlocked = true;
+      else if (sql.includes("public.households set status = 'active'")) st.central.householdBlocked = false;
+      else if (sql.includes('do $$')) { if (cfg.dmlFails) die('ERROR: permission denied'); out('ok'); }
+      else die('stub: SQL desconhecido');
+    }
+  }
+}
+save();
+`;
+
+const CURL_STUB = `${COMUM}
+let jarIn, jarOut, url, format;
+const data = {};
+for (let i = 0; i < argv.length; i++) {
+  const a = argv[i];
+  if (a === '-b') jarIn = argv[++i];
+  else if (a === '-c') jarOut = argv[++i];
+  else if (a === '-w') format = argv[++i];
+  else if (a === '--data-urlencode') {
+    const v = argv[++i];
+    const m = v.match(/^(\\w+)([=@])(.*)$/s);
+    data[m[1]] = m[2] === '@' ? fs.readFileSync(m[3], 'utf8') : m[3];
+  } else if (a.startsWith('http://')) url = new URL(a).pathname;
+}
+const f1 = st.stage === 'f1';
+const central = st.central;
+const jar = jarIn && fs.existsSync(jarIn) ? JSON.parse(fs.readFileSync(jarIn, 'utf8')) : null;
+const valid = () => Boolean(jar) && (f1
+  ? !central.down && !central.accountBlocked && (jar.sv === central.sv || cfg.ignoreSv)
+  : jar.sv === st.users.sv || cfg.ignoreSv);
+let body = '';
+let code = 200;
+if (url === '/api/auth/csrf') body = '{"csrfToken":"t"}';
+else if (url === '/api/auth/callback/credentials') {
+  const table = f1 ? central : st.users;
+  const hash = crypto.createHash('sha256').update(data.code.replace('-', '')).digest('hex');
+  const closedOk = !f1 || (!central.accountBlocked && (!central.down || cfg.fallbackToUsers));
+  const source = f1 && central.down && cfg.fallbackToUsers ? st.users : table;
+  const n = data.email.match(/ensaio-f1-(\\d)/)[1];
+  if (closedOk && source.codes[n].includes(hash)) {
+    source.codes[n] = source.codes[n].filter((c) => c !== hash);
+    fs.writeFileSync(jarOut, JSON.stringify({ n, sv: source.sv }));
+  }
+} else if (url === '/api/auth/session') body = valid() || (cfg.fallbackToUsers && f1 && central.down && jar) ? '{"user":{"name":"Ensaio F1 ' + jar.n + '"}}' : '{}';
+else if (url === '/api/health') code = f1 && central.down ? 503 : 200;
+else if (url === '/api/health/ops') body = '{"ok":true,"worker":{"ok":true},"jobs":{"ok":true,"status":"ok"}}';
+else {
+  code = valid() ? 200 : 307;
+  if (f1 && central.down) code = 500;
+  if (f1 && code === 200 && central.householdBlocked && !cfg.blockIgnored) {
+    st.logs.push('[household-db] Família x recusada: status blocked');
+    code = 500;
+  }
+}
+save();
+process.stdout.write(format ? String(code) : body);
+`;
+
+let T: string;
+let BIN: string;
+let WORK: string;
+const dirs = () => ({ prod: join(T, 'prod'), mid: join(T, 'meio'), novo: join(T, 'fase1') });
+
+beforeEach(() => {
+  T = mkdtempSync(join(tmpdir(), 'finah-ensaio-f1-test-'));
+  BIN = join(T, 'bin');
+  WORK = join(T, 'work');
+  const { prod, mid, novo } = dirs();
+  mkdirSync(BIN);
+  mkdirSync(join(prod, 'backups', 'daily'), { recursive: true });
+  mkdirSync(join(mid, 'drizzle-central'), { recursive: true });
+  mkdirSync(join(novo, 'drizzle-central'), { recursive: true });
+  for (const d of [prod, mid, novo]) writeFileSync(join(d, 'docker-compose.yml'), COMPOSE);
+  writeFileSync(join(prod, '.env'), 'APP_PORT=3000\nDB_PORT=5432\n');
+  writeFileSync(join(prod, 'backups', 'daily', 'finah-20261211-030000.dump'), 'PGDMP-fake');
+  writeFileSync(join(mid, 'drizzle-central', '0000.sql'), 'CREATE TABLE central_meta (key text);\n');
+  writeFileSync(
+    join(novo, 'drizzle-central', '0003.sql'),
+    "INSERT INTO central_meta VALUES ('backfill_closed');\n",
+  );
+  writeFileSync(join(T, 'nginx.conf'), 'server { listen 443 ssl; }\n');
+  for (const [name, body] of [
+    ['docker', DOCKER_STUB],
+    ['curl', CURL_STUB],
+  ] as const) {
+    writeFileSync(join(BIN, name), body);
+    chmodSync(join(BIN, name), 0o755);
+  }
+});
+
+afterEach(() => {
+  rmSync(T, { recursive: true, force: true });
+});
+
+type Opts = {
+  cfg?: Record<string, unknown>;
+  args?: string[];
+  env?: Record<string, string>;
+  script?: string;
+};
+
+function run({ cfg = {}, args = [], env = {}, script = SCRIPT }: Opts = {}) {
+  const { prod, mid, novo } = dirs();
+  writeFileSync(join(BIN, 'cfg.json'), JSON.stringify(cfg));
+  const res = spawnSync(
+    'bash',
+    [
+      script,
+      ...['--prod-dir', prod, '--mid-dir', mid, '--new-dir', novo],
+      ...['--work-dir', WORK, '--nginx-conf', join(T, 'nginx.conf')],
+      ...args,
+    ],
+    {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: `${BIN}:${process.env.PATH}`,
+        COMPOSE_PROJECT_NAME: '',
+        ENS_PROJECT: '',
+        WAIT_TRIES: '2',
+        WAIT_SLEEP: '0',
+        ...env,
+      },
+    },
+  );
+  const log = join(BIN, 'calls.log');
+  return {
+    code: res.status,
+    out: `${res.stdout}${res.stderr}`,
+    calls: existsSync(log) ? readFileSync(log, 'utf8') : '',
+  };
+}
+
+describe('travas (param antes de criar qualquer coisa)', () => {
+  const recusa = (opts: Opts, motivo: string) => {
+    const r = run(opts);
+    expect(r.out).toContain(motivo);
+    expect(r.code).toBe(2);
+    expect(existsSync(WORK)).toBe(false);
+    expect(r.calls).not.toMatch(/^docker (compose|build|image rm)/m);
+  };
+
+  it.each(['finah', 'finah-prod', 'finah-dev', 'prod', 'production', ' FINAH '])(
+    'recusa o projeto reservado "%s"',
+    (nome) => recusa({ args: ['--project', nome] }, 'reservado/produção'),
+  );
+
+  it('recusa o name: do Compose de produção', () => {
+    writeFileSync(join(dirs().prod, 'docker-compose.yml'), 'name: casa\nservices: {}\n');
+    recusa({ args: ['--project', 'casa'] }, 'name: do Compose');
+  });
+
+  it('recusa projeto de contêiner que roda da pasta de produção', () => {
+    recusa(
+      { cfg: { prodLine: `cid\toutro\t${dirs().prod}` }, args: ['--project', 'outro'] },
+      'contêiner da produção',
+    );
+  });
+
+  it('recusa projeto que já existe', () =>
+    recusa({ cfg: { existing: 'finah-ensaio-f1' } }, 'já possui contêineres'));
+
+  it('exige as três versões de código na ordem certa', () => {
+    const { prod, mid, novo } = dirs();
+    recusa({ args: ['--mid-dir', novo] }, '--mid-dir já tem a migração');
+    recusa({ args: ['--new-dir', mid] }, 'não é a fase 1');
+    recusa({ args: ['--prod-dir', novo] }, 'já está na fase 1');
+    expect(existsSync(prod)).toBe(true);
+  });
+
+  it('recusa work-dir existente, dentro da produção ou com ".."', () => {
+    mkdirSync(WORK);
+    writeFileSync(join(WORK, 'meu.txt'), 'fica');
+    const r = run();
+    expect(r.code).toBe(2);
+    expect(readFileSync(join(WORK, 'meu.txt'), 'utf8')).toBe('fica');
+    rmSync(WORK, { recursive: true });
+    recusa({ args: ['--work-dir', join(dirs().prod, 'x')] }, 'não pode ficar dentro');
+    recusa({ args: ['--work-dir', `${T}/a/../work`] }, "'..'");
+  });
+
+  it('recusa portas da produção e imagens reservadas', () => {
+    recusa({ args: ['--app-port', '3000'] }, 'porta reservada');
+    recusa({ args: ['--db-port', '5433'] }, 'porta reservada');
+    recusa({ args: ['--app-port', '80'] }, 'porta inválida');
+    recusa({ args: ['--new-image', 'finah:local'] }, 'reservada/produção');
+    recusa({ args: ['--mid-image', 'outra:1'] }, 'deve começar com');
+    recusa({ cfg: { imageExists: true } }, 'sobra de execução anterior');
+  });
+
+  it('recusa sem dump de origem', () => {
+    rmSync(join(dirs().prod, 'backups'), { recursive: true });
+    recusa({}, 'dump de origem');
+  });
+});
+
+describe('isolamento do Compose renderizado', () => {
+  it.each([
+    [{ openPort: true }, 'porta publicada fora'],
+    [{ badMount: '/opt/finah/backups' }, 'pasta montada fora'],
+    [{ rclone: 'drive:x' }, 'RCLONE_REMOTE'],
+    [{ externalVolume: true }, 'volume de fora'],
+    [{ backfillNoProfile: true }, 'backfill fora do perfil'],
+    [{ backfillSuper: true }, 'backfill recebe variável'],
+  ])('reprova %o', (cfg, motivo) => {
+    const r = run({ cfg });
+    expect(r.out).toContain(motivo);
+    expect(r.code).toBe(1);
+    expect(r.calls).not.toMatch(/ up -d /);
+    expect(existsSync(WORK)).toBe(false);
+  });
+});
+
+describe('fluxo completo', () => {
+  it('passa os passos prontos, sai PARCIAL (3), limpa tudo e não vaza segredo nem valor', () => {
+    // variáveis do shell não chegam ao compose (o stub falha se chegarem)
+    const r = run({ env: { BACKUP_DIR: '/opt/finah/backups', COMPOSE_PROFILES: 'vps' } });
+    for (const linha of [
+      'passo 0 (travas): pass',
+      'passo 1 (retrato na fase 0): pass (usuarios=2',
+      'passo 2 (migracao recusada antes da copia): pass',
+      'passo 3 (copia das contas): pass (conferir=IGUAL contas=2)',
+      '4a_copia_fechada: pass',
+      '4b_login_pelo_central_e_totais: pass',
+      '4d_env_app_worker: pass',
+      '4e_central_fora: pass',
+      '4f_bloqueios: pass',
+      '4g_provisioner: PENDENTE',
+      'passo 5 (EDU-88): PENDENTE',
+      'passo 6 (volta para a fase 0): pass tempo_volta_s=',
+      'passo 7 (reaplica a fase 1): pass',
+      'passo 8 (limpeza): pass',
+      'RESULTADO: PARCIAL',
+    ]) {
+      expect(r.out).toContain(linha);
+    }
+    expect(r.code).toBe(3);
+    expect(r.calls).toContain('DOWN');
+    expect(existsSync(WORK)).toBe(false);
+
+    const segredos = JSON.parse(readFileSync(join(BIN, 'segredos.json'), 'utf8')) as string[];
+    expect(segredos).toHaveLength(5);
+    for (const s of segredos) {
+      expect(r.out).not.toContain(s);
+      expect(r.calls).not.toContain(s);
+    }
+    for (const proibido of ['987654321', 'MARCADOR', '@finah.invalid', 'v1:ensaio', '$argon2']) {
+      expect(r.out).not.toContain(proibido);
+    }
+  });
+
+  // Mutações: cada proteção quebrada tem que reprovar o ensaio, e a limpeza acontece do mesmo jeito.
+  it.each([
+    [{ migratePasses: true }, 'passou antes da cópia'],
+    [{ different: true }, 'não deu IGUAL'],
+    [{ backfillLeaks: true }, 'expôs dado sensível'],
+    [{ backfillIgnoresClose: true }, 'depois de a cópia ser fechada'],
+    [{ totalsChange: true }, 'diferentes do retrato inicial'],
+    [{ leakSuper: true }, 'credencial privilegiada'],
+    [{ fallbackToUsers: true }, 'com o central fora'],
+    [{ blockIgnored: true }, 'Família bloqueada não foi recusada'],
+    [{ ignoreSv: true }, 'continuou valendo'],
+    [{ dmlFails: true }, 'DML como finah_app falhou'],
+  ])('reprova %o', (cfg, motivo) => {
+    const r = run({ cfg });
+    expect(r.out).toContain(motivo);
+    expect(r.out).toContain('passo 8 (limpeza): pass');
+    expect(r.out).toContain('RESULTADO: FAIL');
+    expect(r.code).toBe(1);
+    expect(existsSync(WORK)).toBe(false);
+  });
+
+  it('sem o SQL de encerrar sessões na volta, a prova B5 reprova', () => {
+    const original = readFileSync(SCRIPT, 'utf8');
+    const mutado = original.replace(
+      'set session_version = session_version + 1;',
+      'set session_version = session_version;',
+    );
+    expect(mutado).not.toBe(original);
+    const script = join(T, 'mutado.sh');
+    writeFileSync(script, mutado);
+    const r = run({ script, cfg: {} });
+    expect(r.out).toContain('continuou valendo após a volta');
+    expect(r.code).toBe(1);
+  });
+});
