@@ -5,9 +5,11 @@ import {
   comparandoBancos,
   falhasDoSucesso,
   formularioCom,
+  mesmaResposta,
+  type Resposta,
   vestigios,
 } from './arnes';
-import { type Fixtura, type Mundo, tabelasAlteradas } from './familias';
+import { type Fixtura, ID_INEXISTENTE, type Mundo, tabelasAlteradas } from './familias';
 
 const OFX = readFileSync('tests/fixtures/nubank-card.ofx');
 const OFX_DA_CONTA = readFileSync('tests/fixtures/nubank-account.ofx');
@@ -234,7 +236,8 @@ export const ACOES_DE_IMPORTACAO: CasoAcao[] = [
 
 /**
  * Lote que não existe, aqui, responde "nada a fazer" em vez de erro, e nada muda: a resposta exata de cada ação. O que
- * passar disso reprova. Espera decisão: se o app passar a recusar, a ação sai desta lista.
+ * passar disso reprova. Aceito pelo CTO em 15/12: cada Família só consulta o próprio banco. Vale só para estas quatro, e
+ * ação nova aqui pede nova decisão. Quando o app passar a recusar (EDU-146), a ação sai desta lista.
  */
 export const NADA_A_FAZER: Record<string, unknown> = {
   [importacoes('acceptAllAction')]: 0,
@@ -242,6 +245,54 @@ export const NADA_A_FAZER: Record<string, unknown> = {
   [importacoes('acceptAllAccountAction')]: 0,
   [importacoes('createAllAccountAction')]: { created: 0, skipped: [] },
 };
+
+/**
+ * A lista de linhas marcadas só filtra as pendentes do lote de A: linha de fora não dá erro, e não conta. `data` é
+ * quantas o app ignora.
+ */
+export const LINHAS_DE_FORA = [
+  { nome: 'SELECTED, com uma linha de A', mode: 'SELECTED', comLinhaDeA: true, data: 1, muda: REVISADA },
+  {
+    nome: 'EXCEPT, só a linha de fora',
+    mode: 'EXCEPT',
+    comLinhaDeA: false,
+    data: 12, // todas as do extrato do fixture, e o lote fecha
+    muda: [...REVISADA, 'import_batches'],
+  },
+];
+
+/** Linha de B ou inexistente: a resposta é a mesma, o efeito em A é o declarado e nada de B aparece ou muda. */
+export async function linhaDeForaNaoConta(
+  mundo: Mundo,
+  { mode, comLinhaDeA, data, muda }: (typeof LINHAS_DE_FORA)[number],
+): Promise<string[]> {
+  const { A, B } = mundo;
+  const deB = B.ids.linhaDoExtratoNova;
+  const esperado = JSON.stringify({ tipo: 'respondeu', valor: { ok: true, data } });
+  const respostas: Resposta[] = [];
+  const falhas: string[] = [];
+  for (const deFora of [deB, ID_INEXISTENTE]) {
+    await mundo.recriar('A');
+    const lineId = comLinhaDeA ? [A.ids.linhaDoExtratoNova, deFora] : [deFora];
+    const formulario = formularioCom({ batchId: A.ids.extrato, mode, lineId });
+    falhas.push(
+      ...(await comparandoBancos(mundo, { muda }, async () => {
+        const resposta = await chamarAcao(A, B, importacoes('ignoreSelectedAction'), formulario);
+        respostas.push(resposta);
+        const veio = JSON.stringify(resposta.desfecho);
+        return [
+          ...vestigios(B, resposta, [deFora]).map((v) => `marcador de B em ${v}`),
+          ...(veio === esperado ? [] : [`esperava ${esperado}, veio ${veio}`]),
+        ];
+      })),
+    );
+  }
+  const [comB, comInexistente] = respostas as [Resposta, Resposta];
+  if (!mesmaResposta(B, comB, deB, comInexistente)) {
+    falhas.push('linha de B responde diferente de linha inexistente');
+  }
+  return falhas;
+}
 
 /** Depois de recalcular, toda sugestão de A aponta para uma linha de A, e nenhuma para uma de B. */
 export async function sugestoesSoDeA(mundo: Mundo): Promise<string[]> {

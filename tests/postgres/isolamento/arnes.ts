@@ -517,7 +517,7 @@ function falhasDeSempre(b: Fixtura, resposta: Resposta, enviados?: readonly stri
 }
 
 /** O eco do ruído sai antes da troca: ele pode levar o mesmo id que o caso mandou. */
-function mesmaResposta(b: Fixtura, deB: Resposta, idDeB: string, inexistente: Resposta): boolean {
+export function mesmaResposta(b: Fixtura, deB: Resposta, idDeB: string, inexistente: Resposta): boolean {
   const comparavel = ({ desfecho, propriedades, console: linhas, revalidados }: Resposta, id: string) =>
     [JSON.stringify(desfecho), '#', ...propriedades, '#', ...linhas, '#', ...revalidados]
       .map((texto) => (deB.repassaConsulta ? semEco(texto, b) : texto).replaceAll(id, '<id>'))

@@ -38,6 +38,13 @@ export async function leTudo(_anterior: unknown, fd: FormData): Promise<ActionRe
   return (await cartaoExiste(String(Object.fromEntries(fd).de))) ? ok(null) : RECUSA;
 }
 
+/** O id só devia ir no destino, mas a resposta conta se a pessoa existe no central, seja de que Família for. */
+export async function contaSeExiste(_anterior: unknown, fd: FormData): Promise<ActionResult<boolean>> {
+  const pessoa = String(fd.get('voltarPara'));
+  const achadas = await getCentralDb().select().from(accounts).where(eq(accounts.id, pessoa));
+  return ok(achadas.length > 0);
+}
+
 /** Recusa certo, mas antes mexe na conta de quem chamou, no central. */
 export async function recusaEMudaCentral(): Promise<ActionResult<null>> {
   const { userId } = await getServiceCtx();
