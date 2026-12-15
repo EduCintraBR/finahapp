@@ -253,6 +253,32 @@ describe('camadas no ESLint', { timeout: 60_000 }, () => {
       ],
     ])('permite %s', (file, code) => expectAllowed(file, code));
 
+    it.each([
+      ['src/app/(app)/lancamentos/page.tsx', "import { forEachHousehold } from '@/worker/household-dbs';"],
+      [
+        'src/app/(app)/lancamentos/page.tsx',
+        "import { forEachHousehold } from '../../../worker/household-dbs';",
+      ],
+      ['src/app/(app)/lancamentos/page.tsx', "export const m = () => import('@/worker/household-dbs');"],
+      ['src/app/api/health/route.ts', "import { listWorkerHouseholds } from '@/worker/household-dbs';"],
+      ['src/server/entries.ts', "import { forEachHousehold } from '@/worker/household-dbs';"],
+      ['src/components/entries/x-fake.tsx', "import { forEachHousehold } from '@/worker/household-dbs';"],
+      ['src/db/household-db.ts', "import { forEachHousehold } from '../worker/household-dbs';"],
+    ])('H3 · bancos das Famílias por id só no worker: recusa %s: %s', (file, code) =>
+      expectRefused(file, code, 'import/no-restricted-paths'),
+    );
+
+    it('H3 · o worker usa o helper; o helper sai da lista do getDb e fica só na do driver', async () => {
+      await expectAllowed(
+        'src/worker/index.ts',
+        "import { forEachHousehold } from './household-dbs';\nexport const f = forEachHousehold;",
+      );
+      expect(DIRECT_DB_CLIENT_FILES).not.toContain('src/worker/index.ts');
+      expect(DIRECT_DB_CLIENT_FILES).not.toContain('src/worker/household-dbs.ts');
+      expect(DIRECT_DB_DRIVER_FILES).toContain('src/worker/household-dbs.ts');
+      expect(DIRECT_DB_DRIVER_FILES).not.toContain('src/worker/index.ts');
+    });
+
     it('listas fechadas: só arquivos exatos existentes, sem curinga nem src/app/', () => {
       for (const list of [DIRECT_DB_CLIENT_FILES, DIRECT_DB_DRIVER_FILES]) {
         for (const f of list) {

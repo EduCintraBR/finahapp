@@ -64,5 +64,5 @@ export async function updateOpeningBalance(
     });
   });
   // O início do controle pode ter recuado: os fixos dos meses novos saem no mesmo dia (EDU-36)
-  invalidateDailyGeneration();
+  invalidateDailyGeneration(ctx.householdId);
 }
