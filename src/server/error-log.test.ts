@@ -55,7 +55,11 @@ describe('log de erro no resumo padronizado', () => {
   });
 
   it('ensureOccurrences: os dois geradores logam só nome, código e regra', async () => {
-    await ensureOccurrences({ db: {} as AnyDB, today: '2026-04-15' });
+    await ensureOccurrences({
+      db: {} as AnyDB,
+      today: '2026-04-15',
+      householdId: '00000000-0000-4000-8000-000000000001',
+    });
     expect(logged).toEqual([
       '[ocorrências] falha ao gerar: DrizzleQueryError 23514 regra recurring_amount_positive',
       '[benefícios] falha ao creditar: DrizzleQueryError 23514 regra recurring_amount_positive',
