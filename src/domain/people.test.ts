@@ -4,10 +4,12 @@ import {
   beneficiaryFilter,
   beneficiaryLabel,
   choosesPerson,
+  filterPeople,
   hasCouple,
   type People,
   peopleSituation,
   personFieldMode,
+  personFilter,
   personName,
 } from './people';
 
@@ -85,5 +87,22 @@ describe('campo "De quem é"', () => {
     expect(beneficiaryFilter(so, 'casal')).toBeUndefined();
     expect(beneficiaryFilter(ficouSo, ana.id)).toBe(ana.id);
     expect(beneficiaryFilter(so, undefined)).toBeUndefined();
+  });
+
+  it('opções do filtro: com 1 pessoa, só quem saiu; com 2, quem saiu por último', () => {
+    expect(filterPeople(dois)).toEqual([edu, ana]);
+    expect(filterPeople(so)).toEqual([]);
+    expect(filterPeople(pendente)).toEqual([]);
+    expect(filterPeople(ficouSo)).toEqual([ana]);
+    expect(filterPeople(doisSaiu)).toEqual([edu, bia, ana]);
+  });
+
+  it('pessoa na URL que não está nas opções é ignorada (favorito antigo)', () => {
+    expect(personFilter(dois, ana.id)).toBe(ana.id);
+    expect(personFilter(ficouSo, ana.id)).toBe(ana.id);
+    expect(personFilter(ficouSo, edu.id)).toBeUndefined();
+    expect(personFilter(so, edu.id)).toBeUndefined();
+    expect(personFilter(dois, 'outra-familia')).toBeUndefined();
+    expect(beneficiaryFilter(ficouSo, edu.id)).toBeUndefined();
   });
 });

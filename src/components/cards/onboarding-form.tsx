@@ -3,24 +3,27 @@
 import { useActionState, useState } from 'react';
 import { onboardingAction } from '@/app/(app)/cartoes/actions';
 import { CategoryPicker } from '@/components/categories/category-picker';
-import { Field, FormError, MoneyInput, NativeSelect } from '@/components/forms/fields';
+import { Field, FormError, MoneyInput } from '@/components/forms/fields';
 import { StickyActions } from '@/components/forms/sticky-actions';
 import { MonthField } from '@/components/forms/month-field';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import type { CategoryOption, UserOption } from '@/db/queries/lookups';
+import { PersonField, personRowCols } from '@/components/forms/person-field';
+import type { CategoryOption } from '@/db/queries/lookups';
+import type { People } from '@/domain/people';
+import { cn } from '@/lib/utils';
 
 /** Parcelamento que já estava rolando antes de usar o app (D9): só as parcelas restantes entram. */
 export function OnboardingForm({
   cardId,
   categories,
-  users,
+  people,
   currentMonth,
   storeCreditDue,
 }: {
   cardId: string;
   categories: CategoryOption[];
-  users: UserOption[];
+  people: People;
   /** 'AAAA-MM' da fatura aberta atual */
   currentMonth: string;
   /** crediário (D73): vencimento sugerido da fatura atual; pede a data em vez do mês */
@@ -98,7 +101,7 @@ export function OnboardingForm({
           />
         </Field>
       )}
-      <div className="grid grid-cols-2 gap-3">
+      <div className={cn('grid gap-3', personRowCols(people, null))}>
         <Field label="Categoria" htmlFor="ob-cat">
           <CategoryPicker
             id="ob-cat"
@@ -109,16 +112,7 @@ export function OnboardingForm({
             onChange={setCategoryId}
           />
         </Field>
-        <Field label="De quem é" htmlFor="ob-ben">
-          <NativeSelect id="ob-ben" name="beneficiaryUserId" defaultValue="">
-            <option value="">Casal</option>
-            {users.map((u) => (
-              <option key={u.id} value={u.id}>
-                {u.name}
-              </option>
-            ))}
-          </NativeSelect>
-        </Field>
+        <PersonField people={people} id="ob-ben" defaultValue={null} />
       </div>
       <p className="text-xs text-muted-foreground">
         Só as parcelas restantes entram no limite e nas faturas. A compra não conta no Gasto Bruto dos meses

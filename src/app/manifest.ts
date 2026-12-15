@@ -4,9 +4,9 @@ import { THEME_COLOR } from '@/lib/theme';
 export default function manifest(): MetadataRoute.Manifest {
   return {
     id: '/',
-    name: 'Finah — Controle Financeiro do Casal',
+    name: 'Finah — Controle Financeiro',
     short_name: 'Finah',
-    description: 'Conta, cartões e gastos do casal',
+    description: 'Conta, cartões e gastos da Família',
     lang: 'pt-BR',
     start_url: '/',
     scope: '/',
