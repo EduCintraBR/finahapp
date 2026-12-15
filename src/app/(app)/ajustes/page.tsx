@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { Fragment } from 'react';
 import { LogOut } from 'lucide-react';
 import { eq } from 'drizzle-orm';
-import { auth, signOut } from '@/auth';
+import { signOut } from '@/auth';
 import { Button } from '@/components/ui/button';
 import { HideValuesSetting } from '@/components/settings/hide-values-setting';
 import { OpeningBalanceForm } from '@/components/settings/opening-balance-form';
@@ -10,8 +10,10 @@ import { ThemeSwitch } from '@/components/theme/theme-controls';
 import { PageHeader } from '@/components/layout/page-header';
 import { SheetAction } from '@/components/ui/sheet-action';
 import { getDb } from '@/db/client';
+import { getCentralDb } from '@/db/central-client';
 import { bankAccounts } from '@/db/schema';
 import { recoveryCodesSummary } from '@/server/auth/mfa';
+import { currentUser } from '@/server/session';
 import {
   ChangeAuthenticatorForm,
   ChangePasswordForm,
@@ -26,9 +28,9 @@ export const metadata: Metadata = { title: 'Ajustes' };
 export const dynamic = 'force-dynamic';
 
 export default async function SettingsPage() {
-  const session = await auth();
+  const user = await currentUser();
   const [account] = await getDb().select().from(bankAccounts).where(eq(bankAccounts.isPrimary, true));
-  const mfa = session?.user?.id ? await recoveryCodesSummary(getDb(), session.user.id) : null;
+  const mfa = user ? await recoveryCodesSummary(getCentralDb(), user.id) : null;
 
   async function logout() {
     'use server';
@@ -40,7 +42,7 @@ export default async function SettingsPage() {
     <div className="mx-auto max-w-3xl space-y-5">
       <PageHeader title="Ajustes" />
 
-      <Section title={session?.user?.name ?? 'Você'} description={session?.user?.email ?? undefined}>
+      <Section title={user?.name ?? 'Você'} description={user?.email ?? undefined}>
         <form action={logout}>
           <Button type="submit" variant="outline" className="h-11 w-full sm:w-auto">
             <LogOut aria-hidden /> Sair

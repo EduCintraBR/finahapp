@@ -129,6 +129,7 @@ services:
     # Ambiente enxuto: recebe apenas finah_app e variáveis do app (nunca POSTGRES_PASSWORD nem FINAH_PROVISIONER_DB_PASSWORD).
     environment:
       DATABASE_URL: postgres://finah_app:${FINAH_APP_DB_PASSWORD}@db:5432/${POSTGRES_DB:-finah}
+      CENTRAL_DATABASE_URL: postgres://finah_app:${FINAH_APP_DB_PASSWORD}@db:5432/finah_central
       AUTH_SECRET: ${AUTH_SECRET:-}
       AUTH_URL: ${AUTH_URL:-}
       OPS_HEALTH_TOKEN: ${OPS_HEALTH_TOKEN:-}
@@ -159,6 +160,7 @@ services:
     # Ambiente enxuto: recebe apenas finah_app e sinais de vida (nunca POSTGRES_PASSWORD nem FINAH_PROVISIONER_DB_PASSWORD).
     environment:
       DATABASE_URL: postgres://finah_app:${FINAH_APP_DB_PASSWORD}@db:5432/${POSTGRES_DB:-finah}
+      CENTRAL_DATABASE_URL: postgres://finah_app:${FINAH_APP_DB_PASSWORD}@db:5432/finah_central
       WORKER_HEARTBEAT_FILE: /ops-status/worker/worker-heartbeat
       WORKER_JOBS_STATUS_FILE: /ops-status/worker/worker-jobs.json
       WORKER_WATCHDOG_MS: ${WORKER_WATCHDOG_MS:-}

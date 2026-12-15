@@ -1,12 +1,12 @@
 /**
  * 2FA obrigatório (D64): TOTP de app autenticador + códigos de recuperação de uso único.
  * Os segredos ficam cifrados (secret-box), os códigos de recuperação só como HMAC (recovery-codes.ts), e cada
- * código de 6 dígitos vale uma vez só (totp_last_step). Toda mudança grava audit_log.
+ * código de 6 dígitos vale uma vez só (totp_last_step). Toda mudança grava account_audit na mesma transação central.
  */
 import { and, eq, isNull, lt, or, sql } from 'drizzle-orm';
-import type { AnyDB } from '@/db/client';
-import { users } from '@/db/schema';
-import { audit } from '../audit';
+import type { AnyCentralDB } from '@/db/central-client';
+import { accounts } from '@/db/central-schema';
+import { recordAccountAudit } from './account-audit';
 import {
   generateRecoveryCodes,
   hashRecoveryCode,
@@ -28,13 +28,13 @@ export type MfaState = {
 };
 
 export const mfaColumns = {
-  id: users.id,
-  email: users.email,
-  totpSecret: users.totpSecret,
-  totpPendingSecret: users.totpPendingSecret,
-  totpEnabledAt: users.totpEnabledAt,
-  totpLastStep: users.totpLastStep,
-  pendingRecoveryCodeHashes: users.pendingRecoveryCodeHashes,
+  id: accounts.id,
+  email: accounts.email,
+  totpSecret: accounts.totpSecret,
+  totpPendingSecret: accounts.totpPendingSecret,
+  totpEnabledAt: accounts.totpEnabledAt,
+  totpLastStep: accounts.totpLastStep,
+  pendingRecoveryCodeHashes: accounts.pendingRecoveryCodeHashes,
 };
 
 export type Enrollment = { secret: string; otpauthUri: string; recoveryCodes: string[] };
@@ -49,7 +49,7 @@ export type MfaDeps = MfaKeys & { nowMs: number };
  * gera os códigos de recuperação (que só passam a valer junto com o autenticador).
  */
 export async function startEnrollment(
-  db: AnyDB,
+  db: AnyCentralDB,
   user: { id: string; email: string },
   keys: MfaKeys,
   withRecoveryCodes: boolean,
@@ -57,15 +57,15 @@ export async function startEnrollment(
   const secret = generateTotpSecret();
   const recovery = withRecoveryCodes ? generateRecoveryCodes(keys.recoveryKey) : { codes: [], hashes: [] };
   await db
-    .update(users)
+    .update(accounts)
     .set({ totpPendingSecret: seal(secret, keys.key), pendingRecoveryCodeHashes: recovery.hashes })
-    .where(eq(users.id, user.id));
+    .where(eq(accounts.id, user.id));
   return { secret, otpauthUri: otpauthUri(secret, user.email), recoveryCodes: recovery.codes };
 }
 
 /** Confere o 2º fator de quem já tem autenticador: código do app (sem reuso) ou um código de recuperação. */
 export async function verifyActiveFactor(
-  db: AnyDB,
+  db: AnyCentralDB,
   user: MfaState,
   code: string,
   deps: MfaDeps,
@@ -77,22 +77,20 @@ export async function verifyActiveFactor(
     return db.transaction(async (tx) => {
       // confere e remove na mesma instrução (nos dois formatos): dois logins simultâneos não usam o mesmo código
       const used = await tx
-        .update(users)
+        .update(accounts)
         .set({
-          recoveryCodeHashes: sql`array_remove(array_remove(${users.recoveryCodeHashes}, ${hash}), ${legacy})`,
+          recoveryCodeHashes: sql`array_remove(array_remove(${accounts.recoveryCodeHashes}, ${hash}), ${legacy})`,
         })
         .where(
           and(
-            eq(users.id, user.id),
-            sql`(${hash} = any(${users.recoveryCodeHashes}) or ${legacy} = any(${users.recoveryCodeHashes}))`,
+            eq(accounts.id, user.id),
+            sql`(${hash} = any(${accounts.recoveryCodeHashes}) or ${legacy} = any(${accounts.recoveryCodeHashes}))`,
           ),
         )
-        .returning({ left: users.recoveryCodeHashes });
+        .returning({ left: accounts.recoveryCodeHashes });
       if (used.length === 0) return false;
-      await audit(tx, {
-        userId: user.id,
-        entity: 'users',
-        entityId: user.id,
+      await recordAccountAudit(tx, {
+        accountId: user.id,
         action: 'UPDATE',
         after: { mfa: 'recovery_code_used', remaining: used[0]!.left.length },
       });
@@ -104,16 +102,16 @@ export async function verifyActiveFactor(
   const step = verifyTotp(secret, code, deps.nowMs, user.totpLastStep);
   if (step === null) return false;
   const saved = await db
-    .update(users)
+    .update(accounts)
     .set({ totpLastStep: step })
-    .where(and(eq(users.id, user.id), or(isNull(users.totpLastStep), lt(users.totpLastStep, step))))
-    .returning({ id: users.id });
+    .where(and(eq(accounts.id, user.id), or(isNull(accounts.totpLastStep), lt(accounts.totpLastStep, step))))
+    .returning({ id: accounts.id });
   return saved.length > 0;
 }
 
 /** Confirma o autenticador pendente com o 1º código: ele passa a ser o ativo. */
 export async function confirmEnrollment(
-  db: AnyDB,
+  db: AnyCentralDB,
   user: MfaState,
   code: string,
   deps: MfaDeps,
@@ -126,7 +124,7 @@ export async function confirmEnrollment(
   const firstTime = !user.totpEnabledAt;
   return db.transaction(async (tx) => {
     const done = await tx
-      .update(users)
+      .update(accounts)
       .set({
         totpSecret: user.totpPendingSecret,
         totpPendingSecret: null,
@@ -137,13 +135,11 @@ export async function confirmEnrollment(
           ? { recoveryCodeHashes: user.pendingRecoveryCodeHashes, pendingRecoveryCodeHashes: [] }
           : {}),
       })
-      .where(and(eq(users.id, user.id), eq(users.totpPendingSecret, user.totpPendingSecret!)))
-      .returning({ id: users.id });
+      .where(and(eq(accounts.id, user.id), eq(accounts.totpPendingSecret, user.totpPendingSecret!)))
+      .returning({ id: accounts.id });
     if (done.length === 0) return false;
-    await audit(tx, {
-      userId: user.id,
-      entity: 'users',
-      entityId: user.id,
+    await recordAccountAudit(tx, {
+      accountId: user.id,
       action: 'UPDATE',
       after: { mfa: firstTime ? 'enabled' : 'authenticator_changed' },
     });
@@ -151,24 +147,30 @@ export async function confirmEnrollment(
   });
 }
 
-export async function loadMfaState(db: AnyDB, userId: string): Promise<MfaState | null> {
-  const [u] = await db.select(mfaColumns).from(users).where(eq(users.id, userId));
+export async function loadMfaState(db: AnyCentralDB, userId: string): Promise<MfaState | null> {
+  const [u] = await db
+    .select(mfaColumns)
+    .from(accounts)
+    .where(and(eq(accounts.id, userId), eq(accounts.status, 'active')));
   return u ?? null;
 }
 
 /** Novos códigos de recuperação (os antigos deixam de valer). */
 export async function replaceRecoveryCodes(
-  db: AnyDB,
+  db: AnyCentralDB,
   userId: string,
   recoveryKey: Buffer,
 ): Promise<string[]> {
   const { codes, hashes } = generateRecoveryCodes(recoveryKey);
   await db.transaction(async (tx) => {
-    await tx.update(users).set({ recoveryCodeHashes: hashes }).where(eq(users.id, userId));
-    await audit(tx, {
-      userId,
-      entity: 'users',
-      entityId: userId,
+    const updated = await tx
+      .update(accounts)
+      .set({ recoveryCodeHashes: hashes })
+      .where(and(eq(accounts.id, userId), eq(accounts.status, 'active')))
+      .returning({ id: accounts.id });
+    if (updated.length === 0) throw new Error('Conta indisponível.');
+    await recordAccountAudit(tx, {
+      accountId: userId,
       action: 'UPDATE',
       after: { mfa: 'recovery_codes_regenerated' },
     });
@@ -181,13 +183,13 @@ export async function replaceRecoveryCodes(
  * formato anterior (aviso para gerar novos). Os valores guardados não saem daqui.
  */
 export async function recoveryCodesSummary(
-  db: AnyDB,
+  db: AnyCentralDB,
   userId: string,
 ): Promise<{ enabledAt: Date | null; count: number; legacy: boolean } | null> {
   const [u] = await db
-    .select({ enabledAt: users.totpEnabledAt, codes: users.recoveryCodeHashes })
-    .from(users)
-    .where(eq(users.id, userId));
+    .select({ enabledAt: accounts.totpEnabledAt, codes: accounts.recoveryCodeHashes })
+    .from(accounts)
+    .where(eq(accounts.id, userId));
   if (!u) return null;
   return { enabledAt: u.enabledAt, count: u.codes.length, legacy: u.codes.some(isLegacyRecoveryHash) };
 }

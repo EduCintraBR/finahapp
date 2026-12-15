@@ -24,7 +24,7 @@ import { createEntry } from '@/server/entries';
 import { importCardStatement } from '@/server/imports';
 import { payInvoice } from '@/server/invoice-ops';
 import { createTemplate } from '@/server/recurring';
-import { freshDb } from './helpers';
+import { freshDb, TEST_HOUSEHOLD_ID } from './helpers';
 
 const FIXTURE = readFileSync(join(process.cwd(), 'tests/fixtures/nubank-account.ofx'));
 
@@ -59,7 +59,7 @@ beforeEach(async () => {
     cat[r.name] = r.id;
   accountId = (await q<{ id: string }>(`select id from bank_accounts`))[0]!.id;
   const eduardo = (await q<{ id: string }>(`select id from users where name = 'Eduardo'`))[0]!.id;
-  ctx = { db, userId: eduardo, today: '2026-10-18' };
+  ctx = { db, userId: eduardo, householdId: TEST_HOUSEHOLD_ID, today: '2026-10-18' };
 
   // o que já existia no app (como no caso real)
   await createEntry(ctx, {

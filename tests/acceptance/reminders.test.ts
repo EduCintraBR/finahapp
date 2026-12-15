@@ -17,7 +17,7 @@ import { confirmPayment, createEntry } from '@/server/entries';
 import { payInvoice } from '@/server/invoice-ops';
 import { createLoan } from '@/server/loans';
 import type { EntryInput } from '@/server/schemas';
-import { freshDb } from './helpers';
+import { freshDb, TEST_HOUSEHOLD_ID } from './helpers';
 
 // virada de ano: hoje 30/12, as faturas "em breve" vão até 02/01
 const TODAY = '2026-12-30';
@@ -61,7 +61,7 @@ beforeEach(async () => {
   mercado = (await q<{ id: string }>(`select id from categories where name = 'Mercado'`))[0]!.id;
   salario = (await q<{ id: string }>(`select id from categories where name = 'Salário CLT'`))[0]!.id;
   const eduardo = (await q<{ id: string }>(`select id from users where name = 'Eduardo'`))[0]!.id;
-  ctx = { db, userId: eduardo, today: TODAY };
+  ctx = { db, userId: eduardo, householdId: TEST_HOUSEHOLD_ID, today: TODAY };
 });
 
 /** Cartão com 1 compra; a fatura ganha o vencimento pedido (fechamento 7 dias antes). */

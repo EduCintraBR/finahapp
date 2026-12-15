@@ -14,6 +14,9 @@ import { chromium, devices, type Browser, type BrowserContext, type Page } from 
 import { and, asc, eq, gt } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
+import { FOUNDING_HOUSEHOLD_ID } from '../src/db/backfill-central';
+import { createCentralDb } from '../src/db/central-client';
+import { accounts, households, memberships } from '../src/db/central-schema';
 import { createDb, type AnyDB } from '../src/db/client';
 import {
   benefitWallets,
@@ -71,6 +74,7 @@ if (!process.env.DATABASE_URL)
   throw new Error('ui:shots: defina DATABASE_URL no .env (Postgres do docker compose).');
 
 const DB_NAME = 'finah_shots';
+const CENTRAL_DB_NAME = 'finah_shots_central';
 const PORT = 3200;
 const BASE = `http://localhost:${PORT}`;
 const AUTH_SECRET = 'ui-shots-secret-nao-usar-em-producao-0123456789';
@@ -130,7 +134,12 @@ async function populate(db: AnyDB, hoje: ISODate) {
   const cat = (name: string, kind: 'EXPENSE' | 'INCOME' = 'EXPENSE') =>
     cats.find((c) => c.name === name && c.kind === kind)!.id;
   const who = (w?: string) => (w === 'v' ? vivi : w === 'e' ? edu : undefined);
-  const ctx = (day: ISODate = hoje, userId = edu) => ({ db, userId, today: day });
+  const ctx = (day: ISODate = hoje, userId = edu) => ({
+    db,
+    userId,
+    householdId: FOUNDING_HOUSEHOLD_ID,
+    today: day,
+  });
   // subcategorias (D77): as telas do menu Categorias não ficam vazias
   for (const name of ['Hortifruti', 'Açougue'])
     await createSubcategory(ctx(), { parentId: cat('Mercado'), name, aliases: [] });
@@ -753,14 +762,40 @@ async function populate(db: AnyDB, hoje: ISODate) {
 async function resetDatabase(hoje: ISODate) {
   const admin = postgres(dbUrl('postgres'), { max: 1, onnotice: () => {} });
   await admin.unsafe(`drop database if exists ${DB_NAME} with (force)`);
+  await admin.unsafe(`drop database if exists ${CENTRAL_DB_NAME} with (force)`);
   await admin.unsafe(`create database ${DB_NAME}`);
+  await admin.unsafe(`create database ${CENTRAL_DB_NAME}`);
   await admin.end();
   const { db, client } = createDb(dbUrl(DB_NAME), { max: 1 });
+  const { db: centralDb, client: centralClient } = createCentralDb(dbUrl(CENTRAL_DB_NAME), { max: 1 });
   try {
     await migrate(db, { migrationsFolder: 'drizzle' });
+    await migrate(centralDb, { migrationsFolder: 'drizzle-central' });
     await populate(db, hoje);
+    const seededUsers = await db.select().from(users).orderBy(asc(users.createdAt), asc(users.id));
+    await centralDb
+      .insert(households)
+      .values({ id: FOUNDING_HOUSEHOLD_ID, dbName: DB_NAME, status: 'active' });
+    for (const [idx, u] of seededUsers.entries()) {
+      await centralDb.insert(accounts).values({
+        id: u.id,
+        email: u.email.toLowerCase(),
+        name: u.name,
+        passwordHash: u.passwordHash,
+        totpSecret: u.totpSecret,
+        totpEnabledAt: u.totpEnabledAt,
+        sessionVersion: u.sessionVersion,
+        createdAt: u.createdAt,
+      });
+      await centralDb.insert(memberships).values({
+        accountId: u.id,
+        householdId: FOUNDING_HOUSEHOLD_ID,
+        role: idx === 0 ? 'titular' : 'conjuge',
+        joinedAt: u.createdAt,
+      });
+    }
   } finally {
-    await client.end();
+    await Promise.all([client.end(), centralClient.end()]);
   }
 }
 
@@ -808,6 +843,7 @@ function startServer() {
     env: {
       ...process.env,
       DATABASE_URL: dbUrl(DB_NAME),
+      CENTRAL_DATABASE_URL: dbUrl(CENTRAL_DB_NAME),
       AUTH_SECRET,
       AUTH_URL: BASE,
       NEXT_DIST_DIR: '.next-shots',

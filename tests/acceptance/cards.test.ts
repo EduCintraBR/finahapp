@@ -19,7 +19,7 @@ import {
 import { createTemplate, generateOccurrences } from '@/server/recurring';
 import type { CardPurchaseInput } from '@/server/schemas';
 import { getInvoiceDetail, listCardInvoices, listCardSummaries } from '@/db/queries/cards';
-import { freshDb } from './helpers';
+import { freshDb, TEST_HOUSEHOLD_ID } from './helpers';
 
 let pg: PGlite;
 let db: AnyDB;
@@ -128,7 +128,7 @@ beforeEach(async () => {
   accountId = (await q<{ id: string }>(`select id from bank_accounts`))[0]!.id;
   mercado = (await q<{ id: string }>(`select id from categories where name = 'Mercado'`))[0]!.id;
   const eduardo = (await q<{ id: string }>(`select id from users where name = 'Eduardo'`))[0]!.id;
-  ctx = { db, userId: eduardo, today: '2026-10-17' };
+  ctx = { db, userId: eduardo, householdId: TEST_HOUSEHOLD_ID, today: '2026-10-17' };
   card = (
     await createCard(ctx, {
       name: 'Nubank Eduardo',

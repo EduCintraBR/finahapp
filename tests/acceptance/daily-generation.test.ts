@@ -14,7 +14,7 @@ import { invalidateDailyGeneration } from '@/server/daily-generation';
 import { ensureOccurrencesOn } from '@/server/ensure-occurrences';
 import { createTemplate } from '@/server/recurring';
 import type { TemplateInput } from '@/server/schemas';
-import { freshDb } from './helpers';
+import { freshDb, TEST_HOUSEHOLD_ID } from './helpers';
 
 const CREATED_ON = '2026-09-20';
 const DAY = '2026-10-15';
@@ -86,7 +86,7 @@ beforeEach(async () => {
   );
   mercado = (await q<{ id: string }>(`select id from categories where name = 'Mercado'`))[0]!.id;
   const userId = (await q<{ id: string }>(`select id from users where name = 'Pessoa Um'`))[0]!.id;
-  ctx = { db, userId, today: CREATED_ON };
+  ctx = { db, userId, householdId: TEST_HOUSEHOLD_ID, today: CREATED_ON };
   await createTemplate(ctx, template('Fixo Um')); // criado em setembro: nada gerado no cadastro
 });
 

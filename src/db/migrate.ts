@@ -1,6 +1,7 @@
 /**
  * Aplica as migrações de `drizzle/` (as mesmas que o teste de aceitação usa).
- * Dev: `pnpm db:migrate`. Docker: serviço one-shot `migrate` (`node dist/migrate.mjs`).
+ * Dev: 1º passo do `pnpm db:migrate` (que depois cria os papéis e o banco central). Docker:
+ * serviço one-shot `migrate` (`node dist/migrate.mjs`).
  */
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import { createDb } from './client';

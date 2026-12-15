@@ -4,7 +4,7 @@ import { type ActionResult, fail, ok } from '@/lib/action-result';
 import { errorCode } from './error-code';
 
 /** Tudo que um serviço precisa: banco, quem está agindo e "hoje" (injetável nos testes). */
-export type ServiceCtx = { db: AnyDB; userId: string; today: ISODate };
+export type ServiceCtx = { db: AnyDB; userId: string; householdId: string; today: ISODate };
 
 export type Tx = Parameters<Parameters<AnyDB['transaction']>[0]>[0];
 

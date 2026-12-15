@@ -3,6 +3,7 @@
  */
 import type { PGlite } from '@electric-sql/pglite';
 import { beforeEach, describe, expect, it } from 'vitest';
+import type { AnyCentralDB } from '@/db/central-client';
 import type { AnyDB } from '@/db/client';
 import { seed, seedConfigFromEnv } from '@/db/seed';
 import { seedCategories } from '@/db/seed-data';
@@ -11,7 +12,7 @@ import { LoginRateLimiter } from '@/server/auth/rate-limit';
 import { deriveKeys } from '@/server/auth/secret-box';
 import { validSession } from '@/server/auth/session-check';
 import { totpCode, totpStep } from '@/server/auth/totp';
-import { freshDb } from './helpers';
+import { copyUsersToCentral, freshCentralDb, freshDb } from './helpers';
 
 const env = {
   SEED_USER1_NAME: 'Eduardo',
@@ -105,20 +106,27 @@ describe('seed', () => {
   });
 });
 
-describe('login com 2FA obrigatório (D64)', () => {
+describe('login com 2FA obrigatório pelo central (D64, EDU-82)', () => {
+  let cpg: PGlite;
+  let cdb: AnyCentralDB;
   const keys = deriveKeys('auth-secret-de-teste');
   const NOW = 1_800_000_000_000;
   const deps = (nowMs = NOW) => ({ ...keys, nowMs });
   const codeAt = (secret: string, nowMs = NOW) => totpCode(secret, totpStep(nowMs));
+  const seedBoth = async () => {
+    ({ pg: cpg, db: cdb } = await freshCentralDb());
+    await seed(db, seedConfigFromEnv(env));
+    await copyUsersToCentral(db, cdb);
+  };
   const user = async (email: string) =>
     (
-      await pg.query<{
+      await cpg.query<{
         totp_secret: string | null;
         totp_pending_secret: string | null;
         totp_enabled_at: Date | null;
         recovery: number;
       }>(
-        `select totp_secret, totp_pending_secret, totp_enabled_at, cardinality(recovery_code_hashes) recovery from users where email = $1`,
+        `select totp_secret, totp_pending_secret, totp_enabled_at, cardinality(recovery_code_hashes) recovery from accounts where email = $1`,
         [email],
       )
     ).rows[0]!;
@@ -128,11 +136,11 @@ describe('login com 2FA obrigatório (D64)', () => {
     code: string,
     nowMs = NOW,
     limiter = new LoginRateLimiter(),
-  ) => authenticate(db, limiter, { email, password, code, ip: 'x' }, deps(nowMs));
+  ) => authenticate(cdb, limiter, { email, password, code, ip: 'x' }, deps(nowMs));
 
   /** 1º login: senha → cadastro do autenticador → código confirma. Devolve o segredo e os códigos de recuperação. */
   const enroll = async (limiter: LoginRateLimiter, email: string, password: string) => {
-    const begin = await beginLogin(db, limiter, { email, password, ip: 'x' }, keys);
+    const begin = await beginLogin(cdb, limiter, { email, password, ip: 'x' }, keys);
     if (!begin.ok || begin.step !== 'enroll') throw new Error('esperava cadastro');
     const r = await auth(email, password, codeAt(begin.enrollment.secret), NOW, limiter);
     expect(r.ok).toBe(true);
@@ -140,10 +148,10 @@ describe('login com 2FA obrigatório (D64)', () => {
   };
 
   it('senha errada não passa da 1ª etapa; email em qualquer caixa; sem código não entra', async () => {
-    await seed(db, seedConfigFromEnv(env));
+    await seedBoth();
     const limiter = new LoginRateLimiter();
     const begin = (email: unknown, password: unknown) =>
-      beginLogin(db, limiter, { email, password, ip: 'x' }, keys);
+      beginLogin(cdb, limiter, { email, password, ip: 'x' }, keys);
     const invalid = { ok: false, reason: 'invalid' };
     expect(await begin('eduardo@example.com', 'errada')).toEqual(invalid);
     expect(await begin('ninguem@example.com', 'x')).toEqual(invalid);
@@ -155,7 +163,7 @@ describe('login com 2FA obrigatório (D64)', () => {
   });
 
   it('1º login cadastra o autenticador: segredo cifrado, 10 códigos, e depois pede só o código (sem reuso)', async () => {
-    await seed(db, seedConfigFromEnv(env));
+    await seedBoth();
     const limiter = new LoginRateLimiter();
     const { secret, recoveryCodes, otpauthUri } = await enroll(
       limiter,
@@ -174,7 +182,7 @@ describe('login com 2FA obrigatório (D64)', () => {
 
     expect(
       await beginLogin(
-        db,
+        cdb,
         limiter,
         { email: 'eduardo@example.com', password: 'senha-do-eduardo', ip: 'x' },
         keys,
@@ -194,28 +202,28 @@ describe('login com 2FA obrigatório (D64)', () => {
     expect((await auth('eduardo@example.com', 'errada', codeAt(secret, after), after)).ok).toBe(false);
   });
 
-  it('código de recuperação entra uma vez só e é gasto', async () => {
-    await seed(db, seedConfigFromEnv(env));
+  it('código de recuperação entra uma vez só e é gasto com auditoria em account_audit', async () => {
+    await seedBoth();
     const { recoveryCodes } = await enroll(new LoginRateLimiter(), 'esposa@example.com', 'senha-da-esposa');
     expect((await auth('esposa@example.com', 'senha-da-esposa', recoveryCodes[3]!.toUpperCase())).ok).toBe(
       true,
     );
     expect((await user('esposa@example.com')).recovery).toBe(9);
     expect((await auth('esposa@example.com', 'senha-da-esposa', recoveryCodes[3]!)).ok).toBe(false);
-    const audits = await pg.query(
-      `select 1 from audit_log where entity = 'users' and after->>'mfa' = 'recovery_code_used'`,
+    const audits = await cpg.query(
+      `select 1 from account_audit where action = 'UPDATE' and after->>'mfa' = 'recovery_code_used' and (after->>'remaining')::int = 9`,
     );
     expect(audits.rows).toHaveLength(1);
   });
 
   it('bloqueia após 5 erros de código, mesmo com tudo certo; o outro usuário no mesmo IP entra', async () => {
-    await seed(db, seedConfigFromEnv(env));
+    await seedBoth();
     const limiter = new LoginRateLimiter();
     const esposa = await enroll(limiter, 'esposa@example.com', 'senha-da-esposa');
     const eduardo = await enroll(limiter, 'eduardo@example.com', 'senha-do-eduardo');
     const later = NOW + 90_000;
     const tryLogin = (email: string, password: string, code: string) =>
-      authenticate(db, limiter, { email, password, code, ip: '10.0.0.1' }, deps(later));
+      authenticate(cdb, limiter, { email, password, code, ip: '10.0.0.1' }, deps(later));
     for (let i = 0; i < 5; i++) await tryLogin('esposa@example.com', 'senha-da-esposa', `00000${i}`);
     const r = await tryLogin('esposa@example.com', 'senha-da-esposa', codeAt(esposa.secret, later));
     expect(!r.ok && r.reason).toBe('rate_limited');
@@ -223,16 +231,57 @@ describe('login com 2FA obrigatório (D64)', () => {
     expect(other.ok).toBe(true);
   });
 
-  it('sessão só vale com a versão atual e o 2FA ativo', async () => {
-    await seed(db, seedConfigFromEnv(env));
-    const id = (await pg.query<{ id: string }>(`select id from users where email = 'eduardo@example.com'`))
-      .rows[0]!.id;
-    expect(await validSession(db, id, 1)).toBeNull(); // sem 2FA ainda
+  it('sessão só vale com a versão atual e o 2FA ativo no central', async () => {
+    await seedBoth();
+    const id = (
+      await cpg.query<{ id: string }>(`select id from accounts where email = 'eduardo@example.com'`)
+    ).rows[0]!.id;
+    expect(await validSession(cdb, id, 1)).toBeNull(); // sem 2FA ainda
     await enroll(new LoginRateLimiter(), 'eduardo@example.com', 'senha-do-eduardo');
-    expect(await validSession(db, id, 1)).toEqual(expect.objectContaining({ id, name: 'Eduardo' }));
-    expect(await validSession(db, id, null)).toBeNull(); // sessão de antes do 2FA (sem versão)
-    await pg.query(`update users set session_version = session_version + 1 where id = $1`, [id]);
-    expect(await validSession(db, id, 1)).toBeNull(); // trocou a senha / saiu de todos os aparelhos
-    expect(await validSession(db, id, 2)).not.toBeNull();
+    expect(await validSession(cdb, id, 1)).toEqual(expect.objectContaining({ id, name: 'Eduardo' }));
+    expect(await validSession(cdb, id, null)).toBeNull(); // sessão de antes do 2FA (sem versão)
+    await cpg.query(`update accounts set session_version = session_version + 1 where id = $1`, [id]);
+    expect(await validSession(cdb, id, 1)).toBeNull(); // trocou a senha / saiu de todos os aparelhos
+    expect(await validSession(cdb, id, 2)).not.toBeNull();
+  });
+
+  it('P2-2 · seed popula o central direto (mesmo id de users) e o login funciona sem cópia manual', async () => {
+    ({ pg: cpg, db: cdb } = await freshCentralDb());
+    await seed(db, seedConfigFromEnv(env), { db: cdb, dbName: 'finah_dev' });
+
+    const familyUsers = (
+      await pg.query<{ id: string; email: string }>(`select id, email from users order by email`)
+    ).rows;
+    const centralAccounts = (
+      await cpg.query<{ id: string; email: string }>(`select id, email from accounts order by email`)
+    ).rows;
+    expect(centralAccounts).toEqual(familyUsers);
+
+    const limiter = new LoginRateLimiter();
+    const { secret } = await enroll(limiter, 'eduardo@example.com', 'senha-do-eduardo');
+    const later = NOW + 30_000;
+    const login = await auth('eduardo@example.com', 'senha-do-eduardo', codeAt(secret, later), later);
+    expect(login.ok).toBe(true);
+    if (login.ok) {
+      expect(await validSession(cdb, login.user.id, login.user.sessionVersion)).toEqual(
+        expect.objectContaining({ id: familyUsers[0]!.id, dbName: 'finah_dev', householdStatus: 'active' }),
+      );
+    }
+
+    // 2ª rodada do seed é idempotente no central e atualiza a senha sem duplicar households/memberships
+    await seed(db, seedConfigFromEnv({ ...env, SEED_USER2_PASSWORD: 'nova-senha-da-esposa' }), {
+      db: cdb,
+      dbName: 'finah_dev',
+    });
+    expect((await cpg.query<{ n: number }>(`select count(*)::int n from households`)).rows[0]!.n).toBe(1);
+    expect((await cpg.query<{ n: number }>(`select count(*)::int n from accounts`)).rows[0]!.n).toBe(2);
+    expect((await cpg.query<{ n: number }>(`select count(*)::int n from memberships`)).rows[0]!.n).toBe(2);
+    const beginNew = await beginLogin(
+      cdb,
+      new LoginRateLimiter(),
+      { email: 'esposa@example.com', password: 'nova-senha-da-esposa', ip: 'x' },
+      keys,
+    );
+    expect(beginNew.ok && beginNew.step).toBe('enroll');
   });
 });

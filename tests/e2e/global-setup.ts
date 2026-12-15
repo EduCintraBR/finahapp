@@ -1,6 +1,9 @@
 import { chromium } from '@playwright/test';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
+import { FOUNDING_HOUSEHOLD_ID } from '../../src/db/backfill-central';
+import { createCentralDb } from '../../src/db/central-client';
+import { accounts, households, memberships } from '../../src/db/central-schema';
 import { createDb } from '../../src/db/client';
 import { seed, seedConfigFromEnv } from '../../src/db/seed';
 import { monthStart, today } from '../../src/domain/dates';
@@ -8,20 +11,24 @@ import { users } from '../../src/db/schema';
 import { hashRecoveryCode } from '../../src/server/auth/recovery-codes';
 import { deriveKey, deriveRecoveryKey, seal } from '../../src/server/auth/secret-box';
 import { totpCode, totpStep } from '../../src/server/auth/totp';
-import { eq } from 'drizzle-orm';
-import { E2E_DB, e2eEnv } from './env';
+import { asc } from 'drizzle-orm';
+import { E2E_CENTRAL_DB, E2E_DB, e2eEnv } from './env';
 import { E2E_TOTP_SECRET, RECOVERY_POOL, resetLoginCounter } from './login';
 
-/** Recria o banco finah_e2e do zero: migrações + seed com os usuários de teste. */
+/** Recria os bancos finah_e2e e finah_e2e_central do zero: migrações + seed com os usuários de teste. */
 export default async function globalSetup() {
   const admin = postgres(e2eEnv.adminUrl, { max: 1, onnotice: () => {} });
   await admin.unsafe(`drop database if exists ${E2E_DB} with (force)`);
+  await admin.unsafe(`drop database if exists ${E2E_CENTRAL_DB} with (force)`);
   await admin.unsafe(`create database ${E2E_DB}`);
+  await admin.unsafe(`create database ${E2E_CENTRAL_DB}`);
   await admin.end();
 
   const { db, client } = createDb(e2eEnv.databaseUrl, { max: 1 });
+  const { db: centralDb, client: centralClient } = createCentralDb(e2eEnv.centralDatabaseUrl, { max: 1 });
   try {
     await migrate(db, { migrationsFolder: 'drizzle' });
+    await migrate(centralDb, { migrationsFolder: 'drizzle-central' });
     const { eduardo, viviane } = e2eEnv.users;
     // O Playwright não define NODE_ENV, e o seed só roda com development ou test (EDU-113).
     Object.assign(process.env, { NODE_ENV: process.env.NODE_ENV ?? 'test' });
@@ -40,19 +47,37 @@ export default async function globalSetup() {
         SEED_OPENING_BALANCE_DATE: monthStart(today()),
       }),
     );
-    // Eduardo já com o autenticador ativo; Viviane cadastra o dela pela tela (fase2)
-    await db
-      .update(users)
-      .set({
-        totpSecret: seal(E2E_TOTP_SECRET, deriveKey(e2eEnv.authSecret)),
-        totpEnabledAt: new Date(),
-        recoveryCodeHashes: RECOVERY_POOL.map((c) =>
-          hashRecoveryCode(c, deriveRecoveryKey(e2eEnv.authSecret)),
-        ),
-      })
-      .where(eq(users.email, eduardo.email));
+
+    const seededUsers = await db.select().from(users).orderBy(asc(users.createdAt), asc(users.id));
+    await centralDb
+      .insert(households)
+      .values({ id: FOUNDING_HOUSEHOLD_ID, dbName: E2E_DB, status: 'active' });
+
+    // Eduardo já com o autenticador ativo no central; Viviane cadastra o dela pela tela (fase2)
+    for (const [idx, u] of seededUsers.entries()) {
+      const isEduardo = u.email === eduardo.email;
+      await centralDb.insert(accounts).values({
+        id: u.id,
+        email: u.email.toLowerCase(),
+        name: u.name,
+        passwordHash: u.passwordHash,
+        totpSecret: isEduardo ? seal(E2E_TOTP_SECRET, deriveKey(e2eEnv.authSecret)) : null,
+        totpEnabledAt: isEduardo ? new Date() : null,
+        recoveryCodeHashes: isEduardo
+          ? RECOVERY_POOL.map((c) => hashRecoveryCode(c, deriveRecoveryKey(e2eEnv.authSecret)))
+          : [],
+        sessionVersion: u.sessionVersion,
+        createdAt: u.createdAt,
+      });
+      await centralDb.insert(memberships).values({
+        accountId: u.id,
+        householdId: FOUNDING_HOUSEHOLD_ID,
+        role: idx === 0 ? 'titular' : 'conjuge',
+        joinedAt: u.createdAt,
+      });
+    }
   } finally {
-    await client.end();
+    await Promise.all([client.end(), centralClient.end()]);
   }
   resetLoginCounter();
   await warmUp();

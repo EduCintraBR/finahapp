@@ -1,7 +1,7 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import { z } from 'zod';
-import type { AnyDB } from '@/db/client';
-import { users } from '@/db/schema';
+import type { AnyCentralDB } from '@/db/central-client';
+import { accounts, memberships } from '@/db/central-schema';
 import {
   confirmEnrollment,
   type Enrollment,
@@ -33,7 +33,7 @@ export type BeginLoginResult =
 
 type LoginInput = { email: unknown; password: unknown; ip: string };
 
-async function checkPassword(db: AnyDB, limiter: LoginRateLimiter, input: LoginInput) {
+async function checkPassword(db: AnyCentralDB, limiter: LoginRateLimiter, input: LoginInput) {
   const parsed = credentialsSchema.safeParse(input);
   if (!parsed.success) return { ok: false, reason: 'invalid' } as const;
   const { email, password } = parsed.data;
@@ -44,16 +44,19 @@ async function checkPassword(db: AnyDB, limiter: LoginRateLimiter, input: LoginI
   const [user] = await db
     .select({
       ...mfaColumns,
-      name: users.name,
-      passwordHash: users.passwordHash,
-      sessionVersion: users.sessionVersion,
+      name: accounts.name,
+      passwordHash: accounts.passwordHash,
+      sessionVersion: accounts.sessionVersion,
+      status: accounts.status,
+      householdId: memberships.householdId,
     })
-    .from(users)
-    .where(eq(users.email, email));
+    .from(accounts)
+    .leftJoin(memberships, and(eq(memberships.accountId, accounts.id), isNull(memberships.leftAt)))
+    .where(eq(accounts.email, email));
 
-  // Sempre roda o argon2, mesmo sem usuário, para não revelar quais emails existem pelo tempo de resposta.
+  // Sempre roda o argon2, mesmo sem usuário ou conta bloqueada, para dar mesma resposta e mesmo tempo (B6).
   const valid = await verifyPassword(user?.passwordHash ?? (await getDummyHash()), password);
-  if (!user || !valid) {
+  if (!user || !valid || user.status !== 'active' || !user.householdId) {
     limiter.recordFailure(input.ip, email);
     return { ok: false, reason: 'invalid' } as const;
   }
@@ -62,7 +65,7 @@ async function checkPassword(db: AnyDB, limiter: LoginRateLimiter, input: LoginI
 
 /** 1ª etapa do login: confere a senha e diz o que vem depois. Não cria sessão. */
 export async function beginLogin(
-  db: AnyDB,
+  db: AnyCentralDB,
   limiter: LoginRateLimiter,
   input: LoginInput,
   keys: MfaKeys,
@@ -78,7 +81,7 @@ export async function beginLogin(
  * autenticador pendente (cadastro). Erro de código conta como tentativa falha no limite de login.
  */
 export async function authenticate(
-  db: AnyDB,
+  db: AnyCentralDB,
   limiter: LoginRateLimiter,
   input: LoginInput & { code: unknown },
   deps: MfaDeps,

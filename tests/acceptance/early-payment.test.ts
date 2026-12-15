@@ -19,7 +19,7 @@ import { type ServiceCtx } from '@/server/context';
 import { confirmPayment, createEntry, removeEntry, revertPayment, updateEntry } from '@/server/entries';
 import { createTemplate, generateOccurrences } from '@/server/recurring';
 import type { EntryInput } from '@/server/schemas';
-import { freshDb } from './helpers';
+import { freshDb, TEST_HOUSEHOLD_ID } from './helpers';
 
 const TODAY = '2026-10-30';
 
@@ -105,7 +105,7 @@ beforeEach(async () => {
   accountId = (await q<{ id: string }>(`select id from bank_accounts`))[0]!.id;
   contas = (await q<{ id: string }>(`select id from categories where name = 'Contas da casa'`))[0]!.id;
   const eduardo = (await q<{ id: string }>(`select id from users where name = 'Eduardo'`))[0]!.id;
-  ctx = { db, userId: eduardo, today: TODAY };
+  ctx = { db, userId: eduardo, householdId: TEST_HOUSEHOLD_ID, today: TODAY };
 });
 
 describe('pagar em mês anterior ao do vencimento', () => {

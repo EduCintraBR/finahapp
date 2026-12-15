@@ -11,14 +11,18 @@ if (!base) throw new Error('E2E: defina DATABASE_URL no .env (Postgres do docker
 
 const url = new URL(base);
 export const E2E_DB = 'finah_e2e';
+export const E2E_CENTRAL_DB = 'finah_e2e_central';
 const e2eUrl = new URL(url);
 e2eUrl.pathname = `/${E2E_DB}`;
+const e2eCentralUrl = new URL(url);
+e2eCentralUrl.pathname = `/${E2E_CENTRAL_DB}`;
 const adminUrl = new URL(url);
 adminUrl.pathname = '/postgres';
 
 export const e2eEnv = {
   baseURL: 'http://localhost:3100',
   databaseUrl: e2eUrl.toString(),
+  centralDatabaseUrl: e2eCentralUrl.toString(),
   adminUrl: adminUrl.toString(),
   authSecret: 'e2e-secret-nao-usar-em-producao-0123456789',
   users: {
