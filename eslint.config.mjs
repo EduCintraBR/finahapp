@@ -368,7 +368,7 @@ export const FINANCE_FILES = [
 
 // Nem finanças nem estoque: o estoque pode usar.
 export const SHARED_FILES = [
-  'src/domain/dates.ts',
+  ...['dates.ts', 'people.ts'].map((f) => `src/domain/${f}`),
   ...[
     'audit.ts',
     'auth',
@@ -376,6 +376,7 @@ export const SHARED_FILES = [
     'error-code.ts',
     'internal-path.ts',
     'ops-health.ts',
+    'people.ts',
     'session.ts',
     'titular-invites.ts',
     'zod-issues.ts',
