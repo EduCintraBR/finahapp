@@ -1,0 +1,403 @@
+/**
+ * Duas Famílias fictícias em Postgres real, para a prova de isolamento (EDU-90).
+ *
+ * A mesma função cria A e B, com as mesmas chaves e conteúdo diferente. O conteúdo entra pela camada de serviço, como
+ * `finah_app`; SQL direto só fixa ids (e cria a segunda conta bancária, que não tem serviço).
+ * `DATABASE_URL` (superusuário) serve para criar, conferir e apagar os bancos temporários.
+ */
+import { randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { drizzle } from 'drizzle-orm/postgres-js';
+import { migrate } from 'drizzle-orm/postgres-js/migrator';
+import postgres from 'postgres';
+import { vi } from 'vitest';
+import { createRestrictedDatabase, SYSTEM_DATABASES } from '@/db/central';
+import type { CentralDB } from '@/db/central-client';
+import { runCentralStep } from '@/db/central-setup';
+import { createDb } from '@/db/client';
+import type { HouseholdResolver } from '@/db/household-db';
+import { applyRoles, ROLES } from '@/db/roles';
+import { seed, seedConfigFromEnv } from '@/db/seed';
+import { today } from '@/domain/dates';
+import { createCardPurchase } from '@/server/card-purchases';
+import { createCard } from '@/server/cards';
+import { createCategory } from '@/server/categories';
+import type { ServiceCtx } from '@/server/context';
+import { cardInput, cardPurchaseInput } from '@/server/schemas';
+import { createStockCategory, createStockProduct } from '@/server/stock';
+import { stockProductInput } from '@/server/stock-schemas';
+
+export type Letra = 'A' | 'B';
+const LETRAS = ['A', 'B'] as const;
+
+/** Ids fixos. A posição na lista é o número do id, igual nas duas Famílias. */
+const CHAVES_PROPRIAS = [
+  'familia',
+  'pessoa',
+  'conjuge',
+  'conta',
+  'categoria',
+  /** com compra parcelada em aberto */
+  'cartao',
+  /** sem compra nenhuma: pode ser arquivado */
+  'cartaoLivre',
+  'categoriaCasa',
+  'produto',
+] as const;
+/** Linhas com o MESMO UUID em A e B e conteúdo diferente. Id de login nunca repete (é chave no central). */
+const CHAVES_REPETIDAS = ['contaRepetida', 'categoriaRepetida', 'cartaoRepetido', 'produtoRepetido'] as const;
+/** Ids que o serviço gera ao lançar a compra. */
+type ChaveGerada = 'compra' | 'plano' | 'fatura';
+type ChaveFixa = (typeof CHAVES_PROPRIAS)[number] | (typeof CHAVES_REPETIDAS)[number];
+export type Chave = ChaveFixa | ChaveGerada;
+
+const uuid = (dono: 'a' | 'b' | 'c' | 'd', n: number) =>
+  `${dono}0000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+
+/** UUID v4 válido que não existe em nenhum banco. */
+export const ID_INEXISTENTE = uuid('d', 1);
+
+function idFixo(letra: Letra, chave: ChaveFixa): string {
+  const repetida = (CHAVES_REPETIDAS as readonly string[]).indexOf(chave);
+  if (repetida >= 0) return uuid('c', repetida + 1);
+  return uuid(letra === 'A' ? 'a' : 'b', (CHAVES_PROPRIAS as readonly string[]).indexOf(chave) + 1);
+}
+
+/** Centavos por área: primos entre si, e os de B maiores que qualquer soma dos de A. */
+const VALORES = {
+  A: { saldo: 104_003, limite: 121_001, limiteLivre: 133_013, limiteRepetido: 147_011, compra: 1_999 },
+  B: { saldo: 981_011, limite: 924_019, limiteLivre: 812_011, limiteRepetido: 873_017, compra: 765_431 },
+} as const;
+
+export type Fixtura = {
+  letra: Letra;
+  dbName: string;
+  email: string;
+  ids: Record<Chave, string>;
+  /** Tudo que só existe nesta Família: textos (`ZZA…` ou `ZZB…`), e-mails, banco e ids próprios. */
+  marcadores: string[];
+  valores: number[];
+};
+
+const BANCO: Record<Letra, string> = { A: 'hh_iso_a', B: 'hh_iso_b' };
+const MOLDE: Record<Letra, string> = { A: 'hh_iso_a_molde', B: 'hh_iso_b_molde' };
+const CENTRAL = 'finah_central_iso_test';
+const BANCOS = [...Object.values(BANCO), ...Object.values(MOLDE), CENTRAL];
+
+/** "Agora" do app e do fixture. Cai dentro do período de `tests/fixtures/nubank-card.ofx`. O Postgres segue no dele. */
+const AGORA = new Date('2026-10-20T15:00:00Z');
+
+/** Um texto por tabela: `linhas:md5`. */
+type ResumoDoBanco = Record<string, string>;
+/** Banco de A, banco de B e, no central, as linhas de B. */
+export type Resumo = { A: ResumoDoBanco; B: ResumoDoBanco; centralDeB: ResumoDoBanco };
+
+export type Mundo = {
+  A: Fixtura;
+  B: Fixtura;
+  resumo(): Promise<Resumo>;
+  /** Volta a Família ao estado do fixture, a partir do molde. */
+  recriar(letra: Letra): Promise<void>;
+  encerrar(): Promise<void>;
+};
+
+const globais = globalThis as unknown as {
+  __finahHouseholdResolver?: HouseholdResolver;
+  __finahCentralDb?: CentralDB & { $client: postgres.Sql };
+};
+
+/** Tabelas com resumo diferente, inclusive a que apareceu ou sumiu. */
+export function tabelasAlteradas(antes: ResumoDoBanco, depois: ResumoDoBanco): string[] {
+  return [...new Set([...Object.keys(antes), ...Object.keys(depois)])]
+    .filter((t) => antes[t] !== depois[t])
+    .sort();
+}
+
+/** Resumo de todas as tabelas de `public`, lidas do catálogo. Com `donos`, só as linhas que citam um deles. */
+export async function resumirBanco(
+  sql: postgres.Sql | postgres.TransactionSql,
+  donos: string[] | null = null,
+): Promise<ResumoDoBanco> {
+  const tabelas = await sql<{ nome: string }[]>`
+    SELECT tablename AS nome FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename
+  `;
+  const filtro = donos
+    ? 'WHERE EXISTS (SELECT 1 FROM unnest($1::text[]) d WHERE strpos(t::text, d) > 0)'
+    : '';
+  // Uma consulta só: todas as tabelas no mesmo instante.
+  const consulta = tabelas
+    .map(
+      ({ nome }) =>
+        `SELECT '${nome}' AS nome, count(*) || ':' || md5(coalesce(string_agg(t::text, E'\\n' ORDER BY t::text), '')) AS valor
+           FROM public."${nome}" t ${filtro}`,
+    )
+    .join(' UNION ALL ');
+  const linhas = await sql.unsafe<{ nome: string; valor: string }[]>(consulta, donos ? [donos] : []);
+  return Object.fromEntries(linhas.map((l) => [l.nome, l.valor]));
+}
+
+export async function criarMundo(): Promise<Mundo> {
+  if (existsSync('.env')) process.loadEnvFile('.env');
+  const base = process.env.DATABASE_URL;
+  if (!base)
+    throw new Error('test:roles precisa de DATABASE_URL apontando para um Postgres real (superusuário).');
+  const centralAnterior = process.env.CENTRAL_DATABASE_URL;
+  const senhaApp = randomBytes(16).toString('hex');
+  const senhaProvisionador = randomBytes(16).toString('hex');
+
+  const url = (banco: string, usuario?: string, senha?: string) => {
+    const u = new URL(base);
+    u.pathname = `/${banco}`;
+    if (usuario !== undefined) u.username = usuario;
+    if (senha !== undefined) u.password = senha;
+    return u.toString();
+  };
+  const urlApp = (banco: string) => url(banco, ROLES.app, senhaApp);
+  /** Conexão curta de superusuário: não fica nenhuma aberta, para o Postgres aceitar copiar e apagar o banco. */
+  const comoSuper = async <T>(banco: string, fn: (sql: postgres.Sql) => Promise<T>): Promise<T> => {
+    const sql = postgres(url(banco), { max: 1, onnotice: () => {} });
+    try {
+      return await fn(sql);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
+  };
+
+  const admin = postgres(url('postgres'), { max: 1, onnotice: () => {} });
+  let bancosDoSistema: string[] = [];
+
+  async function encerrar() {
+    process.env.DATABASE_URL = base;
+    if (centralAnterior === undefined) delete process.env.CENTRAL_DATABASE_URL;
+    else process.env.CENTRAL_DATABASE_URL = centralAnterior;
+    await globais.__finahHouseholdResolver?.closeAll().catch(() => {});
+    await globais.__finahCentralDb?.$client.end({ timeout: 5 }).catch(() => {});
+    delete globais.__finahHouseholdResolver;
+    delete globais.__finahCentralDb;
+    for (const banco of BANCOS) {
+      await admin.unsafe(`DROP DATABASE IF EXISTS ${banco} WITH (FORCE)`).catch(() => {});
+    }
+    // O passo `prepare` do central tira o acesso de PUBLIC nos bancos do sistema: devolve o que havia.
+    for (const banco of bancosDoSistema) {
+      await admin.unsafe(`GRANT CONNECT, TEMPORARY ON DATABASE "${banco}" TO PUBLIC`).catch(() => {});
+    }
+    await admin.end({ timeout: 5 }).catch(() => {});
+    vi.useRealTimers();
+  }
+
+  /** Banco novo a partir de outro. O `CREATE DATABASE … TEMPLATE` não copia as permissões do banco: aplica de novo. */
+  async function copiar(origem: string, destino: string) {
+    await admin.unsafe(`DROP DATABASE IF EXISTS ${destino} WITH (FORCE)`);
+    await admin.unsafe(`CREATE DATABASE ${destino} TEMPLATE ${origem}`);
+    await admin.unsafe(`REVOKE ALL ON DATABASE ${destino} FROM PUBLIC`);
+    await admin.unsafe(`GRANT CONNECT ON DATABASE ${destino} TO ${ROLES.app}`);
+  }
+
+  try {
+    vi.useFakeTimers({ toFake: ['Date'], now: AGORA });
+    for (const banco of BANCOS) await admin.unsafe(`DROP DATABASE IF EXISTS ${banco} WITH (FORCE)`);
+    const abertos = await admin<{ datname: string }[]>`
+      SELECT datname FROM pg_database
+       WHERE datname IN ${admin([...SYSTEM_DATABASES])} AND has_database_privilege('public', datname, 'CONNECT')
+    `;
+    bancosDoSistema = abertos.map((r) => r.datname);
+
+    for (const letra of LETRAS) {
+      await createRestrictedDatabase(admin, BANCO[letra]);
+      await comoSuper(BANCO[letra], async (sql) => {
+        await migrate(drizzle(sql), { migrationsFolder: 'drizzle' });
+        await applyRoles(sql, { appPassword: senhaApp, provisionerPassword: senhaProvisionador });
+      });
+    }
+    // Mesmos passos da publicação. Antes do conteúdo: o central recusa migrar com usuário na Família e sem contas.
+    await runCentralStep('prepare', url(BANCO.A), { dbName: CENTRAL });
+    await runCentralStep('migrate', url(BANCO.A, ROLES.provisioner, senhaProvisionador), { dbName: CENTRAL });
+    await runCentralStep('grants', url(BANCO.A), { dbName: CENTRAL });
+
+    const familias = {} as Record<Letra, Fixtura>;
+    for (const letra of LETRAS) {
+      familias[letra] = await comoSuper(BANCO[letra], (sql) => preencher(letra, sql, urlApp(BANCO[letra])));
+      await comoSuper(CENTRAL, (sql) => registrarNoCentral(familias[letra], sql));
+      await copiar(BANCO[letra], MOLDE[letra]);
+    }
+
+    process.env.DATABASE_URL = urlApp(BANCO.A);
+    process.env.CENTRAL_DATABASE_URL = urlApp(CENTRAL);
+
+    const { ids, email } = familias.B;
+    const donosNoCentral = [ids.familia, ids.pessoa, ids.conjuge, email];
+    return {
+      ...familias,
+      async resumo() {
+        const [A, B, centralDeB] = await Promise.all([
+          comoSuper(BANCO.A, (sql) => resumirBanco(sql)),
+          comoSuper(BANCO.B, (sql) => resumirBanco(sql)),
+          comoSuper(CENTRAL, (sql) => resumirBanco(sql, donosNoCentral)),
+        ]);
+        return { A, B, centralDeB };
+      },
+      async recriar(letra) {
+        await globais.__finahHouseholdResolver?.closeAll();
+        await copiar(MOLDE[letra], BANCO[letra]);
+      },
+      encerrar,
+    };
+  } catch (err) {
+    await encerrar();
+    throw err;
+  }
+}
+
+/** Conteúdo da Família. Novas áreas entram aqui, com chave, texto `ZZ<letra>-<área>` e valor próprios. */
+async function preencher(letra: Letra, superSql: postgres.Sql, urlDoApp: string): Promise<Fixtura> {
+  const valores = VALORES[letra];
+  const textos: string[] = [];
+  const texto = (area: string) => {
+    const t = `ZZ${letra}-${area}`;
+    textos.push(t);
+    return t;
+  };
+  const reais = (centavos: number) =>
+    `${Math.floor(centavos / 100)},${String(centavos % 100).padStart(2, '0')}`;
+  const ids = {} as Record<Chave, string>;
+
+  /** Troca o id gerado pelo fixo, na linha e na auditoria dela. Só serve antes de outra linha apontar para ela. */
+  async function fixar(tabela: string, chave: ChaveFixa, gerado: string): Promise<string> {
+    const fixo = idFixo(letra, chave);
+    const linhas =
+      await superSql`UPDATE ${superSql(tabela)} SET id = ${fixo} WHERE id = ${gerado} RETURNING id`;
+    if (linhas.length !== 1) throw new Error(`Fixture: ${chave} não encontrada em ${tabela}.`);
+    await superSql`
+      UPDATE audit_log SET entity_id = ${fixo}, after = replace(after::text, ${gerado}, ${fixo})::jsonb
+       WHERE entity_id = ${gerado}
+    `;
+    ids[chave] = fixo;
+    return fixo;
+  }
+
+  const email = `zz${letra.toLowerCase()}-pessoa@familia.test`;
+  const emailConjuge = `zz${letra.toLowerCase()}-conjuge@familia.test`;
+  const { db, client } = createDb(urlDoApp, { max: 1 });
+  try {
+    await seed(
+      db,
+      seedConfigFromEnv({
+        SEED_USER1_NAME: texto('pessoa'),
+        SEED_USER1_EMAIL: email,
+        SEED_USER1_PASSWORD: randomBytes(16).toString('hex'),
+        SEED_USER2_NAME: texto('conjuge'),
+        SEED_USER2_EMAIL: emailConjuge,
+        SEED_USER2_PASSWORD: randomBytes(16).toString('hex'),
+        SEED_ACCOUNT_NAME: texto('conta'),
+        SEED_OPENING_BALANCE: reais(valores.saldo),
+        SEED_OPENING_BALANCE_DATE: '2026-10-01',
+      }),
+    );
+    const usuarios = await superSql<{ id: string; email: string }[]>`SELECT id, email FROM users`;
+    await fixar('users', 'pessoa', usuarios.find((u) => u.email === email)!.id);
+    await fixar('users', 'conjuge', usuarios.find((u) => u.email === emailConjuge)!.id);
+    const [conta] = await superSql<{ id: string }[]>`SELECT id FROM bank_accounts`;
+    await fixar('bank_accounts', 'conta', conta!.id);
+
+    ids.familia = idFixo(letra, 'familia');
+    ids.contaRepetida = idFixo(letra, 'contaRepetida');
+    await superSql`
+      INSERT INTO bank_accounts (id, name, opening_balance_date)
+      VALUES (${ids.contaRepetida}, ${texto('conta-repetida')}, '2026-10-01')
+    `;
+
+    const ctx: ServiceCtx = { db, userId: ids.pessoa, householdId: ids.familia, today: today() };
+    const categoria = async (chave: 'categoria' | 'categoriaRepetida', area: string) => {
+      const { id } = await createCategory(ctx, { kind: 'EXPENSE', name: texto(area), aliases: [] });
+      return fixar('categories', chave, id);
+    };
+    await categoria('categoria', 'categoria');
+    await categoria('categoriaRepetida', 'categoria-repetida');
+
+    const cartao = async (
+      chave: 'cartao' | 'cartaoLivre' | 'cartaoRepetido',
+      area: string,
+      limite: number,
+    ) => {
+      const { id } = await createCard(
+        ctx,
+        cardInput.parse({
+          name: texto(area),
+          issuer: texto(`emissor-${area}`),
+          limitTotal: reais(limite),
+          closingDay: 9,
+          dueDay: 16,
+        }),
+      );
+      return fixar('credit_cards', chave, id);
+    };
+    await cartao('cartao', 'cartao', valores.limite);
+    await cartao('cartaoLivre', 'livre', valores.limiteLivre);
+    await cartao('cartaoRepetido', 'repetido', valores.limiteRepetido);
+
+    const compra = await createCardPurchase(
+      ctx,
+      cardPurchaseInput.parse({
+        cardId: ids.cartao,
+        amount: reais(valores.compra),
+        installments: 3,
+        description: texto('compra'),
+        categoryId: ids.categoria,
+        date: '2026-10-15',
+        beneficiaryUserId: ids.pessoa,
+        notes: texto('observacao'),
+      }),
+    );
+    ids.compra = compra.transactionId;
+    ids.plano = compra.planId;
+    ids.fatura = compra.invoiceId;
+
+    const { id: categoriaCasa } = await createStockCategory(ctx, {
+      name: texto('casa-categoria'),
+      parentId: null,
+    });
+    await fixar('stock_categories', 'categoriaCasa', categoriaCasa);
+    const produto = async (chave: 'produto' | 'produtoRepetido', area: string) => {
+      const { id } = await createStockProduct(
+        ctx,
+        stockProductInput.parse({ name: texto(area), categoryId: ids.categoriaCasa, measure: 'UNIT' }),
+      );
+      return fixar('stock_products', chave, id);
+    };
+    await produto('produto', 'produto');
+    await produto('produtoRepetido', 'produto-repetido');
+  } finally {
+    await client.end({ timeout: 5 });
+  }
+
+  const repetidos = new Set<string>(CHAVES_REPETIDAS.map((chave) => ids[chave]));
+  return {
+    letra,
+    dbName: BANCO[letra],
+    email,
+    ids,
+    marcadores: [
+      ...textos,
+      email,
+      emailConjuge,
+      BANCO[letra],
+      ...Object.values(ids).filter((id) => !repetidos.has(id)),
+    ],
+    valores: Object.values(valores),
+  };
+}
+
+async function registrarNoCentral(f: Fixtura, sql: postgres.Sql): Promise<void> {
+  const { familia, pessoa, conjuge } = f.ids;
+  await sql`INSERT INTO households (id, db_name, status) VALUES (${familia}, ${f.dbName}, 'active')`;
+  for (const [id, email, papel] of [
+    [pessoa, f.email, 'titular'],
+    [conjuge, f.email.replace('pessoa', 'conjuge'), 'conjuge'],
+  ] as const) {
+    await sql`
+      INSERT INTO accounts (id, email, name, password_hash, totp_enabled_at)
+      VALUES (${id}, ${email}, ${`ZZ${f.letra}-${papel === 'titular' ? 'pessoa' : 'conjuge'}`}, 'sem-senha', now())
+    `;
+    await sql`INSERT INTO memberships (account_id, household_id, role) VALUES (${id}, ${familia}, ${papel})`;
+  }
+}
