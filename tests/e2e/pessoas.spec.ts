@@ -83,7 +83,7 @@ async function expectSolo(page: Page) {
   await expect(filters.getByRole('region', { name: 'Quem lançou' })).toHaveCount(0);
 
   await page.goto('/relatorios');
-  const reports = await openDialog(page, 'Filtros');
+  const reports = await openDialog(page, 'Filtros', 'Filtrar relatórios');
   await expect(reports.getByLabel('Cartão', { exact: true })).toBeVisible();
   await expect(reports.getByLabel('De quem é')).toHaveCount(0);
   await expect(reports.getByLabel('Quem lançou')).toHaveCount(0);
