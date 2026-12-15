@@ -66,6 +66,8 @@ describe('SQL do ensaio da fase 1 no esquema real', () => {
     const totais = sqlDoScript("select 'conta '", 'order by 1;');
     const antes = { contagens: await contar(), totais: await linhas(totais) };
     expect(antes.contagens).toContain('public.users 2');
+    // A tabela de migrações do Drizzle muda entre versões: fica fora do retrato.
+    expect(antes.contagens.filter((x) => x.startsWith('drizzle.'))).toEqual([]);
     expect(antes.totais.length).toBeGreaterThan(0);
 
     // O DML do passo 7 roda e não deixa rastro além da linha de auditoria (fora das contagens).
@@ -74,11 +76,21 @@ describe('SQL do ensaio da fase 1 no esquema real', () => {
     expect(semAuditoria(await contar())).toEqual(semAuditoria(antes.contagens));
     expect(await linhas(totais)).toEqual(antes.totais);
 
+    // O salto das sessões (B5): +1000000 em todos os usuários, e o -1000000 do ensaio desfaz.
     const versoes = () =>
       linhas<{ session_version: number }>('select session_version from users order by id');
+    const salto = (sinal: string) =>
+      sqlDoScript('with u as (update public.users', 'select count(*) from u')
+        .replaceAll('$3', sinal)
+        .replaceAll('$SALTO', '1000000')
+        .replace(/^"/, '');
+    expect(SCRIPT).toContain('SALTO=1000000');
     const v0 = await versoes();
-    await pg.exec(sqlDoScript('update public.users set session_version', 'session_version + 1;'));
-    expect(await versoes()).toEqual(v0.map((v) => ({ session_version: v.session_version + 1 })));
+    const subiu = await linhas<{ count: number }>(salto('+'));
+    expect(subiu).toEqual([{ count: 2 }]);
+    expect(await versoes()).toEqual(v0.map((v) => ({ session_version: v.session_version + 1000000 })));
+    await pg.exec(salto('-'));
+    expect(await versoes()).toEqual(v0);
     await pg.close();
   });
 
@@ -103,5 +115,8 @@ describe('SQL do ensaio da fase 1 no esquema real', () => {
         const r = await exec(`update public.${alvo} set status = '${status}'`, ';');
         expect(r.affectedRows).toBe(1);
       }
+    // O aviso de versão da fase 1 (4h): sobe a versão das sessões no central.
+    const bump = await exec('update public.accounts set session_version', ';');
+    expect(bump.affectedRows).toBe(2);
   });
 });

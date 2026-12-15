@@ -76,9 +76,10 @@ if (cmd === 'ps') {
     out(['db', 'migrate', 'app', 'worker', 'backup', ...(cfg.backfillNoProfile && stage !== 'f0' ? ['backfill'] : [])].join('\\n'));
   } else if (sub === 'config') {
     const services = {
-      db: { ports: [{ host_ip: cfg.openPort ? '0.0.0.0' : '127.0.0.1', published: env.DB_PORT }] },
-      migrate: {}, worker: {},
-      app: { ports: [{ host_ip: '127.0.0.1', published: env.APP_PORT }] },
+      db: { ports: [{ host_ip: cfg.openPort ? '0.0.0.0' : '127.0.0.1', published: env.DB_PORT }],
+        ...(cfg.devices ? { devices: ['/dev/sda:/dev/sda'] } : {}) },
+      migrate: {}, worker: cfg.pidHost ? { pid: 'host' } : {},
+      app: { ports: [{ host_ip: '127.0.0.1', published: env.APP_PORT }], ...(cfg.capAdd ? { cap_add: ['NET_ADMIN'] } : {}) },
       backup: { environment: { RCLONE_REMOTE: cfg.rclone || '' }, volumes: [
         { type: 'bind', source: cfg.badMount || env.BACKUP_DIR }, { type: 'bind', source: env.RCLONE_CONFIG_DIR },
         { type: 'volume', source: 'ops_status' }] },
@@ -87,15 +88,22 @@ if (cmd === 'ps') {
       environment: { APP_DATABASE_URL: 'a', PROVISIONER_DATABASE_URL: 'p', TZ: 'America/Sao_Paulo',
         ...(cfg.backfillSuper ? { POSTGRES_PASSWORD: 'x' } : {}) } };
     out(JSON.stringify({ name: project, services,
-      volumes: { pgdata: { name: project + '_pgdata', external: Boolean(cfg.externalVolume) } },
+      volumes: { pgdata: { name: project + '_pgdata', external: Boolean(cfg.externalVolume),
+        ...(cfg.driverOpts ? { driver_opts: { type: 'none', o: 'bind', device: '/opt/finah/backups' } } : {}) } },
       networks: { default: { name: project + '_default' } } }));
   } else if (sub === 'up') {
     if (args.includes('migrate')) {
       if (stage === 'f1' && st.central.accounts > 0) st.central.closed = true;
       st.stage = stage;
+      st.appStopped = false;
+      if (fs.existsSync(path.join(path.dirname(path.dirname(st.envf)), 'origem.dump')))
+        fs.appendFileSync(path.join(dir, 'calls.log'), 'DUMP-AINDA-NO-DISCO\\n');
     }
+  } else if (sub === 'stop') {
+    if (!cfg.stopFails) st.appStopped = true;
   } else if (sub === 'ps') {
-    if (args.includes('-q')) out('cid-' + args.at(-1));
+    if (args.includes('--status')) { if (!st.appStopped) out('cid-app\\ncid-worker'); }
+    else if (args.includes('-q')) out('cid-' + args.at(-1));
     else out('app running healthy\\ndb running healthy\\nworker running healthy');
   } else if (sub === 'logs') {
     out(st.logs.join('\\n'));
@@ -103,13 +111,16 @@ if (cmd === 'ps') {
     fs.appendFileSync(path.join(dir, 'calls.log'), 'DOWN\\n');
   } else if (sub === 'run' && args.includes('migrate')) {
     if (st.central.accounts === 0 && !cfg.migratePasses)
-      die('Migração do banco central recusada: public.users já tem usuários, mas public.accounts está vazia.');
+      die('Migração do banco central recusada: public.users já tem usuários, mas public.accounts está vazia.'
+        + (cfg.leakHashTrap ? ' ' + 'a'.repeat(64) : ''));
   } else if (sub === 'run') {
     const conferir = args.includes('--conferir');
     if (cfg.backfillLeaks) out('[backfill] pessoa@exemplo.invalid');
+    if (cfg.backfillLeaksHash) out('[backfill] ' + 'a'.repeat(64));
     if (conferir) out('[backfill] ' + (cfg.different ? 'DIFERENTE' : 'IGUAL') + ' (users: 2, accounts: ' + st.central.accounts + ')');
     else {
-      if (st.central.closed && !cfg.backfillIgnoresClose) die('[backfill] Cópia fechada (marca backfill_closed presente no central). Nada foi alterado.');
+      if (st.central.closed && !cfg.backfillIgnoresClose) die('[backfill] Cópia fechada (marca backfill_closed presente no central). Nada foi alterado.'
+        + (cfg.leakHashClosed ? ' ' + 'a'.repeat(64) : ''));
       const novas = 2 - st.central.accounts;
       if (!st.central.accounts) Object.assign(st.central, { accounts: 2, sv: st.users.sv, codes: { ...st.users.codes } });
       out('[backfill] passo 2 (accounts): IGUAL (users: 2, accounts: 2, memberships: 2, novas: ' + novas + ' contas, ' + novas + ' vínculos).');
@@ -123,7 +134,17 @@ if (cmd === 'ps') {
         const codes = [...sql.matchAll(/'([0-9a-f]{64})'/g)].map((m) => m[1]);
         st.users.codes = { 1: codes, 2: codes };
       }
-      else if (sql.includes('update public.users set session_version')) st.users.sv += sql.includes('+ 1') ? 1 : 0;
+      else if (sql.includes('update public.users set session_version')) {
+        // lê o número do SQL: '+ 1' também casa com '+ 1000000'
+        const m = sql.match(/session_version ([+-]) (\\d+)/);
+        if (m && m[1] === '+') {
+          fs.appendFileSync(path.join(dir, 'calls.log'), 'SQL-SESSOES ' + (st.appStopped ? 'parado' : 'no-ar') + '\\n');
+          if (cfg.sqlFails) die('ERROR: falha simulada');
+        }
+        if (m) st.users.sv += (m[1] === '+' ? 1 : -1) * Number(m[2]);
+        out(String(cfg.sqlPartial ? 1 : 2));
+      }
+      else if (sql.includes('update public.accounts set session_version')) st.central.sv += 1;
       else if (sql.includes('pg_catalog.pg_class')) out('public.audit_log 7\\npublic.transactions 42\\npublic.users 2');
       else if (sql.includes("'conta '")) out('conta 111 ' + (cfg.totalsChange && st.stage === 'f1' ? 987654322 : 987654321) + '\\nMARCADOR-NOME-REAL');
       else if (sql.includes('cardinality') && sql.includes('public.accounts')) out(String(total(st.central.codes)));
@@ -133,7 +154,7 @@ if (cmd === 'ps') {
       else if (sql.includes('backfill_closed')) out(st.central.closed ? '1' : '0');
       else if (sql.includes('md5(coalesce')) out('d41d8cd98f00b204e9800998ecf8427e');
       else if (sql.includes('allow_connections false')) st.central.down = true;
-      else if (sql.includes('allow_connections true')) st.central.down = false;
+      else if (sql.includes('allow_connections true')) { st.central.down = false; st.central.relinked = true; }
       else if (sql.includes("public.accounts set status = 'blocked'")) st.central.accountBlocked = true;
       else if (sql.includes("public.accounts set status = 'active'")) st.central.accountBlocked = false;
       else if (sql.includes("public.households set status = 'blocked'")) st.central.householdBlocked = true;
@@ -164,7 +185,7 @@ const f1 = st.stage === 'f1';
 const central = st.central;
 const jar = jarIn && fs.existsSync(jarIn) ? JSON.parse(fs.readFileSync(jarIn, 'utf8')) : null;
 const valid = () => Boolean(jar) && (f1
-  ? !central.down && !central.accountBlocked && (jar.sv === central.sv || cfg.ignoreSv)
+  ? (!central.down || cfg.sessionFallback) && !central.accountBlocked && (jar.sv === central.sv || cfg.ignoreSv)
   : jar.sv === st.users.sv || cfg.ignoreSv);
 let body = '';
 let code = 200;
@@ -172,19 +193,21 @@ if (url === '/api/auth/csrf') body = '{"csrfToken":"t"}';
 else if (url === '/api/auth/callback/credentials') {
   const table = f1 ? central : st.users;
   const hash = crypto.createHash('sha256').update(data.code.replace('-', '')).digest('hex');
-  const closedOk = !f1 || (!central.accountBlocked && (!central.down || cfg.fallbackToUsers));
-  const source = f1 && central.down && cfg.fallbackToUsers ? st.users : table;
+  const closedOk = !f1 || ((!central.accountBlocked || cfg.loginWhenBlocked) && (!central.down || cfg.loginFallback));
+  const source = f1 && central.down && cfg.loginFallback ? st.users : table;
   const n = data.email.match(/ensaio-f1-(\\d)/)[1];
   if (closedOk && source.codes[n].includes(hash)) {
     source.codes[n] = source.codes[n].filter((c) => c !== hash);
-    fs.writeFileSync(jarOut, JSON.stringify({ n, sv: source.sv }));
+    fs.writeFileSync(jarOut, JSON.stringify({ n, sv: source.sv, cookie: 'authjs.session-token' }));
   }
-} else if (url === '/api/auth/session') body = valid() || (cfg.fallbackToUsers && f1 && central.down && jar) ? '{"user":{"name":"Ensaio F1 ' + jar.n + '"}}' : '{}';
+} else if (url === '/api/auth/session') body = valid() ? '{"user":{"name":"Ensaio F1 ' + jar.n + '"}}' : '{}';
 else if (url === '/api/health') code = f1 && central.down ? 503 : 200;
-else if (url === '/api/health/ops') body = '{"ok":true,"worker":{"ok":true},"jobs":{"ok":true,"status":"ok"}}';
+else if (url === '/api/health/ops')
+  body = cfg.opsBadAfterRelink && central.relinked ? '{"ok":false,"worker":{"ok":false}}'
+    : '{"ok":true,"worker":{"ok":true},"jobs":{"ok":true,"status":"ok"}}';
 else {
   code = valid() ? 200 : 307;
-  if (f1 && central.down) code = 500;
+  if (f1 && central.down && !cfg.sessionFallback) code = 500;
   if (f1 && code === 200 && central.householdBlocked && !cfg.blockIgnored) {
     st.logs.push('[household-db] Família x recusada: status blocked');
     code = 500;
@@ -193,6 +216,17 @@ else {
 save();
 process.stdout.write(format ? String(code) : body);
 `;
+
+/** As pastas de código do ensaio têm que ser um commit conhecido e limpo. */
+function commitar(dir: string) {
+  const git = (...a: string[]) =>
+    spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t.invalid', '-C', dir, ...a], {
+      encoding: 'utf8',
+    });
+  git('init', '-q');
+  git('add', '-A');
+  git('commit', '-q', '-m', 'x');
+}
 
 let T: string;
 let BIN: string;
@@ -217,6 +251,7 @@ beforeEach(() => {
     "INSERT INTO central_meta VALUES ('backfill_closed');\n",
   );
   writeFileSync(join(T, 'nginx.conf'), 'server { listen 443 ssl; }\n');
+  for (const d of [mid, novo]) commitar(d);
   for (const [name, body] of [
     ['docker', DOCKER_STUB],
     ['curl', CURL_STUB],
@@ -326,6 +361,26 @@ describe('travas (param antes de criar qualquer coisa)', () => {
     recusa({ cfg: { imageExists: true } }, 'sobra de execução anterior');
   });
 
+  it('recusa código que não é um commit limpo, ou em pasta aberta a outros', () => {
+    const { mid, novo } = dirs();
+    writeFileSync(join(novo, 'extra.txt'), 'mudança local');
+    recusa({}, 'mudança local');
+    rmSync(join(novo, 'extra.txt'));
+    rmSync(join(mid, '.git'), { recursive: true });
+    recusa({}, 'commit não identificável');
+    commitar(mid);
+    chmodSync(novo, 0o777);
+    recusa({}, 'escrita de grupo ou de outros');
+  });
+
+  it('mostra o commit de cada código ensaiado', () => {
+    const { mid, novo } = dirs();
+    const sha = (d: string) =>
+      spawnSync('git', ['-C', d, 'rev-parse', '--short=12', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
+    const r = run();
+    expect(r.out).toContain(`código ensaiado: meio=${sha(mid)} fase1=${sha(novo)}`);
+  });
+
   it('recusa sem dump de origem', () => {
     rmSync(join(dirs().prod, 'backups'), { recursive: true });
     recusa({}, 'dump de origem');
@@ -340,6 +395,10 @@ describe('isolamento do Compose renderizado', () => {
     [{ externalVolume: true }, 'volume de fora'],
     [{ backfillNoProfile: true }, 'backfill fora do perfil'],
     [{ backfillSuper: true }, 'backfill recebe variável'],
+    [{ capAdd: true }, 'app: cap_add não é permitido'],
+    [{ pidHost: true }, 'worker: pid não é permitido'],
+    [{ devices: true }, 'db: devices não é permitido'],
+    [{ driverOpts: true }, 'pasta do servidor (driver_opts)'],
   ])('reprova %o', (cfg, motivo) => {
     const r = run({ cfg });
     expect(r.out).toContain(motivo);
@@ -364,6 +423,7 @@ describe('fluxo completo', () => {
       '4e_central_fora: pass',
       '4f_bloqueios: pass',
       '4g_provisioner: PENDENTE',
+      '4h_volta_automatica_para_edu81: pass',
       'passo 5 (EDU-88): PENDENTE',
       'passo 6 (volta para a fase 0): pass tempo_volta_s=',
       'passo 7 (reaplica a fase 1): pass',
@@ -375,6 +435,10 @@ describe('fluxo completo', () => {
     expect(r.code).toBe(3);
     expect(r.calls).toContain('DOWN');
     expect(existsSync(WORK)).toBe(false);
+    // o SQL das sessões roda duas vezes (4h e passo 6), sempre com app e worker parados
+    expect(r.calls.match(/^SQL-SESSOES parado$/gm)).toHaveLength(2);
+    expect(r.calls).not.toContain('SQL-SESSOES no-ar');
+    expect(r.calls).not.toContain('DUMP-AINDA-NO-DISCO');
 
     const segredos = JSON.parse(readFileSync(join(BIN, 'segredos.json'), 'utf8')) as string[];
     expect(segredos).toHaveLength(5);
@@ -395,8 +459,18 @@ describe('fluxo completo', () => {
     [{ backfillIgnoresClose: true }, 'depois de a cópia ser fechada'],
     [{ totalsChange: true }, 'diferentes do retrato inicial'],
     [{ leakSuper: true }, 'credencial privilegiada'],
-    [{ fallbackToUsers: true }, 'com o central fora'],
-    [{ blockIgnored: true }, 'Família bloqueada não foi recusada'],
+    // login aceito e sessão aceita são provas separadas: cada uma tem a sua mutação
+    [{ loginFallback: true }, 'login aceito com o central fora'],
+    [{ sessionFallback: true }, 'sessão aceita com o central fora'],
+    [{ loginWhenBlocked: true }, 'conta bloqueada conseguiu entrar'],
+    [{ opsBadAfterRelink: true }, 'geração diária não ficaram ok'],
+    [{ blockIgnored: true }, 'Família bloqueada abriu'],
+    [{ leakHashTrap: true }, 'migração recusada expôs dado sensível'],
+    [{ leakHashClosed: true }, 'backfill recusado expôs dado sensível'],
+    [{ backfillLeaksHash: true }, 'expôs dado sensível'],
+    [{ sqlFails: true }, 'SQL de encerrar sessões falhou'],
+    [{ sqlPartial: true }, 'o SQL mudou 1 linhas, mas há 2 usuários'],
+    [{ stopFails: true }, 'continuam no ar; o SQL não roda'],
     [{ ignoreSv: true }, 'continuou valendo'],
     [{ dmlFails: true }, 'DML como finah_app falhou'],
   ])('reprova %o', (cfg, motivo) => {
@@ -408,17 +482,55 @@ describe('fluxo completo', () => {
     expect(existsSync(WORK)).toBe(false);
   });
 
-  it('sem o SQL de encerrar sessões na volta, a prova B5 reprova', () => {
+  it('SQL das sessões que falha ou para no meio: nada sobe depois dele', () => {
+    for (const cfg of [{ sqlFails: true }, { sqlPartial: true }]) {
+      rmSync(join(BIN, 'calls.log'), { force: true });
+      rmSync(join(BIN, 'state.json'), { force: true });
+      const { calls } = run({ cfg });
+      const depois = calls.slice(calls.lastIndexOf('stop app worker'));
+      expect(depois).not.toMatch(/ up -d /);
+      expect(depois).toContain('DOWN');
+    }
+  });
+
+  it('sem parar app e worker o SQL das sessões não roda', () => {
+    const r = run({ cfg: { stopFails: true } });
+    expect(r.calls).not.toContain('SQL-SESSOES');
+  });
+
+  // O stub lê o número do SQL: '+ 1' casa com '+ 1000000' como texto, mas soma só 1.
+  const mutar = (de: string, para: string) => {
     const original = readFileSync(SCRIPT, 'utf8');
-    const mutado = original.replace(
-      'set session_version = session_version + 1;',
-      'set session_version = session_version;',
-    );
+    const mutado = original.replace(de, para);
     expect(mutado).not.toBe(original);
     const script = join(T, 'mutado.sh');
     writeFileSync(script, mutado);
-    const r = run({ script, cfg: {} });
+    return script;
+  };
+
+  it('sem o SQL de encerrar sessões, a prova de sessão reprova', () => {
+    const r = run({ script: mutar('session_version $3 $SALTO', 'session_version') });
     expect(r.out).toContain('continuou valendo após a volta');
     expect(r.code).toBe(1);
+  });
+
+  it('trocar o salto por + 1 reprova (cookie emitido depois de subir a versão do central)', () => {
+    const r = run({ script: mutar('SALTO=1000000', 'SALTO=1') });
+    expect(r.out).toContain('continuou valendo após a volta para a EDU-81');
+    expect(r.code).toBe(1);
+  });
+
+  it('o passo 6 pega o + 1 sozinho, mesmo com o 4h correto', () => {
+    const r = run({
+      script: mutar('encerrar_sessoes f0 "passo 6"', 'SALTO=1 encerrar_sessoes f0 "passo 6"'),
+    });
+    expect(r.out).toContain('passo 6: sessão da fase 1 continuou valendo após a volta');
+    expect(r.out).toContain('4h_volta_automatica_para_edu81: pass');
+    expect(r.code).toBe(1);
+  });
+
+  it('a cópia do dump com dados reais sai do disco logo depois do restore', () => {
+    const r = run({ script: mutar('rm -f -- "$WORK_DIR/origem.dump"', ':') });
+    expect(r.calls).toContain('DUMP-AINDA-NO-DISCO');
   });
 });

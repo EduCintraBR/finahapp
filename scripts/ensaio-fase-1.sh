@@ -3,7 +3,8 @@
 # Guia: docs/ENSAIO-FASE-1.md. Nunca toca na produção.
 #
 # Passos: 0 travas · 1 retrato na fase 0 · 2 trava da migração que fecha a cópia · 3 cópia das contas ·
-#         4 corte para o banco central · 5 PENDENTE (EDU-88) · 6 volta para a fase 0 · 7 reaplica a fase 1 · 8 limpeza
+#         4 corte para o banco central (4h: volta automática da EDU-82 para a EDU-81) · 5 PENDENTE (EDU-88) ·
+#         6 volta para a fase 0 · 7 reaplica a fase 1 · 8 limpeza
 # Três códigos: --prod-dir (fase 0), --mid-dir (até a EDU-81, sem a migração que fecha a cópia) e --new-dir (fase 1).
 #
 # Saída: só pass/fail, contagens e tempos. Nunca senha, hash, 2FA, e-mail, nome real nem valor financeiro.
@@ -107,6 +108,20 @@ read_env_value() {
 # Código que já tem a migração da EDU-82 (grava a marca que fecha a cópia das contas).
 fecha_a_copia() { grep -qs 'backfill_closed' "$1"/drizzle-central/*.sql; }
 
+# Roda código de uma pasta como root: a pasta tem que ser de quem roda o ensaio, sem escrita para grupo ou outros,
+# e o conteúdo tem que ser um commit conhecido, sem mudança local (o que foi ensaiado é o que será publicado).
+codigo_confiavel() { # <opção> <pasta>
+  local opt="$1" dir="$2"
+  [ "$(stat -c %u -- "$dir")" = "$(id -u)" ] || block "$opt: a pasta não é de quem roda o ensaio"
+  [ -z "$(find "$dir" -maxdepth 0 \( -perm -020 -o -perm -002 \) 2>/dev/null)" ] \
+    || block "$opt: a pasta aceita escrita de grupo ou de outros"
+  [ "$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)" = "$(canon_path "$dir")" ] \
+    || block "$opt: a pasta não é a raiz de um repositório git (commit não identificável)"
+  git -C "$dir" rev-parse --verify -q HEAD >/dev/null 2>&1 || block "$opt: pasta sem commit identificável"
+  [ -z "$(git -C "$dir" status --porcelain 2>/dev/null)" ] || block "$opt: pasta com mudança local; use um commit limpo"
+}
+commit_de() { git -C "$1" rev-parse --short=12 HEAD; }
+
 # ─────────────────────────── 0. TRAVAS (antes de criar qualquer coisa) ───────────────────────────
 guard_not_production() {
   local dir prod_declared cid cproj cdir img label prod_image wcanon prod_backup_dir port prod_port key
@@ -127,6 +142,8 @@ guard_not_production() {
   [ -d "$MID_DIR/drizzle-central" ] || block "--mid-dir não tem o banco central (falta a EDU-81)"
   ! fecha_a_copia "$MID_DIR" || block "--mid-dir já tem a migração da EDU-82; use o código até a EDU-81"
   fecha_a_copia "$NEW_DIR" || block "--new-dir não tem a migração da EDU-82 (não é a fase 1)"
+  codigo_confiavel --mid-dir "$MID_DIR"
+  codigo_confiavel --new-dir "$NEW_DIR"
 
   prod_declared="$(norm_project "$(compose_declared_name "$PROD_DIR/docker-compose.yml")")"
   [ "$PROJECT" != "$prod_declared" ] || block "projeto ($PROJECT) coincide com o name: do Compose de produção"
@@ -189,6 +206,7 @@ guard_not_production() {
 
 guard_not_production
 say "passo 0 (travas): pass (projeto=$PROJECT app_port=$ENS_APP_PORT db_port=$ENS_DB_PORT)"
+say "código ensaiado: meio=$(commit_de "$MID_DIR") fase1=$(commit_de "$NEW_DIR"); a janela só publica este mesmo conteúdo"
 
 # ─────────────────────────── ambiente isolado ───────────────────────────
 WORK_DIR=""
@@ -263,9 +281,9 @@ ENS_OPS_TOKEN="$(openssl rand -hex 32)"
 printf 'Authorization: Bearer %s\n' "$ENS_OPS_TOKEN" > "$WORK_DIR/ops.hdr"
 printf '%s' "$(rand_hex)" > "$WORK_DIR/senha"
 
-# Um código de recuperação por etapa de login (cada um é de uso único).
+# Um código de recuperação por etapa de login (cada um é de uso único). O 4 é dos logins que têm que ser recusados.
 CODE_HASHES=""
-for k in 1 2 3 4 5; do
+for k in 1 2 3 4 5 6 7 8; do
   raw=""
   while [ "${#raw}" -lt 8 ]; do raw+="$(openssl rand 256 | LC_ALL=C tr -dc 'a-z2-7' || true)"; done
   printf '%s' "${raw:0:4}-${raw:4:4}" > "$WORK_DIR/codigo-$k"
@@ -315,6 +333,9 @@ for tipo, rotulo in (("volumes", "volume"), ("networks", "rede")):
         item = item or {}
         if item.get("external") or not str(item.get("name") or "").startswith(project + "_"):
             erros.append(rotulo + " de fora do projeto do ensaio: " + chave)
+        opts = item.get("driver_opts") or {}
+        if opts.get("device") or opts.get("type") in ("none", "bind") or "bind" in str(opts.get("o", "")):
+            erros.append(rotulo + " com pasta do servidor (driver_opts): " + chave)
 servicos = cfg.get("services") or {}
 extras = sorted(set(servicos) - {"db", "migrate", "backfill", "app", "worker", "provisioner", "backup"})
 if extras:
@@ -326,6 +347,9 @@ for nome, svc in servicos.items():
         erros.append(nome + ": network_mode não é permitido")
     if svc.get("privileged"):
         erros.append(nome + ": privileged não é permitido")
+    for campo in ("pid", "ipc", "devices", "cap_add", "userns_mode"):
+        if svc.get(campo):
+            erros.append(nome + ": " + campo + " não é permitido")
     for v in svc.get("volumes") or []:
         if v.get("type") == "bind" and not os.path.realpath(v.get("source") or "").startswith(raiz + os.sep):
             erros.append(nome + ": pasta montada fora da pasta do ensaio")
@@ -382,21 +406,26 @@ wait_health() {
 
 # Sobe a etapa e espera app, worker e geração diária ficarem ok.
 subir() {
-  local stage="$1" bad r cid
+  local stage="$1" cid
   dc "$stage" up -d --no-build --remove-orphans db migrate app worker >/dev/null 2>&1 \
     || fail "up da etapa $stage falhou"
   wait_health
   cid="$(dc "$stage" ps -a -q migrate 2>/dev/null | head -n 1)"
   [ -n "$cid" ] && [ "$(docker inspect -f '{{.State.ExitCode}}' "$cid" 2>/dev/null)" = 0 ] \
     || fail "migrate da etapa $stage não terminou com exit=0"
+  esperar_ops "$stage"
+}
+# Containers de pé, worker e geração diária ok (o que pesa quando a fila passar para o central).
+esperar_ops() { # <etapa ou rótulo>
+  local bad r
   for _ in $(seq 1 "$WAIT_TRIES"); do
-    bad="$(dc "$stage" ps --format '{{.Service}} {{.State}} {{.Health}}' 2>/dev/null \
+    bad="$(dc "$1" ps --format '{{.Service}} {{.State}} {{.Health}}' 2>/dev/null \
       | awk '$1 != "migrate" && ($2 != "running" || $3 == "starting" || $3 == "unhealthy")')"
     r="$(curl -s --max-time 5 -H "@$WORK_DIR/ops.hdr" "$BASE/api/health/ops" || true)"
     [ -z "$bad" ] && grep -q '"worker":{"ok":true' <<<"$r" && grep -q '"jobs":{"ok":true,"status":"ok"' <<<"$r" && return 0
     sleep "$WAIT_SLEEP"
   done
-  fail "etapa $stage: containers, worker ou geração diária não ficaram ok"
+  fail "etapa $1: containers, worker ou geração diária não ficaram ok"
 }
 
 # Envia e-mail, senha e código (os dois últimos lidos de arquivo) com um cookie novo.
@@ -414,6 +443,14 @@ enviar_login() { # <jar> <usuário n> <código k>
 }
 tem_sessao() { curl -s --max-time 10 -b "$1" "$BASE/api/auth/session" 2>/dev/null | grep -q "\"name\":\"Ensaio F1 $2\""; }
 cookie_home() { http_code -b "$1" "$BASE/"; }
+# O jar só tem cookie de sessão se o login foi aceito (o cookie do csrf e o de callback têm outros nomes).
+jar_tem_sessao() { grep -q 'session-token' "$1" 2>/dev/null; }
+# Login que tem que ser recusado: nem cookie de sessão no jar, nem sessão, nem início aberto.
+exigir_login_recusado() { # <rótulo> <jar> <usuário n> <código k>
+  enviar_login "$2" "$3" "$4"
+  ! jar_tem_sessao "$2" || fail "$1: login aceito (cookie de sessão emitido)"
+  ! tem_sessao "$2" "$3" || fail "$1: login aceito (sessão aberta)"
+}
 
 login_todos() { # <rótulo> <código k>: cada usuário entra e abre as duas telas
   local n jar
@@ -434,7 +471,7 @@ select format('select %L || count(*) from only %I.%I', n.nspname || '.' || c.rel
 from pg_catalog.pg_class c
 join pg_catalog.pg_namespace n on n.oid = c.relnamespace
 where c.relkind = 'r' and c.relpersistence <> 't' and n.nspname !~ '^pg_'
-  and n.nspname not in ('information_schema', 'pgboss')
+  and n.nspname not in ('information_schema', 'pgboss', 'drizzle')
 order by n.nspname, c.relname
 \\gexec" | { grep -v '^public\.audit_log ' || true; } | sort > "$counts"
   [ -s "$counts" ] || fail "nenhuma tabela medida ($2)"
@@ -477,7 +514,7 @@ contar() { # <etapa> <banco> <sql que devolve um número>
 
 # Saída da cópia das contas não pode trazer e-mail, hash, segredo nem senha.
 saida_limpa() {
-  ! grep -Eq '@|\$argon2|v1:ensaio' <<<"$1" || return 1
+  ! grep -Eq '@|\$argon2|v1:ensaio|[0-9a-f]{64}' <<<"$1" || return 1
   ! grep -Fqf <(printf '%s\n' "$ENS_PG_PASS" "$ENS_APP_PASS" "$ENS_PROV_PASS" "$ENS_AUTH_SECRET") <<<"$1"
 }
 backfill() { dc meio --profile backfill run --rm -T backfill "$@" </dev/null 2>&1; }
@@ -485,6 +522,24 @@ contas_no_central() { contar f1 "$CENTRAL_DB" 'select count(*) from public.accou
 digital_das_contas() {
   sql f1 "$CENTRAL_DB" "select md5(coalesce(string_agg(a::text, ',' order by a.id), '')) from public.accounts a"
 }
+
+# Encerra as sessões da fase 0/meio: app e worker parados, SQL com salto grande e conferência de linhas.
+# As duas fases comparam a versão da sessão por igualdade e, na fase 1, trocar a senha ou "sair de todos" soma 1
+# só no central: com `+ 1` o número de users podia cair no de um cookie da fase 1. SQL falhou: não sobe nada.
+SALTO=1000000
+mudar_versao_das_sessoes() { # <etapa> <rótulo> <sinal + ou -> ; o SQL conta as linhas que mudou
+  local stage="$1" n_users n_upd
+  n_users="$(contar "$stage" "$ENS_PG_DB" 'select count(*) from public.users')"
+  n_upd="$(contar "$stage" "$ENS_PG_DB" "with u as (update public.users set session_version = session_version $3 $SALTO returning 1) select count(*) from u")" \
+    || fail "$2: SQL de encerrar sessões falhou"
+  { [ "$n_users" -ge 1 ] && [ "$n_upd" = "$n_users" ]; } || fail "$2: o SQL mudou $n_upd linhas, mas há $n_users usuários"
+}
+encerrar_sessoes() { # <etapa> <rótulo>
+  dc "$1" stop app worker >/dev/null 2>&1 || fail "$2: não consegui parar app e worker"
+  [ -z "$(dc "$1" ps --status running -q app worker 2>/dev/null)" ] || fail "$2: app ou worker continuam no ar; o SQL não roda"
+  mudar_versao_das_sessoes "$1" "$2" +
+}
+repor_sessoes() { mudar_versao_das_sessoes "$1" "$2" -; }
 
 # ─────────────────────────── imagens ───────────────────────────
 if [ "$MID_BUILD" = 1 ]; then
@@ -507,6 +562,7 @@ wait_db_healthy
 dc f0 exec -T db sh -ec \
   'PGOPTIONS="-c log_min_messages=panic -c log_min_error_statement=panic" pg_restore --no-owner --no-privileges --exit-on-error --username="$POSTGRES_USER" --dbname="$POSTGRES_DB"' \
   < "$WORK_DIR/origem.dump" >/dev/null 2>&1 || fail "pg_restore da cópia do dump falhou"
+rm -f -- "$WORK_DIR/origem.dump" # dados reais saem do disco assim que a cópia está no banco do ensaio
 subir f0
 
 # A cópia só tem usuários sintéticos daqui em diante. Não cria usuário: a cópia das contas recusa um terceiro.
@@ -541,6 +597,7 @@ if TRAP_OUT="$(dc f1 run --rm --no-deps -T migrate </dev/null 2>&1)"; then
   fail "passo 2: a migração da fase 1 passou antes da cópia das contas"
 fi
 grep -q 'banco central recusada' <<<"$TRAP_OUT" || fail "passo 2: migrate falhou por outro motivo"
+saida_limpa "$TRAP_OUT" || fail "passo 2: a saída da migração recusada expôs dado sensível"
 [ "$(contar meio "$CENTRAL_DB" "select count(*) from public.central_meta where key = 'backfill_closed'")" = 0 ] \
   || fail "passo 2: a cópia foi fechada apesar da recusa"
 say "passo 2 (migracao recusada antes da copia): pass"
@@ -568,6 +625,7 @@ if OUT="$(dc f1 --profile backfill run --rm -T backfill </dev/null 2>&1)"; then
   fail "passo 4a: backfill rodou depois de a cópia ser fechada"
 fi
 grep -q 'Cópia fechada' <<<"$OUT" || fail "passo 4a: backfill falhou por outro motivo"
+saida_limpa "$OUT" || fail "passo 4a: a saída do backfill recusado expôs dado sensível"
 [ "$(digital_das_contas)" = "$ANTES" ] || fail "passo 4a: backfill recusado alterou as contas"
 say "  4a_copia_fechada: pass"
 
@@ -594,31 +652,36 @@ say "  4d_env_app_worker: pass"
 
 # 4e (B1): central fora do ar = login e sessão recusados, sem cair para users.
 JAR1="$WORK_DIR/jar-fase1-1"
+JARR="$WORK_DIR/jar-recusado"
 sql f1 "$ENS_PG_DB" "
 alter database $CENTRAL_DB with allow_connections false;
 select count(pg_terminate_backend(pid)) from pg_stat_activity where datname = '$CENTRAL_DB';" >/dev/null \
   || fail "passo 4e: não consegui derrubar o central"
 [ "$(http_code "$BASE/api/health")" = 503 ] || fail "passo 4e: /api/health deveria responder 503 sem o central"
 [ "$(cookie_home "$JAR1")" != 200 ] || fail "passo 4e: sessão aceita com o central fora"
-enviar_login "$WORK_DIR/jar-recusado" 1 4
-! tem_sessao "$WORK_DIR/jar-recusado" 1 || fail "passo 4e: login aceito com o central fora"
+exigir_login_recusado "passo 4e (login aceito com o central fora)" "$JARR" 1 4
 sql f1 "$ENS_PG_DB" "alter database $CENTRAL_DB with allow_connections true;" >/dev/null \
   || fail "passo 4e: não consegui religar o central"
 wait_health
+esperar_ops f1
 [ "$(cookie_home "$JAR1")" = 200 ] || fail "passo 4e: sessão não voltou com o central religado"
+! jar_tem_sessao "$JARR" && [ "$(cookie_home "$JARR")" != 200 ] \
+  || fail "passo 4e: o login recusado passou a valer depois de religar o central"
 say "  4e_central_fora: pass"
 
 # 4f (B2): conta ou Família bloqueada é recusada.
 sql f1 "$CENTRAL_DB" "update public.accounts set status = 'blocked' where email = 'ensaio-f1-1@finah.invalid';" >/dev/null \
   || fail "passo 4f: não consegui bloquear a conta"
 [[ "$(cookie_home "$JAR1")" == 30* ]] || fail "passo 4f: sessão de conta bloqueada não foi recusada"
-enviar_login "$WORK_DIR/jar-recusado" 1 4
-! tem_sessao "$WORK_DIR/jar-recusado" 1 || fail "passo 4f: conta bloqueada conseguiu entrar"
+exigir_login_recusado "passo 4f (conta bloqueada conseguiu entrar)" "$JARR" 1 4
 sql f1 "$CENTRAL_DB" "update public.accounts set status = 'active' where email = 'ensaio-f1-1@finah.invalid';" >/dev/null \
   || fail "passo 4f: não consegui desbloquear a conta"
+! jar_tem_sessao "$JARR" && [ "$(cookie_home "$JARR")" != 200 ] \
+  || fail "passo 4f: o login recusado passou a valer depois do desbloqueio"
 sql f1 "$CENTRAL_DB" "update public.households set status = 'blocked';" >/dev/null \
   || fail "passo 4f: não consegui bloquear a Família"
-cookie_home "$JAR1" >/dev/null
+[ "$(cookie_home "$JAR1")" != 200 ] || fail "passo 4f: Família bloqueada abriu o início"
+[ "$(http_code -b "$JAR1" "$BASE/lancamentos")" != 200 ] || fail "passo 4f: Família bloqueada abriu /lancamentos"
 LOGS_APP="$(dc f1 logs --no-color app 2>&1 || true)"
 grep -q 'recusada: status blocked' <<<"$LOGS_APP" || fail "passo 4f: Família bloqueada não foi recusada"
 sql f1 "$CENTRAL_DB" "update public.households set status = 'active';" >/dev/null \
@@ -626,30 +689,66 @@ sql f1 "$CENTRAL_DB" "update public.households set status = 'active';" >/dev/nul
 [ "$(cookie_home "$JAR1")" = 200 ] || fail "passo 4f: sessão não voltou após o desbloqueio"
 say "  4f_bloqueios: pass"
 say "  4g_provisioner: PENDENTE (EDU-87)"
+
+# 4h: a publicação da EDU-82 falhou e o deploy voltou sozinho para a EDU-81 (versão do meio). Essa volta
+# não encerra sessões; quem faz é o SQL abaixo, com app e worker parados, antes de religar (adendo A1/A2).
+# Antes, ainda na fase 1, sobe a versão da sessão no central (o que "sair de todos" faz) e emite o cookie de
+# prova: só ele pega o salto errado.
+sql f1 "$CENTRAL_DB" 'update public.accounts set session_version = session_version + 1;' >/dev/null \
+  || fail "passo 4h: não consegui subir a versão da sessão no central"
+for n in $(seq 1 "$NUM_USERS"); do
+  [[ "$(cookie_home "$WORK_DIR/jar-fase1-$n")" == 30* ]] \
+    || fail "passo 4h: o cookie da etapa 4 continuou valendo no central depois de subir a versão"
+done
+login_todos novo 5
+subir meio
+# Controle: sem o SQL o cookie da etapa 4 ainda vale na versão do meio; senão a prova seguinte não prova nada.
+for n in $(seq 1 "$NUM_USERS"); do
+  [ "$(cookie_home "$WORK_DIR/jar-fase1-$n")" = 200 ] || fail "passo 4h: controle falhou (cookie já recusado antes do SQL)"
+done
+encerrar_sessoes meio "passo 4h"
+subir meio
+for n in $(seq 1 "$NUM_USERS"); do
+  for jar in "jar-fase1-$n" "jar-novo-$n"; do
+    [[ "$(cookie_home "$WORK_DIR/$jar")" == 30* ]] || fail "passo 4h: sessão da fase 1 continuou valendo após a volta para a EDU-81"
+  done
+done
+login_todos meio 6
+igual_ao_t0 meio T4H
+say "  4h_volta_automatica_para_edu81: pass"
+# Só no ensaio: devolve users ao valor de antes do 4h, para o passo 6 provar o salto sozinho.
+repor_sessoes f1 "passo 4h"
+subir f1
+for n in $(seq 1 "$NUM_USERS"); do
+  [ "$(cookie_home "$WORK_DIR/jar-novo-$n")" = 200 ] || fail "passo 4h: o cookie novo não voltou a valer na fase 1 (o central não mudou)"
+done
 say "passo 4 (corte para o central): pass tempo_publicacao_fase1_s=${TEMPO_CORTE}"
 
 say "passo 5 (EDU-88): PENDENTE"
 
 # ─────────────────────────── 6. volta para a fase 0 ───────────────────────────
+# O cookie de prova (jar-novo) foi emitido no 4h, depois de subir a versão do central: com `+ 1` ele voltaria a valer.
 T_INI="$(date +%s)"
 subir f0
-# Controle: sem o SQL o cookie da fase 1 ainda vale na fase 0; senão a prova seguinte não prova nada.
+# Controle: sem o SQL o cookie da etapa 4 ainda vale na fase 0; senão a prova seguinte não prova nada.
 for n in $(seq 1 "$NUM_USERS"); do
   [ "$(cookie_home "$WORK_DIR/jar-fase1-$n")" = 200 ] || fail "passo 6: controle falhou (cookie já recusado antes do SQL)"
 done
-sql f0 "$ENS_PG_DB" 'update public.users set session_version = session_version + 1;' >/dev/null \
-  || fail "passo 6: SQL de encerrar sessões falhou"
+encerrar_sessoes f0 "passo 6"
+subir f0
 for n in $(seq 1 "$NUM_USERS"); do
-  [[ "$(cookie_home "$WORK_DIR/jar-fase1-$n")" == 30* ]] || fail "passo 6: sessão da fase 1 continuou valendo após a volta"
+  for jar in "jar-fase1-$n" "jar-novo-$n"; do
+    [[ "$(cookie_home "$WORK_DIR/$jar")" == 30* ]] || fail "passo 6: sessão da fase 1 continuou valendo após a volta"
+  done
 done
-login_todos volta 4
+login_todos volta 7
 TEMPO_VOLTA="$(( $(date +%s) - T_INI ))"
 igual_ao_t0 f0 T2
 say "passo 6 (volta para a fase 0): pass tempo_volta_s=${TEMPO_VOLTA}"
 
 # ─────────────────────────── 7. reaplica a fase 1 ───────────────────────────
 subir f1
-login_todos reaplicado 5
+login_todos reaplicado 8
 DML="$(sql f1 "$ENS_PG_DB" "
 do \$\$
 declare
