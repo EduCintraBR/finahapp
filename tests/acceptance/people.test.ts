@@ -9,10 +9,13 @@ import type { AnyCentralDB } from '@/db/central-client';
 import { accounts, households, memberships } from '@/db/central-schema';
 import type { AnyDB } from '@/db/client';
 import { seed, seedConfigFromEnv } from '@/db/seed';
+import { createBenefitCard, createBenefitSpend, updateBenefitSpend } from '@/server/benefits';
+import { createCardPurchase, createOnboardingPlan, updateCardPurchase } from '@/server/card-purchases';
+import { createCard } from '@/server/cards';
 import type { ServiceCtx } from '@/server/context';
 import { createEntry, updateEntry } from '@/server/entries';
 import { checkPerson, loadPeople } from '@/server/people';
-import { clearLeftPerson, createTemplate, endTemplate } from '@/server/recurring';
+import { changeTemplateFrom, clearLeftPerson, createTemplate, endTemplate } from '@/server/recurring';
 import type { EntryInput, TemplateInput } from '@/server/schemas';
 import { createSuggestedStockPeople } from '@/server/stock';
 import { copyUsersToCentral, freshCentralDb, freshDb, TEST_HOUSEHOLD_ID } from './helpers';
@@ -208,6 +211,147 @@ describe('o servidor só aceita pessoa da Família da sessão', () => {
       await checkPerson(ctx, tx, eduardo, viviane);
       await expect(checkPerson(ctx, tx, viviane, null)).rejects.toThrow('Pessoa não encontrada.');
     });
+  });
+});
+
+/**
+ * Cada gravação com "de quem é" confere a pessoa: recusa quem é de outra Família e quem saiu como escolha nova;
+ * na edição, o valor de quem saiu que já estava gravado continua.
+ */
+describe('cartão, benefício e "alterar a partir de" também conferem a pessoa', () => {
+  type Save = (person: string | null) => Promise<unknown>;
+
+  const refuses = async (save: Save) => {
+    await expect(save(STRANGER_ID)).rejects.toThrow('Pessoa não encontrada.');
+    await leave(viviane);
+    await expect(save(viviane)).rejects.toThrow('Pessoa não encontrada.');
+  };
+  const personOf = async (id: string) =>
+    (
+      await q<{ p: string | null }>(`select beneficiary_user_id as p from transactions where id = $1`, [id])
+    )[0]!.p;
+
+  const card = async () =>
+    (
+      await createCard(ctx, {
+        name: 'Cartão',
+        issuer: null,
+        last4: null,
+        isAdditional: false,
+        holderName: null,
+        limitTotal: 500_000,
+        closingDay: 3,
+        dueDay: 10,
+      })
+    ).id;
+  const purchase = (cardId: string, person: string | null) =>
+    createCardPurchase(ctx, {
+      cardId,
+      amount: 30_000,
+      installments: 3,
+      description: 'Geladeira',
+      categoryId: mercado,
+      date: '2026-10-05',
+      beneficiaryUserId: person,
+      notes: null,
+    });
+  const planTransaction = async (planId: string) =>
+    (
+      await q<{ id: string }>(`select transaction_id as id from installment_plans where id = $1`, [planId])
+    )[0]!.id;
+
+  const wallet = async () => {
+    await createBenefitCard(ctx, {
+      name: 'Vale',
+      issuer: null,
+      last4: null,
+      creditRule: 'LAST_BUSINESS_DAY',
+      creditDay: null,
+      startMonth: '2026-10-01',
+      wallets: [{ name: 'Refeição', monthlyCredit: 10_000, openingBalance: 50_000 }],
+    });
+    return (await q<{ id: string }>(`select id from benefit_wallets`))[0]!.id;
+  };
+  const spend = (walletId: string, person: string | null) => ({
+    walletId,
+    amount: 2_000,
+    description: 'Almoço',
+    categoryId: mercado,
+    date: '2026-10-16',
+    beneficiaryUserId: person,
+    notes: null,
+  });
+
+  it('compra no cartão', async () => {
+    const cardId = await card();
+    await refuses((person) => purchase(cardId, person));
+  });
+
+  it('parcelamento em andamento', async () => {
+    const cardId = await card();
+    await refuses((person) =>
+      createOnboardingPlan(ctx, {
+        cardId,
+        description: 'Sofá',
+        total: 100_000,
+        installments: 10,
+        currentInstallment: 9,
+        purchaseDate: '2026-03-05',
+        currentInvoiceMonth: '2026-11-01',
+        categoryId: mercado,
+        beneficiaryUserId: person,
+      }),
+    );
+  });
+
+  it('editar compra no cartão', async () => {
+    const cardId = await card();
+    const edit = (planId: string, person: string | null) =>
+      updateCardPurchase(ctx, planId, {
+        description: 'Geladeira nova',
+        categoryId: mercado,
+        beneficiaryUserId: person,
+        notes: null,
+      });
+    const hers = await purchase(cardId, viviane);
+    const couple = await purchase(cardId, null);
+    await refuses((person) => edit(couple.planId, person));
+    await edit(hers.planId, viviane);
+    expect(await personOf(await planTransaction(hers.planId))).toBe(viviane);
+  });
+
+  it('gasto no benefício', async () => {
+    const walletId = await wallet();
+    await refuses((person) => createBenefitSpend(ctx, spend(walletId, person)));
+  });
+
+  it('editar gasto no benefício', async () => {
+    const walletId = await wallet();
+    const edit = async (id: string, person: string | null) =>
+      updateBenefitSpend(ctx, id, await version(id), spend(walletId, person));
+    const hers = await createBenefitSpend(ctx, spend(walletId, viviane));
+    const couple = await createBenefitSpend(ctx, spend(walletId, null));
+    await refuses((person) => edit(couple.transactionId, person));
+    await edit(hers.transactionId, viviane);
+    expect(await personOf(hers.transactionId)).toBe(viviane);
+  });
+
+  it('"alterar a partir de" de um fixo', async () => {
+    const change = (id: string, person: string | null) =>
+      changeTemplateFrom(ctx, id, {
+        ...template({ beneficiaryUserId: person }),
+        amount: 12_000,
+        effectiveMonth: '2026-11-01',
+      });
+    const hers = await createTemplate(ctx, template({ beneficiaryUserId: viviane }));
+    const couple = await createTemplate(ctx, template());
+    await refuses((person) => change(couple.id, person));
+    const { id } = await change(hers.id, viviane);
+    const [row] = await q<{ p: string | null }>(
+      `select beneficiary_user_id as p from recurring_templates where id = $1`,
+      [id],
+    );
+    expect(row!.p).toBe(viviane);
   });
 });
 

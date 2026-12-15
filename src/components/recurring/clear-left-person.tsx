@@ -13,11 +13,14 @@ import { cn } from '@/lib/utils';
  */
 export function ClearLeftPerson({
   id,
+  title,
   name,
   couple,
   className,
 }: {
   id: string;
+  /** descrição do fixo: na lista há vários botões iguais, e o leitor de tela precisa dizer de qual é */
+  title: string;
   /** nome com o sufixo, ex.: `Ana (saiu da Família)`; nulo: o fixo não é de quem saiu */
   name: string | null;
   /** 2 pessoas ativas: sem pessoa vira "Casal" */
@@ -42,6 +45,7 @@ export function ClearLeftPerson({
       <FormError message={state && !state.ok ? state.error : null} />
       <Button type="submit" variant="outline" disabled={pending}>
         {pending ? 'Tirando…' : 'Tirar o nome'}
+        <span className="sr-only"> do fixo {title}</span>
       </Button>
     </form>
   );
