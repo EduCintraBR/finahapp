@@ -29,7 +29,9 @@ const BROKEN = 'hh_provtest0000b';
 const OTHER_OWNER = 'hh_provtest0000c';
 const LOCKED = 'hh_provtest0000d';
 const SUPER = 'hh_provtest0000e';
-const TEST_DBS = [CENTRAL, HAPPY, BROKEN, OTHER_OWNER, LOCKED, SUPER];
+const BAD_CATALOG = 'hh_provtest0000f';
+const NO_CONNECTIONS = 'hh_provtest0000g';
+const TEST_DBS = [CENTRAL, HAPPY, BROKEN, OTHER_OWNER, LOCKED, SUPER, BAD_CATALOG, NO_CONNECTIONS];
 const APP_PASS = randomBytes(16).toString('hex');
 const PROV_PASS = randomBytes(16).toString('hex');
 const CATEGORY_COUNT = seedCategories.EXPENSE.length + seedCategories.INCOME.length;
@@ -161,6 +163,10 @@ describe('provisionar banco de Família, Postgres real (EDU-87 · F1-8a)', () =>
       'template1',
       'finah_central',
       CENTRAL,
+      // Válidos para o migrate (nome antigo da Família 1), mas não para banco novo.
+      'finah',
+      'finah_x',
+      'hh_',
     ]) {
       const err = await catchProvisionError(
         provisionHouseholdDatabase(unreachable, { dbName: name, centralDb: CENTRAL }),
@@ -269,6 +275,60 @@ describe('provisionar banco de Família, Postgres real (EDU-87 · F1-8a)', () =>
     expect(retry).toEqual({ dbName: BROKEN, created: false, schemaVersion: EXPECTED_SCHEMA_VERSION });
     await expectClosedCatalog(BROKEN);
     expect(await categoryCount(BROKEN)).toBe(CATEGORY_COUNT);
+  });
+
+  it('catálogo fora da lista: falha no passo verify e o banco fica fechado', async () => {
+    const dir = makeTempMigrationsWithExtra(
+      '9999_catalogo_provision_teste',
+      `CREATE FUNCTION public.fora_da_lista() RETURNS int LANGUAGE sql SECURITY DEFINER
+         SET search_path = pg_catalog AS 'SELECT 1';`,
+    );
+    const lines: string[] = [];
+    try {
+      const err = await catchProvisionError(
+        provisionHouseholdDatabase(provisionerUrl(), {
+          dbName: BAD_CATALOG,
+          centralDb: CENTRAL,
+          migrationsFolder: dir,
+          householdId: 'hh-test-f',
+          log: (l) => lines.push(l),
+        }),
+      );
+      expect(err.step).toBe('verify');
+      expect(err.message).toContain('SECURITY DEFINER fora da lista revisada');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    expect(lines.some((l) => l.includes('passo=privileges ok'))).toBe(true);
+    expect(lines.some((l) => l.includes('passo=verify ok'))).toBe(false);
+    expect(await dbState(BAD_CATALOG)).toEqual({
+      exists: true,
+      owner: ROLES.provisioner,
+      publicConnect: false,
+      adminConnect: false,
+      appConnect: true,
+    });
+  });
+
+  it('erro do Postgres que cita o banco sai sem o nome dele no log e na mensagem', async () => {
+    await admin.unsafe(
+      `CREATE DATABASE ${NO_CONNECTIONS} OWNER ${ROLES.provisioner} TEMPLATE template0 ALLOW_CONNECTIONS false`,
+    );
+    const lines: string[] = [];
+    const err = await catchProvisionError(
+      provisionHouseholdDatabase(provisionerUrl(), {
+        dbName: NO_CONNECTIONS,
+        centralDb: CENTRAL,
+        householdId: 'hh-test-g',
+        log: (l) => lines.push(l),
+      }),
+    );
+    expect(err.step).toBe('migrate');
+    expect(err.code).toBe('55000');
+    expect(err.message).toContain('[REDACTED]');
+    expect(err.message).not.toContain(NO_CONNECTIONS);
+    expect(lines.join('\n')).toContain('passo=migrate');
+    expect(lines.join('\n')).not.toContain(NO_CONNECTIONS);
   });
 
   it('banco que já existe com outro dono é recusado sem ser tocado', async () => {

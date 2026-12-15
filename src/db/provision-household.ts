@@ -77,6 +77,12 @@ export interface ProvisionHouseholdResult {
   schemaVersion: string;
 }
 
+/**
+ * Nome aceito para banco novo. Mais estreito que `assertHouseholdDatabaseName`, que o migrate também usa e
+ * precisa aceitar o nome antigo da Família 1.
+ */
+const NEW_HOUSEHOLD_DB_NAME = /^hh_[a-z0-9_]+$/;
+
 const CATEGORY_ROWS = JSON.stringify(
   (['EXPENSE', 'INCOME'] as const).flatMap((kind) =>
     seedCategories[kind].map((c) => ({ name: c.name, kind, icon: c.icon, aliases: [...c.aliases] })),
@@ -100,7 +106,7 @@ export async function provisionHouseholdDatabase(
 
   const fail = (err: unknown): never => {
     if (err instanceof ProvisionHouseholdError) throw err;
-    const f = formatHouseholdError(err, [password]);
+    const f = formatHouseholdError(err, [password, options.dbName]);
     log(`[provision] falhou ${who} passo=${step} migration=${f.migration} code=${f.code} (${f.message}).`);
     throw new ProvisionHouseholdError(step, f.migration, f.code, f.message);
   };
@@ -109,6 +115,7 @@ export async function provisionHouseholdDatabase(
   let schemaVersion: string;
   try {
     dbName = assertHouseholdDatabaseName(options.dbName, centralDb);
+    if (!NEW_HOUSEHOLD_DB_NAME.test(dbName)) throw new Error('Nome de banco inválido.');
     schemaVersion = readSchemaVersion(migrationsFolder);
   } catch (err) {
     return fail(err);
