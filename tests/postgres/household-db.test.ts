@@ -12,10 +12,12 @@ import {
   APP_CONNECTION_BUDGET,
   createHouseholdResolver,
   type HouseholdResolver,
+  HouseholdMaintenanceError,
   HouseholdUnavailableError,
   MAX_HOUSEHOLD_POOLS,
 } from '@/db/household-db';
 import { applyRoles, ROLES } from '@/db/roles';
+import { EXPECTED_SCHEMA_VERSION } from '@/db/schema-version';
 import type { AnyDB } from '@/db/client';
 import type { ValidSession } from '@/server/auth/session-check';
 
@@ -52,7 +54,7 @@ function session(n: number, over: Partial<ValidSession> = {}): ValidSession {
     householdId: `10000000-0000-4000-8000-${String(n).padStart(12, '0')}`,
     dbName: DBS[n - 1]!,
     householdStatus: 'active',
-    schemaVersion: null,
+    schemaVersion: EXPECTED_SCHEMA_VERSION,
     ...over,
   };
 }
@@ -159,6 +161,29 @@ describe('resolvedor por Família em Postgres real (EDU-83)', () => {
     const [b] = await rowsOf<{ db: string }>(dbB, sql`select current_database() as db`);
     expect(b!.db).toBe(DBS[4]);
     await waitFor(async () => !(await appConnections()).has(DBS[3]!));
+    await r.closeAll();
+  });
+
+  it('M3 · Família atrasada (ou sem versão) não recebe consulta no banco dela; a atualizada funciona', async () => {
+    const r = resolver();
+    const late = [session(6, { schemaVersion: null }), session(7, { schemaVersion: '0000_versao_antiga' })];
+    for (const s of late) {
+      await expect(r.getHouseholdDb(s)).rejects.toBeInstanceOf(HouseholdMaintenanceError);
+    }
+    const db = await r.getHouseholdDb(session(8));
+    const [row] = await rowsOf<{ db: string }>(db, sql`select current_database() as db`);
+    expect(row!.db).toBe(DBS[7]);
+    const conns = await appConnections();
+    expect(conns.has(DBS[5]!)).toBe(false);
+    expect(conns.has(DBS[6]!)).toBe(false);
+    expect(r.size()).toBe(1);
+
+    // Cache quente: a Família que fica atrasada é recusada e as conexões dela fecham.
+    await expect(r.getHouseholdDb(session(8, { schemaVersion: null }))).rejects.toBeInstanceOf(
+      HouseholdMaintenanceError,
+    );
+    expect(r.size()).toBe(0);
+    await waitFor(async () => !(await appConnections()).has(DBS[7]!));
     await r.closeAll();
   });
 

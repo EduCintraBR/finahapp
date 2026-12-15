@@ -8,6 +8,7 @@ import { createDb } from '../../src/db/client';
 import { seed, seedConfigFromEnv } from '../../src/db/seed';
 import { monthStart, today } from '../../src/domain/dates';
 import { users } from '../../src/db/schema';
+import { EXPECTED_SCHEMA_VERSION } from '../../src/db/schema-version';
 import { hashRecoveryCode } from '../../src/server/auth/recovery-codes';
 import { deriveKey, deriveRecoveryKey, seal } from '../../src/server/auth/secret-box';
 import { totpCode, totpStep } from '../../src/server/auth/totp';
@@ -49,9 +50,12 @@ export default async function globalSetup() {
     );
 
     const seededUsers = await db.select().from(users).orderBy(asc(users.createdAt), asc(users.id));
-    await centralDb
-      .insert(households)
-      .values({ id: FOUNDING_HOUSEHOLD_ID, dbName: E2E_DB, status: 'active' });
+    await centralDb.insert(households).values({
+      id: FOUNDING_HOUSEHOLD_ID,
+      dbName: E2E_DB,
+      status: 'active',
+      schemaVersion: EXPECTED_SCHEMA_VERSION,
+    });
 
     // Eduardo já com o autenticador ativo no central; Viviane cadastra o dela pela tela (fase2)
     for (const [idx, u] of seededUsers.entries()) {

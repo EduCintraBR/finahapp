@@ -23,6 +23,7 @@ import { accounts, households, memberships } from './central-schema';
 import { centralDatabaseUrl } from './central-setup';
 import { createDb, type AnyDB } from './client';
 import { ROLES } from './roles';
+import { EXPECTED_SCHEMA_VERSION } from './schema-version';
 import { auditLog, bankAccounts, categories, users } from './schema';
 import { seedCategories } from './seed-data';
 
@@ -140,7 +141,12 @@ export async function seedHousehold(
   }
   const inserted = await centralDb
     .insert(households)
-    .values({ id: FOUNDING_HOUSEHOLD_ID, dbName: validName, status: 'active' })
+    .values({
+      id: FOUNDING_HOUSEHOLD_ID,
+      dbName: validName,
+      status: 'active',
+      schemaVersion: EXPECTED_SCHEMA_VERSION,
+    })
     .onConflictDoNothing({ target: households.id })
     .returning({ id: households.id });
   const [row] = await centralDb
