@@ -47,6 +47,9 @@ if (cmd === 'ps') {
 } else if (cmd === 'volume' || cmd === 'network') {
 } else if (cmd === 'image') {
   if (argv[1] === 'inspect' && /-app:(mid|new)$/.test(argv[2]) && !cfg.imageExists) process.exit(1);
+  if (argv[1] === 'inspect' && /-backup:(fase0|new)$/.test(argv[2]) && cfg.backupImageExists !== argv[2]) process.exit(1);
+  if (argv[1] === 'inspect' && argv[2] === 'finah-backup:local' && cfg.noBackupImage) process.exit(1);
+} else if (cmd === 'tag') {
 } else if (cmd === 'build') {
 } else if (cmd === 'inspect') {
   if (all.includes('State.Health')) out('healthy');
@@ -60,15 +63,24 @@ if (cmd === 'ps') {
   }
 } else if (cmd === 'compose') {
   const opt = {};
+  const files = [];
   let i = 1;
-  while (['-p', '--project-directory', '-f', '--env-file'].includes(argv[i])) { opt[argv[i]] = argv[i + 1]; i += 2; }
+  while (['-p', '--project-directory', '-f', '--env-file'].includes(argv[i])) {
+    if (argv[i] === '-f') files.push(argv[i + 1]);
+    opt[argv[i]] = argv[i + 1]; i += 2;
+  }
   let rest = argv.slice(i);
   if (rest[0] === '--profile') rest = rest.slice(2);
   const [sub, ...args] = rest;
   const project = opt['-p'];
   const stage = path.basename(opt['--project-directory']);
   const env = envOf(opt['--env-file']);
+  // Sem o override do ensaio, o Compose daria ao backup a etiqueta da produção.
+  const backupImage = files.some((f) => f.endsWith('backup-image.yml')) ? env.ENS_BACKUP_IMAGE : 'finah-backup:local';
+  const HH = '0192f3a1-1111-4222-8333-0123456789ab';
   st.envf = opt['--env-file'];
+  // Cada etapa tem a sua última migração, para o ensaio não confundir as imagens.
+  const versao = (s) => (s === 'f1' ? '0013_fase1' : '0012_meio');
   fs.writeFileSync(path.join(dir, 'segredos.json'), JSON.stringify(
     [env.POSTGRES_PASSWORD, env.FINAH_APP_DB_PASSWORD, env.FINAH_PROVISIONER_DB_PASSWORD, env.AUTH_SECRET, env.OPS_HEALTH_TOKEN]));
   if (process.env.BACKUP_DIR || process.env.COMPOSE_PROFILES) die('ambiente do shell vazou para o compose');
@@ -80,7 +92,7 @@ if (cmd === 'ps') {
         ...(cfg.devices ? { devices: ['/dev/sda:/dev/sda'] } : {}) },
       migrate: {}, worker: cfg.pidHost ? { pid: 'host' } : {},
       app: { ports: [{ host_ip: '127.0.0.1', published: env.APP_PORT }], ...(cfg.capAdd ? { cap_add: ['NET_ADMIN'] } : {}) },
-      backup: { environment: { RCLONE_REMOTE: cfg.rclone || '' }, volumes: [
+      backup: { image: backupImage, environment: { RCLONE_REMOTE: cfg.rclone || '' }, volumes: [
         { type: 'bind', source: cfg.badMount || env.BACKUP_DIR }, { type: 'bind', source: env.RCLONE_CONFIG_DIR },
         { type: 'volume', source: 'ops_status' }] },
     };
@@ -92,7 +104,9 @@ if (cmd === 'ps') {
         ...(cfg.driverOpts ? { driver_opts: { type: 'none', o: 'bind', device: '/opt/finah/backups' } } : {}) } },
       networks: { default: { name: project + '_default' } } }));
   } else if (sub === 'up') {
+    if (args.includes('backup')) st.backup = backupImage.split(':').at(-1);
     if (args.includes('migrate')) {
+      if (st.central.accounts > 0 && !(cfg.f1SchemaStale && stage === 'f1')) st.central.schema = versao(stage);
       if (stage === 'f1' && st.central.accounts > 0) st.central.closed = true;
       st.stage = stage;
       st.appStopped = false;
@@ -100,7 +114,8 @@ if (cmd === 'ps') {
         fs.appendFileSync(path.join(dir, 'calls.log'), 'DUMP-AINDA-NO-DISCO\\n');
     }
   } else if (sub === 'stop') {
-    if (!cfg.stopFails) st.appStopped = true;
+    if (args.includes('backup')) st.backup = null;
+    else if (!cfg.stopFails) st.appStopped = true;
   } else if (sub === 'ps') {
     if (args.includes('--status')) {
       if (cfg.psFails) die('ps falhou');
@@ -112,21 +127,65 @@ if (cmd === 'ps') {
     out(st.logs.join('\\n'));
   } else if (sub === 'down') {
     fs.appendFileSync(path.join(dir, 'calls.log'), 'DOWN\\n');
+  } else if (sub === 'run' && args.includes('migrate') && args.includes('node')) {
+    out(cfg.badImageVersion ? '' : versao(stage));
   } else if (sub === 'run' && args.includes('migrate')) {
     if (st.central.accounts === 0 && !cfg.migratePasses)
       die('Migração do banco central recusada: public.users já tem usuários, mas public.accounts está vazia.'
         + (cfg.leakHashTrap ? ' ' + 'a'.repeat(64) : ''));
+    if (st.central.accounts) {
+      if (cfg.migrateAgainFails) die('migrate falhou');
+      if (cfg.migrateAgainLeaks) out('a'.repeat(64));
+      st.migratedAgain = true;
+      if (!cfg.schemaStaysNull) st.central.schema = cfg.schemaStale ? '0001_antiga' : versao(stage);
+    }
   } else if (sub === 'run') {
     const conferir = args.includes('--conferir');
     if (cfg.backfillLeaks) out('[backfill] pessoa@exemplo.invalid');
     if (cfg.backfillLeaksHash) out('[backfill] ' + 'a'.repeat(64));
-    if (conferir) out('[backfill] ' + (cfg.different ? 'DIFERENTE' : 'IGUAL') + ' (users: 2, accounts: ' + st.central.accounts + ')');
+    const diferente = cfg.different || (cfg.differentAfterMigrate && st.migratedAgain);
+    if (conferir) out('[backfill] ' + (diferente ? 'DIFERENTE' : 'IGUAL') + ' (users: 2, accounts: ' + st.central.accounts + ')');
     else {
       if (st.central.closed && !cfg.backfillIgnoresClose) die('[backfill] Cópia fechada (marca backfill_closed presente no central). Nada foi alterado.'
         + (cfg.leakHashClosed ? ' ' + 'a'.repeat(64) : ''));
       const novas = 2 - st.central.accounts;
       if (!st.central.accounts) Object.assign(st.central, { accounts: 2, sv: st.users.sv, codes: { ...st.users.codes } });
       out('[backfill] passo 2 (accounts): IGUAL (users: 2, accounts: 2, memberships: 2, novas: ' + novas + ' contas, ' + novas + ' vínculos).');
+    }
+  } else if (sub === 'exec' && (args.includes('backup.sh') || args.includes('ensaio.sh'))) {
+    // "f1:new" = imagem nova na fase 1; "f0:new" = imagem nova com o Compose da fase 0; "f0:fase0" = imagem guardada.
+    if (!st.backup) die('service "backup" is not running');
+    const key = stage + ':' + st.backup;
+    const novo = st.backup === 'new';
+    if (args.includes('backup.sh')) {
+      if (cfg.backupFails === key) die('[backup] FALHOU');
+      const n = String((st.nBackup = (st.nBackup || 0) + 1)).padStart(6, '0');
+      const gravar = (sub, db) => {
+        if (cfg.noDump === key + ':' + sub.split('/')[0]) return;
+        const d = path.join(env.BACKUP_DIR, sub);
+        fs.mkdirSync(d, { recursive: true });
+        fs.writeFileSync(path.join(d, db + '-20261215-' + n + '.dump'), 'PGDMP');
+        if (cfg.noRetrato !== key + ':' + sub.split('/')[0])
+          fs.writeFileSync(path.join(d, db + '-20261215-' + n + '.retrato'), 'data x');
+      };
+      if (novo) {
+        gravar('central/daily', 'finah_central');
+        gravar('households/' + HH + '/daily', 'finah');
+        if (cfg.backupLegacy) gravar('daily', 'finah');
+      } else gravar('daily', 'finah');
+      if (cfg.backupLeaks === key) out('[backup] ' + 'a'.repeat(64));
+      out('[backup] ok (1 banco(s))');
+    } else {
+      const fim = (r) => out('[ensaio] 2026-12-15T12:00:00-03:00 ' + r);
+      if (cfg.ensaioFails === key) {
+        out('[ensaio] finah saldos: 5 conferidos, 1 diferentes, falhou');
+        fim('FALHOU');
+        die('', 1);
+      }
+      if (novo && cfg.ensaioSemCentral !== key) out('[ensaio] finah_central tabelas: 3 conferidas, passou');
+      if (cfg.ensaioSemSaldos !== key) out('[ensaio] ' + (novo ? 'finah ' : '') + 'saldos: 5 conferidos, passou');
+      if (cfg.ensaioLeaks === key) out('[ensaio] ' + 'a'.repeat(64));
+      if (cfg.ensaioSemFim !== key) fim('PASSOU');
     }
   } else if (sub === 'exec') {
     if (args.includes('node')) out('$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA');
@@ -147,6 +206,9 @@ if (cmd === 'ps') {
         if (m) st.users.sv += (m[1] === '+' ? 1 : -1) * Number(m[2]);
         out(String(cfg.sqlPartial ? 1 : 2));
       }
+      else if (sql.includes('schema_version =')) out(st.central.schema === sql.match(/schema_version = '([^']*)'/)[1] ? '1' : '0');
+      else if (sql.includes('select id from public.households')) out(cfg.noHousehold ? '' : HH);
+      else if (sql.includes('from pg_database')) out(cfg.tmpDbLeft ? '1' : '0');
       else if (sql.includes('update public.accounts set session_version')) st.central.sv += 1;
       else if (sql.includes('pg_catalog.pg_class')) out('public.audit_log 7\\npublic.transactions 42\\npublic.users 2');
       else if (sql.includes("'conta '")) out('conta 111 ' + (cfg.totalsChange && st.stage === 'f1' ? 987654322 : 987654321) + '\\nMARCADOR-NOME-REAL');
@@ -251,6 +313,8 @@ beforeEach(() => {
   mkdirSync(join(novo, 'drizzle-central'), { recursive: true });
   for (const d of [prod, mid, novo]) writeFileSync(join(d, 'docker-compose.yml'), COMPOSE);
   writeFileSync(join(prod, '.env'), 'APP_PORT=3000\nDB_PORT=5432\n');
+  mkdirSync(join(novo, 'docker', 'backup'), { recursive: true });
+  writeFileSync(join(novo, 'docker', 'backup', 'Dockerfile'), 'FROM postgres:16-alpine\n');
   writeFileSync(join(prod, 'backups', 'daily', 'finah-20261211-030000.dump'), 'PGDMP-fake');
   writeFileSync(join(mid, 'drizzle-central', '0000.sql'), 'CREATE TABLE central_meta (key text);\n');
   writeFileSync(
@@ -423,7 +487,7 @@ describe('fluxo completo', () => {
       'passo 0 (travas): pass',
       'passo 1 (retrato na fase 0): pass (usuarios=2',
       'passo 2 (migracao recusada antes da copia): pass',
-      'passo 3 (copia das contas): pass (conferir=IGUAL contas=2)',
+      'passo 3 (copia das contas): pass (conferir=IGUAL contas=2 schema_version=da_imagem)',
       '4a_copia_fechada: pass',
       '4b_login_pelo_central_e_totais: pass',
       '4d_env_app_worker: pass',
@@ -431,7 +495,9 @@ describe('fluxo completo', () => {
       '4f_bloqueios: pass',
       '4g_provisioner: PENDENTE',
       '4h_volta_automatica_para_edu81: pass',
-      'passo 5 (EDU-88): PENDENTE',
+      'passo 5 (backup e restauracao): pass (tabelas_central=3 saldos_familia=5',
+      '6a_backup_novo_no_compose_fase0: pass',
+      '6b_imagem_de_backup_da_fase0: pass',
       'passo 6 (volta para a fase 0): pass tempo_volta_s=',
       'passo 7 (reaplica a fase 1): pass',
       'passo 8 (limpeza): pass',
@@ -446,6 +512,14 @@ describe('fluxo completo', () => {
     expect(r.calls.match(/^SQL-SESSOES parado$/gm)).toHaveLength(2);
     expect(r.calls).not.toContain('SQL-SESSOES no-ar');
     expect(r.calls).not.toContain('DUMP-AINDA-NO-DISCO');
+    // passo 5 e passo 6 (imagem nova e imagem guardada): três backups, cada um com restauração
+    expect(r.calls.match(/exec -T backup backup\.sh$/gm)).toHaveLength(3);
+    expect(r.calls.match(/exec -T backup ensaio\.sh$/gm)).toHaveLength(3);
+    // a etiqueta da produção é só lida (copiada), nunca construída nem apagada
+    expect(r.calls).toContain('docker tag finah-backup:local finah-ensaio-f1-backup:fase0');
+    expect(r.calls).not.toMatch(/^docker (build .*-t|image rm -f) finah-backup:local/m);
+    for (const img of ['fase0', 'new'])
+      expect(r.calls).toContain(`docker image rm -f finah-ensaio-f1-backup:${img}`);
 
     const segredos = JSON.parse(readFileSync(join(BIN, 'segredos.json'), 'utf8')) as string[];
     expect(segredos).toHaveLength(5);
@@ -484,6 +558,34 @@ describe('fluxo completo', () => {
     [{ stopFails: true }, 'continuam no ar; o SQL não roda'],
     [{ ignoreSv: true }, 'continuou valendo'],
     [{ dmlFails: true }, 'DML como finah_app falhou'],
+    [{ migrateAgainFails: true }, 'o migrate depois da cópia falhou'],
+    [{ migrateAgainLeaks: true }, 'migrate depois da cópia expôs dado sensível'],
+    [{ schemaStaysNull: true }, 'passo 3: schema_version da Família 1 diferente da versão da imagem'],
+    [{ schemaStale: true }, 'passo 3: schema_version da Família 1 diferente da versão da imagem'],
+    [{ f1SchemaStale: true }, 'passo 4: schema_version da Família 1 diferente da versão da imagem'],
+    [{ badImageVersion: true }, 'não consegui ler a versão da imagem'],
+    [{ differentAfterMigrate: true }, 'passo 3 (depois do migrate): --conferir não deu IGUAL'],
+    [{ noHousehold: true }, 'não identifiquei a Família 1'],
+    [{ backupFails: 'f1:new' }, 'passo 5: backup.sh falhou'],
+    [{ backupLeaks: 'f1:new' }, 'passo 5: a saída do backup expôs dado sensível'],
+    [{ noDump: 'f1:new:central' }, 'não gerou um dump novo de finah_central'],
+    [{ noDump: 'f1:new:households' }, 'não gerou um dump novo de finah em households/'],
+    [{ noRetrato: 'f1:new:households' }, 'dump de finah sem retrato'],
+    [{ noRetrato: 'f1:new:central' }, 'dump de finah_central sem retrato'],
+    [{ backupLegacy: true }, 'guardada no formato antigo'],
+    [{ ensaioFails: 'f1:new' }, 'finah saldos: 5 conferidos, 1 diferentes, falhou'],
+    [{ ensaioLeaks: 'f1:new' }, 'a saída do ensaio.sh expôs dado sensível'],
+    [{ ensaioSemFim: 'f1:new' }, 'não terminou com PASSOU'],
+    [{ ensaioSemCentral: 'f1:new' }, 'não conferiu o banco central'],
+    [{ ensaioSemSaldos: 'f1:new' }, 'não conferiu a Família 1'],
+    [{ tmpDbLeft: true }, 'o banco temporário do ensaio.sh sobrou'],
+    [{ backupFails: 'f0:new' }, 'backup novo com o Compose da fase 0): backup.sh falhou'],
+    [{ ensaioFails: 'f0:new' }, 'backup novo com o Compose da fase 0): ensaio.sh reprovou'],
+    [{ backupFails: 'f0:fase0' }, 'passo 6 (backup da fase 0): backup.sh falhou'],
+    [{ noDump: 'f0:fase0:daily' }, 'não gerou um dump novo de finah em daily'],
+    [{ noRetrato: 'f0:fase0:daily' }, 'dump de finah sem retrato'],
+    [{ ensaioFails: 'f0:fase0' }, 'passo 6 (backup da fase 0): ensaio.sh reprovou'],
+    [{ ensaioSemSaldos: 'f0:fase0' }, 'ensaio.sh não conferiu os saldos'],
   ])('reprova %o', (cfg, motivo) => {
     const r = run({ cfg });
     expect(r.out).toContain(motivo);
@@ -507,6 +609,24 @@ describe('fluxo completo', () => {
   it('sem parar app e worker o SQL das sessões não roda', () => {
     const r = run({ cfg: { stopFails: true } });
     expect(r.calls).not.toContain('SQL-SESSOES');
+  });
+
+  it('recusa --new-dir sem a imagem de backup, imagem da fase 0 ausente e sobra de etiqueta', () => {
+    for (const [cfg, motivo] of [
+      [{ noBackupImage: true }, 'imagem do backup da fase 0 não encontrada'],
+      [{ backupImageExists: 'finah-ensaio-f1-backup:fase0' }, "docker rmi finah-ensaio-f1-backup:fase0'"],
+      [{ backupImageExists: 'finah-ensaio-f1-backup:new' }, "docker rmi finah-ensaio-f1-backup:new'"],
+    ] as const) {
+      const r = run({ cfg });
+      expect(r.out).toContain(motivo);
+      expect(r.code).toBe(2);
+      expect(existsSync(WORK)).toBe(false);
+    }
+    rmSync(join(dirs().novo, 'docker'), { recursive: true });
+    commitar(dirs().novo);
+    const r = run();
+    expect(r.out).toContain('--new-dir sem docker/backup');
+    expect(r.code).toBe(2);
   });
 
   // O stub lê o número do SQL: '+ 1' casa com '+ 1000000' como texto, mas soma só 1.
@@ -570,6 +690,30 @@ describe('fluxo completo', () => {
     });
     expect(r.out).toContain('passo 6: sessão da fase 1 continuou valendo após a volta');
     expect(r.out).toContain('4h_volta_automatica_para_edu81: pass');
+    expect(r.code).toBe(1);
+  });
+
+  it('sem rodar o migrate de novo depois da cópia, a Família fica sem schema_version e reprova', () => {
+    const r = run({
+      script: mutar('OUT="$(dc meio run --rm --no-deps -T migrate </dev/null 2>&1)"', 'OUT=""'),
+    });
+    expect(r.out).toContain('schema_version da Família 1 diferente da versão da imagem');
+    expect(r.code).toBe(1);
+  });
+
+  it('sem o override, o backup usaria a etiqueta da produção: o isolamento reprova antes de subir', () => {
+    const r = run({ script: mutar('-f "$WORK_DIR/backup-image.yml" ', '') });
+    expect(r.out).toContain('backup sem a imagem própria do ensaio');
+    expect(r.code).toBe(1);
+    expect(r.calls).not.toMatch(/ up -d /);
+  });
+
+  it('volta sem restaurar a imagem do backup da fase 0 não passa como 6b', () => {
+    const r = run({
+      script: mutar('write_env f0 "$OLD_IMAGE" "$BACKUP_FASE0"\nverify', 'verify'),
+    });
+    // continua com a imagem nova, que não grava em daily/
+    expect(r.out).toContain('passo 6 (backup da fase 0): backup.sh não gerou um dump novo de finah em daily');
     expect(r.code).toBe(1);
   });
 

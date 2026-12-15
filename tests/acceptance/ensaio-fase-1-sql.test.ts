@@ -115,6 +115,17 @@ describe('SQL do ensaio da fase 1 no esquema real', () => {
         const r = await exec(`update public.${alvo} set status = '${status}'`, ';');
         expect(r.affectedRows).toBe(1);
       }
+    // Depois da cópia a Família fica sem versão do esquema; o migrate de novo grava (passo 3).
+    const versionadas = 'select count(*) from public.households where status in';
+    const naVersao = async () =>
+      (await central.pg.query(sqlDoScript(versionadas, "schema_version = '$tag'").replace('$tag', '0001_x')))
+        .rows;
+    expect(await naVersao()).toEqual([{ count: 0 }]);
+    await central.pg.query("update public.households set schema_version = '0001_x'");
+    expect(await naVersao()).toEqual([{ count: 1 }]);
+    // A pasta do backup da Família 1 sai deste id (passo 5).
+    const familia = await exec('select id from public.households', 'public.households');
+    expect(familia.rows).toHaveLength(1);
     // O aviso de versão da fase 1 (4h): sobe a versão das sessões no central.
     const bump = await exec('update public.accounts set session_version', ';');
     expect(bump.affectedRows).toBe(2);

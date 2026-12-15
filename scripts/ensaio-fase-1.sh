@@ -2,9 +2,10 @@
 # Ensaio da fase 1 (EDU-89) numa cópia do último dump em projeto Compose separado.
 # Guia: docs/ENSAIO-FASE-1.md. Nunca toca na produção.
 #
-# Passos: 0 travas · 1 retrato na fase 0 · 2 trava da migração que fecha a cópia · 3 cópia das contas ·
-#         4 corte para o banco central (4h: volta automática da EDU-82 para a EDU-81) · 5 PENDENTE (EDU-88) ·
-#         6 volta para a fase 0 · 7 reaplica a fase 1 · 8 limpeza
+# Passos: 0 travas · 1 retrato na fase 0 · 2 trava da migração que fecha a cópia · 3 cópia das contas e
+#         migrate de novo · 4 corte para o banco central (4h: volta automática da EDU-82 para a EDU-81) ·
+#         5 backup e ensaio de restauração (EDU-88/92) · 6 volta para a fase 0, com backup conferido ·
+#         7 reaplica a fase 1 · 8 limpeza
 # Três códigos: --prod-dir (fase 0), --mid-dir (até a EDU-81, sem a migração que fecha a cópia) e --new-dir (fase 1).
 #
 # Saída: só pass/fail, contagens e tempos. Nunca senha, hash, 2FA, e-mail, nome real nem valor financeiro.
@@ -22,6 +23,7 @@ DUMP_FILE="${DUMP_FILE:-}"
 OLD_IMAGE="${OLD_IMAGE:-finah:local}"
 MID_IMAGE="${MID_IMAGE:-}"
 NEW_IMAGE="${NEW_IMAGE:-}"
+OLD_BACKUP_IMAGE="${OLD_BACKUP_IMAGE:-finah-backup:local}"
 PROJECT="${ENS_PROJECT:-${COMPOSE_PROJECT_NAME:-finah-ensaio-f1}}"
 WORK_DIR_ARG="${WORK_DIR:-}"
 ENS_APP_PORT="${ENS_APP_PORT:-13010}"
@@ -41,6 +43,7 @@ Uso: sudo bash scripts/ensaio-fase-1.sh --mid-dir <pasta-edu-81> --new-dir <past
   --old-image <img:tag>  Imagem da fase 0 (padrão: finah:local)
   --mid-image <img:tag>  Imagem pronta da EDU-81 (começa com <projeto>-; se vazia, constrói de --mid-dir)
   --new-image <img:tag>  Imagem pronta da fase 1 (começa com <projeto>-; se vazia, constrói de --new-dir)
+  --old-backup-image <img:tag>  Imagem do backup da fase 0 (padrão: finah-backup:local). A nova sai de --new-dir
   --project <nome>       Projeto Compose isolado (padrão: finah-ensaio-f1)
   --work-dir <dir>       Pasta temporária nova (padrão: /tmp/finah-ensaio-f1.XXXXXX)
   --app-port <porta>     Porta 127.0.0.1 do app no ensaio (padrão: 13010)
@@ -59,6 +62,7 @@ while [ $# -gt 0 ]; do
     --old-image) OLD_IMAGE="${2:?faltou valor para --old-image}"; shift 2 ;;
     --mid-image) MID_IMAGE="${2:?faltou valor para --mid-image}"; shift 2 ;;
     --new-image) NEW_IMAGE="${2:?faltou valor para --new-image}"; shift 2 ;;
+    --old-backup-image) OLD_BACKUP_IMAGE="${2:?faltou valor para --old-backup-image}"; shift 2 ;;
     --project) PROJECT="${2:?faltou valor para --project}"; shift 2 ;;
     --work-dir) WORK_DIR_ARG="${2:?faltou valor para --work-dir}"; shift 2 ;;
     --app-port) ENS_APP_PORT="${2:?faltou valor para --app-port}"; shift 2 ;;
@@ -144,6 +148,9 @@ guard_not_production() {
   fecha_a_copia "$NEW_DIR" || block "--new-dir não tem a migração da EDU-82 (não é a fase 1)"
   codigo_confiavel --mid-dir "$MID_DIR"
   codigo_confiavel --new-dir "$NEW_DIR"
+  [ -f "$NEW_DIR/docker/backup/Dockerfile" ] || block "--new-dir sem docker/backup (falta a EDU-88)"
+  docker image inspect "$OLD_BACKUP_IMAGE" >/dev/null 2>&1 \
+    || block "imagem do backup da fase 0 não encontrada: $OLD_BACKUP_IMAGE"
 
   prod_declared="$(norm_project "$(compose_declared_name "$PROD_DIR/docker-compose.yml")")"
   [ "$PROJECT" != "$prod_declared" ] || block "projeto ($PROJECT) coincide com o name: do Compose de produção"
@@ -177,7 +184,7 @@ guard_not_production() {
   prod_image="$(read_env_value "$PROD_DIR/.env" FINAH_IMAGE)"
   for img in "$MID_IMAGE" "$NEW_IMAGE"; do
     [ -n "$img" ] || continue
-    for label in finah:local finah:previous finah-backup:local "$prod_image" "$OLD_IMAGE"; do
+    for label in finah:local finah:previous finah-backup:local "$prod_image" "$OLD_IMAGE" "$OLD_BACKUP_IMAGE"; do
       [ "$img" != "$label" ] || block "etiqueta de imagem reservada/produção: $img"
     done
     case "$img" in "${PROJECT}-"*) ;; *) block "imagem do ensaio deve começar com ${PROJECT}-: $img" ;; esac
@@ -187,6 +194,10 @@ guard_not_production() {
     || block "sobra de execução anterior: remova com 'docker rmi ${PROJECT}-app:mid'"
   [ -n "$NEW_IMAGE" ] || ! docker image inspect "${PROJECT}-app:new" >/dev/null 2>&1 \
     || block "sobra de execução anterior: remova com 'docker rmi ${PROJECT}-app:new'"
+  for img in "${PROJECT}-backup:fase0" "${PROJECT}-backup:new"; do
+    ! docker image inspect "$img" >/dev/null 2>&1 \
+      || block "sobra de execução anterior: remova com 'docker rmi $img'"
+  done
 
   [ "$ENS_APP_PORT" != "$ENS_DB_PORT" ] || block "portas do app e do banco não podem ser iguais"
   for port in "$ENS_APP_PORT" "$ENS_DB_PORT"; do
@@ -216,7 +227,7 @@ RESULT_OK=0
 dc() { # <etapa: f0|meio|f1> <comando compose...>
   local stage="$1"; shift
   compose_clean -p "$PROJECT" --project-directory "$WORK_DIR/$stage" \
-    -f "$WORK_DIR/$stage/docker-compose.yml" --env-file "$WORK_DIR/$stage/.env" "$@"
+    -f "$WORK_DIR/$stage/docker-compose.yml" -f "$WORK_DIR/backup-image.yml" --env-file "$WORK_DIR/$stage/.env" "$@"
 }
 
 cleanup() {
@@ -244,7 +255,7 @@ cleanup() {
     say "passo 8 (limpeza): pass (containers=0 volumes=0 redes=0)"
   fi
   if [ "$code" -eq 0 ] && [ "$RESULT_OK" -eq 1 ]; then
-    say "RESULTADO: PARCIAL (faltam: passo 4g/EDU-87, passo 5/EDU-88, EDU-85 e EDU-86)"
+    say "RESULTADO: PARCIAL (faltam: passo 4g/EDU-87, EDU-85 e EDU-86)"
     code=3
   else
     say "RESULTADO: FAIL"
@@ -293,8 +304,12 @@ done
 MID_BUILD=0; NEW_BUILD=0
 if [ -z "$MID_IMAGE" ]; then MID_IMAGE="${PROJECT}-app:mid"; MID_BUILD=1; fi
 if [ -z "$NEW_IMAGE" ]; then NEW_IMAGE="${PROJECT}-app:new"; NEW_BUILD=1; fi
+# O Compose fixa a etiqueta finah-backup:local, que é a da produção: o ensaio usa etiquetas próprias.
+BACKUP_FASE0="${PROJECT}-backup:fase0"
+BACKUP_NOVO="${PROJECT}-backup:new"
+printf 'services:\n  backup:\n    image: ${ENS_BACKUP_IMAGE}\n' > "$WORK_DIR/backup-image.yml"
 
-write_env() { # <etapa> <imagem>
+write_env() { # <etapa> <imagem> <imagem do backup>
   cat > "$WORK_DIR/$1/.env" <<EOF
 POSTGRES_USER=${ENS_PG_USER}
 POSTGRES_PASSWORD=${ENS_PG_PASS}
@@ -311,11 +326,12 @@ RCLONE_CONFIG_DIR=${WORK_DIR}/rclone
 RCLONE_REMOTE=
 BACKUP_AGE_RECIPIENT=
 FINAH_IMAGE=$2
+ENS_BACKUP_IMAGE=$3
 EOF
 }
-write_env f0 "$OLD_IMAGE"
-write_env meio "$MID_IMAGE"
-write_env f1 "$NEW_IMAGE"
+write_env f0 "$OLD_IMAGE" "$BACKUP_FASE0"
+write_env meio "$MID_IMAGE" "$BACKUP_NOVO"
+write_env f1 "$NEW_IMAGE" "$BACKUP_NOVO"
 
 # Confere o que o Compose de fato vai montar e publicar, sem imprimir valores.
 verify_rendered_isolation() {
@@ -358,6 +374,8 @@ for nome, svc in servicos.items():
             erros.append(nome + ": porta publicada fora das portas do ensaio em 127.0.0.1")
     if nome == "backup" and (svc.get("environment") or {}).get("RCLONE_REMOTE"):
         erros.append("RCLONE_REMOTE não está vazio no ensaio")
+    if nome == "backup" and not str(svc.get("image") or "").startswith(project + "-backup:"):
+        erros.append("backup sem a imagem própria do ensaio")
 if stage != "f0":
     bf = servicos.get("backfill")
     if bf is None:
@@ -530,6 +548,21 @@ saida_limpa() {
   ! grep -Fqf <(printf '%s\n' "$ENS_PG_PASS" "$ENS_APP_PASS" "$ENS_PROV_PASS" "$ENS_AUTH_SECRET") <<<"$1"
 }
 backfill() { dc meio --profile backfill run --rm -T backfill "$@" </dev/null 2>&1; }
+conferir_copia() { # <rótulo>
+  local out
+  out="$(backfill --conferir)" || fail "$1: backfill --conferir falhou"
+  saida_limpa "$out" || fail "$1: a saída do --conferir expôs dado sensível"
+  if ! grep -qw IGUAL <<<"$out" || grep -qw DIFERENTE <<<"$out"; then fail "$1: --conferir não deu IGUAL"; fi
+}
+# A versão do esquema é a última migração que está dentro da imagem da etapa (não na pasta do código).
+exigir_versao_da_imagem() { # <etapa> <rótulo>
+  local tag
+  tag="$(dc "$1" run --rm --no-deps -T migrate node -p "require('./drizzle/meta/_journal.json').entries.at(-1).tag" \
+    </dev/null 2>/dev/null | tail -n 1 | tr -d '[:space:]')" || fail "$2: não consegui ler a versão da imagem"
+  [[ "$tag" =~ ^[0-9]{4}_[a-z0-9_]+$ ]] || fail "$2: não consegui ler a versão da imagem"
+  [ "$(contar "$1" "$CENTRAL_DB" "select count(*) from public.households where status in ('active', 'blocked') and schema_version = '$tag'")" = 1 ] \
+    || fail "$2: schema_version da Família 1 diferente da versão da imagem"
+}
 contas_no_central() { contar f1 "$CENTRAL_DB" 'select count(*) from public.accounts'; }
 digital_das_contas() {
   sql f1 "$CENTRAL_DB" "select md5(coalesce(string_agg(a::text, ',' order by a.id), '')) from public.accounts a"
@@ -556,6 +589,56 @@ encerrar_sessoes() { # <etapa> <rótulo>
 }
 repor_sessoes() { mudar_versao_das_sessoes "$1" "$2" -; }
 
+# ── backup: os dumps ficam em $WORK_DIR/backups, o mesmo /backups do contêiner ──
+subir_backup() { # <etapa> <rótulo>
+  dc "$1" up -d --no-build --no-deps --force-recreate backup >/dev/null 2>&1 || fail "$2: o serviço backup não subiu"
+}
+parar_backup() { dc "$1" stop backup >/dev/null 2>&1 || fail "$2: não consegui parar o backup"; }
+dumps() { # <subpasta> <banco>: um caminho por linha
+  { find "$WORK_DIR/backups/$1" -maxdepth 1 -type f -name "$2-*.dump" -size +0 2>/dev/null || true; } | sort
+}
+quantos_dumps() { dumps "$1" "$2" | wc -l | tr -d '[:space:]'; }
+# O backup.sh só avisa quando o retrato falha; sem ele o ensaio de restauração não confere nada.
+exigir_dump_novo() { # <rótulo> <subpasta> <banco> <quantos havia antes>
+  local novo
+  [ "$(quantos_dumps "$2" "$3")" = "$(($4 + 1))" ] || fail "$1: backup.sh não gerou um dump novo de $3 em $2"
+  novo="$(dumps "$2" "$3" | tail -n 1)"
+  [ -s "${novo%.dump}.retrato" ] || fail "$1: dump de $3 sem retrato"
+}
+rodar_backup() { # <etapa> <rótulo>
+  local out
+  out="$(dc "$1" exec -T backup backup.sh </dev/null 2>&1)" || fail "$2: backup.sh falhou"
+  saida_limpa "$out" || fail "$2: a saída do backup expôs dado sensível"
+}
+# Deixa a saída em ENSAIO_OUT. Se reprovar, mostra o que não passou (nomes de tabela, contagens, falta de espaço).
+rodar_ensaio() { # <etapa> <rótulo>
+  if ! ENSAIO_OUT="$(dc "$1" exec -T backup ensaio.sh </dev/null 2>&1)"; then
+    ! saida_limpa "$ENSAIO_OUT" || grep -v ', passou$' <<<"$ENSAIO_OUT" >&2 || true
+    fail "$2: ensaio.sh reprovou"
+  fi
+  saida_limpa "$ENSAIO_OUT" || fail "$2: a saída do ensaio.sh expôs dado sensível"
+  grep -q ' PASSOU$' <<<"$ENSAIO_OUT" || fail "$2: ensaio.sh não terminou com PASSOU"
+  [ "$(contar "$1" postgres "select count(*) from pg_database where datname = 'finah_ensaio'")" = 0 ] \
+    || fail "$2: o banco temporário do ensaio.sh sobrou"
+}
+conferidos() { # <regex da linha do ensaio.sh, com o número em \1>: devolve o número, ou vazio
+  sed -nE "s/^\[ensaio\] $1, passou\$/\1/p" <<<"$ENSAIO_OUT"
+}
+# Layout da EDU-88/92: central/ e households/<id>/. ensaio.sh tem que restaurar os dois.
+backup_fase1() { # <etapa> <rótulo>
+  local n_central n_familia
+  n_central="$(quantos_dumps central/daily "$CENTRAL_DB")"
+  n_familia="$(quantos_dumps "households/$HH_ID/daily" "$ENS_PG_DB")"
+  rodar_backup "$1" "$2"
+  exigir_dump_novo "$2" central/daily "$CENTRAL_DB" "$n_central"
+  exigir_dump_novo "$2" "households/$HH_ID/daily" "$ENS_PG_DB" "$n_familia"
+  rodar_ensaio "$1" "$2"
+  N_TABELAS="$(conferidos "$CENTRAL_DB tabelas: ([1-9][0-9]*) conferidas")"
+  [ -n "$N_TABELAS" ] || fail "$2: ensaio.sh não conferiu o banco central"
+  N_SALDOS="$(conferidos "$ENS_PG_DB saldos: ([1-9][0-9]*) conferidos")"
+  [ -n "$N_SALDOS" ] || fail "$2: ensaio.sh não conferiu a Família 1"
+}
+
 # ─────────────────────────── imagens ───────────────────────────
 if [ "$MID_BUILD" = 1 ]; then
   docker build -q -t "$MID_IMAGE" "$MID_DIR" >/dev/null || fail "build da imagem da EDU-81 falhou"
@@ -565,6 +648,11 @@ if [ "$NEW_BUILD" = 1 ]; then
   docker build -q -t "$NEW_IMAGE" "$NEW_DIR" >/dev/null || fail "build da imagem da fase 1 falhou"
   BUILT_IMAGES+=("$NEW_IMAGE")
 fi
+# Só cria outra etiqueta para a imagem da fase 0; a original não muda.
+docker tag "$OLD_BACKUP_IMAGE" "$BACKUP_FASE0" >/dev/null || fail "não consegui copiar a imagem do backup da fase 0"
+BUILT_IMAGES+=("$BACKUP_FASE0")
+docker build -q -t "$BACKUP_NOVO" "$NEW_DIR/docker/backup" >/dev/null || fail "build da imagem de backup da fase 1 falhou"
+BUILT_IMAGES+=("$BACKUP_NOVO")
 
 nginx_sha() { if [ -r "$NGINX_CONF" ]; then sha256sum "$NGINX_CONF" | awk '{ print $1 }'; else echo ausente; fi; }
 NGINX_ANTES="$(nginx_sha)"
@@ -620,19 +708,26 @@ say "passo 2 (migracao recusada antes da copia): pass"
 # ─────────────────────────── 3. cópia das contas (EDU-81) ───────────────────────────
 OUT="$(backfill)" || fail "passo 3: backfill falhou"
 saida_limpa "$OUT" || fail "passo 3: a saída do backfill expôs dado sensível"
-OUT="$(backfill --conferir)" || fail "passo 3: backfill --conferir falhou"
-saida_limpa "$OUT" || fail "passo 3: a saída do --conferir expôs dado sensível"
-if ! grep -qw IGUAL <<<"$OUT" || grep -qw DIFERENTE <<<"$OUT"; then fail "passo 3: --conferir não deu IGUAL"; fi
+conferir_copia "passo 3"
 [ "$(contas_no_central)" = "$NUM_USERS" ] || fail "passo 3: contas no central diferentes dos usuários"
 OUT="$(backfill)" || fail "passo 3: 2ª execução do backfill falhou"
 grep -q 'novas: 0 contas, 0 vínculos' <<<"$OUT" || fail "passo 3: 2ª execução do backfill não foi idempotente"
 [ "$(contas_no_central)" = "$NUM_USERS" ] || fail "passo 3: 2ª execução mudou o número de contas"
-say "passo 3 (copia das contas): pass (conferir=IGUAL contas=$NUM_USERS)"
+# A cópia não grava households.schema_version: sem o migrate de novo a Família 1 fica nula, o app mostra
+# "Em manutenção" e o worker a pula. É o mesmo comando da janela.
+OUT="$(dc meio run --rm --no-deps -T migrate </dev/null 2>&1)" || fail "passo 3: o migrate depois da cópia falhou"
+saida_limpa "$OUT" || fail "passo 3: a saída do migrate depois da cópia expôs dado sensível"
+exigir_versao_da_imagem meio "passo 3"
+conferir_copia "passo 3 (depois do migrate)"
+[ "$(contas_no_central)" = "$NUM_USERS" ] || fail "passo 3: o migrate depois da cópia mudou o número de contas"
+say "passo 3 (copia das contas): pass (conferir=IGUAL contas=$NUM_USERS schema_version=da_imagem)"
 
 # ─────────────────────────── 4. corte para o central ───────────────────────────
 T_INI="$(date +%s)"
 subir f1
 TEMPO_CORTE="$(( $(date +%s) - T_INI ))"
+# A publicação 2 pode trazer migração nova: a Família tem que sair na versão da imagem da fase 1.
+exigir_versao_da_imagem f1 "passo 4"
 
 # 4a: depois da migração 0003 a cópia recusa e não grava.
 ANTES="$(digital_das_contas)"
@@ -744,7 +839,18 @@ for n in $(seq 1 "$NUM_USERS"); do
 done
 say "passo 4 (corte para o central): pass tempo_publicacao_fase1_s=${TEMPO_CORTE}"
 
-say "passo 5 (EDU-88): PENDENTE"
+# ─────────────────────────── 5. backup e ensaio de restauração (EDU-88/92) ───────────────────────────
+# backup.sh e ensaio.sh são os da imagem construída de --new-dir, sem envio externo.
+HH_ID="$(sql f1 "$CENTRAL_DB" 'select id from public.households' | tr -d '[:space:]')"
+[[ "$HH_ID" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] \
+  || fail "passo 5: não identifiquei a Família 1"
+T_INI="$(date +%s)"
+subir_backup f1 "passo 5"
+backup_fase1 f1 "passo 5"
+# Dump solto em daily/ = a Família não foi reconhecida e o backup caiu no formato antigo.
+[ "$(quantos_dumps daily "$ENS_PG_DB")" = 0 ] || fail "passo 5: a Família 1 foi guardada no formato antigo"
+parar_backup f1 "passo 5"
+say "passo 5 (backup e restauracao): pass (tabelas_central=$N_TABELAS saldos_familia=$N_SALDOS tempo_s=$(( $(date +%s) - T_INI )))"
 
 # ─────────────────────────── 6. volta para a fase 0 ───────────────────────────
 # O cookie de prova (jar-novo) foi emitido no 4h, depois de subir a versão do central: com `+ 1` ele voltaria a valer.
@@ -764,6 +870,24 @@ done
 login_todos volta 7
 TEMPO_VOLTA="$(( $(date +%s) - T_INI ))"
 igual_ao_t0 f0 T2
+# Adendo A5: a publicação reconstrói finah-backup:local, e a volta tem que terminar com backup conferido.
+# A volta automática do deploy devolve só o app e o Compose: a imagem de backup nova fica.
+write_env f0 "$OLD_IMAGE" "$BACKUP_NOVO"
+verify_rendered_isolation f0
+subir_backup f0 "passo 6 (backup novo com o Compose da fase 0)"
+backup_fase1 f0 "passo 6 (backup novo com o Compose da fase 0)"
+say "  6a_backup_novo_no_compose_fase0: pass"
+# O plano de volta manual devolve a imagem de backup guardada antes da janela.
+write_env f0 "$OLD_IMAGE" "$BACKUP_FASE0"
+verify_rendered_isolation f0
+subir_backup f0 "passo 6 (backup da fase 0)"
+N_ANTES="$(quantos_dumps daily "$ENS_PG_DB")"
+rodar_backup f0 "passo 6 (backup da fase 0)"
+exigir_dump_novo "passo 6 (backup da fase 0)" daily "$ENS_PG_DB" "$N_ANTES"
+rodar_ensaio f0 "passo 6 (backup da fase 0)"
+[ -n "$(conferidos 'saldos: ([1-9][0-9]*) conferidos')" ] || fail "passo 6 (backup da fase 0): ensaio.sh não conferiu os saldos"
+parar_backup f0 "passo 6"
+say "  6b_imagem_de_backup_da_fase0: pass"
 say "passo 6 (volta para a fase 0): pass tempo_volta_s=${TEMPO_VOLTA}"
 
 # ─────────────────────────── 7. reaplica a fase 1 ───────────────────────────

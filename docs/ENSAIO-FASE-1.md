@@ -37,6 +37,7 @@ Opções úteis:
 
 - `--dump <arquivo>`: usa um dump específico (somente leitura; o script trabalha numa cópia).
 - `--old-image <img:tag>`: imagem da fase 0 (padrão: `finah:local`).
+- `--old-backup-image <img:tag>`: imagem do backup da fase 0 (padrão: `finah-backup:local`). O ensaio só lê: cria a etiqueta `<projeto>-backup:fase0` e constrói `<projeto>-backup:new` de `--new-dir`, porque o Compose fixa o nome `finah-backup:local`, que é o da produção.
 - `--mid-image` e `--new-image <img:tag>`: imagens já construídas. A etiqueta começa com `<projeto>-`. Sem elas o script constrói `<projeto>-app:mid` e `<projeto>-app:new` e recusa rodar se já existirem (sobra de execução morta: `docker rmi`).
 - `--project`, `--work-dir`, `--app-port`, `--db-port`, `--nginx-conf`: ver `--help`.
 
@@ -67,25 +68,27 @@ Enquanto houver passo pendente, o script nunca sai com `0`.
 
 ## Etapas do ensaio
 
-| Passo | O que faz                                                                                                                                            | Situação            |
-| ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
-| 0     | Travas                                                                                                                                               | pronto              |
-| 1     | Fase 0 com a cópia do dump; usuários trocados por dados de teste; login com 2FA; retrato T0 (contagens por tabela e hash dos saldos)                 | pronto              |
-| 2     | Aplicar a fase 1 sem copiar as contas tem que ser **recusado**                                                                                       | pronto              |
-| 3     | Versão do meio: cópia das contas, `--conferir` igual, segunda rodada sem mudar nada                                                                  | pronto              |
-| 4a    | Depois da fase 1, a cópia das contas é recusada sem gravar                                                                                           | pronto              |
-| 4b/4c | Login pelo banco central; totais iguais a T0; guarda uma sessão da fase 1                                                                            | pronto              |
-| 4d    | `app` e `worker` sem credencial privilegiada                                                                                                         | pronto              |
-| 4e    | Banco central fora do ar: login e sessão recusados (a prova falha se o login for aceito); ao religar, saúde, worker e geração diária ok              | pronto              |
-| 4f    | Conta bloqueada recusada; Família bloqueada recusada também nas telas `/` e `/lancamentos`                                                           | pronto              |
-| 4h    | Volta automática `fase 1 → meio` (EDU-81): app e worker parados, salto nas sessões, cookie da fase 1 recusado, login novo, totais iguais a T0        | pronto              |
-| 4g    | Criação de uma Família de teste pelo `provisioner`                                                                                                   | pendente (`EDU-87`) |
-| 5     | Backup e ensaio de restauração dos dois bancos                                                                                                       | pendente (`EDU-88`) |
-| 6     | Volta para a fase 0 (app e worker parados, salto nas sessões, só então sobe a fase 0); a sessão da fase 1 é recusada; login novo; totais iguais a T0 | pronto              |
-| 7     | Reaplica a fase 1 na cópia (login só com código de recuperação, ver abaixo): login, escrita no banco, geração diária, totais iguais, `nginx` igual   | pronto              |
-| 8     | Limpeza (roda também quando um passo falha)                                                                                                          | pronto              |
+| Passo | O que faz                                                                                                                                                                  | Situação            |
+| ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
+| 0     | Travas                                                                                                                                                                     | pronto              |
+| 1     | Fase 0 com a cópia do dump; usuários trocados por dados de teste; login com 2FA; retrato T0 (contagens por tabela e hash dos saldos)                                       | pronto              |
+| 2     | Aplicar a fase 1 sem copiar as contas tem que ser **recusado**                                                                                                             | pronto              |
+| 3     | Versão do meio: cópia das contas, `--conferir` igual, segunda rodada sem mudar nada; `migrate` de novo, `schema_version` igual à versão da imagem e `--conferir` outra vez | pronto              |
+| 4a    | Depois da fase 1, a cópia das contas é recusada sem gravar                                                                                                                 | pronto              |
+| 4b/4c | Login pelo banco central; totais iguais a T0; guarda uma sessão da fase 1                                                                                                  | pronto              |
+| 4d    | `app` e `worker` sem credencial privilegiada                                                                                                                               | pronto              |
+| 4e    | Banco central fora do ar: login e sessão recusados (a prova falha se o login for aceito); ao religar, saúde, worker e geração diária ok                                    | pronto              |
+| 4f    | Conta bloqueada recusada; Família bloqueada recusada também nas telas `/` e `/lancamentos`                                                                                 | pronto              |
+| 4h    | Volta automática `fase 1 → meio` (EDU-81): app e worker parados, salto nas sessões, cookie da fase 1 recusado, login novo, totais iguais a T0                              | pronto              |
+| 4g    | Criação de uma Família de teste pelo `provisioner`                                                                                                                         | pendente (`EDU-87`) |
+| 5     | Backup do banco central e da Família 1 com a imagem da fase 1, cada um na sua pasta e com retrato, sem envio externo; `ensaio.sh` restaura os dois                         | pronto              |
+| 6     | Volta para a fase 0 (app e worker parados, salto nas sessões, só então sobe a fase 0); sessão da fase 1 recusada; login novo; totais iguais a T0; backup conferido         | pronto              |
+| 7     | Reaplica a fase 1 na cópia (login só com código de recuperação, ver abaixo): login, escrita no banco, geração diária, totais iguais, `nginx` igual                         | pronto              |
+| 8     | Limpeza (roda também quando um passo falha)                                                                                                                                | pronto              |
 
-O ensaio que vale para a produção precisa dos passos 4g e 5 implementados e da fase 1 completa (inclusive `EDU-85` e `EDU-86`) em `--new-dir`. Por isso o script ainda não confere se `--new-dir` está completo: ele nunca sai com `0` e, quando os passos pendentes entrarem, essa conferência entra junto. O passo 5 também terá de guardar e restaurar a imagem do backup da fase 0 (ou provar que a nova funciona com o Compose da fase 0) e rodar um backup depois da volta.
+O ensaio que vale para a produção precisa do passo 4g implementado e da fase 1 completa (inclusive `EDU-85` e `EDU-86`) em `--new-dir`. Por isso o script ainda não confere se `--new-dir` está completo: ele nunca sai com `0` e, quando o passo pendente entrar, essa conferência entra junto. O passo 5 precisa do backup por Família (`EDU-88` e `EDU-92`) em `--new-dir`: sem ele, reprova.
+
+**Backup na volta.** O passo 6 confere as duas situações: (a) a imagem de backup nova com o Compose da fase 0, que é o que a volta automática do deploy deixa (ela devolve só o app e o Compose); o central e a Família 1 continuam nas pastas separadas; (b) a imagem de backup da fase 0 restaurada, que é o plano de volta manual; o dump volta para `daily/`. Nos dois casos o `ensaio.sh` restaura o que foi gravado.
 
 **2FA no ensaio.** Cada login do ensaio usa um código de recuperação ainda não gasto (um por etapa; os códigos são de teste, trocados no passo 1). O código do aplicativo (TOTP) não é testado: a proteção contra repetição só aceita um código por janela de 30 segundos e o ensaio faz muitos logins. Na janela real, o passo 7 exige conferir o login com o **código do aplicativo** nas duas contas.
 
@@ -129,7 +132,10 @@ Só depois do ensaio aprovado numa cópia real, com GO da Cibersecurity e ok esc
    cd /opt/finah
    cp docker-compose.yml /root/docker-compose.yml.fase0
    docker tag finah:local finah:fase0
+   docker tag finah-backup:local finah-backup:fase0
    ```
+
+   As duas etiquetas têm que ser criadas **antes** da publicação 1: ela reconstrói `finah:local` e `finah-backup:local`.
 
 3. Publicar a **publicação 1** (lista fechada, sua própria branch e commit a partir da `main`): `EDU-80`, `EDU-81`, `EDU-88`, `EDU-86a`, `EDU-116`, `EDU-124` (item 2), `EDU-134`, `EDU-135` e `EDU-136`. O login continua como está.
 4. Copiar as contas e conferir:
@@ -140,9 +146,21 @@ Só depois do ensaio aprovado numa cópia real, com GO da Cibersecurity e ok esc
    docker compose --profile backfill run --rm backfill --conferir
    ```
 
-5. **Portão de parada:** só continuar se a saída for `IGUAL` e o número de contas for igual ao de usuários. Se der `DIFERENTE`, parar e não publicar a `EDU-82`.
+   Depois da cópia, **rodar o `migrate` de novo**. A cópia não grava a versão do esquema da Família; sem este passo o app mostra "Em manutenção" e o worker pula a Família:
+
+   ```bash
+   docker compose run --rm --no-deps migrate
+   docker compose run --rm --no-deps -T migrate node -p "require('./drizzle/meta/_journal.json').entries.at(-1).tag"
+   docker compose exec -T db sh -c 'psql -v ON_ERROR_STOP=1 -tA -U "$POSTGRES_USER" -d finah_central' \
+     <<<'SELECT schema_version FROM households;'
+   docker compose --profile backfill run --rm backfill --conferir
+   ```
+
+   A consulta tem que mostrar **uma linha, igual** à versão da imagem (a saída do `node -p`); preenchida com outro valor não serve. O `--conferir` repetido tem que continuar `IGUAL`.
+
+5. **Portão de parada:** só continuar se os dois `--conferir` derem `IGUAL`, o número de contas for igual ao de usuários e a `schema_version` for igual à versão da imagem. Se der `DIFERENTE`, parar e não publicar a `EDU-82`.
 6. Publicar a **publicação 2** (`EDU-82` e o restante aprovado, também com branch e commit próprios). O conteúdo das duas tem que ser o mesmo que foi ensaiado (commits mostrados pelo script): rodar `git diff --quiet <commit ensaiado> <commit na main>` em cada uma; saída diferente de 0 = parar e ensaiar de novo. O login passa para o banco central e a cópia é fechada.
-7. Conferir o login com 2FA das duas contas e a saúde dos serviços.
+7. Conferir o login com 2FA das duas contas e a saúde dos serviços. Repetir o `node -p` e a consulta do passo 4: a `schema_version` tem que ser a da imagem da publicação 2.
 
 ## Plano de volta para a fase 0
 
@@ -156,11 +174,12 @@ Use se houver problema depois do passo 6 da janela.
    docker compose stop app worker
    ```
 
-2. Voltar o Compose e a imagem da fase 0 (os guardados no passo 2 da janela), **sem subir nada**:
+2. Voltar o Compose e as imagens da fase 0, do app e do backup (guardados no passo 2 da janela), **sem subir nada**:
 
    ```bash
    cp /root/docker-compose.yml.fase0 docker-compose.yml
    docker tag finah:fase0 finah:local
+   docker tag finah-backup:fase0 finah-backup:local
    ```
 
 3. **Obrigatório:** encerrar todas as sessões, no banco da Família, com o salto (não `+ 1`) e conferindo o número de linhas:
@@ -178,9 +197,31 @@ Use se houver problema depois do passo 6 da janela.
    docker compose up -d --no-build --remove-orphans
    ```
 
-5. Pedir ao CEO - Finah as reversões na `main`, **das duas publicações, na ordem inversa** (primeiro a publicação 2, depois a 1), para o próximo deploy não reaplicar a fase 1.
+5. **Rodar um backup e conferir** (a volta só termina com isto):
+
+   ```bash
+   docker compose up -d --no-build --no-deps --force-recreate backup
+   docker compose exec -T backup backup.sh
+   docker compose exec -T backup ensaio.sh
+   ls -l backups/daily
+   ```
+
+   O `ensaio.sh` tem que terminar com `PASSOU` e `backups/daily` tem que ter um dump novo, com o `.retrato` ao lado. Com a imagem da fase 0, o banco central deixa de ser copiado; os dumps já feitos em `backups/central/` ficam.
+
+6. Pedir ao CEO - Finah as reversões na `main`, **das duas publicações, na ordem inversa** (primeiro a publicação 2, depois a 1), para o próximo deploy não reaplicar a fase 1.
 
 Não é preciso restaurar dump nem apagar o banco central. Senha ou 2FA trocados depois da publicação se perdem (ver o aviso no topo).
+
+### Se a publicação 1 falhar sozinha
+
+O deploy volta sozinho para a fase 0, mas devolve só o app e o Compose: a imagem de backup nova fica em `finah-backup:local`. O passo 6 do ensaio prova que ela funciona com o Compose da fase 0. Para voltar ao estado anterior por completo:
+
+```bash
+cd /opt/finah
+docker tag finah-backup:fase0 finah-backup:local
+```
+
+Depois, fazer o passo 5 do plano de volta (backup e conferência).
 
 ### Se a publicação da `EDU-82` falhar sozinha
 
