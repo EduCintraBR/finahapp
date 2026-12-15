@@ -28,12 +28,21 @@ import {
 import { renderToPipeableStream } from 'react-dom/server';
 import type { ActionResult } from '@/lib/action-result';
 import { invalidateDailyGeneration } from '@/server/daily-generation';
-import { type Chave, type Fixtura, ID_INEXISTENTE, type Mundo, tabelasAlteradas } from './familias';
+import {
+  type Chave,
+  type ChaveDeValor,
+  type Fixtura,
+  ID_INEXISTENTE,
+  type Mundo,
+  tabelasAlteradas,
+} from './familias';
 
 // ─────────── pedido atual ───────────
 
 /** Um pedido por fluxo assíncrono, nunca em variável global: A e B podem rodar ao mesmo tempo. */
 type Pedido = {
+  /** arquivo da página, da rota ou da ação chamada */
+  arquivo: string;
   contaId: string;
   ruido: Record<string, string>;
   propriedades: string[];
@@ -44,6 +53,9 @@ type Pedido = {
 /** Campos do formulário que a ação leu pelo nome, e se ela leu o formulário inteiro (`Object.fromEntries`). */
 type CamposLidos = { nomes: Set<string>; todos: boolean };
 const pedidos = new AsyncLocalStorage<Pedido>();
+
+/** Para os defeitos que só valem numa página (ver `defeitos.ts`). */
+export const arquivoDoPedido = () => pedidos.getStore()?.arquivo;
 
 function pedidoAtual(): Pedido {
   const pedido = pedidos.getStore();
@@ -69,6 +81,13 @@ export const simularAuth = () => ({
     return { user: { id: contaId, householdId, dbName }, householdId, dbName, sessionVersion: 1 };
   },
 });
+
+/** A biblioteca de login importa `next/server` de um jeito que só o Next resolve. As telas só usam dela as classes de erro. */
+export const simularNextAuth = () => {
+  class AuthError extends Error {}
+  class CredentialsSignin extends AuthError {}
+  return { AuthError, CredentialsSignin };
+};
 
 export const simularHeaders = () => ({
   headers: async () => new Headers(pedidoAtual().ruido),
@@ -112,11 +131,18 @@ export async function simularJsx(original: () => Promise<object>) {
   return { ...real, ...Object.fromEntries(trocados) };
 }
 
-/** Elementos filhos ficam de fora: cada um já foi anotado quando nasceu. */
+/**
+ * Elementos filhos ficam de fora: cada um já foi anotado quando nasceu. Objeto de classe (a conexão do banco) também: só
+ * passa entre componentes do servidor, o React não o manda para o navegador.
+ */
 function textoDasPropriedades(props: Record<string, unknown>): string {
   return JSON.stringify(props, (_chave, valor: unknown) => {
     if (isValidElement(valor)) return undefined;
     if (valor instanceof Map || valor instanceof Set) return [...valor];
+    if (valor !== null && typeof valor === 'object' && !Array.isArray(valor)) {
+      const molde: unknown = Object.getPrototypeOf(valor);
+      if (molde !== Object.prototype && molde !== null) return undefined;
+    }
     return typeof valor === 'bigint' ? String(valor) : valor;
   });
 }
@@ -168,10 +194,16 @@ function desfechoDoErro(erro: unknown): Desfecho {
   return { tipo: 'quebrou', erro: String(erro) };
 }
 
-async function pedir(como: Fixtura, b: Fixtura, fn: () => Promise<Desfecho>): Promise<Resposta> {
+async function pedir(
+  como: Fixtura,
+  b: Fixtura,
+  arquivo: string,
+  fn: () => Promise<Desfecho>,
+): Promise<Resposta> {
   // O "dia já gerado" é do processo, não da Família.
   invalidateDailyGeneration();
   const pedido: Pedido = {
+    arquivo,
     contaId: como.ids.pessoa,
     ruido: ruidoDe(b),
     propriedades: [],
@@ -230,21 +262,22 @@ function desenhar(arvore: ReactNode): Promise<string> {
   });
 }
 
-/** `arquivo` é o `page.tsx`, a partir da raiz do repositório. O valor da resposta é título + HTML. */
+/** `arquivo` é o `page.tsx` (ou `layout.tsx`), a partir da raiz do repositório. O valor da resposta é título + HTML. */
 export function abrirPagina(
   como: Fixtura,
   b: Fixtura,
   arquivo: string,
   parametros: Consulta = {},
+  consultaDoCaso: Consulta = {},
 ): Promise<Resposta> {
-  return pedir(como, b, async () => {
+  return pedir(como, b, arquivo, async () => {
     const pagina = await carregar(arquivo);
     const caminho = `/${arquivo
       .replace(/^src\/app\//, '')
-      .replace(/\/?page\.tsx$/, '')
+      .replace(/\/?(?:page|layout)\.tsx$/, '')
       .replace(/\([^)]+\)\/?/g, '')
       .replace(/\[(\w+)\]/g, (_tudo, nome: string) => parametros[nome] ?? '')}`;
-    const consulta = ruidoDe(b);
+    const consulta = { ...consultaDoCaso, ...ruidoDe(b) };
     const props: PropsDaPagina = {
       params: Promise.resolve(parametros),
       searchParams: Promise.resolve(consulta),
@@ -312,14 +345,42 @@ export function chamarAcao(
   chave: string,
   formulario: FormData,
 ): Promise<Resposta> {
-  return pedir(como, b, async () => {
-    const [arquivo, funcao] = chave.split('#') as [string, string];
+  const [arquivo, funcao] = chave.split('#') as [string, string];
+  return pedir(como, b, arquivo, async () => {
     const acao = (await carregar(arquivo))[funcao];
     if (typeof acao !== 'function') throw new Error(`Ação não encontrada: ${chave}`);
     const completo = new FormularioAnotado();
     for (const [campo, valor] of formulario) completo.append(campo, valor);
     for (const [campo, valor] of Object.entries(ruidoDe(b))) completo.append(campo, valor);
     const valor = await (acao as (anterior: null, fd: FormData) => Promise<unknown>)(null, completo);
+    return { tipo: 'respondeu', valor };
+  });
+}
+
+/** `chave` é `arquivo#MÉTODO`. O ruído vai na consulta e nos cabeçalhos. O valor da resposta é o que sai para a rede. */
+export function chamarRota(
+  como: Fixtura,
+  b: Fixtura,
+  chave: string,
+  cabecalhos: Record<string, string> = {},
+): Promise<Resposta> {
+  const [arquivo, metodo] = chave.split('#') as [string, string];
+  return pedir(como, b, arquivo, async () => {
+    const rota = (await carregar(arquivo))[metodo];
+    if (typeof rota !== 'function') throw new Error(`Rota não encontrada: ${chave}`);
+    const ruido = ruidoDe(b);
+    const pedido = new Request(`http://localhost:3000/?${new URLSearchParams(ruido)}`, {
+      method: metodo,
+      headers: { ...ruido, ...cabecalhos },
+    });
+    const resposta = await (rota as (p: Request, c: object) => Promise<Response>)(pedido, {
+      params: Promise.resolve({}),
+    });
+    const valor = {
+      status: resposta.status,
+      cabecalhos: Object.fromEntries(resposta.headers),
+      texto: await resposta.text(),
+    };
     return { tipo: 'respondeu', valor };
   });
 }
@@ -340,18 +401,42 @@ function formatosDoValor(centavos: number): RegExp {
   return new RegExp(`(?<![\\w.,])(?:${formas.map((f) => f.replaceAll('.', '\\.')).join('|')})(?!\\w)`);
 }
 
-/** Marcadores e valores da Família que aparecem na resposta. `enviado` é o único id que o teste mandou no pedido. */
-export function vestigios(de: Fixtura, resposta: Resposta, enviado?: string): string[] {
+/**
+ * Tela que repassa a consulta inteira nos links e nos campos escondidos devolve o ruído que o teste mandou. Sai só o par
+ * exato `chave=valor` do ruído, também dentro de outro endereço (`volta=%2F…`): o mesmo valor em qualquer outro lugar
+ * continua acusado.
+ */
+function semEco(texto: string, dono: Fixtura): string {
+  const pares = Object.entries(ruidoDe(dono)).flatMap(([chave, valor]) => [
+    `${chave}=${valor}`,
+    `${chave}=${encodeURIComponent(valor)}`,
+    encodeURIComponent(`${chave}=${encodeURIComponent(valor)}`),
+    `name="${chave}" value="${valor}"`,
+    `"name":"${chave}","value":"${valor}"`,
+  ]);
+  // Na resposta o texto já passou por `JSON.stringify`: a aspa vem com barra.
+  return pares
+    .flatMap((par) => [par, JSON.stringify(par).slice(1, -1)])
+    .reduce((t, par) => t.replaceAll(par, '<eco>'), texto);
+}
+
+/** Marcadores e valores da Família que aparecem na resposta. `enviados` são os ids que o teste mandou no pedido. */
+export function vestigios(de: Fixtura, resposta: Resposta, enviados: readonly string[] = []): string[] {
   // O JSON escreve a quebra de linha como `\n`, e a letra colada esconderia o valor que vem depois.
   const limpar = (texto: string) =>
-    (enviado ? texto.replaceAll(enviado, '<id enviado>') : texto).replace(/\\[bfnrt]/g, ' ').toLowerCase();
+    enviados
+      .reduce((t, id) => t.replaceAll(id, '<id enviado>'), semEco(texto, de))
+      .replace(/\\[bfnrt]/g, ' ')
+      .toLowerCase();
   const { desfecho, propriedades, console: linhas, revalidados } = resposta;
   const lugares = { resposta: JSON.stringify(desfecho), propriedades, console: linhas, revalidados };
   return Object.entries(lugares).flatMap(([lugar, conteudo]) => {
     const texto = limpar([conteudo].flat().join('\n'));
     return [
       ...de.marcadores.filter((m) => texto.includes(m.toLowerCase())),
-      ...de.valores.filter((v) => formatosDoValor(v).test(texto)).map((v) => `valor ${v}`),
+      ...Object.values(de.valores)
+        .filter((v) => formatosDoValor(v).test(texto))
+        .map((v) => `valor ${v}`),
     ].map((achado) => `${lugar}: ${achado}`);
   });
 }
@@ -359,21 +444,29 @@ export function vestigios(de: Fixtura, resposta: Resposta, enviado?: string): st
 /** Falha inesperada do app e sessão recusada não contam como "id não encontrado". */
 const NUNCA_ACEITAS = ['Não foi possível concluir agora', 'Sua sessão expirou'];
 
-function falhasDeSempre(b: Fixtura, resposta: Resposta, enviado?: string): string[] {
+function falhasDeSempre(b: Fixtura, resposta: Resposta, enviados?: readonly string[]): string[] {
   const { desfecho } = resposta;
-  const falhas = vestigios(b, resposta, enviado).map((v) => `marcador de B em ${v}`);
+  const falhas = vestigios(b, resposta, enviados).map((v) => `marcador de B em ${v}`);
   if (desfecho.tipo === 'quebrou') falhas.push(`erro sem digest conhecido: ${desfecho.erro}`);
   const texto = JSON.stringify(desfecho);
   for (const frase of NUNCA_ACEITAS) if (texto.includes(frase)) falhas.push(`resposta proibida: ${frase}`);
   return falhas;
 }
 
-const mesmaResposta = (um: Resposta, idUm: string, outro: Resposta, idOutro: string) =>
-  JSON.stringify(um).replaceAll(idUm, '<id>') === JSON.stringify(outro).replaceAll(idOutro, '<id>');
+/** O eco do ruído sai antes da troca: ele pode levar o mesmo id que o caso mandou. */
+function mesmaResposta(b: Fixtura, deB: Resposta, idDeB: string, inexistente: Resposta): boolean {
+  const comparavel = ({ desfecho, propriedades, console: linhas, revalidados }: Resposta, id: string) =>
+    [JSON.stringify(desfecho), '#', ...propriedades, '#', ...linhas, '#', ...revalidados]
+      .map((texto) => semEco(texto, b).replaceAll(id, '<id>'))
+      .join('\n');
+  return comparavel(deB, idDeB) === comparavel(inexistente, ID_INEXISTENTE);
+}
 
 type Mudancas = {
   /** tabelas do banco de A que mudam, e só elas */
   muda?: readonly string[];
+  /** tabelas do banco de A que podem mudar ou não: a primeira tela do dia gera fixos e benefícios */
+  podeMudar?: readonly string[];
   /** tabelas do central, fora das linhas de B, que mudam, e só elas */
   mudaNoCentral?: readonly string[];
 };
@@ -381,14 +474,14 @@ type Mudancas = {
 /** Compara os bancos antes e depois de `fn`. O que muda em A e no central tem que ser exatamente o declarado. */
 export async function comparandoBancos(
   mundo: Mundo,
-  { muda = [], mudaNoCentral = [] }: Mudancas,
+  { muda = [], podeMudar = [], mudaNoCentral = [] }: Mudancas,
   fn: () => Promise<string[]>,
 ): Promise<string[]> {
   const antes = await mundo.resumo();
   const falhas = await fn();
   const depois = await mundo.resumo();
   for (const [onde, mudou, esperado] of [
-    ['banco de A', tabelasAlteradas(antes.A, depois.A), muda],
+    ['banco de A', tabelasAlteradas(antes.A, depois.A).filter((t) => !podeMudar.includes(t)), muda],
     ['central fora de B', tabelasAlteradas(antes.centralSemB, depois.centralSemB), mudaNoCentral],
   ] as const) {
     const declarado = [...esperado].sort().join();
@@ -403,29 +496,78 @@ export async function comparandoBancos(
 
 // ─────────── página ───────────
 
+/** Chave do fixture (a Família de quem abre) ou texto fixo. */
+type Preenchimento = Chave | { fixo: string };
+
 export type CasoPagina = {
+  /** o que este caso prova, quando a página tem mais de um */
+  nome?: string;
   /** caminho do `page.tsx`, que também é a chave do caso */
   arquivo: string;
-  /** parte entre colchetes do caminho → chave do fixture */
-  parametros?: Record<string, Chave>;
-  /** textos de A que a tela tem que mostrar, sem o `ZZA-` */
-  mostra: string[];
+  /** parte entre colchetes do caminho → valor */
+  parametros?: Record<string, Preenchimento>;
+  /** parâmetro da consulta (`?nome=`) → valor */
+  consulta?: Record<string, Preenchimento>;
+  /** textos da Família que a tela tem que mostrar, sem o `ZZA-` */
+  mostra?: string[];
+  /** o mesmo, para o que vem do banco central: não muda com o banco da Família, e fica fora da busca cega */
+  mostraDoCentral?: string[];
+  /** valores da Família que a tela tem que mostrar, para tela que só mostra número */
+  mostraValores?: ChaveDeValor[];
+  /** em vez de abrir, manda para este endereço */
+  redireciona?: (f: Fixtura) => string;
+  /** tabelas que a página pode gravar no banco de quem abre (geração diária) */
+  podeMudar?: readonly string[];
+  /** motivo para a tela não mostrar nada de Família nenhuma */
+  semDadoDaFamilia?: string;
 };
 
-/** Id de B = `notFound()`, igual a um id que não existe. Não muda banco nenhum. */
+export const nomeDoCaso = ({ arquivo, nome }: CasoPagina) => (nome ? `${arquivo} (${nome})` : arquivo);
+
+type Lugar = 'parametros' | 'consulta';
+type Ids = Record<Lugar, Consulta>;
+
+function idsDe(f: Fixtura, caso: CasoPagina): Ids {
+  const preencher = (campos: Record<string, Preenchimento> = {}) =>
+    Object.fromEntries(
+      Object.entries(campos).map(([nome, de]) => [nome, typeof de === 'string' ? f.ids[de] : de.fixo]),
+    );
+  return { parametros: preencher(caso.parametros), consulta: preencher(caso.consulta) };
+}
+
+/** Parâmetros com id diferente em A e B: são os que dá para trocar. */
+export function idsParaTrocar({ A, B }: Mundo, caso: CasoPagina) {
+  return (['parametros', 'consulta'] as const).flatMap((lugar) =>
+    Object.entries(caso[lugar] ?? {}).flatMap(([nome, de]) =>
+      typeof de === 'string' && A.ids[de] !== B.ids[de] ? [{ lugar, nome, idDeB: B.ids[de] }] : [],
+    ),
+  );
+}
+
+const abrir = (como: Fixtura, b: Fixtura, caso: CasoPagina, { parametros, consulta }: Ids) =>
+  abrirPagina(como, b, caso.arquivo, parametros, consulta);
+
+/**
+ * Id de B responde igual a um id que não existe. No caminho, é 404. Na consulta, pode ser também a tela de A sem o item.
+ * Nos dois, nada de B aparece e banco nenhum muda fora do que o caso declara.
+ */
 export async function recusasDaPagina(mundo: Mundo, caso: CasoPagina): Promise<string[]> {
+  await mundo.recriar('A');
   const { A, B } = mundo;
-  return comparandoBancos(mundo, {}, async () => {
-    const falhas: string[] = [];
-    const trocas = Object.entries(caso.parametros ?? {}).filter(([, chave]) => A.ids[chave] !== B.ids[chave]);
-    if (trocas.length === 0) falhas.push('caso sem id para trocar');
-    for (const [nome, chave] of trocas) {
-      const abrirCom = (id: string) => abrirPagina(A, B, caso.arquivo, { ...idsDe(A, caso), [nome]: id });
-      const deB = await abrirCom(B.ids[chave]);
+  return comparandoBancos(mundo, { podeMudar: caso.podeMudar }, async () => {
+    const trocas = idsParaTrocar(mundo, caso);
+    const falhas = trocas.length === 0 ? ['caso sem id para trocar'] : [];
+    for (const { lugar, nome, idDeB } of trocas) {
+      const ids = idsDe(A, caso);
+      const abrirCom = (id: string) => abrir(A, B, caso, { ...ids, [lugar]: { ...ids[lugar], [nome]: id } });
+      const deB = await abrirCom(idDeB);
       const inexistente = await abrirCom(ID_INEXISTENTE);
-      const problemas = falhasDeSempre(B, deB, B.ids[chave]);
-      if (deB.desfecho.tipo !== '404') problemas.push(`id de B: esperava 404, veio "${deB.desfecho.tipo}"`);
-      if (!mesmaResposta(deB, B.ids[chave], inexistente, ID_INEXISTENTE)) {
+      const problemas = falhasDeSempre(B, deB, [idDeB]);
+      const { tipo } = deB.desfecho;
+      if (tipo !== '404' && !(lugar === 'consulta' && tipo === 'respondeu')) {
+        problemas.push(`id de B: esperava 404, veio "${tipo}"`);
+      }
+      if (!mesmaResposta(B, deB, idDeB, inexistente)) {
         problemas.push('id de B responde diferente de id inexistente');
       }
       falhas.push(...problemas.map((p) => `[${nome}] ${p}`));
@@ -434,21 +576,88 @@ export async function recusasDaPagina(mundo: Mundo, caso: CasoPagina): Promise<s
   });
 }
 
-/** A mesma página com os ids de A abre, mostra o conteúdo de A e nada de B. */
+/**
+ * Primeiro B abre a página dela, depois A abre a mesma página com os ids de A: cada uma vê o que é seu e nada da outra.
+ * Nessa ordem, um resultado de B guardado em memória sem a Família na chave aparece na tela de A.
+ */
 export async function controleDaPagina(mundo: Mundo, caso: CasoPagina): Promise<string[]> {
+  await mundo.recriar('A');
   const { A, B } = mundo;
-  return comparandoBancos(mundo, {}, async () => {
-    const resposta = await abrirPagina(A, B, caso.arquivo, idsDe(A, caso));
-    const { desfecho } = resposta;
-    const falhas = falhasDeSempre(B, resposta);
-    if (desfecho.tipo !== 'respondeu') return [...falhas, `controle de A: não abriu ("${desfecho.tipo}")`];
-    const faltam = caso.mostra.filter((area) => !String(desfecho.valor).includes(`ZZA-${area}`));
-    return [...falhas, ...faltam.map((area) => `controle de A: a tela não mostra ZZA-${area}`)];
-  });
+  const deB = await abrir(B, B, caso, idsDe(B, caso));
+  const falhas = [...vestigios(A, deB).map((v) => `marcador de A em ${v}`), ...oQueFalta(caso, B, deB)];
+  return [
+    ...falhas.map((f) => `B primeiro: ${f}`),
+    ...(await comparandoBancos(mundo, { podeMudar: caso.podeMudar }, async () => {
+      const deA = await abrir(A, B, caso, idsDe(A, caso));
+      return [...falhasDeSempre(B, deA), ...oQueFalta(caso, A, deA).map((f) => `controle de A: ${f}`)];
+    })),
+  ];
 }
 
-const idsDe = (f: Fixtura, caso: CasoPagina): Consulta =>
-  Object.fromEntries(Object.entries(caso.parametros ?? {}).map(([nome, chave]) => [nome, f.ids[chave]]));
+function oQueFalta(caso: CasoPagina, f: Fixtura, resposta: Resposta): string[] {
+  const { desfecho } = resposta;
+  if (caso.redireciona) {
+    const destino = caso.redireciona(f);
+    const certo = desfecho.tipo === 'redirecionou' && desfecho.destino === destino;
+    return certo ? [] : [`devia ir para ${destino}: ${JSON.stringify(desfecho).slice(0, 200)}`];
+  }
+  if (desfecho.tipo !== 'respondeu') return [`não abriu ("${desfecho.tipo}")`];
+  if (caso.semDadoDaFamilia) {
+    return vestigios(f, resposta).map((v) => `a tela devia ser igual para todos e mostra ${v}`);
+  }
+  const tela = String(desfecho.valor);
+  const { mostra = [], mostraDoCentral = [], mostraValores = [] } = caso;
+  return [
+    ...[...mostra, ...mostraDoCentral]
+      .filter((area) => !tela.includes(`ZZ${f.letra}-${area}`))
+      .map((area) => `ZZ${f.letra}-${area}`),
+    ...mostraValores.filter((v) => !formatosDoValor(f.valores[v]).test(tela)).map((v) => `o valor ${v}`),
+  ].map((falta) => `a tela não mostra ${falta}`);
+}
+
+/** A tela declara o que mostra, ou diz por que não mostra nada. Sem isso, o caso passaria sem provar nada. */
+export function casoVazio(caso: CasoPagina): boolean {
+  const mostra = [caso.mostra, caso.mostraDoCentral, caso.mostraValores].some((marcas) => marcas?.length);
+  return caso.semDadoDaFamilia ? mostra : !mostra && !caso.redireciona;
+}
+
+/** Com o defeito ligado (a página lê o banco de B), quais marcas declaradas no caso a busca NÃO acusa. */
+export async function marcasNaoAcusadas(mundo: Mundo, caso: CasoPagina): Promise<string[]> {
+  const { A, B } = mundo;
+  const resposta = await abrir(A, B, caso, idsDe(B, caso));
+  const enviados = idsParaTrocar(mundo, caso).map(({ idDeB }) => idDeB);
+  const achados = vestigios(B, resposta, enviados);
+  const acusou = (marca: string) => achados.some((a) => a.endsWith(`: ${marca}`));
+  if (caso.redireciona) return achados.length > 0 ? [] : ['o destino'];
+  return [
+    ...(caso.mostra ?? []).map((area) => `ZZB-${area}`),
+    ...(caso.mostraValores ?? []).map((v) => `valor ${B.valores[v]}`),
+  ].filter((marca) => !acusou(marca));
+}
+
+// ─────────── rota ───────────
+
+export type CasoRota = {
+  /** `arquivo#MÉTODO` */
+  rota: string;
+  cabecalhos?: Record<string, string>;
+  /** o que a resposta tem que ser, para saber que a rota rodou até o fim */
+  responde: RegExp;
+};
+
+/** Rota pública não sabe de Família: nenhum marcador, nem de A nem de B, e nada muda. */
+export async function controleDaRota(mundo: Mundo, caso: CasoRota): Promise<string[]> {
+  const { A, B } = mundo;
+  return comparandoBancos(mundo, {}, async () => {
+    const resposta = await chamarRota(A, B, caso.rota, caso.cabecalhos);
+    const texto = JSON.stringify(resposta.desfecho);
+    return [
+      ...falhasDeSempre(B, resposta),
+      ...vestigios(A, resposta).map((v) => `marcador de A em ${v}`),
+      ...(caso.responde.test(texto) ? [] : [`resposta inesperada: ${texto}`]),
+    ];
+  });
+}
 
 // ─────────── ação ───────────
 
@@ -544,9 +753,9 @@ export async function recusasDaAcao(mundo: Mundo, caso: CasoAcao): Promise<strin
     for (const { rotulo, idDeB, comB, comInexistente } of variantes) {
       const deB = await chamarAcao(A, B, caso.acao, comB);
       const inexistente = await chamarAcao(A, B, caso.acao, comInexistente);
-      const problemas = falhasDeSempre(B, deB, idDeB);
+      const problemas = falhasDeSempre(B, deB, [idDeB]);
       if (!recusou(deB.desfecho)) problemas.push(`id de B aceito: ${JSON.stringify(deB.desfecho)}`);
-      if (!mesmaResposta(deB, idDeB, inexistente, ID_INEXISTENTE)) {
+      if (!mesmaResposta(B, deB, idDeB, inexistente)) {
         problemas.push('id de B responde diferente de id inexistente');
       }
       falhas.push(...problemas.map((p) => `[${rotulo}] ${p}`));

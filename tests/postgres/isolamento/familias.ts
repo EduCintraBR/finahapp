@@ -6,7 +6,7 @@
  * `DATABASE_URL` (superusuário) serve para criar, conferir e apagar os bancos temporários.
  */
 import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
@@ -19,13 +19,39 @@ import type { HouseholdResolver } from '@/db/household-db';
 import { applyRoles, ROLES } from '@/db/roles';
 import { seed, seedConfigFromEnv } from '@/db/seed';
 import { today } from '@/domain/dates';
+import { MEDICINE_FORMS } from '@/domain/stock/medicine';
+import { importAccountStatement } from '@/server/account-imports';
+import { createBenefitCard, createBenefitSpend } from '@/server/benefits';
+import { setBudget } from '@/server/budgets';
 import { createCardPurchase } from '@/server/card-purchases';
 import { createCard } from '@/server/cards';
-import { createCategory } from '@/server/categories';
+import { createCategory, createSubcategory } from '@/server/categories';
+import { createCheckpoint } from '@/server/checkpoints';
 import type { ServiceCtx } from '@/server/context';
-import { cardInput, cardPurchaseInput } from '@/server/schemas';
-import { createStockCategory, createStockProduct } from '@/server/stock';
-import { stockProductInput } from '@/server/stock-schemas';
+import { createEntry } from '@/server/entries';
+import { importCardStatement } from '@/server/imports';
+import { createLoan } from '@/server/loans';
+import { createTemplate } from '@/server/recurring';
+import {
+  benefitCardInput,
+  benefitSpendInput,
+  budgetInput,
+  cardInput,
+  cardPurchaseInput,
+  checkpointInput,
+  entryInput,
+  loanInput,
+  templateInput,
+} from '@/server/schemas';
+import {
+  addStockLot,
+  createStockCategory,
+  createStockLocation,
+  createStockPerson,
+  createStockProduct,
+  updateStockProduct,
+} from '@/server/stock';
+import { stockLotInput, stockProductInput } from '@/server/stock-schemas';
 
 export type Letra = 'A' | 'B';
 const LETRAS = ['A', 'B'] as const;
@@ -46,8 +72,29 @@ const CHAVES_PROPRIAS = [
 ] as const;
 /** Linhas com o MESMO UUID em A e B e conteúdo diferente. Id de login nunca repete (é chave no central). */
 const CHAVES_REPETIDAS = ['contaRepetida', 'categoriaRepetida', 'cartaoRepetido', 'produtoRepetido'] as const;
-/** Ids que o serviço gera ao lançar a compra. */
-type ChaveGerada = 'compra' | 'plano' | 'fatura';
+/** Ids que o serviço gera: diferentes em A e B, e ninguém precisa deles fixos. */
+type ChaveGerada =
+  | 'compra'
+  | 'plano'
+  | 'fatura'
+  | 'subcategoria'
+  | 'categoriaReceita'
+  | 'gasto'
+  | 'salario'
+  | 'boleto'
+  | 'luz'
+  | 'renda'
+  | 'assinatura'
+  | 'vale'
+  | 'carteira'
+  | 'mercado'
+  | 'emprestimo'
+  | 'orcamento'
+  | 'extrato'
+  | 'faturaImportada'
+  | 'local'
+  | 'morador'
+  | 'lote';
 type ChaveFixa = (typeof CHAVES_PROPRIAS)[number] | (typeof CHAVES_REPETIDAS)[number];
 export type Chave = ChaveFixa | ChaveGerada;
 
@@ -63,11 +110,52 @@ function idFixo(letra: Letra, chave: ChaveFixa): string {
   return uuid(letra === 'A' ? 'a' : 'b', (CHAVES_PROPRIAS as readonly string[]).indexOf(chave) + 1);
 }
 
-/** Centavos por área: primos entre si, e os de B maiores que qualquer soma dos de A. */
+/** Centavos por área: primos entre si (conferido em `preencher`), e os de B maiores que qualquer soma dos de A. */
 const VALORES = {
-  A: { saldo: 104_003, limite: 121_001, limiteLivre: 133_013, limiteRepetido: 147_011, compra: 1_999 },
-  B: { saldo: 981_011, limite: 924_019, limiteLivre: 812_011, limiteRepetido: 873_017, compra: 765_431 },
+  A: {
+    saldo: 104_003,
+    limite: 121_001,
+    limiteLivre: 133_013,
+    limiteRepetido: 147_011,
+    compra: 1_999,
+    gasto: 2_003,
+    salario: 3_011,
+    boleto: 1_009,
+    luz: 1_103,
+    renda: 1_201,
+    assinatura: 1_301,
+    credito: 1_409,
+    carteira: 1_511,
+    mercado: 607,
+    emprestimo: 1_601,
+    divida: 1_709,
+    orcamento: 1_801,
+    conferencia: 1_901,
+  },
+  B: {
+    saldo: 98_101_103,
+    limite: 924_019,
+    limiteLivre: 812_011,
+    limiteRepetido: 873_017,
+    compra: 765_431,
+    gasto: 701_009,
+    salario: 711_001,
+    boleto: 721_003,
+    luz: 731_033,
+    renda: 741_001,
+    assinatura: 751_001,
+    credito: 771_011,
+    carteira: 781_003,
+    mercado: 601_021,
+    emprestimo: 791_003,
+    divida: 801_001,
+    orcamento: 821_003,
+    conferencia: 831_023,
+  },
 } as const;
+export type ChaveDeValor = keyof (typeof VALORES)['A'];
+
+const maiorDivisorComum = (a: number, b: number): number => (b === 0 ? a : maiorDivisorComum(b, a % b));
 
 export type Fixtura = {
   letra: Letra;
@@ -76,7 +164,7 @@ export type Fixtura = {
   ids: Record<Chave, string>;
   /** Tudo que só existe nesta Família: textos (`ZZA…` ou `ZZB…`), e-mails, banco e ids próprios. */
   marcadores: string[];
-  valores: number[];
+  valores: Record<ChaveDeValor, number>;
 };
 
 const BANCO: Record<Letra, string> = { A: 'hh_iso_a', B: 'hh_iso_b' };
@@ -87,6 +175,8 @@ const BANCOS = [...Object.values(BANCO), ...Object.values(MOLDE), CENTRAL, MOLDE
 
 /** "Agora" do app e do fixture. Cai dentro do período de `tests/fixtures/nubank-card.ofx`. O Postgres segue no dele. */
 const AGORA = new Date('2026-10-20T15:00:00Z');
+/** Dia em que o fixture cadastra fixos e benefícios: os itens de outubro ficam para a primeira tela que abrir. */
+const ANTES_DA_GERACAO = '2026-09-30';
 
 /** Um texto por tabela: `linhas:md5`. */
 type ResumoDoBanco = Record<string, string>;
@@ -277,6 +367,11 @@ async function preencher(letra: Letra, superSql: postgres.Sql, urlDoApp: string)
   const reais = (centavos: number) =>
     `${Math.floor(centavos / 100)},${String(centavos % 100).padStart(2, '0')}`;
   const ids = {} as Record<Chave, string>;
+  const numeros = Object.values(valores);
+  numeros.forEach((um, i) => {
+    const outro = numeros.slice(i + 1).find((n) => maiorDivisorComum(um, n) !== 1);
+    if (outro) throw new Error(`Fixture: os valores ${um} e ${outro} têm divisor comum.`);
+  });
 
   /** Troca o id gerado pelo fixo, na linha e na auditoria dela. Só serve antes de outra linha apontar para ela. */
   async function fixar(tabela: string, chave: ChaveFixa, gerado: string): Promise<string> {
@@ -325,11 +420,16 @@ async function preencher(letra: Letra, superSql: postgres.Sql, urlDoApp: string)
 
     const ctx: ServiceCtx = { db, userId: ids.pessoa, householdId: ids.familia, today: today() };
     const categoria = async (chave: 'categoria' | 'categoriaRepetida', area: string) => {
-      const { id } = await createCategory(ctx, { kind: 'EXPENSE', name: texto(area), aliases: [] });
+      const aliases = [texto(`apelido-${area}`)];
+      const { id } = await createCategory(ctx, { kind: 'EXPENSE', name: texto(area), aliases });
       return fixar('categories', chave, id);
     };
     await categoria('categoria', 'categoria');
     await categoria('categoriaRepetida', 'repetida-categoria');
+    const subcategoria = { parentId: ids.categoria, name: texto('sub'), aliases: [] };
+    ids.subcategoria = (await createSubcategory(ctx, subcategoria)).id;
+    const receita = texto('receita-categoria');
+    ids.categoriaReceita = (await createCategory(ctx, { kind: 'INCOME', name: receita, aliases: [] })).id;
 
     const cartao = async (
       chave: 'cartao' | 'cartaoLivre' | 'cartaoRepetido',
@@ -369,20 +469,168 @@ async function preencher(letra: Letra, superSql: postgres.Sql, urlDoApp: string)
     ids.plano = compra.planId;
     ids.fatura = compra.invoiceId;
 
+    await preencherConta();
+    await preencherMesSeguinte();
+    await preencherImportacoes();
+
     const { id: categoriaCasa } = await createStockCategory(ctx, {
       name: texto('casa-categoria'),
       parentId: null,
     });
     await fixar('stock_categories', 'categoriaCasa', categoriaCasa);
-    const produto = async (chave: 'produto' | 'produtoRepetido', area: string) => {
-      const { id } = await createStockProduct(
-        ctx,
-        stockProductInput.parse({ name: texto(area), categoryId: ids.categoriaCasa, measure: 'UNIT' }),
-      );
-      return fixar('stock_products', chave, id);
+    ids.local = (await createStockLocation(ctx, texto('local'))).id;
+    ids.morador = (await createStockPerson(ctx, texto('morador'))).id;
+    const produto = async (chave: 'produto' | 'produtoRepetido', area: string, mais: object = {}) => {
+      const campos = stockProductInput.parse({
+        name: texto(area),
+        categoryId: ids.categoriaCasa,
+        measure: 'UNIT',
+        ...mais,
+      });
+      const { id } = await createStockProduct(ctx, { ...campos, personIds: [] });
+      await fixar('stock_products', chave, id);
+      // As pessoas apontam para o produto: entram depois do id fixo.
+      if (campos.personIds.length > 0) await updateStockProduct(ctx, ids[chave], campos);
     };
-    await produto('produto', 'produto');
+    await produto('produto', 'produto', {
+      defaultLocationId: ids.local,
+      personIds: [ids.morador],
+      // Abaixo do mínimo: aparece na lista de compras.
+      minText: '5',
+      targetText: '9',
+      isMedicine: 'on',
+      medicineForm: MEDICINE_FORMS[0]!.value,
+      activeIngredient: texto('principio'),
+      strength: texto('dosagem'),
+      notes: texto('bula'),
+    });
     await produto('produtoRepetido', 'repetido-produto');
+    const lote = await addStockLot(
+      ctx,
+      stockLotInput.parse({
+        productId: ids.produto,
+        packages: '2',
+        packageName: texto('embalagem'),
+        locationId: ids.local,
+        entryDate: '2026-10-12',
+        // Vence em menos de 30 dias: aparece no rodízio e no início da Casa.
+        expiryDate: '2026-11-05',
+        notes: texto('nota-do-lote'),
+      }),
+    );
+    ids.lote = lote.id;
+
+    /** Lançamentos da conta, empréstimo, orçamento e conferência de saldo. */
+    async function preencherConta() {
+      const lancar = async (chave: 'gasto' | 'salario' | 'boleto', mais: object) => {
+        const { id } = await createEntry(
+          ctx,
+          entryInput.parse({
+            kind: 'EXPENSE',
+            amount: reais(valores[chave]),
+            description: texto(chave),
+            categoryId: ids.categoria,
+            paymentMethod: 'PIX',
+            date: '2026-10-12',
+            beneficiaryUserId: ids.conjuge,
+            notes: texto(`nota-${chave}`),
+            ...mais,
+          }),
+        );
+        ids[chave] = id;
+      };
+      await lancar('salario', { kind: 'INCOME', categoryId: ids.categoriaReceita });
+      await lancar('gasto', {});
+      await lancar('boleto', { paid: false, date: '2026-10-27', paymentMethod: 'BOLETO' });
+
+      const emprestimo = {
+        name: texto('emprestimo'),
+        lender: texto('credor'),
+        principal: reais(valores.emprestimo),
+        total: reais(valores.divida),
+        installments: 3,
+        receivedDate: '2026-10-08',
+        firstDueDate: '2026-11-10',
+        notes: texto('nota-emprestimo'),
+      };
+      ids.emprestimo = (await createLoan(ctx, loanInput.parse(emprestimo))).id;
+      const orcamento = { categoryId: ids.categoria, amount: reais(valores.orcamento), fromMonth: '2026-10' };
+      ids.orcamento = (await setBudget(ctx, budgetInput.parse(orcamento))).id;
+      const conferencia = { date: '2026-10-10', statementBalance: reais(valores.conferencia) };
+      await createCheckpoint(ctx, checkpointInput.parse(conferencia));
+    }
+
+    /** Fixos, assinatura e cartão de benefícios: deixam a geração diária com o que fazer em outubro. */
+    async function preencherMesSeguinte() {
+      const antes: ServiceCtx = { ...ctx, today: ANTES_DA_GERACAO };
+      const fixo = async (chave: 'luz' | 'renda' | 'assinatura', mais: object) => {
+        const { id } = await createTemplate(
+          antes,
+          templateInput.parse({
+            type: 'FIXED',
+            direction: 'EXPENSE',
+            description: texto(chave),
+            categoryId: ids.categoria,
+            amount: reais(valores[chave]),
+            dayOfMonth: 25,
+            paymentMethod: 'BOLETO',
+            startMonth: '2026-10',
+            ...mais,
+          }),
+        );
+        ids[chave] = id;
+      };
+      await fixo('luz', {});
+      await fixo('renda', { direction: 'INCOME', categoryId: ids.categoriaReceita, paymentMethod: 'PIX' });
+      await fixo('assinatura', { paymentMethod: 'CREDIT_CARD', creditCardId: ids.cartao, dayOfMonth: 17 });
+
+      const vale = {
+        name: texto('vale'),
+        issuer: texto('operadora'),
+        creditRule: 'DAY_OF_MONTH',
+        creditDay: 5,
+        startMonth: '2026-10',
+        wallets: [
+          {
+            name: texto('carteira'),
+            monthlyCredit: reais(valores.credito),
+            openingBalance: reais(valores.carteira),
+          },
+        ],
+      };
+      ids.vale = (await createBenefitCard(antes, benefitCardInput.parse(vale))).id;
+      const [carteira] = await superSql<{ id: string }[]>`SELECT id FROM benefit_wallets`;
+      ids.carteira = carteira!.id;
+      const mercado = {
+        walletId: ids.carteira,
+        amount: reais(valores.mercado),
+        description: texto('mercado'),
+        categoryId: ids.categoria,
+        date: '2026-10-14',
+        notes: texto('nota-mercado'),
+      };
+      ids.mercado = (await createBenefitSpend(ctx, benefitSpendInput.parse(mercado))).transactionId;
+    }
+
+    /** Um extrato e uma fatura esperando revisão. Os arquivos são os dos testes de importação, com nomes e ids da Família. */
+    async function preencherImportacoes() {
+      const arquivo = (nome: string, trecho: string, area: string) => {
+        const original = readFileSync(`tests/fixtures/${nome}`, 'utf8');
+        if (!original.includes(trecho)) throw new Error(`Fixture: "${trecho}" não está em ${nome}.`);
+        return Buffer.from(original.replace(trecho, texto(area)).replaceAll('<FITID>', `<FITID>${letra}`));
+      };
+      const extrato = await importAccountStatement(ctx, {
+        fileName: texto('extrato.ofx'),
+        bytes: arquivo('nubank-account.ofx', 'RECEITA FEDERAL', 'linha-do-extrato'),
+      });
+      ids.extrato = extrato.batchId;
+      const fatura = await importCardStatement(ctx, {
+        cardId: ids.cartao,
+        fileName: texto('fatura.ofx'),
+        bytes: arquivo('nubank-card.ofx', 'Clinica B', 'linha-da-fatura'),
+      });
+      ids.faturaImportada = fatura.batchId;
+    }
   } finally {
     await client.end({ timeout: 5 });
   }
@@ -400,7 +648,7 @@ async function preencher(letra: Letra, superSql: postgres.Sql, urlDoApp: string)
       BANCO[letra],
       ...Object.values(ids).filter((id) => !repetidos.has(id)),
     ],
-    valores: Object.values(valores),
+    valores,
   };
 }
 

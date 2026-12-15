@@ -1,0 +1,82 @@
+/**
+ * Nenhuma página ou rota fica fora da prova de isolamento (EDU-90). Não usa banco: lê `src` e compara com as listas de
+ * casos, nos dois sentidos.
+ */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { casoVazio, nomeDoCaso } from './isolamento/arnes';
+import { PAGINAS, PAGINAS_DISPENSADAS } from './isolamento/casos-paginas';
+import { ROTAS, ROTAS_DISPENSADAS } from './isolamento/casos-rotas';
+import { diferencas, varrer } from './isolamento/varredura';
+
+const paginasComCaso = [...PAGINAS.map((c) => c.arquivo), ...Object.keys(PAGINAS_DISPENSADAS)];
+const rotasComCaso = [...ROTAS.map((c) => c.rota), ...Object.keys(ROTAS_DISPENSADAS)];
+
+describe('varredura: tudo que existe tem caso (EDU-90)', () => {
+  const existe = varrer(process.cwd());
+
+  it('a varredura entende todos os arquivos', () => {
+    expect(existe.falhas).toEqual([]);
+  });
+  it('toda página tem caso ou motivo', () => {
+    expect(diferencas(existe.paginas, paginasComCaso)).toEqual([]);
+  });
+  it('toda rota tem caso ou motivo', () => {
+    expect(diferencas(existe.rotas, rotasComCaso)).toEqual([]);
+  });
+  it.todo('toda ação tem caso ou motivo (etapa 3)');
+
+  it('todo caso declara o que a tela mostra, ou por que não mostra nada', () => {
+    expect(PAGINAS.filter(casoVazio).map(nomeDoCaso)).toEqual([]);
+  });
+  it('cada caso tem nome próprio, e nenhum item está nos casos e nas dispensas', () => {
+    const nomes = [...PAGINAS.map(nomeDoCaso), ...ROTAS.map((c) => c.nome)];
+    expect(nomes.filter((nome, i) => nomes.indexOf(nome) !== i)).toEqual([]);
+    expect(PAGINAS.filter((c) => c.arquivo in PAGINAS_DISPENSADAS)).toEqual([]);
+    expect(ROTAS.filter((c) => c.rota in ROTAS_DISPENSADAS)).toEqual([]);
+  });
+
+  it('M5: página, rota e ação novas sem caso são acusadas pelo nome', () => {
+    const raiz = mkdtempSync(join(tmpdir(), 'edu90-'));
+    const novos = {
+      'src/app/(app)/nova/page.tsx': `export default function Nova() {
+        async function salvar() { 'use server'; }
+        return <form action={salvar} />;
+      }`,
+      'src/app/api/nova/route.ts': 'export const GET = async () => new Response(); export function POST() {}',
+      'src/app/(app)/nova/actions.ts': `'use server';
+        import 'server-only';
+        export type Tipo = string;
+        export async function criar() {}
+        export const apagar = async () => {};
+        export { outra } from './outra';`,
+    };
+    try {
+      for (const [arquivo, conteudo] of Object.entries(novos)) {
+        mkdirSync(dirname(join(raiz, arquivo)), { recursive: true });
+        writeFileSync(join(raiz, arquivo), conteudo);
+      }
+      const extra = varrer(raiz);
+      expect(diferencas([...existe.paginas, ...extra.paginas], paginasComCaso)).toEqual([
+        'sem caso: src/app/(app)/nova/page.tsx',
+      ]);
+      expect(diferencas([...existe.rotas, ...extra.rotas], rotasComCaso)).toEqual([
+        'sem caso: src/app/api/nova/route.ts#GET',
+        'sem caso: src/app/api/nova/route.ts#POST',
+      ]);
+      expect(diferencas(extra.acoes, [])).toEqual([
+        'sem caso: src/app/(app)/nova/actions.ts#criar',
+        'sem caso: src/app/(app)/nova/actions.ts#apagar',
+        'sem caso: src/app/(app)/nova/page.tsx#inline1',
+      ]);
+      expect(extra.falhas).toEqual([expect.stringContaining('src/app/(app)/nova/actions.ts#outra')]);
+    } finally {
+      rmSync(raiz, { recursive: true });
+    }
+    // E o contrário: a página sumiu e o caso ficou.
+    const [primeira, ...resto] = existe.paginas;
+    expect(diferencas(resto, paginasComCaso)).toEqual([`caso sem item no código: ${primeira}`]);
+  });
+});

@@ -1,0 +1,284 @@
+/**
+ * Todas as páginas do app (EDU-90). Uma lista só: a varredura confere que nenhuma ficou de fora, e cada caso roda a recusa,
+ * o controle e a busca cega. `mostra` foi escolhido a partir do que a tela mostra de verdade: pelo menos o item do
+ * endereço, e as listas que a página busca.
+ */
+import type { CasoPagina } from './arnes';
+import type { ChaveDeValor } from './familias';
+import { GERACAO, listaDeCartoes, paginaDoCartao, paginaDoCartaoRepetido } from './casos-cartoes';
+
+const FORMULARIO_VAZIO = 'formulário em branco, sem lista da Família';
+const SO_LINKS = 'só links fixos';
+const SO_REDIRECIONA = 'endereço antigo, só redireciona';
+
+const app = (caminho: string, caso: Omit<CasoPagina, 'arquivo'>): CasoPagina => ({
+  arquivo: `src/app/(app)/${caminho}/page.tsx`,
+  ...caso,
+});
+
+const CASA_TODA = [
+  'casa-categoria',
+  'local',
+  'morador',
+  'produto',
+  'repetido-produto',
+  'principio',
+  'dosagem',
+];
+
+export const PAGINAS: CasoPagina[] = [
+  app('(inicio)', {
+    mostra: ['conta', 'cartao', 'livre', 'salario', 'gasto', 'boleto', 'luz', 'renda', 'emprestimo', 'vale'],
+    mostraValores: ['salario', 'gasto', 'limiteLivre', 'credito', 'divida', 'orcamento'],
+    podeMudar: GERACAO,
+  }),
+  app('ajustes', { mostra: ['conta'], mostraDoCentral: ['pessoa'], mostraValores: ['saldo'] }),
+  app('ajustes/categorias', { redireciona: () => '/categorias', semDadoDaFamilia: SO_REDIRECIONA }),
+  app('beneficios', { redireciona: () => '/cartoes', semDadoDaFamilia: SO_REDIRECIONA }),
+  app('beneficios/[id]', {
+    parametros: { id: 'vale' },
+    mostra: ['vale', 'operadora', 'carteira', 'mercado'],
+    mostraValores: ['credito', 'carteira', 'mercado'],
+    podeMudar: GERACAO,
+  }),
+  app('beneficios/[id]', {
+    nome: 'carteira',
+    parametros: { id: 'vale' },
+    consulta: { carteira: 'carteira' },
+    mostra: ['vale', 'carteira', 'mercado'],
+    podeMudar: GERACAO,
+  }),
+  app('beneficios/novo', { semDadoDaFamilia: FORMULARIO_VAZIO }),
+  listaDeCartoes,
+  paginaDoCartao,
+  paginaDoCartaoRepetido,
+  app('cartoes/[id]/em-andamento', { parametros: { id: 'cartao' }, mostra: ['cartao', 'pessoa', 'conjuge'] }),
+  app('cartoes/[id]/importar', { parametros: { id: 'cartao' }, mostra: ['cartao', 'fatura.ofx'] }),
+  app('cartoes/compras/[planId]', {
+    parametros: { planId: 'plano' },
+    mostra: ['compra', 'cartao', 'categoria', 'pessoa'],
+    mostraValores: ['compra'],
+  }),
+  app('cartoes/faturas/[invoiceId]', {
+    parametros: { invoiceId: 'fatura' },
+    mostra: ['cartao', 'compra', 'categoria'],
+  }),
+  app('cartoes/novo', { semDadoDaFamilia: FORMULARIO_VAZIO }),
+  app('casa', { mostra: ['produto', 'local', 'casa-categoria'] }),
+  app('casa/buscar', { consulta: { q: { fixo: 'ZZ' } }, mostra: CASA_TODA }),
+  app('casa/categorias', { mostra: ['casa-categoria'] }),
+  app('casa/compras', { mostra: ['produto'] }),
+  app('casa/entrada', { mostra: ['produto', 'repetido-produto', 'casa-categoria'] }),
+  app('casa/entrada', {
+    nome: 'produto',
+    consulta: { produto: 'produto' },
+    mostra: ['produto', 'casa-categoria', 'local'],
+  }),
+  app('casa/estoque', { mostra: CASA_TODA }),
+  app('casa/estoque', {
+    nome: 'categoria',
+    consulta: { categoria: 'categoriaCasa' },
+    mostra: ['produto', 'repetido-produto', 'casa-categoria'],
+  }),
+  app('casa/etiquetas', { consulta: { lote: 'lote' }, mostra: ['produto', 'embalagem'] }),
+  app('casa/locais', { mostra: ['local'] }),
+  app('casa/lotes/[id]', {
+    parametros: { id: 'lote' },
+    mostra: ['produto', 'embalagem', 'nota-do-lote', 'local', 'pessoa'],
+  }),
+  app('casa/mais', { semDadoDaFamilia: SO_LINKS }),
+  app('casa/pessoas', { mostra: ['morador'] }),
+  app('casa/produtos/[id]', {
+    parametros: { id: 'produto' },
+    mostra: [
+      'produto',
+      'principio',
+      'dosagem',
+      'nota-do-lote',
+      'casa-categoria',
+      'local',
+      'morador',
+      'pessoa',
+    ],
+  }),
+  app('casa/produtos/[id]', {
+    nome: 'mesmo UUID nas duas',
+    parametros: { id: 'produtoRepetido' },
+    mostra: ['repetido-produto', 'casa-categoria'],
+  }),
+  app('casa/produtos/[id]/editar', {
+    parametros: { id: 'produto' },
+    mostra: ['produto', 'principio', 'dosagem', 'bula', 'casa-categoria', 'local', 'morador'],
+  }),
+  app('casa/produtos/[id]/editar', {
+    nome: 'mesmo UUID nas duas',
+    parametros: { id: 'produtoRepetido' },
+    mostra: ['repetido-produto', 'casa-categoria'],
+  }),
+  app('casa/produtos/novo', { mostra: ['casa-categoria', 'local', 'morador'] }),
+  app('casa/produtos/novo', {
+    nome: 'categoria',
+    consulta: { categoria: 'categoriaCasa' },
+    mostra: ['casa-categoria'],
+  }),
+  app('casa/rodizio', { mostra: ['produto', 'local'] }),
+  app('categorias', {
+    mostra: ['categoria', 'repetida-categoria', 'receita-categoria', 'apelido-categoria'],
+  }),
+  app('categorias/[id]', {
+    parametros: { id: 'categoria' },
+    mostra: ['categoria', 'apelido-categoria', 'sub'],
+  }),
+  app('categorias/[id]', {
+    nome: 'mesmo UUID nas duas',
+    parametros: { id: 'categoriaRepetida' },
+    mostra: ['repetida-categoria', 'apelido-repetida-categoria', 'categoria'],
+  }),
+  app('categorias/nova', { semDadoDaFamilia: FORMULARIO_VAZIO }),
+  app('categorias/subcategorias', { mostra: ['categoria', 'sub'] }),
+  app('categorias/subcategorias/nova', { mostra: ['categoria', 'repetida-categoria', 'receita-categoria'] }),
+  app('categorias/subcategorias/nova', {
+    nome: 'categoria',
+    consulta: { categoria: 'categoria' },
+    mostra: ['categoria'],
+  }),
+  app('conta/conferencia', { mostra: ['pessoa'], mostraValores: ['conferencia'] }),
+  app('emprestimos', { mostra: ['emprestimo', 'credor'], mostraValores: ['divida'] }),
+  app('emprestimos/[id]', {
+    parametros: { id: 'emprestimo' },
+    mostra: ['emprestimo', 'credor', 'nota-emprestimo'],
+    mostraValores: ['emprestimo', 'divida'],
+  }),
+  app('emprestimos/novo', { semDadoDaFamilia: FORMULARIO_VAZIO }),
+  app('fixos', {
+    mostra: ['luz', 'renda', 'assinatura', 'categoria', 'receita-categoria'],
+    mostraValores: ['luz', 'renda', 'assinatura'],
+  }),
+  app('fixos/[id]', { parametros: { id: 'luz' }, mostra: ['luz', 'categoria'], mostraValores: ['luz'] }),
+  app('fixos/novo', { mostra: ['pessoa', 'conjuge'] }),
+  app('importacoes/[batchId]', {
+    nome: 'extrato',
+    parametros: { batchId: 'extrato' },
+    mostra: ['extrato.ofx', 'linha-do-extrato', 'categoria', 'sub', 'cartao', 'pessoa', 'conjuge'],
+  }),
+  app('importacoes/[batchId]', {
+    nome: 'fatura',
+    parametros: { batchId: 'faturaImportada' },
+    mostra: ['fatura.ofx', 'linha-da-fatura', 'categoria', 'sub', 'cartao', 'pessoa', 'conjuge'],
+  }),
+  app('lancamentos', {
+    mostra: ['salario', 'gasto', 'boleto', 'luz', 'renda', 'emprestimo', 'categoria', 'conjuge'],
+    mostraValores: ['salario', 'gasto', 'boleto'],
+    podeMudar: GERACAO,
+  }),
+  app('lancamentos', {
+    nome: 'categoria',
+    consulta: { categoria: 'categoria' },
+    mostra: ['gasto', 'boleto', 'luz'],
+    podeMudar: GERACAO,
+  }),
+  app('lancamentos', {
+    nome: 'quem lançou e de quem é',
+    consulta: { lancou: 'pessoa', dequem: 'conjuge' },
+    mostra: ['salario', 'gasto', 'boleto'],
+    podeMudar: GERACAO,
+  }),
+  app('lancamentos', {
+    nome: 'detalhe',
+    consulta: { detalhe: 'gasto' },
+    mostra: ['gasto', 'nota-gasto'],
+    podeMudar: GERACAO,
+  }),
+  app('lancamentos', {
+    nome: 'busca',
+    consulta: { q: { fixo: 'ZZ' } },
+    mostra: ['salario', 'gasto', 'boleto'],
+    podeMudar: GERACAO,
+  }),
+  app('lancamentos/[id]', {
+    parametros: { id: 'gasto' },
+    mostra: ['gasto', 'nota-gasto', 'categoria', 'pessoa', 'conjuge'],
+    mostraValores: ['gasto'],
+  }),
+  app('lancamentos/[id]', {
+    nome: 'compra no cartão',
+    parametros: { id: 'compra' },
+    redireciona: (f) => `/cartoes/compras/${f.ids.plano}`,
+  }),
+  app('lancamentos/importar', { mostra: ['extrato.ofx'] }),
+  app('lancamentos/novo', { mostra: ['pessoa', 'conjuge'] }),
+  app('lancamentos/novo', {
+    nome: 'cartão e fatura',
+    consulta: { tipo: { fixo: 'cartao' }, cartao: 'cartao', fatura: 'fatura' },
+    mostra: ['cartao', 'pessoa', 'conjuge'],
+  }),
+  app('lancamentos/novo', {
+    nome: 'benefício',
+    consulta: { tipo: { fixo: 'beneficio' }, carteira: 'carteira' },
+    mostra: ['vale', 'carteira'],
+  }),
+  app('lancamentos/novo', {
+    nome: 'receita',
+    consulta: { tipo: { fixo: 'receita' } },
+    mostra: ['pessoa', 'conjuge'],
+  }),
+  app('mais', { semDadoDaFamilia: SO_LINKS }),
+  app('orcamentos', { mostra: ['categoria'], mostraValores: ['orcamento'], podeMudar: GERACAO }),
+  app('orcamentos/[id]', {
+    parametros: { id: 'orcamento' },
+    mostra: ['categoria'],
+    mostraValores: ['orcamento'],
+    podeMudar: GERACAO,
+  }),
+  app('relatorios', { mostra: ['categoria'] }),
+  app('relatorios', {
+    nome: 'filtros',
+    consulta: {
+      visao: { fixo: 'bruto' },
+      lancou: 'pessoa',
+      dequem: 'pessoa',
+      cartao: 'cartao',
+      categoria: 'categoria',
+    },
+    mostraValores: ['compra'],
+  }),
+  app('relatorios/categoria/[id]', {
+    parametros: { id: 'categoria' },
+    mostra: ['categoria', 'gasto', 'boleto', 'mercado'],
+    mostraValores: ['gasto', 'boleto', 'mercado'],
+  }),
+  app('relatorios/categoria/[id]', {
+    nome: 'filtros',
+    parametros: { id: 'categoria' },
+    consulta: { lancou: 'pessoa', dequem: 'pessoa', cartao: 'cartao', sub: 'subcategoria' },
+    mostra: ['categoria', 'sub'],
+  }),
+  app('relatorios/projecao', { mostraValores: ['luz', 'renda', 'assinatura'], podeMudar: GERACAO }),
+  ...(
+    [
+      ['entrou', ['salario', 'receita-categoria'], ['salario']],
+      ['saiu', ['gasto', 'categoria'], ['gasto']],
+      ['a-receber', ['renda', 'receita-categoria'], ['renda']],
+      ['a-pagar', ['boleto', 'luz', 'categoria'], ['boleto', 'luz']],
+    ] satisfies [string, string[], ChaveDeValor[]][]
+  ).map(([tipo, mostra, mostraValores]) =>
+    app('resumo/[tipo]', {
+      nome: tipo,
+      parametros: { tipo: { fixo: tipo } },
+      mostra,
+      mostraValores,
+      podeMudar: GERACAO,
+    }),
+  ),
+  app('resumo/previsto', {
+    mostra: ['conta', 'cartao', 'livre', 'boleto', 'luz', 'renda', 'categoria'],
+    mostraValores: ['saldo', 'boleto', 'luz', 'renda'],
+    podeMudar: GERACAO,
+  }),
+  { arquivo: 'src/app/login/page.tsx', semDadoDaFamilia: 'fora da sessão: pede só e-mail e senha' },
+];
+
+/** Páginas que não rodam → motivo. Outra dispensa precisa do OK do Arquiteto e da Cibersecurity. */
+export const PAGINAS_DISPENSADAS: Record<string, string> = {
+  'src/app/privacy/page.tsx': 'texto fixo, sem sessão e sem banco',
+};

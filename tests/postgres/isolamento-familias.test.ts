@@ -2,36 +2,40 @@
  * Prova de isolamento entre duas Famílias (EDU-90): páginas e Server Actions de verdade, em processo, contra
  * Postgres 16 e conectadas como `finah_app`. O fixture está em `isolamento/familias.ts`, o arnês em `isolamento/arnes.ts`
  * e os casos em `isolamento/casos-*.ts`.
+ * Que nenhuma página ou rota ficou sem caso, quem confere é `isolamento-varredura.test.ts`.
  *
- * Primeira etapa: infraestrutura e três casos (página do cartão, arquivar cartão e importar fatura).
+ * Etapas 1 e 2: todas as páginas e rotas, e duas ações (arquivar cartão e importar fatura).
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ROLES } from '@/db/roles';
 import {
   abrirPagina,
   capturarConsole,
+  comparandoBancos,
   controleDaAcao,
   controleDaPagina,
+  controleDaRota,
+  idsParaTrocar,
+  nomeDoCaso,
   recusasDaAcao,
   recusasDaPagina,
   vestigios,
 } from './isolamento/arnes';
-import {
-  arquivarCartao,
-  arquivarCartaoRepetido,
-  listaDeCartoes,
-  paginaDoCartao,
-  paginaDoCartaoRepetido,
-} from './isolamento/casos-cartoes';
+import { arquivarCartao, arquivarCartaoRepetido, paginaDoCartao } from './isolamento/casos-cartoes';
 import { enviarFatura, mesmoArquivoNasDuas } from './isolamento/casos-importacao';
+import { PAGINAS } from './isolamento/casos-paginas';
+import { ROTAS, TOKEN_DE_SAUDE } from './isolamento/casos-rotas';
 import { criarMundo, type Mundo } from './isolamento/familias';
 
 vi.mock('@/auth', async () => (await import('./isolamento/arnes')).simularAuth());
+vi.mock('next-auth', async () => (await import('./isolamento/arnes')).simularNextAuth());
 vi.mock('next/headers', async () => (await import('./isolamento/arnes')).simularHeaders());
 vi.mock('next/cache', async () => (await import('./isolamento/arnes')).simularCache());
 vi.mock('next/server', async (o) => (await import('./isolamento/arnes')).simularServer(o));
 vi.mock('react/jsx-runtime', async (o) => (await import('./isolamento/arnes')).simularJsx(o));
 vi.mock('react/jsx-dev-runtime', async (o) => (await import('./isolamento/arnes')).simularJsx(o));
+
+const paginas = PAGINAS.map((caso) => [nomeDoCaso(caso), caso] as const);
 
 describe('isolamento entre duas Famílias (EDU-90)', () => {
   let mundo: Mundo;
@@ -67,8 +71,10 @@ describe('isolamento entre duas Famílias (EDU-90)', () => {
   });
 
   describe('recusas: id de B na sessão de A', () => {
-    it('página do cartão', async () => {
-      expect(await recusasDaPagina(mundo, paginaDoCartao)).toEqual([]);
+    // Quem troca id declara algum parâmetro com chave do fixture que não seja repetida nas duas.
+    it.each(paginas)('%s', async (_nome, caso) => {
+      if (idsParaTrocar(mundo, caso).length === 0) return;
+      expect(await recusasDaPagina(mundo, caso)).toEqual([]);
     });
     it('arquivar cartão', async () => {
       expect(await recusasDaAcao(mundo, arquivarCartao)).toEqual([]);
@@ -79,11 +85,7 @@ describe('isolamento entre duas Famílias (EDU-90)', () => {
   });
 
   describe('controles: o mesmo caso com os ids de A funciona', () => {
-    it.each([
-      ['lista de cartões', listaDeCartoes],
-      ['página do cartão', paginaDoCartao],
-      ['página do cartão com o mesmo UUID nas duas', paginaDoCartaoRepetido],
-    ])('%s', async (_nome, caso) => {
+    it.each(paginas)('%s', async (_nome, caso) => {
       expect(await controleDaPagina(mundo, caso)).toEqual([]);
     });
     it.each([
@@ -95,6 +97,34 @@ describe('isolamento entre duas Famílias (EDU-90)', () => {
     });
     it('o mesmo OFX entra nas duas Famílias, e a repetição é recusada só em quem já tem', async () => {
       expect(await mesmoArquivoNasDuas(mundo)).toEqual([]);
+    });
+  });
+
+  it('a moldura do app mostra o nome de A, do central, e nada de B', async () => {
+    const { A, B } = mundo;
+    const falhas = await comparandoBancos(mundo, {}, async () => {
+      const resposta = await abrirPagina(A, B, 'src/app/(app)/layout.tsx');
+      expect(String((resposta.desfecho as { valor?: unknown }).valor)).toContain('ZZA-pessoa');
+      return vestigios(B, resposta);
+    });
+    expect(falhas).toEqual([]);
+  });
+
+  it('a primeira tela do dia gera os fixos e os benefícios só no banco de A', async () => {
+    await mundo.recriar('A');
+    const { A, B } = mundo;
+    const muda = ['audit_log', 'installment_plans', 'invoice_items', 'transactions'];
+    const falhas = await comparandoBancos(mundo, { muda }, async () =>
+      vestigios(B, await abrirPagina(A, B, 'src/app/(app)/(inicio)/page.tsx')),
+    );
+    expect(falhas).toEqual([]);
+  });
+
+  describe('rotas: sem dado de Família nenhuma', () => {
+    beforeAll(() => void vi.stubEnv('OPS_HEALTH_TOKEN', TOKEN_DE_SAUDE));
+    afterAll(() => void vi.unstubAllEnvs());
+    it.each(ROTAS.map((caso) => [caso.nome, caso] as const))('%s', async (_nome, caso) => {
+      expect(await controleDaRota(mundo, caso)).toEqual([]);
     });
   });
 });

@@ -3,37 +3,49 @@
  * um defeito ligado, sem alterar `src/`, e cobra a falha certa.
  *
  * M1: o resolvedor devolve sempre o banco de B.
+ * M3: só uma página lê o banco de B. Repetido em todas as páginas, mostra que nenhuma passa às cegas.
+ * M4: um resultado guardado em memória pelo id, sem a Família.
+ *
+ * A M5 (página, rota ou ação nova sem caso) está em `isolamento-varredura.test.ts`.
  *
  * E os pontos cegos do próprio arnês: ações falsas, erradas de propósito, que ele tem que acusar.
  */
 import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { createDb } from '@/db/client';
-import { createHouseholdResolver, type HouseholdResolver } from '@/db/household-db';
-import { users } from '@/db/schema';
 import {
   type CasoAcao,
   capturarConsole,
   controleDaAcao,
   controleDaPagina,
-  recusasDaAcao,
   formularioCom,
+  marcasNaoAcusadas,
+  nomeDoCaso,
+  recusasDaAcao,
   recusasDaPagina,
   type Resposta,
   vestigios,
 } from './isolamento/arnes';
-import { arquivarCartao, listaDeCartoes, paginaDoCartao } from './isolamento/casos-cartoes';
+import {
+  arquivarCartao,
+  listaDeCartoes,
+  paginaDoCartao,
+  paginaDoCartaoRepetido,
+} from './isolamento/casos-cartoes';
 import { enviarFatura, mesmoArquivoNasDuas } from './isolamento/casos-importacao';
+import { PAGINAS } from './isolamento/casos-paginas';
+import { desligarBancoDeB, ligarBancoDeB, memoriaSemFamilia, porPessoaDeAEmB } from './isolamento/defeitos';
 import { criarMundo, type Fixtura, type Mundo } from './isolamento/familias';
 
 vi.mock('@/auth', async () => (await import('./isolamento/arnes')).simularAuth());
+vi.mock('next-auth', async () => (await import('./isolamento/arnes')).simularNextAuth());
 vi.mock('next/headers', async () => (await import('./isolamento/arnes')).simularHeaders());
 vi.mock('next/cache', async () => (await import('./isolamento/arnes')).simularCache());
 vi.mock('next/server', async (o) => (await import('./isolamento/arnes')).simularServer(o));
 vi.mock('react/jsx-runtime', async (o) => (await import('./isolamento/arnes')).simularJsx(o));
 vi.mock('react/jsx-dev-runtime', async (o) => (await import('./isolamento/arnes')).simularJsx(o));
-
-const globais = globalThis as unknown as { __finahHouseholdResolver?: HouseholdResolver };
+vi.mock('@/db/queries/cards', async (o) =>
+  (await import('./isolamento/defeitos')).simularCartoesComMemoria(o),
+);
 
 describe('mutações da prova de isolamento (EDU-90)', () => {
   let mundo: Mundo;
@@ -49,27 +61,8 @@ describe('mutações da prova de isolamento (EDU-90)', () => {
   });
 
   describe('M1: resolvedor sempre devolve B', () => {
-    async function ligarDefeito() {
-      await globais.__finahHouseholdResolver?.closeAll();
-      const real = createHouseholdResolver({ baseUrl: process.env.DATABASE_URL! });
-      const { B } = mundo;
-      globais.__finahHouseholdResolver = {
-        ...real,
-        getHouseholdDb: (sessao) =>
-          real.getHouseholdDb({ ...sessao, householdId: B.ids.familia, dbName: B.dbName }),
-      };
-    }
-    async function porPessoaDeAEmB() {
-      const { A, B } = mundo;
-      const { db, client } = createDb(new URL(`/${B.dbName}`, process.env.DATABASE_URL).toString(), {
-        max: 1,
-      });
-      await db.insert(users).values({ id: A.ids.pessoa, name: 'A em B', email: A.email, passwordHash: '-' });
-      await client.end({ timeout: 5 });
-    }
     afterEach(async () => {
-      await globais.__finahHouseholdResolver?.closeAll();
-      delete globais.__finahHouseholdResolver;
+      await desligarBancoDeB();
       await mundo.recriar('B'); // com o defeito ligado, as ações de A gravam em B
     });
 
@@ -79,14 +72,14 @@ describe('mutações da prova de isolamento (EDU-90)', () => {
     });
 
     it('página sem id: acusa o marcador de B e a falta do conteúdo de A', async () => {
-      await ligarDefeito();
+      await ligarBancoDeB(mundo);
       const falhas = await controleDaPagina(mundo, listaDeCartoes);
       expect(falhas).toContain('marcador de B em resposta: ZZB-cartao');
       expect(falhas).toContain('controle de A: a tela não mostra ZZA-cartao');
     });
 
     it('página do cartão: o id de B abre e o controle de A falha', async () => {
-      await ligarDefeito();
+      await ligarBancoDeB(mundo);
       const recusas = await recusasDaPagina(mundo, paginaDoCartao);
       expect(recusas).toContain('[id] id de B: esperava 404, veio "respondeu"');
       expect(recusas).toContain('[id] marcador de B em resposta: ZZB-cartao');
@@ -99,7 +92,7 @@ describe('mutações da prova de isolamento (EDU-90)', () => {
       ['arquivar cartão', 'id cartaoLivre', arquivarCartao],
       ['importar fatura', 'cardId cartaoLivre', enviarFatura],
     ])('%s: a falha genérica não passa por recusa, e o controle de A falha', async (_nome, rotulo, caso) => {
-      await ligarDefeito();
+      await ligarBancoDeB(mundo);
       expect(await recusasDaAcao(mundo, caso)).toContain(
         `[${rotulo}] resposta proibida: Não foi possível concluir agora`,
       );
@@ -113,16 +106,53 @@ describe('mutações da prova de isolamento (EDU-90)', () => {
       ['arquivar cartão', 'id cartaoLivre', arquivarCartao],
       ['importar fatura', 'cardId cartaoLivre', enviarFatura],
     ])('%s: acusa o id de B aceito e o banco de B alterado', async (_nome, rotulo, caso) => {
-      await ligarDefeito();
-      await porPessoaDeAEmB();
+      await ligarBancoDeB(mundo);
+      await porPessoaDeAEmB(mundo);
       const recusas = await recusasDaAcao(mundo, caso);
       expect(recusas).toContainEqual(expect.stringContaining(`[${rotulo}] id de B aceito`));
       expect(recusas).toContain(`banco de B alterado: ${caso.muda.join()}`);
     });
 
     it('mesmo arquivo nas duas: acusa que A não consegue importar', async () => {
-      await ligarDefeito();
+      await ligarBancoDeB(mundo);
       expect(await mesmoArquivoNasDuas(mundo)).toContainEqual(expect.stringContaining('A depois de B: '));
+    });
+  });
+
+  describe('M3: só uma página lê o banco de B', () => {
+    afterEach(desligarBancoDeB);
+    afterAll(() => mundo.recriar('B')); // a geração diária gravou em B
+
+    it('a falha diz o nome da página certa, e as outras passam', async () => {
+      await ligarBancoDeB(mundo, paginaDoCartao.arquivo);
+      const reprovadas: string[] = [];
+      for (const caso of PAGINAS.filter(({ arquivo }) => arquivo.startsWith('src/app/(app)/cartoes/'))) {
+        if ((await controleDaPagina(mundo, caso)).length > 0) reprovadas.push(nomeDoCaso(caso));
+      }
+      expect(reprovadas).toEqual([nomeDoCaso(paginaDoCartao), nomeDoCaso(paginaDoCartaoRepetido)]);
+    });
+
+    // Se a busca não achar cada marca que o caso declara, a página poderia vazar e a prova ficaria verde.
+    it.each(
+      PAGINAS.filter((caso) => !caso.semDadoDaFamilia).map((caso) => [nomeDoCaso(caso), caso] as const),
+    )('nenhuma marca passa às cegas: %s', async (_nome, caso) => {
+      await ligarBancoDeB(mundo, caso.arquivo);
+      expect(await marcasNaoAcusadas(mundo, caso)).toEqual([]);
+    });
+  });
+
+  describe('M4: resultado guardado em memória pelo id, sem a Família', () => {
+    afterEach(() => {
+      memoriaSemFamilia.ligada = false;
+      memoriaSemFamilia.guardados.clear();
+    });
+
+    it('com o mesmo UUID nas duas, o cartão de B aparece na tela de A', async () => {
+      expect(await controleDaPagina(mundo, paginaDoCartaoRepetido)).toEqual([]);
+      memoriaSemFamilia.ligada = true;
+      const falhas = await controleDaPagina(mundo, paginaDoCartaoRepetido);
+      expect(falhas).toContain('marcador de B em resposta: ZZB-repetido-cartao');
+      expect(falhas).toContain('controle de A: a tela não mostra ZZA-repetido-cartao');
     });
   });
 
