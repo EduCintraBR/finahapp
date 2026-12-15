@@ -13,7 +13,7 @@ import { DEFAULT_TZ, today } from '@/domain/dates';
 import { generateBenefitCredits } from '@/server/benefits';
 import { generateOccurrences } from '@/server/recurring';
 import { createHeartbeatMonitor, gracefulWatchdogExit, HEARTBEAT_CRON, heartbeatConfig } from './heartbeat';
-import { forEachHousehold, listWorkerHouseholds } from './household-dbs';
+import { forEachHousehold, listWorkerHouseholds, readWorkerHousehold } from './household-dbs';
 import { jobData } from './job-data';
 import { generateHousehold, resolveWorkerJobsStatusFile, runGenerationJob } from './jobs-status';
 
@@ -80,6 +80,7 @@ await boss.work(GENERATE, async () => {
     runAll: async () =>
       forEachHousehold({
         households: await listWorkerHouseholds(central),
+        reload: (householdId) => readWorkerHousehold(central, householdId),
         baseUrl: url,
         run: (db, householdId) =>
           generateHousehold(householdId, {

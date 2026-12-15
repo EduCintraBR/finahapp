@@ -369,9 +369,15 @@ export default defineConfig([
               message: DOMAIN_MESSAGE,
             },
             { target: STOCK_FILES, from: FINANCE_FILES, message: STOCK_MESSAGE },
+            // Só o entrypoint do worker (e o teste do helper) importa o helper; e ninguém importa o entrypoint, para
+            // ele não servir de atalho com uma reexportação.
             {
-              target: ['src/app', 'src/components', 'src/server', 'src/db', 'src/proxy.ts', 'src/auth.ts'],
-              from: 'src/worker/household-dbs.ts',
+              target: [
+                'src/!(worker)/**/*',
+                'src/*.{ts,tsx}',
+                'src/worker/!(index|household-dbs|household-dbs.test).{ts,tsx}',
+              ],
+              from: ['src/worker/household-dbs.ts', 'src/worker/index.ts'],
               message: WORKER_DB_MESSAGE,
             },
           ],

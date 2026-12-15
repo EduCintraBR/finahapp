@@ -32,7 +32,7 @@ import { LoginRateLimiter } from '@/server/auth/rate-limit';
 import { deriveKeys } from '@/server/auth/secret-box';
 import { validSession } from '@/server/auth/session-check';
 import { totpCode, totpStep } from '@/server/auth/totp';
-import { forEachHousehold, listWorkerHouseholds } from '@/worker/household-dbs';
+import { forEachHousehold, listWorkerHouseholds, readWorkerHousehold } from '@/worker/household-dbs';
 
 if (existsSync('.env')) process.loadEnvFile('.env');
 
@@ -1006,30 +1006,37 @@ describe('banco central e permissões C1 (EDU-80)', () => {
     });
 
     it('forEachHousehold como finah_app: Família real roda; banco que não existe falha sozinho', async () => {
+      const missingId = '00000000-0000-4000-8000-0000000000e1';
+      const centralAsApp = drizzle(appDb, { schema: centralSchema }) as never;
       const logs: string[] = [];
-      const runs = await forEachHousehold({
-        households: [
-          {
-            householdId: '00000000-0000-4000-8000-0000000000e1',
-            dbName: 'hh_edu85_nao_existe',
-            status: 'active',
+      try {
+        await central`
+          INSERT INTO households (id, db_name, status) VALUES (${missingId}, 'hh_edu85_nao_existe', 'active')
+        `;
+        await central`UPDATE households SET status = 'blocked' WHERE id = ${householdId}`;
+        const runs = await forEachHousehold({
+          households: [{ householdId: missingId }, { householdId }],
+          reload: (id) => readWorkerHousehold(centralAsApp, id),
+          baseUrl: urlFor(CENTRAL, ROLES.app, APP_PASS),
+          run: async (db) => {
+            const rows = await db.execute(
+              dsql`SELECT current_database() AS d, current_user AS u, current_setting('statement_timeout') AS t`,
+            );
+            return { ...(rows as unknown as { d: string; u: string; t: string }[])[0] };
           },
-          { householdId, dbName: FAMILY, status: 'blocked' },
-        ],
-        baseUrl: urlFor(CENTRAL, ROLES.app, APP_PASS),
-        run: async (db) => {
-          const rows = await db.execute(dsql`SELECT current_database() AS d, current_user AS u`);
-          return { ...(rows as unknown as { d: string; u: string }[])[0] };
-        },
-        log: (l) => logs.push(l),
-      });
-      expect(runs).toEqual([
-        { householdId: '00000000-0000-4000-8000-0000000000e1', ok: false },
-        { householdId, ok: true, value: { d: FAMILY, u: ROLES.app } },
-      ]);
-      expect(logs).toHaveLength(1);
-      expect(logs[0]).not.toContain('hh_edu85_nao_existe');
-      expect(logs[0]).not.toContain(APP_PASS);
+          log: (l) => logs.push(l),
+        });
+        expect(runs).toEqual([
+          { householdId: missingId, ok: false },
+          { householdId, ok: true, value: { d: FAMILY, u: ROLES.app, t: '1min' } },
+        ]);
+        expect(logs).toHaveLength(1);
+        expect(logs[0]).not.toContain('hh_edu85_nao_existe');
+        expect(logs[0]).not.toContain(APP_PASS);
+      } finally {
+        await central`DELETE FROM households WHERE id = ${missingId}`;
+        await central`UPDATE households SET status = 'active' WHERE id = ${householdId}`;
+      }
     });
   });
 

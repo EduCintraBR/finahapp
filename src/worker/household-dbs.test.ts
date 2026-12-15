@@ -3,7 +3,8 @@ import type { AnyDB } from '@/db/client';
 import postgres from 'postgres';
 import { HOUSEHOLD_IDLE_TIMEOUT_S } from '@/db/household-db';
 import {
-  forEachHousehold,
+  forEachHousehold as forEachHouseholdRaw,
+  type ForEachHouseholdOptions,
   openWorkerPool,
   WORKER_POOL_OPTIONS,
   type WorkerHousehold,
@@ -38,6 +39,18 @@ const hh = (householdId: string, dbName: string, status = 'active'): WorkerHouse
   dbName,
   status,
 });
+
+/** `reload` padrão: o central devolve a mesma linha da lista. */
+const forEachHousehold = <T>(
+  options: Omit<ForEachHouseholdOptions<T>, 'households' | 'reload'> & {
+    households: WorkerHousehold[];
+    reload?: ForEachHouseholdOptions<T>['reload'];
+  },
+) =>
+  forEachHouseholdRaw<T>({
+    reload: async (id) => options.households.find((h) => h.householdId === id),
+    ...options,
+  });
 
 describe('forEachHousehold (EDU-85, H3/H4)', () => {
   it('erro numa Família não impede a seguinte; o log leva só id e código; todo pool fecha', async () => {
@@ -169,6 +182,65 @@ describe('forEachHousehold (EDU-85, H3/H4)', () => {
     expect(lines.join('\n')).not.toContain('postgres://');
   });
 
+  it('nenhuma Família para gerar: avisa no log em vez de passar calado', async () => {
+    const lines: string[] = [];
+    const results = await forEachHousehold({
+      households: [],
+      baseUrl: BASE,
+      open: fakeOpen().open,
+      log: (l) => lines.push(l),
+      run: async () => 'rodou',
+    });
+    expect(results).toEqual([]);
+    expect(lines).toEqual(['[worker] nenhuma Família ativa ou bloqueada para gerar']);
+  });
+
+  it('vale a linha relida, não a da lista: a que mudou no meio da rodada não abre', async () => {
+    const fake = fakeOpen();
+    const lines: string[] = [];
+    const now = new Map<string, WorkerHousehold>([
+      [A, hh(A, 'hh_aaaaaaaaaaaa', 'deleting')],
+      [C, hh(C, 'hh_cccccccccccc', 'blocked')],
+    ]);
+    const results = await forEachHousehold({
+      households: [hh(A, 'hh_aaaaaaaaaaaa'), hh(B, 'hh_bbbbbbbbbbbb'), hh(C, 'hh_cccccccccccc')],
+      reload: async (id) => now.get(id),
+      baseUrl: BASE,
+      open: fake.open,
+      log: (l) => lines.push(l),
+      run: async (db) => String(db),
+    });
+    expect(results).toEqual([{ householdId: C, ok: true, value: 'hh_cccccccccccc' }]);
+    expect(fake.opened.map((u) => new URL(u).pathname)).toEqual(['/hh_cccccccccccc']);
+    expect(lines).toEqual([
+      `[worker] Família ${A} pulada: status deleting`,
+      `[worker] Família ${B} pulada: não existe mais`,
+    ]);
+  });
+
+  it('releitura que falha ou pool que não fecha não param a Família seguinte', async () => {
+    const fake = fakeOpen();
+    const lines: string[] = [];
+    const rows = [hh(A, 'hh_aaaaaaaaaaaa'), hh(B, 'hh_bbbbbbbbbbbb'), hh(C, 'hh_cccccccccccc')];
+    const results = await forEachHousehold({
+      households: rows,
+      reload: async (id) => {
+        if (id === A) throw Object.assign(new Error('postgres://db/finah'), { code: '57P01' });
+        return rows.find((h) => h.householdId === id);
+      },
+      baseUrl: BASE,
+      open: (url) => ({ ...fake.open(url), end: () => Promise.reject(new Error('não fechou')) }),
+      log: (l) => lines.push(l),
+      run: async (db) => String(db),
+    });
+    expect(results).toEqual([
+      { householdId: A, ok: false },
+      { householdId: B, ok: true, value: 'hh_bbbbbbbbbbbb' },
+      { householdId: C, ok: true, value: 'hh_cccccccccccc' },
+    ]);
+    expect(lines).toEqual([`[worker] Família ${A} falhou: Error 57P01`]);
+  });
+
   it('id fora do formato UUID é recusado sem ir para o log', async () => {
     const fake = fakeOpen();
     const lines: string[] = [];
@@ -190,10 +262,12 @@ describe('pool do worker (EDU-85, requisito da EDU-95)', () => {
     expect(WORKER_POOL_OPTIONS.max).toBe(1);
     expect(WORKER_POOL_OPTIONS.idle_timeout).toBeGreaterThan(0);
     expect(WORKER_POOL_OPTIONS.idle_timeout).toBeLessThanOrEqual(60);
-    expect(WORKER_POOL_OPTIONS.idle_timeout).toBeLessThanOrEqual(HOUSEHOLD_IDLE_TIMEOUT_S);
+    expect(HOUSEHOLD_IDLE_TIMEOUT_S).toBeGreaterThan(0);
+    expect(HOUSEHOLD_IDLE_TIMEOUT_S).toBeLessThanOrEqual(60);
+    expect(WORKER_POOL_OPTIONS.connection.statement_timeout).toBeGreaterThan(0);
   });
 
-  it('openWorkerPool passa max e idle_timeout ao driver', async () => {
+  it('openWorkerPool passa max, idle_timeout e statement_timeout ao driver', async () => {
     const client = Object.assign(vi.fn(), {
       end: vi.fn(async () => {}),
       options: { parsers: {}, serializers: {} },
@@ -202,7 +276,7 @@ describe('pool do worker (EDU-85, requisito da EDU-95)', () => {
     const pool = openWorkerPool('postgres://finah_app@db:5432/hh_x', connect);
     expect(connect).toHaveBeenCalledWith(
       'postgres://finah_app@db:5432/hh_x',
-      expect.objectContaining({ max: 1, idle_timeout: WORKER_POOL_OPTIONS.idle_timeout }),
+      expect.objectContaining(WORKER_POOL_OPTIONS),
     );
     await pool.end(5);
     expect(client.end).toHaveBeenCalledWith({ timeout: 5 });

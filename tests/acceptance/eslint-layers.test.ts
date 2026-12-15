@@ -264,6 +264,14 @@ describe('camadas no ESLint', { timeout: 60_000 }, () => {
       ['src/server/entries.ts', "import { forEachHousehold } from '@/worker/household-dbs';"],
       ['src/components/entries/x-fake.tsx', "import { forEachHousehold } from '@/worker/household-dbs';"],
       ['src/db/household-db.ts', "import { forEachHousehold } from '../worker/household-dbs';"],
+      ['src/lib/utils.ts', "import { forEachHousehold } from '@/worker/household-dbs';"],
+      ['src/hooks/x-fake.ts', "import { forEachHousehold } from '@/worker/household-dbs';"],
+      ['src/importers/ofx.ts', "import { forEachHousehold } from '@/worker/household-dbs';"],
+      ['src/proxy.ts', "import { forEachHousehold } from '@/worker/household-dbs';"],
+      // Reexportação: nem outro arquivo do worker, nem o entrypoint servem de atalho.
+      ['src/worker/jobs-status.ts', "export { forEachHousehold } from './household-dbs';"],
+      ['src/worker/x-fake.ts', "export * from './household-dbs';"],
+      ['src/server/entries.ts', "import { forEachHousehold } from '@/worker/index';"],
     ])('H3 · bancos das Famílias por id só no worker: recusa %s: %s', (file, code) =>
       expectRefused(file, code, 'import/no-restricted-paths'),
     );
