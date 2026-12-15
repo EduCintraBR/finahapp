@@ -13,6 +13,7 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog';
 import type { FilterOption } from '@/components/ui/filter-chip';
+import { cn } from '@/lib/utils';
 
 export type FilterGroup = {
   label: string;
@@ -51,13 +52,17 @@ export function MoreFilters({ groups }: { groups: FilterGroup[] }) {
               <h3 className="text-sm font-medium text-muted-foreground">{g.label}</h3>
               <ul className="flex flex-wrap gap-2">
                 {g.options.map((o) => (
-                  <li key={o.href}>
+                  <li key={o.href} className="max-w-full">
                     <DialogClose asChild>
                       <Link
                         href={o.href}
                         scroll={false}
                         aria-current={o.active ? 'true' : undefined}
-                        className={chipVariants({ active: o.active })}
+                        // nome longo quebra linha em vez de sair do painel (EDU-107)
+                        className={cn(
+                          chipVariants({ active: o.active }),
+                          'h-auto min-h-9 max-w-full py-1.5 break-words whitespace-normal',
+                        )}
                       >
                         {o.label}
                       </Link>
