@@ -15,10 +15,10 @@ import { pathToFileURL } from 'node:url';
 import postgres from 'postgres';
 import {
   applyCentralGrants,
-  assertDatabaseName,
   CENTRAL_DB,
   ensureCentralDatabase,
   restrictSystemDatabases,
+  sanitizeDatabaseUrl,
 } from './central';
 import { sanitizeErrorMessage } from './roles';
 
@@ -29,11 +29,9 @@ export function isCentralStep(value: string | undefined): value is CentralStep {
   return (CENTRAL_STEPS as readonly string[]).includes(value ?? '');
 }
 
-/** A mesma URL (usuário, senha, host), apontando para o banco `name`. */
+/** A mesma URL (usuário, senha, host), apontando para o banco `name`, com query params validados/limpos. */
 export function centralDatabaseUrl(url: string, name: string = CENTRAL_DB): string {
-  const u = new URL(url);
-  u.pathname = `/${assertDatabaseName(name)}`;
-  return u.toString();
+  return sanitizeDatabaseUrl(url, name);
 }
 
 async function tableExists(sql: postgres.Sql, qualifiedName: string): Promise<boolean> {

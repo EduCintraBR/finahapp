@@ -1,8 +1,8 @@
 import { auth } from '@/auth';
 import { getCentralDb } from '@/db/central-client';
-import { getDb } from '@/db/client';
+import { getHouseholdDb } from '@/db/household-db';
 import { today } from '@/domain/dates';
-import { assertActiveHousehold, validSession, type ValidSession } from './auth/session-check';
+import { validSession, type ValidSession } from './auth/session-check';
 import { type ServiceCtx, UserError } from './context';
 
 export type SessionUser = ValidSession;
@@ -20,9 +20,11 @@ export async function requireCurrentUser(): Promise<SessionUser> {
   return user;
 }
 
-/** Contexto de serviço da requisição atual: usuário da sessão, Família ativa, banco e hoje (America/Sao_Paulo). */
+/**
+ * Contexto de serviço da requisição atual: usuário da sessão, banco da Família e hoje (America/Sao_Paulo).
+ * Família fora de `active` é recusada pelo resolvedor (`HouseholdUnavailableError`).
+ */
 export async function getServiceCtx(): Promise<ServiceCtx> {
   const user = await requireCurrentUser();
-  assertActiveHousehold(user);
-  return { db: getDb(), userId: user.id, householdId: user.householdId, today: today() };
+  return { db: await getHouseholdDb(user), userId: user.id, householdId: user.householdId, today: today() };
 }
