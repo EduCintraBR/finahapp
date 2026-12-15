@@ -6,11 +6,13 @@ import {
   APP_CONNECTION_BUDGET,
   createHouseholdResolver,
   HOUSEHOLD_POOL_MAX,
+  HouseholdMaintenanceError,
   type HouseholdPool,
   HouseholdUnavailableError,
   MAX_HOUSEHOLD_POOLS,
 } from './household-db';
 import { CENTRAL_POOL_MAX } from './central-client';
+import { EXPECTED_SCHEMA_VERSION } from './schema-version';
 
 const BASE_URL = 'postgres://finah_app:segredo-de-teste@db:5432/finah';
 
@@ -22,7 +24,7 @@ function session(n: number, over: Partial<ValidSession> = {}): ValidSession {
     householdId: `familia-${n}`,
     dbName: `hh_teste_${n}`,
     householdStatus: 'active',
-    schemaVersion: null,
+    schemaVersion: EXPECTED_SCHEMA_VERSION,
     ...over,
   };
 }
@@ -216,5 +218,70 @@ describe('getHouseholdDb (EDU-83)', () => {
     expect(url.pathname).toBe('/hh_teste_1');
     expect(url.search).toBe('?sslmode=require&connect_timeout=5');
     expect(url.hash).toBe('');
+  });
+});
+
+describe('getHouseholdDb · Família em manutenção (EDU-128)', () => {
+  it.each([null, '0000_versao_antiga', `${EXPECTED_SCHEMA_VERSION}_x`, ''])(
+    'M1 · versão %j diferente da imagem: recusa sem abrir pool',
+    async (schemaVersion) => {
+      const { resolver, open } = setup();
+      const err = await resolver.getHouseholdDb(session(1, { schemaVersion })).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(HouseholdMaintenanceError);
+      expect(err).toBeInstanceOf(HouseholdUnavailableError);
+      expect(err).toBeInstanceOf(UserError);
+      expect(open).not.toHaveBeenCalled();
+      expect(resolver.size()).toBe(0);
+    },
+  );
+
+  it('M1 · com o cache quente, Família que fica atrasada sai do cache e o pool fecha', async () => {
+    const { resolver, open, opened } = setup();
+    await resolver.getHouseholdDb(session(1));
+    expect(resolver.size()).toBe(1);
+
+    await expect(resolver.getHouseholdDb(session(1, { schemaVersion: null }))).rejects.toBeInstanceOf(
+      HouseholdMaintenanceError,
+    );
+    expect(resolver.size()).toBe(0);
+    expect(opened[0]!.end).toHaveBeenCalledTimes(1);
+
+    // Migrada de novo: pool novo, nunca o que foi fechado.
+    const db = await resolver.getHouseholdDb(session(1));
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(db).toBe(opened[1]!.pool.db);
+  });
+
+  it('M3 · Família atrasada não abre nada; a atualizada segue funcionando', async () => {
+    const { resolver, open, opened } = setup();
+    await expect(resolver.getHouseholdDb(session(1, { schemaVersion: null }))).rejects.toBeInstanceOf(
+      HouseholdMaintenanceError,
+    );
+    const db = await resolver.getHouseholdDb(session(2));
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(opened[0]!.url.pathname).toBe('/hh_teste_2');
+    expect(db).toBe(opened[0]!.pool.db);
+  });
+
+  it('M2/C6 · mensagem genérica; nem a versão nem o banco saem no erro ou no log', async () => {
+    const { resolver, logs } = setup();
+    const err = await resolver
+      .getHouseholdDb(session(7, { schemaVersion: '0003_versao_secreta' }))
+      .catch((e: unknown) => e);
+    expect((err as Error).message).toBe('Família em manutenção.');
+    const all = [(err as Error).message, ...logs].join('\n');
+    for (const secret of ['0003_versao_secreta', EXPECTED_SCHEMA_VERSION, 'hh_teste_7', 'postgres://']) {
+      expect(all).not.toContain(secret);
+    }
+    expect(logs.some((l) => l.includes('familia-7'))).toBe(true);
+  });
+
+  it('Família fora de active continua com o erro de indisponível, não o de manutenção', async () => {
+    const { resolver } = setup();
+    const err = await resolver
+      .getHouseholdDb(session(1, { householdStatus: 'blocked', schemaVersion: null }))
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(HouseholdUnavailableError);
+    expect(err).not.toBeInstanceOf(HouseholdMaintenanceError);
   });
 });

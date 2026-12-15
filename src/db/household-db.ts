@@ -4,6 +4,8 @@
  * - Entrada fechada: só a sessão já validada no central (`validSession`), nunca um `householdId` solto.
  * - Família fora de `active` é recusada aqui, sem abrir consulta no banco dela, e sai do cache. O status vem da
  *   sessão, que o central lê a cada requisição; o cache guarda só o pool.
+ * - Família ativa com `schema_version` diferente da imagem (ou nula) fica "Em manutenção" do mesmo jeito: recusada
+ *   antes de abrir pool, e o pool quente sai do cache (EDU-128).
  * - Conexão sempre com o usuário de `DATABASE_URL` (`finah_app`); a URL troca só o caminho (API `URL`).
  * - Um pool por banco, sem `SET` de sessão. Criação memorizada (uma promessa por Família). Teto de conexões do app
  *   conta o central; o pool mais antigo sai primeiro (LRU) e fecha esperando as consultas em andamento.
@@ -18,6 +20,7 @@ import { assertDatabaseName, CENTRAL_DB, sanitizeDatabaseUrl } from './central';
 import { CENTRAL_POOL_MAX } from './central-client';
 import type { AnyDB } from './client';
 import * as schema from './schema';
+import { householdNeedsMaintenance } from './schema-version';
 
 /** Conexões por pool de Família. */
 export const HOUSEHOLD_POOL_MAX = 2;
@@ -35,8 +38,19 @@ const END_TIMEOUT_S = 5;
 /** Família indisponível: fora de `active`, banco recusado ou conferência falhou. Mensagem genérica (C6). */
 export class HouseholdUnavailableError extends UserError {
   override name = 'HouseholdUnavailableError';
+  constructor(message = 'Família indisponível.') {
+    super(message);
+  }
+}
+
+/**
+ * Família ativa com `schema_version` diferente da imagem (ou nula): "Em manutenção" (EDU-128, M1). Recusada antes de
+ * abrir pool ou consulta no banco dela. Mensagem genérica, sem versão nem banco (C6).
+ */
+export class HouseholdMaintenanceError extends HouseholdUnavailableError {
+  override name = 'HouseholdMaintenanceError';
   constructor() {
-    super('Família indisponível.');
+    super('Família em manutenção.');
   }
 }
 
@@ -114,16 +128,24 @@ export function createHouseholdResolver(options: HouseholdResolverOptions): Hous
     entry.pool.end(END_TIMEOUT_S).catch(() => {});
   }
 
-  function refuse(householdId: string, reason: string): never {
+  function refuse(
+    householdId: string,
+    reason: string,
+    error: HouseholdUnavailableError = new HouseholdUnavailableError(),
+  ): never {
     evict(householdId);
     log(`[household-db] Família ${householdId} recusada: ${reason}`);
-    throw new HouseholdUnavailableError();
+    throw error;
   }
 
   async function getHouseholdDb(session: ValidSession): Promise<AnyDB> {
     if (typeof session !== 'object' || session === null) throw new HouseholdUnavailableError();
     const { householdId, dbName, householdStatus } = session;
     if (householdStatus !== 'active') refuse(householdId, `status ${householdStatus}`);
+    // Sem a versão no log nem na tela (C6).
+    if (householdNeedsMaintenance(session)) {
+      refuse(householdId, 'em manutenção', new HouseholdMaintenanceError());
+    }
     if (!isHouseholdDatabaseName(dbName)) refuse(householdId, 'banco recusado');
 
     const cached = pools.get(householdId);
@@ -180,7 +202,8 @@ const globalForHousehold = globalThis as unknown as { __finahHouseholdResolver?:
 
 /**
  * Banco da Família da sessão. Único caminho do app até o banco de uma Família.
- * Lança `HouseholdUnavailableError` com a Família fora de `active` ou sem conexão.
+ * Lança `HouseholdUnavailableError` com a Família fora de `active` ou sem conexão, e `HouseholdMaintenanceError`
+ * com a Família atrasada.
  */
 export function getHouseholdDb(session: ValidSession): Promise<AnyDB> {
   if (!globalForHousehold.__finahHouseholdResolver) {

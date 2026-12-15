@@ -7,11 +7,13 @@ import { Button } from '@/components/ui/button';
 import { HideValuesSetting } from '@/components/settings/hide-values-setting';
 import { OpeningBalanceForm } from '@/components/settings/opening-balance-form';
 import { ThemeSwitch } from '@/components/theme/theme-controls';
+import { MaintenanceNotice } from '@/components/layout/maintenance-screen';
 import { PageHeader } from '@/components/layout/page-header';
 import { SheetAction } from '@/components/ui/sheet-action';
 import { getCentralDb } from '@/db/central-client';
 import { getHouseholdDb, HouseholdUnavailableError } from '@/db/household-db';
 import { bankAccounts } from '@/db/schema';
+import { householdNeedsMaintenance } from '@/db/schema-version';
 import { recoveryCodesSummary } from '@/server/auth/mfa';
 import { currentUser } from '@/server/session';
 import {
@@ -29,6 +31,8 @@ export const dynamic = 'force-dynamic';
 
 export default async function SettingsPage() {
   const user = await currentUser();
+  // Na navegação pelo menu o layout não roda de novo: a Família que ficou atrasada vê o aviso aqui também (EDU-128).
+  if (user?.householdStatus === 'active' && householdNeedsMaintenance(user)) return <MaintenanceNotice />;
   // Família fora de active segue podendo sair e trocar senha/2FA nos Ajustes (sem consultar o banco da Família).
   const db = user
     ? await getHouseholdDb(user).catch((err) => {
