@@ -247,6 +247,7 @@ export async function listCheckpoints(db: AnyDB, limit = 12) {
       statementCents: balanceCheckpoints.statementBalanceCents,
       computedCents: balanceCheckpoints.computedBalanceCents,
       adjustmentTransactionId: balanceCheckpoints.adjustmentTransactionId,
+      createdById: balanceCheckpoints.createdByUserId,
       createdByName: users.name,
     })
     .from(balanceCheckpoints)

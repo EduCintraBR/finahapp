@@ -251,10 +251,6 @@ export async function changeTemplateFrom(ctx: ServiceCtx, id: string, input: Cha
 }
 
 /**
- * Encerra o template: `lastMonth` é o último mês com ocorrência. Pendentes depois dele são
- * canceladas. Encerrar antes do início desativa o template.
- */
-/**
  * "Tirar o nome" (EDU-107): o fixo ativo de quem saiu da Família passa a gerar as próximas contas sem pessoa
  * (com 2 pessoas, "Casal"). Contas já geradas não mudam. Quem saiu vem da Família da sessão (`ctx.people`).
  */
@@ -285,6 +281,10 @@ export async function clearLeftPerson(ctx: ServiceCtx, id: string) {
   });
 }
 
+/**
+ * Encerra o template: `lastMonth` é o último mês com ocorrência. Pendentes depois dele são
+ * canceladas. Encerrar antes do início desativa o template.
+ */
 export async function endTemplate(ctx: ServiceCtx, id: string, lastMonth: ISODate) {
   return ctx.db.transaction(async (tx) => {
     const old = await loadTemplate(tx, id);
