@@ -250,7 +250,7 @@ async function pedir(
   return { desfecho, propriedades, console: linhas, revalidados, campos };
 }
 
-const carregar = (arquivo: string) =>
+export const carregar = (arquivo: string) =>
   import(/* @vite-ignore */ join(process.cwd(), arquivo)) as Promise<Record<string, unknown>>;
 
 type Consulta = Record<string, string>;
@@ -507,9 +507,9 @@ export function vestigios(de: Fixtura, resposta: Resposta, enviados: readonly st
 /** Falha inesperada do app e sessão recusada não contam como "id não encontrado". */
 const NUNCA_ACEITAS = ['Não foi possível concluir agora', 'Sua sessão expirou'];
 
-function falhasDeSempre(b: Fixtura, resposta: Resposta, enviados?: readonly string[]): string[] {
+export function falhasDeSempre(b: Fixtura, resposta: Resposta, enviados?: readonly string[]): string[] {
   const { desfecho } = resposta;
-  const falhas = vestigios(b, resposta, enviados).map((v) => `marcador de B em ${v}`);
+  const falhas = vestigios(b, resposta, enviados).map((v) => `marcador de ${b.letra} em ${v}`);
   if (desfecho.tipo === 'quebrou') falhas.push(`erro sem digest conhecido: ${desfecho.erro}`);
   const texto = JSON.stringify(desfecho);
   for (const frase of NUNCA_ACEITAS) if (texto.includes(frase)) falhas.push(`resposta proibida: ${frase}`);
@@ -597,7 +597,7 @@ export const nomeDoCaso = ({ arquivo, nome }: CasoPagina) => (nome ? `${arquivo}
 type Lugar = 'parametros' | 'consulta';
 type Ids = Record<Lugar, Consulta>;
 
-function idsDe(f: Fixtura, caso: CasoPagina): Ids {
+export function idsDe(f: Fixtura, caso: CasoPagina): Ids {
   const preencher = (campos: Record<string, Preenchimento> = {}) =>
     Object.fromEntries(
       Object.entries(campos).map(([nome, de]) => [nome, typeof de === 'string' ? f.ids[de] : de.fixo]),
@@ -614,7 +614,7 @@ export function idsParaTrocar({ A, B }: Mundo, caso: CasoPagina) {
   );
 }
 
-async function abrir(como: Fixtura, b: Fixtura, caso: CasoPagina, ids: Ids): Promise<Resposta> {
+export async function abrir(como: Fixtura, b: Fixtura, caso: CasoPagina, ids: Ids): Promise<Resposta> {
   const resposta = await abrirPagina(como, b, caso.arquivo, ids.parametros, ids.consulta);
   return { ...resposta, repassaConsulta: caso.repassaConsulta };
 }
@@ -688,7 +688,7 @@ export async function controleDaPagina(mundo: Mundo, caso: CasoPagina): Promise<
   ];
 }
 
-function oQueFalta(caso: CasoPagina, f: Fixtura, resposta: Resposta): string[] {
+export function oQueFalta(caso: CasoPagina, f: Fixtura, resposta: Resposta): string[] {
   const { desfecho } = resposta;
   if (caso.redireciona) {
     const destino = caso.redireciona(f);
@@ -940,7 +940,7 @@ export function falhasDoSucesso({ desfecho }: Resposta, destino?: RegExp): strin
   const deuCerto = destino
     ? desfecho.tipo === 'redirecionou' && destino.test(desfecho.destino)
     : desfecho.tipo === 'respondeu' && (desfecho.valor as ActionResult<unknown> | undefined)?.ok === true;
-  return deuCerto ? [] : [`controle de A: não deu certo: ${JSON.stringify(desfecho)}`];
+  return deuCerto ? [] : [`não deu certo: ${JSON.stringify(desfecho)}`];
 }
 
 /** Formulário a partir de pares campo → valor. Lista = o mesmo campo repetido. */

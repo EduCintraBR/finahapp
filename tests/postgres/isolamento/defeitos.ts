@@ -4,6 +4,7 @@
 import { createDb } from '@/db/client';
 import { createHouseholdResolver, getHouseholdDb, type HouseholdResolver } from '@/db/household-db';
 import { users } from '@/db/schema';
+import type { ServiceCtx } from '@/server/context';
 import { arquivoDoPedido, ruidoDoPedido } from './arnes';
 import type { Mundo } from './familias';
 
@@ -59,10 +60,20 @@ export async function simularCartoesComMemoria(original: () => Promise<object>) 
 /** M2: o contexto aceita a Família e o banco que vieram no pedido. */
 export const familiaDoPedido = { ligada: false };
 
+/**
+ * M6: o pedido que chega enquanto outro busca o contexto aproveita a busca dele, de qualquer Família. Com um pedido de
+ * cada vez, nunca aparece.
+ */
+export const contextoEmCurso = { ligado: false, busca: null as Promise<ServiceCtx> | null };
+
 /** Fábrica do `vi.mock('@/server/session')`. */
 export async function simularSessaoQueConfiaNoPedido(original: () => Promise<object>) {
   const real = (await original()) as typeof import('@/server/session');
   const getServiceCtx: typeof real.getServiceCtx = async () => {
+    if (contextoEmCurso.ligado) {
+      contextoEmCurso.busca ??= real.getServiceCtx().finally(() => (contextoEmCurso.busca = null));
+      return contextoEmCurso.busca;
+    }
     if (!familiaDoPedido.ligada) return real.getServiceCtx();
     const user = await real.requireCurrentUser();
     const { householdId, dbName } = ruidoDoPedido() as { householdId: string; dbName: string };

@@ -6,6 +6,7 @@
  * M2: o contexto aceita a Família que veio no pedido.
  * M3: só uma página lê o banco de B. Repetido em todas as páginas, mostra que nenhuma passa às cegas.
  * M4: um resultado guardado em memória pelo id, sem a Família.
+ * M6: um pedido aproveita a busca de contexto de outro que está em curso.
  *
  * A M5 (página, rota ou ação nova sem caso) está em `isolamento-varredura.test.ts`.
  *
@@ -36,7 +37,9 @@ import {
 } from './isolamento/casos-cartoes';
 import { enviarFatura, mesmoArquivoNasDuas, NADA_A_FAZER } from './isolamento/casos-importacao';
 import { PAGINAS } from './isolamento/casos-paginas';
+import { acoesAoMesmoTempo, nomeDoPar, PARES, telasAoMesmoTempo } from './isolamento/concorrencia';
 import {
+  contextoEmCurso,
   desligarBancoDeB,
   familiaDoPedido,
   ligarBancoDeB,
@@ -122,9 +125,7 @@ describe('mutações da prova de isolamento (EDU-90)', () => {
       expect(await recusasDaAcao(mundo, caso)).toContain(
         `[${rotulo}] resposta proibida: Não foi possível concluir agora`,
       );
-      expect(await controleDaAcao(mundo, caso)).toContainEqual(
-        expect.stringContaining('controle de A: não deu certo'),
-      );
+      expect(await controleDaAcao(mundo, caso)).toContainEqual(expect.stringContaining('não deu certo'));
     });
 
     // Com a pessoa de A também no banco de B, nada segura a gravação: é a prova que tem que ver.
@@ -226,6 +227,39 @@ describe('mutações da prova de isolamento (EDU-90)', () => {
       expect(falhas).toContain('marcador de B em resposta: ZZB-repetido-cartao');
       expect(falhas).toContain('controle de A: a tela não mostra ZZA-repetido-cartao');
     });
+
+    it('com as duas ao mesmo tempo, também', async () => {
+      memoriaSemFamilia.ligada = true;
+      const falhas = await telasAoMesmoTempo(mundo);
+      expect(falhas).toContainEqual(
+        expect.stringMatching(/: marcador de [AB] em resposta: ZZ[AB]-repetido-cartao$/),
+      );
+      expect(falhas).toContainEqual(expect.stringMatching(/: a tela não mostra ZZ[AB]-repetido-cartao$/));
+    });
+  });
+
+  describe('M6: um pedido aproveita a busca de contexto de outro', () => {
+    beforeEach(() => void (contextoEmCurso.ligado = true));
+    afterEach(() => void (contextoEmCurso.ligado = false));
+
+    it('com um pedido de cada vez, não aparece', async () => {
+      expect(await controleDaPagina(mundo, paginaDoCartaoRepetido)).toEqual([]);
+      expect(await controleDaAcao(mundo, arquivarCartao)).toEqual([]);
+    });
+
+    it('as telas ao mesmo tempo acusam', async () => {
+      const falhas = await telasAoMesmoTempo(mundo);
+      // Sem isto, a prova poderia estar pedindo uma tela depois da outra.
+      expect(falhas).toContainEqual(expect.stringMatching(/: marcador de [AB] em resposta: ZZ[AB]-/));
+    });
+
+    it.each(PARES.map((par) => [nomeDoPar(par), par] as const))(
+      'as ações ao mesmo tempo acusam: %s',
+      async (_nome, par) => {
+        const falhas = await acoesAoMesmoTempo(mundo, par);
+        expect(falhas).toContainEqual(expect.stringMatching(/^[AB]: mudou \[/));
+      },
+    );
   });
 
   describe('pontos cegos do arnês: ação falsa que passaria calada', () => {

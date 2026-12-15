@@ -38,6 +38,7 @@ import {
   sessaoNaoAbre,
   SESSOES_BARRADAS,
 } from './isolamento/casos-seguranca';
+import { acoesAoMesmoTempo, nomeDoPar, PARES, telasAoMesmoTempo } from './isolamento/concorrencia';
 import { criarMundo, type Mundo } from './isolamento/familias';
 
 vi.mock('@/auth', async () => (await import('./isolamento/arnes')).simularAuth());
@@ -163,6 +164,18 @@ describe('isolamento entre duas Famílias (EDU-90)', () => {
       vestigios(B, await abrirPagina(A, B, 'src/app/(app)/(inicio)/page.tsx')),
     );
     expect(falhas).toEqual([]);
+  });
+
+  describe('as duas ao mesmo tempo', () => {
+    it('dez telas juntas: cada uma vê o que é seu, também com o mesmo UUID', async () => {
+      expect(await telasAoMesmoTempo(mundo)).toEqual([]);
+    });
+    it.each(PARES.map((par) => [nomeDoPar(par), par] as const))(
+      'uma ação de cada, e cada uma muda só o próprio banco: %s',
+      async (_nome, par) => {
+        expect(await acoesAoMesmoTempo(mundo, par)).toEqual([]);
+      },
+    );
   });
 
   describe('rotas: sem dado de Família nenhuma', () => {
