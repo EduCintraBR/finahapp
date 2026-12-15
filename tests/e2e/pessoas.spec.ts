@@ -150,6 +150,23 @@ test.describe('com alguém que saiu da Família', () => {
     }
   });
 
+  test('em "Mais filtros", o nome de quem saiu quebra linha e aparece inteiro', async ({ page }) => {
+    await page.goto('/lancamentos');
+    const filters = await openDialog(page, 'Mais filtros');
+    for (const name of [`De ${LEFT}`, `Lançado por ${LEFT}`]) {
+      const option = filters.getByRole('link', { name, exact: true });
+      // a opção cabe no painel (a lista rola para baixo e cortaria o que passa da direita) e o texto cabe na opção
+      const fit = await option.evaluate((el) => {
+        const list = el.closest('section')!;
+        return {
+          right: el.getBoundingClientRect().right <= list.getBoundingClientRect().right + 1,
+          text: el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight + 8, // 8: alvo de toque
+        };
+      });
+      expect(fit, name).toEqual({ right: true, text: true });
+    }
+  });
+
   test('com 1 pessoa, o filtro só oferece quem saiu; editar mantém o "de quem é"', async ({ page }) => {
     await page.goto('/lancamentos');
     const filters = await openDialog(page, 'Mais filtros');
