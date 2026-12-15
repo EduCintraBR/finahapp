@@ -16,7 +16,7 @@ A fase 1 passa o login das contas para um banco central (`finah_central`). Este 
 3. Backup diário recente na VPS (`/opt/finah/backups/daily/finah-*.dump`).
 4. Duas cópias do código em pastas separadas, **nunca** dentro de `/opt/finah`, num diretório só do `root` (`mkdir -m 700 /root/finah-ensaio`; não use `/tmp`, onde outro usuário pode trocar arquivos):
    - **meio** (ex.: `/root/finah-ensaio/meio`): tudo o que é publicado antes da `EDU-82`, com a `EDU-81` e sem a migração que fecha a cópia das contas.
-   - Cada pasta é um clone limpo, do dono `root`, sem escrita para grupo ou outros, sem alteração local e com commit identificável. O script recusa (código `2`) pasta que não cumpra isso. Ele mostra o commit de `meio` e `fase1`: **a janela só publica esse mesmo conteúdo**. Mudou algo: novo ensaio.
+   - Cada pasta é um clone limpo, do dono `root`, sem escrita para grupo ou outros, sem alteração local e com commit identificável. O script recusa (código `2`) pasta que não cumpra isso. Ele mostra o commit de `meio` e `fase1`: **a janela só publica esse mesmo conteúdo**. Mudou algo: novo ensaio. Conferir na janela, em cada publicação, com `git diff --quiet <commit ensaiado> <commit na main>`: saída diferente de 0 = novo ensaio (o merge muda o commit, não o conteúdo).
    - **fase 1** (ex.: `/root/finah-ensaio/fase1`): a fase 1 completa.
 5. Espaço livre em disco: ao menos 2x o tamanho do banco + 1 GB, mais os dois builds.
 6. `python3` instalado na VPS.
@@ -141,7 +141,7 @@ Só depois do ensaio aprovado numa cópia real, com GO da Cibersecurity e ok esc
    ```
 
 5. **Portão de parada:** só continuar se a saída for `IGUAL` e o número de contas for igual ao de usuários. Se der `DIFERENTE`, parar e não publicar a `EDU-82`.
-6. Publicar a **publicação 2** (`EDU-82` e o restante aprovado, também com branch e commit próprios). O conteúdo das duas tem que ser o mesmo que foi ensaiado (commits mostrados pelo script). O login passa para o banco central e a cópia é fechada.
+6. Publicar a **publicação 2** (`EDU-82` e o restante aprovado, também com branch e commit próprios). O conteúdo das duas tem que ser o mesmo que foi ensaiado (commits mostrados pelo script): rodar `git diff --quiet <commit ensaiado> <commit na main>` em cada uma; saída diferente de 0 = parar e ensaiar de novo. O login passa para o banco central e a cópia é fechada.
 7. Conferir o login com 2FA das duas contas e a saúde dos serviços.
 
 ## Plano de volta para a fase 0
@@ -149,16 +149,20 @@ Só depois do ensaio aprovado numa cópia real, com GO da Cibersecurity e ok esc
 Use se houver problema depois do passo 6 da janela.
 
 0. **Antes de voltar**, no banco central, listar as contas e Famílias com status `blocked` e anotar cada uma. A fase 0 não conhece esse bloqueio: conta ou Família bloqueada volta a entrar. Para cada uma, decidir com o Arquiteto e a Cibersecurity (por exemplo, trocar a senha ou manter a fase 1 até resolver).
-1. Voltar o Compose e a imagem da fase 0 (os guardados no passo 2 da janela):
+1. **Parar `app` e `worker` antes de qualquer outra coisa** (o `db` continua no ar):
 
    ```bash
    cd /opt/finah
-   cp /root/docker-compose.yml.fase0 docker-compose.yml
-   docker tag finah:fase0 finah:local
-   docker compose up -d --no-build --remove-orphans
+   docker compose stop app worker
    ```
 
-2. Antes de subir, **parar `app` e `worker`**. Se o `up` do passo 1 já os subiu, pare: `docker compose stop app worker`.
+2. Voltar o Compose e a imagem da fase 0 (os guardados no passo 2 da janela), **sem subir nada**:
+
+   ```bash
+   cp /root/docker-compose.yml.fase0 docker-compose.yml
+   docker tag finah:fase0 finah:local
+   ```
+
 3. **Obrigatório:** encerrar todas as sessões, no banco da Família, com o salto (não `+ 1`) e conferindo o número de linhas:
 
    ```bash
@@ -168,7 +172,12 @@ Use se houver problema depois do passo 6 da janela.
 
    O número tem que ser igual ao de usuários. O SQL falhou ou o número não bate: **não subir** `app` nem `worker`.
 
-4. Subir a fase 0 (`docker compose up -d --no-build --remove-orphans`) e conferir que o app subiu e que o login com senha e 2FA funciona.
+4. Só agora subir a fase 0 e conferir que o app subiu e que o login com senha e 2FA funciona:
+
+   ```bash
+   docker compose up -d --no-build --remove-orphans
+   ```
+
 5. Pedir ao CEO - Finah as reversões na `main`, **das duas publicações, na ordem inversa** (primeiro a publicação 2, depois a 1), para o próximo deploy não reaplicar a fase 1.
 
 Não é preciso restaurar dump nem apagar o banco central. Senha ou 2FA trocados depois da publicação se perdem (ver o aviso no topo).
@@ -192,4 +201,4 @@ Não coberta por este roteiro: só com passos novos, aprovados pelo Arquiteto e 
 
 - `accounts.session_version` (central) tem que ficar **acima do maior valor das duas tabelas**. Somar o mesmo salto no central não serve: os números poderiam coincidir de novo.
 - Igualar senha, 2FA e códigos de recuperação já usados entre `users` e `accounts`.
-- Se a conferência do passo 5 da janela der `DIFERENTE`, ficar na versão do meio é seguro: o login segue como está. Para voltar a tentar, refazer a cópia e conferir de novo, sem publicar a `EDU-82` antes.
+- Se a conferência do passo 5 da janela der `DIFERENTE`, ficar na versão do meio é seguro: o login segue como está. Refazer a cópia **não** resolve `DIFERENTE`: ela usa `ON CONFLICT DO NOTHING` e não corrige linha já copiada. Só voltar a tentar com um passo aprovado pelo Arquiteto e pela Cibersecurity, e conferir de novo sem publicar a `EDU-82` antes.

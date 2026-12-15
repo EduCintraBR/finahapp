@@ -430,19 +430,30 @@ esperar_ops() { # <etapa ou rótulo>
 
 # Envia e-mail, senha e código (os dois últimos lidos de arquivo) com um cookie novo.
 enviar_login() { # <jar> <usuário n> <código k>
-  local csrf
+  local csrf cod
   rm -f "$1"
   csrf="$(curl -s --max-time 10 -c "$1" -b "$1" "$BASE/api/auth/csrf" | sed -E 's/.*"csrfToken":"([^"]+)".*/\1/')"
   [ -n "$csrf" ] || fail "não obtive csrfToken"
-  curl -s -o /dev/null --max-time 20 -c "$1" -b "$1" -X POST "$BASE/api/auth/callback/credentials" \
+  # Código 000 = o pedido nem chegou ao app: não pode contar como "login recusado".
+  cod="$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 -c "$1" -b "$1" -X POST "$BASE/api/auth/callback/credentials" \
     --data-urlencode "csrfToken=$csrf" \
     --data-urlencode "email=ensaio-f1-$2@finah.invalid" \
     --data-urlencode "password@$WORK_DIR/senha" \
     --data-urlencode "code@$WORK_DIR/codigo-$3" \
-    --data-urlencode "callbackUrl=$BASE/" || true
+    --data-urlencode "callbackUrl=$BASE/" 2>/dev/null)" || true
+  [ -n "$cod" ] && [ "$cod" != 000 ] || fail "o login nem chegou ao app (usuário $2)"
 }
 tem_sessao() { curl -s --max-time 10 -b "$1" "$BASE/api/auth/session" 2>/dev/null | grep -q "\"name\":\"Ensaio F1 $2\""; }
 cookie_home() { http_code -b "$1" "$BASE/"; }
+# Uma tela só "abriu" com código 200 E corpo sem `data-dgst`: o Next responde 200 quando a tela falha sob
+# `loading.tsx` e marca o erro no HTML com `data-dgst`. Só o código HTTP não basta.
+tela_abriu() { # <args do curl>: o último é a URL
+  local r
+  r="$(curl -s --max-time 10 -w '\n%{http_code}' "$@" 2>/dev/null)" || return 1
+  [ "${r##*$'\n'}" = 200 ] && ! grep -q 'data-dgst' <<<"${r%$'\n'*}"
+}
+home_abriu() { tela_abriu -b "$1" "$BASE/"; }
+lancamentos_abriu() { tela_abriu -b "$1" "$BASE/lancamentos"; }
 # O jar só tem cookie de sessão se o login foi aceito (o cookie do csrf e o de callback têm outros nomes).
 jar_tem_sessao() { grep -q 'session-token' "$1" 2>/dev/null; }
 # Login que tem que ser recusado: nem cookie de sessão no jar, nem sessão, nem início aberto.
@@ -458,8 +469,8 @@ login_todos() { # <rótulo> <código k>: cada usuário entra e abre as duas tela
     jar="$WORK_DIR/jar-$1-$n"
     enviar_login "$jar" "$n" "$2"
     tem_sessao "$jar" "$n" || fail "$1: login com 2FA falhou (usuário $n)"
-    [ "$(cookie_home "$jar")" = 200 ] || fail "$1: início não respondeu 200 após login"
-    [ "$(http_code -b "$jar" "$BASE/lancamentos")" = 200 ] || fail "$1: /lancamentos não respondeu 200 após login"
+    home_abriu "$jar" || fail "$1: início não abriu após login"
+    lancamentos_abriu "$jar" || fail "$1: /lancamentos não abriu após login"
   done
 }
 
@@ -535,8 +546,11 @@ mudar_versao_das_sessoes() { # <etapa> <rótulo> <sinal + ou -> ; o SQL conta as
   { [ "$n_users" -ge 1 ] && [ "$n_upd" = "$n_users" ]; } || fail "$2: o SQL mudou $n_upd linhas, mas há $n_users usuários"
 }
 encerrar_sessoes() { # <etapa> <rótulo>
+  local rodando
   dc "$1" stop app worker >/dev/null 2>&1 || fail "$2: não consegui parar app e worker"
-  [ -z "$(dc "$1" ps --status running -q app worker 2>/dev/null)" ] || fail "$2: app ou worker continuam no ar; o SQL não roda"
+  # ps que falha não conta como "parado": guarda a saída e o código.
+  rodando="$(dc "$1" ps --status running -q app worker 2>/dev/null)" || fail "$2: não consegui conferir se app e worker pararam"
+  [ -z "$rodando" ] || fail "$2: app ou worker continuam no ar; o SQL não roda"
   mudar_versao_das_sessoes "$1" "$2" +
 }
 repor_sessoes() { mudar_versao_das_sessoes "$1" "$2" -; }
@@ -658,14 +672,14 @@ alter database $CENTRAL_DB with allow_connections false;
 select count(pg_terminate_backend(pid)) from pg_stat_activity where datname = '$CENTRAL_DB';" >/dev/null \
   || fail "passo 4e: não consegui derrubar o central"
 [ "$(http_code "$BASE/api/health")" = 503 ] || fail "passo 4e: /api/health deveria responder 503 sem o central"
-[ "$(cookie_home "$JAR1")" != 200 ] || fail "passo 4e: sessão aceita com o central fora"
+! home_abriu "$JAR1" || fail "passo 4e: sessão aceita com o central fora"
 exigir_login_recusado "passo 4e (login aceito com o central fora)" "$JARR" 1 4
 sql f1 "$ENS_PG_DB" "alter database $CENTRAL_DB with allow_connections true;" >/dev/null \
   || fail "passo 4e: não consegui religar o central"
 wait_health
 esperar_ops f1
-[ "$(cookie_home "$JAR1")" = 200 ] || fail "passo 4e: sessão não voltou com o central religado"
-! jar_tem_sessao "$JARR" && [ "$(cookie_home "$JARR")" != 200 ] \
+home_abriu "$JAR1" || fail "passo 4e: sessão não voltou com o central religado"
+! jar_tem_sessao "$JARR" && ! home_abriu "$JARR" \
   || fail "passo 4e: o login recusado passou a valer depois de religar o central"
 say "  4e_central_fora: pass"
 
@@ -676,17 +690,22 @@ sql f1 "$CENTRAL_DB" "update public.accounts set status = 'blocked' where email 
 exigir_login_recusado "passo 4f (conta bloqueada conseguiu entrar)" "$JARR" 1 4
 sql f1 "$CENTRAL_DB" "update public.accounts set status = 'active' where email = 'ensaio-f1-1@finah.invalid';" >/dev/null \
   || fail "passo 4f: não consegui desbloquear a conta"
-! jar_tem_sessao "$JARR" && [ "$(cookie_home "$JARR")" != 200 ] \
+! jar_tem_sessao "$JARR" && ! home_abriu "$JARR" \
   || fail "passo 4f: o login recusado passou a valer depois do desbloqueio"
 sql f1 "$CENTRAL_DB" "update public.households set status = 'blocked';" >/dev/null \
   || fail "passo 4f: não consegui bloquear a Família"
-[ "$(cookie_home "$JAR1")" != 200 ] || fail "passo 4f: Família bloqueada abriu o início"
-[ "$(http_code -b "$JAR1" "$BASE/lancamentos")" != 200 ] || fail "passo 4f: Família bloqueada abriu /lancamentos"
-LOGS_APP="$(dc f1 logs --no-color app 2>&1 || true)"
-grep -q 'recusada: status blocked' <<<"$LOGS_APP" || fail "passo 4f: Família bloqueada não foi recusada"
+# Cada tela tem que falhar (não abrir) e deixar uma linha nova de recusa no log do app.
+linhas_recusa() { dc f1 logs --no-color app 2>&1 | grep -c 'recusada: status blocked' || true; }
+R0="$(linhas_recusa)"
+! home_abriu "$JAR1" || fail "passo 4f: Família bloqueada abriu o início"
+R1="$(linhas_recusa)"
+[ "$R1" -gt "$R0" ] || fail "passo 4f: Família bloqueada não foi recusada no início (sem linha nova no log)"
+! lancamentos_abriu "$JAR1" || fail "passo 4f: Família bloqueada abriu /lancamentos"
+R2="$(linhas_recusa)"
+[ "$R2" -gt "$R1" ] || fail "passo 4f: Família bloqueada não foi recusada em /lancamentos (sem linha nova no log)"
 sql f1 "$CENTRAL_DB" "update public.households set status = 'active';" >/dev/null \
   || fail "passo 4f: não consegui desbloquear a Família"
-[ "$(cookie_home "$JAR1")" = 200 ] || fail "passo 4f: sessão não voltou após o desbloqueio"
+home_abriu "$JAR1" || fail "passo 4f: sessão não voltou após o desbloqueio"
 say "  4f_bloqueios: pass"
 say "  4g_provisioner: PENDENTE (EDU-87)"
 
@@ -704,7 +723,7 @@ login_todos novo 5
 subir meio
 # Controle: sem o SQL o cookie da etapa 4 ainda vale na versão do meio; senão a prova seguinte não prova nada.
 for n in $(seq 1 "$NUM_USERS"); do
-  [ "$(cookie_home "$WORK_DIR/jar-fase1-$n")" = 200 ] || fail "passo 4h: controle falhou (cookie já recusado antes do SQL)"
+  home_abriu "$WORK_DIR/jar-fase1-$n" || fail "passo 4h: controle falhou (cookie já recusado antes do SQL)"
 done
 encerrar_sessoes meio "passo 4h"
 subir meio
@@ -720,7 +739,7 @@ say "  4h_volta_automatica_para_edu81: pass"
 repor_sessoes f1 "passo 4h"
 subir f1
 for n in $(seq 1 "$NUM_USERS"); do
-  [ "$(cookie_home "$WORK_DIR/jar-novo-$n")" = 200 ] || fail "passo 4h: o cookie novo não voltou a valer na fase 1 (o central não mudou)"
+  home_abriu "$WORK_DIR/jar-novo-$n" || fail "passo 4h: o cookie novo não voltou a valer na fase 1 (o central não mudou)"
 done
 say "passo 4 (corte para o central): pass tempo_publicacao_fase1_s=${TEMPO_CORTE}"
 
@@ -732,7 +751,7 @@ T_INI="$(date +%s)"
 subir f0
 # Controle: sem o SQL o cookie da etapa 4 ainda vale na fase 0; senão a prova seguinte não prova nada.
 for n in $(seq 1 "$NUM_USERS"); do
-  [ "$(cookie_home "$WORK_DIR/jar-fase1-$n")" = 200 ] || fail "passo 6: controle falhou (cookie já recusado antes do SQL)"
+  home_abriu "$WORK_DIR/jar-fase1-$n" || fail "passo 6: controle falhou (cookie já recusado antes do SQL)"
 done
 encerrar_sessoes f0 "passo 6"
 subir f0

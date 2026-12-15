@@ -102,7 +102,10 @@ if (cmd === 'ps') {
   } else if (sub === 'stop') {
     if (!cfg.stopFails) st.appStopped = true;
   } else if (sub === 'ps') {
-    if (args.includes('--status')) { if (!st.appStopped) out('cid-app\\ncid-worker'); }
+    if (args.includes('--status')) {
+      if (cfg.psFails) die('ps falhou');
+      if (!st.appStopped) out('cid-app\\ncid-worker');
+    }
     else if (args.includes('-q')) out('cid-' + args.at(-1));
     else out('app running healthy\\ndb running healthy\\nworker running healthy');
   } else if (sub === 'logs') {
@@ -191,6 +194,7 @@ let body = '';
 let code = 200;
 if (url === '/api/auth/csrf') body = '{"csrfToken":"t"}';
 else if (url === '/api/auth/callback/credentials') {
+  if (cfg.loginNaoChega) { process.stdout.write(format ? '000' : ''); process.exit(7); }
   const table = f1 ? central : st.users;
   const hash = crypto.createHash('sha256').update(data.code.replace('-', '')).digest('hex');
   const closedOk = !f1 || ((!central.accountBlocked || cfg.loginWhenBlocked) && (!central.down || cfg.loginFallback));
@@ -207,14 +211,17 @@ else if (url === '/api/health/ops')
     : '{"ok":true,"worker":{"ok":true},"jobs":{"ok":true,"status":"ok"}}';
 else {
   code = valid() ? 200 : 307;
+  if (code === 200) body = cfg.telaComErro ? '<html data-dgst="1">erro</html>' : '<html>ok</html>';
   if (f1 && central.down && !cfg.sessionFallback) code = 500;
   if (f1 && code === 200 && central.householdBlocked && !cfg.blockIgnored) {
-    st.logs.push('[household-db] Família x recusada: status blocked');
-    code = 500;
+    // O Next responde 200 quando a tela falha sob loading.tsx; o erro aparece no HTML como data-dgst.
+    if (!cfg.blockLogOnce || !st.logs.length) st.logs.push('[household-db] Família x recusada: status blocked');
+    body = '<html data-dgst="2">erro</html>';
   }
 }
 save();
-process.stdout.write(format ? String(code) : body);
+// -w '%{http_code}' imprime só o código; -w '\\n%{http_code}' imprime o corpo e, na última linha, o código.
+process.stdout.write(format ? (format.startsWith('\\\\n') ? body + '\\n' : '') + String(code) : body);
 `;
 
 /** As pastas de código do ensaio têm que ser um commit conhecido e limpo. */
@@ -465,6 +472,9 @@ describe('fluxo completo', () => {
     [{ loginWhenBlocked: true }, 'conta bloqueada conseguiu entrar'],
     [{ opsBadAfterRelink: true }, 'geração diária não ficaram ok'],
     [{ blockIgnored: true }, 'Família bloqueada abriu'],
+    [{ telaComErro: true }, 'início não abriu após login'],
+    [{ psFails: true }, 'não consegui conferir se app e worker pararam'],
+    [{ loginNaoChega: true }, 'o login nem chegou ao app'],
     [{ leakHashTrap: true }, 'migração recusada expôs dado sensível'],
     [{ leakHashClosed: true }, 'backfill recusado expôs dado sensível'],
     [{ backfillLeaksHash: true }, 'expôs dado sensível'],
@@ -501,7 +511,7 @@ describe('fluxo completo', () => {
   // O stub lê o número do SQL: '+ 1' casa com '+ 1000000' como texto, mas soma só 1.
   const mutar = (de: string, para: string) => {
     const original = readFileSync(SCRIPT, 'utf8');
-    const mutado = original.replace(de, para);
+    const mutado = original.replace(de, () => para);
     expect(mutado).not.toBe(original);
     const script = join(T, 'mutado.sh');
     writeFileSync(script, mutado);
@@ -517,6 +527,23 @@ describe('fluxo completo', () => {
   it('trocar o salto por + 1 reprova (cookie emitido depois de subir a versão do central)', () => {
     const r = run({ script: mutar('SALTO=1000000', 'SALTO=1') });
     expect(r.out).toContain('continuou valendo após a volta para a EDU-81');
+    expect(r.code).toBe(1);
+  });
+
+  it('só o código 200 não prova que a tela abriu (tela_abriu olha o corpo)', () => {
+    const r = run({
+      script: mutar(
+        `[ "\${r##*$'\\n'}" = 200 ] && ! grep -q 'data-dgst' <<<"\${r%$'\\n'*}"`,
+        `[ "\${r##*$'\\n'}" = 200 ]`,
+      ),
+    });
+    expect(r.out).toContain('Família bloqueada abriu');
+    expect(r.code).toBe(1);
+  });
+
+  it('Família bloqueada: cada tela tem que deixar uma linha nova de recusa no log', () => {
+    const r = run({ cfg: { blockLogOnce: true } });
+    expect(r.out).toContain('/lancamentos (sem linha nova no log)');
     expect(r.code).toBe(1);
   });
 
