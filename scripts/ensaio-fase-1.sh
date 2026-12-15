@@ -445,12 +445,13 @@ enviar_login() { # <jar> <usuário n> <código k>
 }
 tem_sessao() { curl -s --max-time 10 -b "$1" "$BASE/api/auth/session" 2>/dev/null | grep -q "\"name\":\"Ensaio F1 $2\""; }
 cookie_home() { http_code -b "$1" "$BASE/"; }
-# Uma tela só "abriu" com código 200 E corpo sem `data-dgst`: o Next responde 200 quando a tela falha sob
-# `loading.tsx` e marca o erro no HTML com `data-dgst`. Só o código HTTP não basta.
+# Uma tela só "abriu" com código 200 E corpo sem marca de erro: o Next responde 200 quando a tela falha sob
+# `loading.tsx` e marca o erro no HTML com `data-dgst` (falha antes do "carregando") ou com `$RX(` (falha
+# depois). Só o código HTTP não basta.
 tela_abriu() { # <args do curl>: o último é a URL
   local r
   r="$(curl -s --max-time 10 -w '\n%{http_code}' "$@" 2>/dev/null)" || return 1
-  [ "${r##*$'\n'}" = 200 ] && ! grep -q 'data-dgst' <<<"${r%$'\n'*}"
+  [ "${r##*$'\n'}" = 200 ] && ! grep -qE 'data-dgst|\$RX\(' <<<"${r%$'\n'*}"
 }
 home_abriu() { tela_abriu -b "$1" "$BASE/"; }
 lancamentos_abriu() { tela_abriu -b "$1" "$BASE/lancamentos"; }

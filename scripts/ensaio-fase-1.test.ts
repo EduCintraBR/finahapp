@@ -211,12 +211,12 @@ else if (url === '/api/health/ops')
     : '{"ok":true,"worker":{"ok":true},"jobs":{"ok":true,"status":"ok"}}';
 else {
   code = valid() ? 200 : 307;
-  if (code === 200) body = cfg.telaComErro ? '<html data-dgst="1">erro</html>' : '<html>ok</html>';
+  if (code === 200) body = cfg.telaComErroRx ? '<html>$RX("B:0","1")</html>' : cfg.telaComErro ? '<html data-dgst="1">erro</html>' : '<html>ok</html>';
   if (f1 && central.down && !cfg.sessionFallback) code = 500;
   if (f1 && code === 200 && central.householdBlocked && !cfg.blockIgnored) {
     // O Next responde 200 quando a tela falha sob loading.tsx; o erro aparece no HTML como data-dgst.
     if (!cfg.blockLogOnce || !st.logs.length) st.logs.push('[household-db] Família x recusada: status blocked');
-    body = '<html data-dgst="2">erro</html>';
+    body = cfg.blockRx ? '<html>$RX("B:0","2")</html>' : '<html data-dgst="2">erro</html>';
   }
 }
 save();
@@ -473,6 +473,7 @@ describe('fluxo completo', () => {
     [{ opsBadAfterRelink: true }, 'geração diária não ficaram ok'],
     [{ blockIgnored: true }, 'Família bloqueada abriu'],
     [{ telaComErro: true }, 'início não abriu após login'],
+    [{ telaComErroRx: true }, 'início não abriu após login'],
     [{ psFails: true }, 'não consegui conferir se app e worker pararam'],
     [{ loginNaoChega: true }, 'o login nem chegou ao app'],
     [{ leakHashTrap: true }, 'migração recusada expôs dado sensível'],
@@ -533,9 +534,25 @@ describe('fluxo completo', () => {
   it('só o código 200 não prova que a tela abriu (tela_abriu olha o corpo)', () => {
     const r = run({
       script: mutar(
-        `[ "\${r##*$'\\n'}" = 200 ] && ! grep -q 'data-dgst' <<<"\${r%$'\\n'*}"`,
+        `[ "\${r##*$'\\n'}" = 200 ] && ! grep -qE 'data-dgst|\\$RX\\(' <<<"\${r%$'\\n'*}"`,
         `[ "\${r##*$'\\n'}" = 200 ]`,
       ),
+    });
+    expect(r.out).toContain('Família bloqueada abriu');
+    expect(r.code).toBe(1);
+  });
+
+  it('tela que falha depois do "carregando" ($RX, sem data-dgst) não conta como aberta', () => {
+    // Com a correção: bloqueio certo passa mesmo com o formato $RX.
+    const ok = run({ cfg: { blockRx: true } });
+    expect(ok.out).toContain('4f_bloqueios: pass');
+    expect(ok.code).toBe(3);
+  });
+
+  it('sem o `$RX(` no script, a tela de erro do formato $RX conta como aberta e o 4f reprova', () => {
+    const r = run({
+      cfg: { blockRx: true },
+      script: mutar(`'data-dgst|\\$RX\\('`, `'data-dgst'`),
     });
     expect(r.out).toContain('Família bloqueada abriu');
     expect(r.code).toBe(1);
