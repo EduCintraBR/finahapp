@@ -111,6 +111,7 @@ export default async function TemplatePage({ params }: PageProps<'/fixos/[id]'>)
               {!ended && people.left.length > 0 && (
                 <ClearLeftPerson
                   id={t.id}
+                  title={t.description}
                   name={isLeft(people, t.beneficiaryUserId) ? personName(people, t.beneficiaryUserId!) : null}
                   couple={hasCouple(people)}
                   className="border-t pt-4"

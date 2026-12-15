@@ -11,7 +11,7 @@ import { Tag } from '@/components/ui/tag';
 import type { EntryRow } from '@/db/queries/entries';
 import { isScheduled } from '@/domain/account/rules';
 import { compareDates, formatDateBR, parseISODate, type ISODate } from '@/domain/dates';
-import { beneficiaryLabel, hasCouple, isLeft, type People, personName } from '@/domain/people';
+import { beneficiaryLabel, hasCouple, type People, personName } from '@/domain/people';
 import { KIND_LABEL, PAYMENT_METHOD_LABEL } from '@/lib/labels';
 import { cn } from '@/lib/utils';
 
@@ -49,17 +49,20 @@ function StatusTags({ e, today }: { e: EntryRow; today: ISODate }) {
 const TABLE_BASE =
   '@[42rem]:grid @[42rem]:grid-cols-[2rem_minmax(0,1fr)_11.5rem_7.5rem] @[42rem]:items-center @[42rem]:gap-x-3 @[58rem]:gap-x-4';
 const TABLE_COLS = `${TABLE_BASE} @[58rem]:grid-cols-[2rem_minmax(0,1fr)_8.5rem_8.5rem_5.5rem_11.5rem_7.5rem]`;
+/** com alguém que saiu, "De quem" alarga para `Nome (saiu da Família)` caber em 3 linhas */
+const TABLE_COLS_LEFT = `${TABLE_BASE} @[58rem]:grid-cols-[2rem_minmax(0,1fr)_8.5rem_8.5rem_7.5rem_11.5rem_7.5rem]`;
 const TABLE_COLS_SOLO = `${TABLE_BASE} @[58rem]:grid-cols-[2rem_minmax(0,1fr)_8.5rem_8.5rem_11.5rem_7.5rem]`;
 
+const tableCols = (p: People) =>
+  !hasCouple(p) ? TABLE_COLS_SOLO : p.left.length > 0 ? TABLE_COLS_LEFT : TABLE_COLS;
+
 /** Cabeçalho da tabela de lançamentos (minúsculas, sem caixa alta espaçada — Hallmark Gate 67). */
-function TableHeader({ column }: { column: boolean }) {
+function TableHeader({ people }: { people: People }) {
+  const column = hasCouple(people);
   return (
     <div
       aria-hidden
-      className={cn(
-        'hidden px-4 pb-1 text-meta font-medium text-muted-foreground',
-        column ? TABLE_COLS : TABLE_COLS_SOLO,
-      )}
+      className={cn('hidden px-4 pb-1 text-meta font-medium text-muted-foreground', tableCols(people))}
     >
       <span />
       <span>Descrição</span>
@@ -142,7 +145,7 @@ export function EntryRowItem({
       aria-current={active ? 'true' : undefined}
       className={cn(
         'flex min-h-16 min-w-0 items-center gap-3 px-4 py-2.5 transition-[background-color] duration-120 ease-concreto hover:bg-accent focus-visible:outline-offset-[-2px] active:bg-accent/60 pointer-fine:min-h-13',
-        table && (column ? TABLE_COLS : TABLE_COLS_SOLO),
+        table && tableCols(people),
         active && 'border-l-[3px] border-l-nav-indicator bg-muted/50 pl-[13px]',
       )}
     >
@@ -189,10 +192,10 @@ export function EntryRowItem({
             {column && (
               <span className="hidden text-sm break-words text-muted-foreground @[58rem]:col-start-5 @[58rem]:block">
                 {of ?? 'Casal'}
-                {/* a mesma célula já diz "(saiu da Família)": o "por" não repete */}
+                {/* lançado por quem é o "de quem": a célula já diz "(saiu da Família)", o "por" não repete */}
                 {by && (
                   <span className="block text-meta">
-                    por {isLeft(people, e.beneficiaryId) ? e.createdByName : by.name}
+                    por {e.createdById === e.beneficiaryId ? e.createdByName : by.name}
                   </span>
                 )}
               </span>
@@ -312,7 +315,7 @@ export function EntryList({
 
   return (
     <div className="@container space-y-4">
-      {table && <TableHeader column={hasCouple(people)} />}
+      {table && <TableHeader people={people} />}
       {[...groups].map(([key, items]) => {
         const heading = label(key);
         const total = key === CARRIED ? null : dayTotal(items, today);

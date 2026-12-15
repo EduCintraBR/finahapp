@@ -117,6 +117,7 @@ export default async function TemplatesPage() {
                           st.active && people.left.length > 0 ? (
                             <ClearLeftPerson
                               id={t.id}
+                              title={t.description}
                               name={
                                 isLeft(people, t.beneficiaryUserId)
                                   ? personName(people, t.beneficiaryUserId!)
