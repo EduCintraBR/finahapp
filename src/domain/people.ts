@@ -82,8 +82,15 @@ export function acceptsPerson(
   return activeIds.includes(next);
 }
 
-/** Filtro `?dequem=casal` (favorito antigo) só vale com 2 pessoas ativas: senão filtraria sem botão que mostre. */
+/** Opções dos filtros de pessoa: com 2 ativos, todos; com 1, só quem saiu (vazio: os filtros somem). */
+export const filterPeople = (p: People): PersonOption[] => (hasCouple(p) ? [...p.active, ...p.left] : p.left);
+
+/** Filtro `?lancou=` da URL: só vale pessoa que está nas opções; senão (favorito antigo) filtraria sem botão que mostre. */
+export const personFilter = (p: People, raw: string | undefined): string | undefined =>
+  filterPeople(p).find((u) => u.id === raw)?.id;
+
+/** Filtro `?dequem=` da URL: como `personFilter`, e `casal` só com 2 pessoas ativas. */
 export function beneficiaryFilter(p: People, raw: string | undefined): 'casal' | string | undefined {
   if (raw === 'casal') return hasCouple(p) ? 'casal' : undefined;
-  return raw;
+  return personFilter(p, raw);
 }

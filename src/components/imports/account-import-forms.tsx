@@ -17,7 +17,10 @@ import { useMoney } from '@/components/money/hide-values';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import type { LineCandidate } from '@/db/queries/imports';
-import type { CategoryOption, UserOption } from '@/db/queries/lookups';
+import { PersonField } from '@/components/forms/person-field';
+import type { CategoryOption } from '@/db/queries/lookups';
+import { choosesPerson, type People } from '@/domain/people';
+import { cn } from '@/lib/utils';
 import { CandidatePicker } from './batch-tools';
 import type { AccountBackfillPreview } from '@/server/account-imports';
 import { formatDateBR, formatMonthLabel } from '@/domain/dates';
@@ -184,12 +187,12 @@ const KIND_OPTIONS: Record<'IN' | 'OUT', { value: AccountLineKind; label: string
 export function AccountLineActions({
   line,
   categories,
-  users,
+  people,
   invoices,
 }: {
   line: AccountLineView;
   categories: CategoryOption[];
-  users: UserOption[];
+  people: People;
   invoices: InvoiceOption[];
 }) {
   const { hidden, brl } = useMoney();
@@ -261,7 +264,11 @@ export function AccountLineActions({
           </Field>
           {(kind === 'EXPENSE' || kind === 'INCOME') && (
             <>
-              <Field label="Categoria" htmlFor={`cat-${line.id}`} className="col-span-2 sm:col-span-1">
+              <Field
+                label="Categoria"
+                htmlFor={`cat-${line.id}`}
+                className={cn('col-span-2', choosesPerson(people) && 'sm:col-span-1')}
+              >
                 <NativeSelect
                   id={`cat-${line.id}`}
                   name="categoryId"
@@ -277,16 +284,12 @@ export function AccountLineActions({
                     ))}
                 </NativeSelect>
               </Field>
-              <Field label="De quem é" htmlFor={`ben-${line.id}`} className="col-span-2 sm:col-span-1">
-                <NativeSelect id={`ben-${line.id}`} name="beneficiaryUserId" defaultValue="">
-                  <option value="">Casal</option>
-                  {users.map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {u.name}
-                    </option>
-                  ))}
-                </NativeSelect>
-              </Field>
+              <PersonField
+                people={people}
+                id={`ben-${line.id}`}
+                defaultValue={null}
+                className="col-span-2 sm:col-span-1"
+              />
             </>
           )}
           {kind === 'TRANSFER' && (

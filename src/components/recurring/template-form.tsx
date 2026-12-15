@@ -9,7 +9,9 @@ import { MonthField } from '@/components/forms/month-field';
 import { Button } from '@/components/ui/button';
 import { useActionDone } from '@/components/ui/sheet-action';
 import { Input } from '@/components/ui/input';
-import type { CategoryOption, UserOption } from '@/db/queries/lookups';
+import { PersonField } from '@/components/forms/person-field';
+import type { CategoryOption } from '@/db/queries/lookups';
+import type { People } from '@/domain/people';
 import { ACCOUNT_PAYMENT_METHODS, PAYMENT_METHOD_LABEL } from '@/lib/labels';
 import { cn } from '@/lib/utils';
 
@@ -32,13 +34,13 @@ export type TemplateDefaults = {
  */
 export function TemplateForm({
   categories,
-  users,
+  people,
   currentMonth,
   defaults,
   cards = [],
 }: {
   categories: CategoryOption[];
-  users: UserOption[];
+  people: People;
   /** 'AAAA-MM' */
   currentMonth: string;
   defaults?: TemplateDefaults;
@@ -183,20 +185,7 @@ export function TemplateForm({
         </Field>
       )}
 
-      <Field label="De quem é" htmlFor="t-beneficiary">
-        <NativeSelect
-          id="t-beneficiary"
-          name="beneficiaryUserId"
-          defaultValue={defaults?.beneficiaryUserId ?? ''}
-        >
-          <option value="">Casal</option>
-          {users.map((u) => (
-            <option key={u.id} value={u.id}>
-              {u.name}
-            </option>
-          ))}
-        </NativeSelect>
-      </Field>
+      <PersonField people={people} id="t-beneficiary" defaultValue={defaults?.beneficiaryUserId} />
 
       {defaults ? (
         <Field

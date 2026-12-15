@@ -4,9 +4,9 @@ import { OnboardingForm } from '@/components/cards/onboarding-form';
 import { FormCard } from '@/components/forms/form-card';
 import { PageHeader } from '@/components/layout/page-header';
 import { CardContent } from '@/components/ui/card';
-import { getServiceCtx } from '@/server/session';
+import { getPeople, getServiceCtx } from '@/server/session';
 import { listCardSummaries } from '@/db/queries/cards';
-import { listCategories, listUsers } from '@/db/queries/lookups';
+import { listCategories } from '@/db/queries/lookups';
 import { today, toMonthParam } from '@/domain/dates';
 
 export const metadata: Metadata = { title: 'Registrar parcelamento antigo' };
@@ -14,11 +14,12 @@ export const metadata: Metadata = { title: 'Registrar parcelamento antigo' };
 export default async function OnboardingPage({ params }: PageProps<'/cartoes/[id]/em-andamento'>) {
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
-  const { db } = await getServiceCtx();
-  const [[s], categories, users] = await Promise.all([
+  const ctx = await getServiceCtx();
+  const { db } = ctx;
+  const [[s], categories, people] = await Promise.all([
     listCardSummaries(db, today(), { cardId: id }),
     listCategories(db),
-    listUsers(db),
+    getPeople(ctx),
   ]);
   if (!s) notFound();
   return (
@@ -33,7 +34,7 @@ export default async function OnboardingPage({ params }: PageProps<'/cartoes/[id
           <OnboardingForm
             cardId={id}
             categories={categories}
-            users={users}
+            people={people}
             currentMonth={toMonthParam(s.currentInvoice.referenceMonth)}
             storeCreditDue={s.card.kind === 'STORE_CREDIT' ? s.currentInvoice.dueDate : undefined}
           />

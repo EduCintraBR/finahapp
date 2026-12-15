@@ -54,7 +54,7 @@ import { reminderGroups } from '@/domain/reminders';
 import { resolveMonth } from '@/lib/month';
 import { cn } from '@/lib/utils';
 import { ensureOccurrences } from '@/server/ensure-occurrences';
-import { getServiceCtx } from '@/server/session';
+import { getPeople, getServiceCtx } from '@/server/session';
 
 export default async function HomePage({ searchParams }: PageProps<'/'>) {
   const ctx = await getServiceCtx();
@@ -101,6 +101,7 @@ export default async function HomePage({ searchParams }: PageProps<'/'>) {
     loans,
     budgetView,
     reminderItems,
+    people,
   ] = await Promise.all([
     getAccountBalance(db, account.id, hoje),
     cashSummary(db, month, hoje),
@@ -119,6 +120,7 @@ export default async function HomePage({ searchParams }: PageProps<'/'>) {
     budgetMonthView(db, month),
     // Lembretes (EDU-61) só no mês atual: atrasadas, vencem hoje e faturas em até 3 dias
     isCurrentMonth ? listReminderItems(db, hoje) : [],
+    getPeople(ctx),
   ]);
   if (!summary) return null;
 
@@ -347,6 +349,7 @@ export default async function HomePage({ searchParams }: PageProps<'/'>) {
                 <RecentRow
                   key={e.id}
                   e={e}
+                  people={people}
                   href={`/lancamentos/${e.id}${returnTo}`}
                   today={hoje}
                   viewerId={session?.user?.id}

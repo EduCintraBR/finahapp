@@ -11,6 +11,7 @@ import { Tag } from '@/components/ui/tag';
 import type { EntryRow } from '@/db/queries/entries';
 import { isScheduled } from '@/domain/account/rules';
 import { compareDates, formatDateBR, parseISODate, type ISODate } from '@/domain/dates';
+import { beneficiaryLabel, hasCouple, isLeft, type People, personName } from '@/domain/people';
 import { KIND_LABEL, PAYMENT_METHOD_LABEL } from '@/lib/labels';
 import { cn } from '@/lib/utils';
 
@@ -43,22 +44,28 @@ function StatusTags({ e, today }: { e: EntryRow; today: ISODate }) {
  * - < 42rem (celular ou lista estreita ao lado do detalhe): linhas planas Concreto;
  * - 42rem–58rem (iPad retrato 820px): ícone · Descrição (+ categoria, meio e de quem embaixo) · Situação · Valor;
  * - ≥ 58rem (iPad paisagem 1180px e desktop 1440px): ícone · Descrição · Categoria · Meio · De quem · Situação · Valor.
+ * Com 1 pessoa (EDU-107) não há coluna "De quem": o nome de quem saiu vai numa linha sob a descrição.
  */
-const TABLE_COLS =
-  '@[42rem]:grid @[42rem]:grid-cols-[2rem_minmax(0,1fr)_11.5rem_7.5rem] @[42rem]:items-center @[42rem]:gap-x-3 @[58rem]:grid-cols-[2rem_minmax(0,1fr)_8.5rem_8.5rem_5.5rem_11.5rem_7.5rem] @[58rem]:gap-x-4';
+const TABLE_BASE =
+  '@[42rem]:grid @[42rem]:grid-cols-[2rem_minmax(0,1fr)_11.5rem_7.5rem] @[42rem]:items-center @[42rem]:gap-x-3 @[58rem]:gap-x-4';
+const TABLE_COLS = `${TABLE_BASE} @[58rem]:grid-cols-[2rem_minmax(0,1fr)_8.5rem_8.5rem_5.5rem_11.5rem_7.5rem]`;
+const TABLE_COLS_SOLO = `${TABLE_BASE} @[58rem]:grid-cols-[2rem_minmax(0,1fr)_8.5rem_8.5rem_11.5rem_7.5rem]`;
 
 /** Cabeçalho da tabela de lançamentos (minúsculas, sem caixa alta espaçada — Hallmark Gate 67). */
-function TableHeader() {
+function TableHeader({ column }: { column: boolean }) {
   return (
     <div
       aria-hidden
-      className={cn('hidden px-4 pb-1 text-meta font-medium text-muted-foreground', TABLE_COLS)}
+      className={cn(
+        'hidden px-4 pb-1 text-meta font-medium text-muted-foreground',
+        column ? TABLE_COLS : TABLE_COLS_SOLO,
+      )}
     >
       <span />
       <span>Descrição</span>
       <span className="hidden @[58rem]:block">Categoria</span>
       <span className="hidden @[58rem]:block">Meio</span>
-      <span className="hidden @[58rem]:block">De quem</span>
+      {column && <span className="hidden @[58rem]:block">De quem</span>}
       <span>Situação</span>
       <span className="text-right">Valor</span>
     </div>
@@ -87,6 +94,7 @@ function Title({ text, recurring }: { text: string; recurring: boolean }) {
  */
 export function EntryRowItem({
   e,
+  people,
   today,
   href,
   viewerId,
@@ -96,6 +104,8 @@ export function EntryRowItem({
   active = false,
 }: {
   e: EntryRow;
+  /** pessoas da Família da sessão (EDU-107): "Casal" e a coluna "De quem" só com 2 ativas */
+  people: People;
   today: ISODate;
   href: string;
   viewerId?: string;
@@ -112,16 +122,17 @@ export function EntryRowItem({
   const inactive = e.status === 'CANCELLED' || e.status === 'ANTICIPATED';
   const by =
     viewerId && e.createdById !== viewerId && e.createdByName
-      ? { initial: e.createdByName.slice(0, 1).toUpperCase(), name: e.createdByName }
+      ? {
+          initial: e.createdByName.slice(0, 1).toUpperCase(),
+          name: personName(people, e.createdById, e.createdByName),
+        }
       : undefined;
+  const column = hasCouple(people);
+  // sem pessoa não escreve "de …" na linha; com 1 pessoa, só o nome de quem saiu
+  const of = e.beneficiaryId ? beneficiaryLabel(people, e.beneficiaryId, e.beneficiaryName) : null;
   const category = e.categoryName ?? KIND_LABEL[e.kind];
   const method = PAYMENT_METHOD_LABEL[e.paymentMethod];
-  const mobileFacts = [
-    showDate && formatDateBR(e.date),
-    category,
-    method,
-    e.beneficiaryName && `de ${e.beneficiaryName}`,
-  ].filter(Boolean);
+  const mobileFacts = [showDate && formatDateBR(e.date), category, method, of && `de ${of}`].filter(Boolean);
   const status = <StatusTags e={e} today={today} />;
 
   return (
@@ -131,7 +142,7 @@ export function EntryRowItem({
       aria-current={active ? 'true' : undefined}
       className={cn(
         'flex min-h-16 min-w-0 items-center gap-3 px-4 py-2.5 transition-[background-color] duration-120 ease-concreto hover:bg-accent focus-visible:outline-offset-[-2px] active:bg-accent/60 pointer-fine:min-h-13',
-        table && TABLE_COLS,
+        table && (column ? TABLE_COLS : TABLE_COLS_SOLO),
         active && 'border-l-[3px] border-l-nav-indicator bg-muted/50 pl-[13px]',
       )}
     >
@@ -155,10 +166,13 @@ export function EntryRowItem({
           </span>
           {/* no iPad retrato (42–58rem) a categoria fica logo sob a descrição, liberando largura para ela */}
           {table && (
-            <span className="hidden truncate text-meta text-muted-foreground @[42rem]:block @[58rem]:hidden">
+            <span className="hidden text-meta break-words text-muted-foreground @[42rem]:block @[58rem]:hidden">
               {category}, {method}
-              {e.beneficiaryName ? `, de ${e.beneficiaryName}` : ''}
+              {of ? `, de ${of}` : ''}
             </span>
+          )}
+          {table && !column && of && (
+            <span className="hidden text-meta break-words text-muted-foreground @[58rem]:block">de {of}</span>
           )}
         </span>
 
@@ -172,17 +186,25 @@ export function EntryRowItem({
             <span className="hidden truncate text-sm text-muted-foreground @[58rem]:col-start-4 @[58rem]:block">
               {method}
             </span>
-            <span className="hidden truncate text-sm text-muted-foreground @[58rem]:col-start-5 @[58rem]:block">
-              {e.beneficiaryName ?? 'Casal'}
-              {by && <span className="block text-meta">por {by.name}</span>}
-            </span>
+            {column && (
+              <span className="hidden text-sm break-words text-muted-foreground @[58rem]:col-start-5 @[58rem]:block">
+                {of ?? 'Casal'}
+                {/* a mesma célula já diz "(saiu da Família)": o "por" não repete */}
+                {by && (
+                  <span className="block text-meta">
+                    por {isLeft(people, e.beneficiaryId) ? e.createdByName : by.name}
+                  </span>
+                )}
+              </span>
+            )}
           </>
         )}
 
         <span
           className={cn(
             'empty:hidden',
-            table && '@[42rem]:col-start-3 @[42rem]:empty:block @[58rem]:col-start-6',
+            table && '@[42rem]:col-start-3 @[42rem]:empty:block',
+            table && (column ? '@[58rem]:col-start-6' : '@[58rem]:col-start-5'),
           )}
         >
           {status}
@@ -195,7 +217,8 @@ export function EntryRowItem({
         pending={pending}
         className={cn(
           'shrink-0 text-base font-medium whitespace-nowrap',
-          table && '@[42rem]:col-start-4 @[42rem]:text-right @[58rem]:col-start-7',
+          table && '@[42rem]:col-start-4 @[42rem]:text-right',
+          table && (column ? '@[58rem]:col-start-7' : '@[58rem]:col-start-6'),
           inactive && 'text-muted-foreground line-through',
         )}
       />
@@ -221,6 +244,7 @@ function DayAmount({ cents, pending = false }: { cents: number; pending?: boolea
  */
 export function EntryList({
   entries,
+  people,
   today,
   returnTo,
   month,
@@ -231,6 +255,7 @@ export function EntryList({
   activeId,
 }: {
   entries: EntryRow[];
+  people: People;
   today: ISODate;
   returnTo: string;
   month?: ISODate;
@@ -287,7 +312,7 @@ export function EntryList({
 
   return (
     <div className="@container space-y-4">
-      {table && <TableHeader />}
+      {table && <TableHeader column={hasCouple(people)} />}
       {[...groups].map(([key, items]) => {
         const heading = label(key);
         const total = key === CARRIED ? null : dayTotal(items, today);
@@ -326,6 +351,7 @@ export function EntryList({
                 <li key={e.id}>
                   <EntryRowItem
                     e={e}
+                    people={people}
                     today={today}
                     href={`/lancamentos/${e.id}${qs}`}
                     viewerId={viewerId}

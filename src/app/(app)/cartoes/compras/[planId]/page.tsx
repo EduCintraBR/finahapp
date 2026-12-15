@@ -8,12 +8,13 @@ import { PageHeader } from '@/components/layout/page-header';
 import { Amount } from '@/components/money/amount';
 import { SheetAction } from '@/components/ui/sheet-action';
 import { Tag, type TagTone } from '@/components/ui/tag';
-import { getServiceCtx } from '@/server/session';
+import { getPeople, getServiceCtx } from '@/server/session';
 import { getPlanDetail } from '@/db/queries/cards';
-import { listCategories, listUsers } from '@/db/queries/lookups';
+import { listCategories } from '@/db/queries/lookups';
 import { INVOICE_STATE_LABEL } from '@/domain/card/invoices';
 import { formatPercent } from '@/domain/card/store-credit';
 import { compareDates, formatDateBR, formatMonthLabel, today } from '@/domain/dates';
+import { personName } from '@/domain/people';
 import { cn } from '@/lib/utils';
 import { deletePurchaseAction } from '../../actions';
 
@@ -30,9 +31,10 @@ const ITEM_STATUS: Record<string, string> = { ANTICIPATED: 'antecipada', CANCELL
 export default async function PlanPage({ params }: PageProps<'/cartoes/compras/[planId]'>) {
   const { planId } = await params;
   if (!/^[0-9a-f-]{36}$/i.test(planId)) notFound();
-  const { db } = await getServiceCtx();
+  const ctx = await getServiceCtx();
+  const { db } = ctx;
   const hoje = today();
-  const [d, users] = await Promise.all([getPlanDetail(db, planId, hoje), listUsers(db)]);
+  const [d, people] = await Promise.all([getPlanDetail(db, planId, hoje), getPeople(ctx)]);
   if (!d) notFound();
   const { plan, purchase, card } = d;
   const categories = await listCategories(db, { alsoIds: [purchase.categoryId] });
@@ -102,7 +104,8 @@ export default async function PlanPage({ params }: PageProps<'/cartoes/compras/[
               />
               <p className="text-sm text-muted-foreground">
                 {plan.installmentCount === 1 ? 'À vista' : `${plan.installmentCount}x`}, comprado em{' '}
-                {formatDateBR(plan.purchaseDate)}, {d.categoryName}, por {d.createdByName}
+                {formatDateBR(plan.purchaseDate)}, {d.categoryName}, por{' '}
+                {personName(people, d.purchase.createdByUserId, d.createdByName)}
               </p>
               {d.interest && plan.originalAmountCents !== null && (
                 <dl
@@ -157,7 +160,7 @@ export default async function PlanPage({ params }: PageProps<'/cartoes/compras/[
                   <PurchaseEditForm
                     planId={planId}
                     categories={categories}
-                    users={users}
+                    people={people}
                     defaults={{
                       description: purchase.description,
                       categoryId: purchase.categoryId ?? '',

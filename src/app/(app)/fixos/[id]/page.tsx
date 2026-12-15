@@ -7,15 +7,17 @@ import { DetailColumns } from '@/components/layout/detail-columns';
 import { PageHeader } from '@/components/layout/page-header';
 import { Amount } from '@/components/money/amount';
 import { EndTemplateForm } from '@/components/recurring/end-template-form';
+import { ClearLeftPerson } from '@/components/recurring/clear-left-person';
 import { TemplateForm } from '@/components/recurring/template-form';
 import { SheetAction } from '@/components/ui/sheet-action';
 import { EmptyState } from '@/components/ui/states';
 import { Tag } from '@/components/ui/tag';
-import { getServiceCtx } from '@/server/session';
+import { getPeople, getServiceCtx } from '@/server/session';
 import { listActiveCards } from '@/db/queries/cards';
 import { getTemplate, listOccurrences } from '@/db/queries/entries';
-import { listCategories, listUsers } from '@/db/queries/lookups';
+import { listCategories } from '@/db/queries/lookups';
 import { compareDates, formatMonthLabel, monthStart, today, toMonthParam } from '@/domain/dates';
+import { hasCouple, isLeft, personName } from '@/domain/people';
 import { PAYMENT_METHOD_LABEL, RECURRING_TYPE_LABEL } from '@/lib/labels';
 import { deleteTemplateAction } from '../actions';
 
@@ -24,10 +26,11 @@ export const metadata: Metadata = { title: 'Fixo' };
 export default async function TemplatePage({ params }: PageProps<'/fixos/[id]'>) {
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
-  const { db } = await getServiceCtx();
-  const [t, users, occurrences, cards] = await Promise.all([
+  const ctx = await getServiceCtx();
+  const { db } = ctx;
+  const [t, people, occurrences, cards] = await Promise.all([
     getTemplate(db, id),
-    listUsers(db),
+    getPeople(ctx),
     listOccurrences(db, [id]),
     listActiveCards(db),
   ]);
@@ -104,6 +107,15 @@ export default async function TemplatePage({ params }: PageProps<'/fixos/[id]'>)
                   {!t.isActive && ' (desativado)'}
                 </dd>
               </dl>
+              {/* EDU-107: fixo ativo de quem saiu; o aviso fica no quadro, abaixo dos dados */}
+              {!ended && people.left.length > 0 && (
+                <ClearLeftPerson
+                  id={t.id}
+                  name={isLeft(people, t.beneficiaryUserId) ? personName(people, t.beneficiaryUserId!) : null}
+                  couple={hasCouple(people)}
+                  className="border-t pt-4"
+                />
+              )}
             </section>
 
             {/* só leitura; mudar e encerrar abrem painel (o vermelho cheio só dentro do "Encerrar") */}
@@ -118,7 +130,7 @@ export default async function TemplatePage({ params }: PageProps<'/fixos/[id]'>)
                 >
                   <TemplateForm
                     categories={categories}
-                    users={users}
+                    people={people}
                     currentMonth={toMonthParam(effectiveDefault)}
                     cards={cards.filter((c) => c.kind === 'CARD').map((c) => ({ id: c.id, name: c.name }))}
                     defaults={{
@@ -159,6 +171,7 @@ export default async function TemplatePage({ params }: PageProps<'/fixos/[id]'>)
                 <li key={e.id}>
                   <EntryRowItem
                     e={e}
+                    people={people}
                     today={hoje}
                     href={`/lancamentos/${e.id}?voltar=/fixos/${t.id}`}
                     showDate

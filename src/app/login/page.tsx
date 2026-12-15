@@ -17,7 +17,7 @@ export default async function LoginPage({ searchParams }: PageProps<'/login'>) {
           <BrandMark className="size-10 shrink-0" />
           <div>
             <h1 className="text-[1.4375rem] leading-tight font-semibold tracking-[-0.01em]">Finah</h1>
-            <p className="text-sm text-muted-foreground">Controle financeiro do casal</p>
+            <p className="text-sm text-muted-foreground">Contas e cartões da Família</p>
           </div>
         </header>
         <section aria-label="Entrar" className="rounded-lg border bg-card p-4 sm:p-5">
