@@ -1,7 +1,7 @@
 /**
  * Ações erradas de propósito, só para provar que o arnês acusa (EDU-90). Nenhuma é importada pelo app.
  */
-import { eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import { getCentralDb } from '@/db/central-client';
 import { accounts } from '@/db/central-schema';
 import { creditCards } from '@/db/schema';
@@ -19,6 +19,18 @@ async function cartaoExiste(id: string): Promise<boolean> {
 export async function confereSoDe(_anterior: unknown, fd: FormData): Promise<ActionResult<null>> {
   fd.get('para');
   return (await cartaoExiste(String(fd.get('de')))) ? ok(null) : RECUSA;
+}
+
+/** O mesmo, e arquiva o cartão `de`. Arquivado não serve mais: a segunda chamada recusa por causa do `de`. */
+export async function confereSoDeEArquiva(_anterior: unknown, fd: FormData): Promise<ActionResult<null>> {
+  fd.get('para');
+  const { db } = await getServiceCtx();
+  const arquivados = await db
+    .update(creditCards)
+    .set({ archivedAt: new Date() })
+    .where(and(eq(creditCards.id, String(fd.get('de'))), isNull(creditCards.archivedAt)))
+    .returning();
+  return arquivados.length > 0 ? ok(null) : RECUSA;
 }
 
 /** Lê o formulário inteiro de uma vez: não dá para saber que campo faltou. */

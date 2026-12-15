@@ -464,6 +464,8 @@ export type CasoAcao = {
   semCampo?: Record<string, string>;
   /** Obrigatório quando a ação lê o formulário inteiro (`Object.fromEntries`): os campos de id do esquema dela. */
   idsDoEsquema?: string[];
+  /** o esquema dela não tem campo de id → motivo, no lugar de `idsDoEsquema` */
+  semIdNoEsquema?: string;
   /** destino do redirecionamento quando dá certo; ausente = a ação devolve `ok: true` */
   destino?: RegExp;
 } & Mudancas & { muda: readonly string[] };
@@ -518,8 +520,9 @@ function camposNaoDeclarados(caso: CasoAcao, f: Fixtura, { campos }: Resposta): 
   const falhas = [...campos.nomes]
     .filter((nome) => !declarado(nome))
     .map((nome) => `campo lido e não declarado: ${nome}`);
-  if (campos.todos && !caso.idsDoEsquema) {
-    falhas.push('a ação lê o formulário inteiro: o caso precisa de idsDoEsquema');
+  // Lista vazia não vale: não dá para saber se o esquema não tem id ou se ninguém olhou.
+  if (campos.todos && !caso.idsDoEsquema?.length && !caso.semIdNoEsquema) {
+    falhas.push('a ação lê o formulário inteiro: o caso precisa de idsDoEsquema ou semIdNoEsquema');
   }
   const semValor = (caso.idsDoEsquema ?? []).filter((nome) => !declarado(nome));
   return [...falhas, ...semValor.map((nome) => `id do esquema sem valor: ${nome}`)];
@@ -528,8 +531,12 @@ function camposNaoDeclarados(caso: CasoAcao, f: Fixtura, { campos }: Resposta): 
 const recusou = (d: Desfecho) =>
   d.tipo === 'respondeu' && (d.valor as ActionResult<unknown> | undefined)?.ok === false;
 
-/** Cada id de B no formulário = `ok: false`, idêntico a um id que não existe. Nada muda em banco nenhum. */
+/**
+ * Cada id de B no formulário = `ok: false`, idêntico a um id que não existe. Nada muda em banco nenhum. Parte de A
+ * recriada do molde: se um caso anterior arquivou a linha de A, a ação recusaria por ela, e não pelo id de B.
+ */
 export async function recusasDaAcao(mundo: Mundo, caso: CasoAcao): Promise<string[]> {
+  await mundo.recriar('A');
   const { A, B } = mundo;
   return comparandoBancos(mundo, {}, async () => {
     const { variantes, falhas } = trocas(caso.formulario(A), A, B);

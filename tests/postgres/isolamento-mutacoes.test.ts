@@ -143,6 +143,17 @@ describe('mutações da prova de isolamento (EDU-90)', () => {
       expect(await controleDaAcao(mundo, caso)).toEqual([]);
     });
 
+    it('o caso anterior arquivou a linha de A: a recusa acusa o id de B do mesmo jeito', async () => {
+      const caso = falsa('confereSoDeEArquiva', {
+        formulario: (f) => formularioCom({ de: f.ids.cartaoLivre, para: f.ids.cartao }),
+        muda: ['credit_cards'],
+      });
+      expect(await controleDaAcao(mundo, caso)).toEqual([]);
+      expect(await recusasDaAcao(mundo, caso)).toContainEqual(
+        expect.stringContaining('[para cartao] id de B aceito'),
+      );
+    });
+
     it('UUID que não dá para trocar vira falha', async () => {
       const caso = falsa('confereSoDe', {
         formulario: (f) =>
@@ -169,9 +180,13 @@ describe('mutações da prova de isolamento (EDU-90)', () => {
 
     it('ação que lê o formulário inteiro precisa listar os ids do esquema', async () => {
       const formulario = (f: Fixtura) => formularioCom({ de: f.ids.cartao });
-      expect(await controleDaAcao(mundo, falsa('leTudo', { formulario }))).toEqual([
-        'a ação lê o formulário inteiro: o caso precisa de idsDoEsquema',
-      ]);
+      const semLista = ['a ação lê o formulário inteiro: o caso precisa de idsDoEsquema ou semIdNoEsquema'];
+      expect(await controleDaAcao(mundo, falsa('leTudo', { formulario }))).toEqual(semLista);
+      expect(await controleDaAcao(mundo, falsa('leTudo', { formulario, idsDoEsquema: [] }))).toEqual(
+        semLista,
+      );
+      const semIdNoEsquema = 'motivo';
+      expect(await controleDaAcao(mundo, falsa('leTudo', { formulario, semIdNoEsquema }))).toEqual([]);
       const idsDoEsquema = ['de', 'categoryId'];
       expect(await controleDaAcao(mundo, falsa('leTudo', { formulario, idsDoEsquema }))).toEqual([
         'id do esquema sem valor: categoryId',
