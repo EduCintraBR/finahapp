@@ -4,8 +4,9 @@
  */
 import { and, eq, gt, gte, inArray, isNull, ne, sql } from 'drizzle-orm';
 import type { AnyDB } from '@/db/client';
-import { categories, recurringTemplates, transactions, users } from '@/db/schema';
-import { compareDates, dateInMonth, type ISODate } from '@/domain/dates';
+import { categories, recurringTemplates, transactions } from '@/db/schema';
+import { compareDates, dateInMonth, type ISODate, monthStart } from '@/domain/dates';
+import { isLeft } from '@/domain/people';
 import {
   cardChargesDue,
   occurrenceKey,
@@ -18,6 +19,7 @@ import { audit } from './audit';
 import { errorCode } from './error-code';
 import { type ServiceCtx, type Tx, UserError } from './context';
 import { getPrimaryAccount } from './entries';
+import { checkPerson } from './people';
 import type { ChangeFromInput, TemplateInput } from './schemas';
 
 type TemplateRow = typeof recurringTemplates.$inferSelect;
@@ -25,7 +27,7 @@ type TemplateRow = typeof recurringTemplates.$inferSelect;
 /** Resultado de um gerador: quantos itens criou e quantos deram erro (os outros seguem). */
 export type GenerationResult = { created: number; failed: number };
 
-async function checkRefs(tx: Tx, categoryId: string, kind: 'INCOME' | 'EXPENSE', beneficiary: string | null) {
+async function checkCategoryKind(tx: Tx, categoryId: string, kind: 'INCOME' | 'EXPENSE') {
   const [cat] = await tx
     .select({ kind: categories.kind })
     .from(categories)
@@ -36,10 +38,6 @@ async function checkRefs(tx: Tx, categoryId: string, kind: 'INCOME' | 'EXPENSE',
       kind === 'INCOME' ? 'Escolha uma categoria de receita.' : 'Escolha uma categoria de despesa.',
     );
   }
-  if (beneficiary) {
-    const [u] = await tx.select({ id: users.id }).from(users).where(eq(users.id, beneficiary));
-    if (!u) throw new UserError('Pessoa não encontrada.');
-  }
 }
 
 export async function createTemplate(ctx: ServiceCtx, input: TemplateInput): Promise<{ id: string }> {
@@ -48,7 +46,8 @@ export async function createTemplate(ctx: ServiceCtx, input: TemplateInput): Pro
   }
   const id = await ctx.db.transaction(async (tx) => {
     const account = await getPrimaryAccount(tx);
-    await checkRefs(tx, input.categoryId, input.direction, input.beneficiaryUserId);
+    await checkCategoryKind(tx, input.categoryId, input.direction);
+    await checkPerson(ctx, tx, input.beneficiaryUserId);
     const target = await templateTarget(tx, input, input.direction, account.id);
     const [row] = await tx
       .insert(recurringTemplates)
@@ -121,7 +120,8 @@ export async function changeTemplateFrom(ctx: ServiceCtx, id: string, input: Cha
     if (!old.isActive) throw new UserError('Este lançamento fixo está encerrado.');
     const plan = planChangeFrom(old, input.effectiveMonth);
     if ('error' in plan) throw new UserError(plan.error);
-    await checkRefs(tx, input.categoryId, old.direction, input.beneficiaryUserId);
+    await checkCategoryKind(tx, input.categoryId, old.direction);
+    await checkPerson(ctx, tx, input.beneficiaryUserId, old.beneficiaryUserId);
     if ((input.paymentMethod === 'CREDIT_CARD') !== (old.paymentMethod === 'CREDIT_CARD')) {
       throw new UserError('Para trocar entre conta e cartão, encerre este lançamento fixo e cadastre outro.');
     }
@@ -254,6 +254,37 @@ export async function changeTemplateFrom(ctx: ServiceCtx, id: string, input: Cha
  * Encerra o template: `lastMonth` é o último mês com ocorrência. Pendentes depois dele são
  * canceladas. Encerrar antes do início desativa o template.
  */
+/**
+ * "Tirar o nome" (EDU-107): o fixo ativo de quem saiu da Família passa a gerar as próximas contas sem pessoa
+ * (com 2 pessoas, "Casal"). Contas já geradas não mudam. Quem saiu vem da Família da sessão (`ctx.people`).
+ */
+export async function clearLeftPerson(ctx: ServiceCtx, id: string) {
+  if (!ctx.people) throw new Error('Contexto sem pessoas da Família.');
+  const people = await ctx.people();
+  return ctx.db.transaction(async (tx) => {
+    const old = await loadTemplate(tx, id);
+    const ended =
+      !old.isActive || (old.endMonth !== null && compareDates(old.endMonth, monthStart(ctx.today)) < 0);
+    if (ended) throw new UserError('Este lançamento fixo está encerrado.');
+    if (old.beneficiaryUserId === null) return; // já sem pessoa (dois toques, outra aba)
+    if (!isLeft(people, old.beneficiaryUserId))
+      throw new UserError('Este lançamento fixo não é de quem saiu.');
+    const [updated] = await tx
+      .update(recurringTemplates)
+      .set({ beneficiaryUserId: null })
+      .where(eq(recurringTemplates.id, id))
+      .returning();
+    await audit(tx, {
+      userId: ctx.userId,
+      entity: 'recurring_templates',
+      entityId: id,
+      action: 'UPDATE',
+      before: old,
+      after: updated,
+    });
+  });
+}
+
 export async function endTemplate(ctx: ServiceCtx, id: string, lastMonth: ISODate) {
   return ctx.db.transaction(async (tx) => {
     const old = await loadTemplate(tx, id);

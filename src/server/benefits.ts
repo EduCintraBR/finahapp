@@ -18,7 +18,8 @@ import { addMonths, compareDates, formatMonthLabel, monthStart, type ISODate } f
 import { formatBRL } from '@/domain/money';
 import { audit } from './audit';
 import { errorCode } from './error-code';
-import { checkExpenseCategory, checkUser } from './card-purchases';
+import { checkExpenseCategory } from './card-purchases';
+import { checkPerson } from './people';
 import { type ServiceCtx, type Tx, UserError } from './context';
 import { invalidateDailyGeneration } from './daily-generation';
 import { getPrimaryAccount, undoAnticipation } from './entries';
@@ -241,7 +242,7 @@ export async function createBenefitSpend(
     const dateError = checkNotBeforeOpening(input.date, account.openingBalanceDate);
     if (dateError) throw new UserError(dateError);
     await checkExpenseCategory(tx, input.categoryId);
-    await checkUser(tx, input.beneficiaryUserId);
+    await checkPerson(ctx, tx, input.beneficiaryUserId);
     const balance = await walletBalance(tx, row.wallet.id);
     if (input.amount > balance) {
       throw new UserError(
@@ -321,7 +322,7 @@ export async function updateBenefitSpend(
     const dateError = checkNotBeforeOpening(input.date, account.openingBalanceDate);
     if (dateError) throw new UserError(dateError);
     await checkExpenseCategory(tx, input.categoryId, t.categoryId); // a categoria atual vale mesmo arquivada (D49)
-    await checkUser(tx, input.beneficiaryUserId);
+    await checkPerson(ctx, tx, input.beneficiaryUserId, t.beneficiaryUserId);
     const balance = spendEditLimit(
       { walletId: t.benefitWalletId, amountCents: t.amountCents },
       wallet.id,
