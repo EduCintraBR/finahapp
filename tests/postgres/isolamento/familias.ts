@@ -82,21 +82,27 @@ export type Fixtura = {
 const BANCO: Record<Letra, string> = { A: 'hh_iso_a', B: 'hh_iso_b' };
 const MOLDE: Record<Letra, string> = { A: 'hh_iso_a_molde', B: 'hh_iso_b_molde' };
 const CENTRAL = 'finah_central_iso_test';
-const BANCOS = [...Object.values(BANCO), ...Object.values(MOLDE), CENTRAL];
+const MOLDE_DO_CENTRAL = `${CENTRAL}_molde`;
+const BANCOS = [...Object.values(BANCO), ...Object.values(MOLDE), CENTRAL, MOLDE_DO_CENTRAL];
 
 /** "Agora" do app e do fixture. Cai dentro do período de `tests/fixtures/nubank-card.ofx`. O Postgres segue no dele. */
 const AGORA = new Date('2026-10-20T15:00:00Z');
 
 /** Um texto por tabela: `linhas:md5`. */
 type ResumoDoBanco = Record<string, string>;
-/** Banco de A, banco de B e, no central, as linhas de B. */
-export type Resumo = { A: ResumoDoBanco; B: ResumoDoBanco; centralDeB: ResumoDoBanco };
+/** Banco de A, banco de B e o central em duas partes: as linhas que citam B e todas as outras. */
+export type Resumo = {
+  A: ResumoDoBanco;
+  B: ResumoDoBanco;
+  centralDeB: ResumoDoBanco;
+  centralSemB: ResumoDoBanco;
+};
 
 export type Mundo = {
   A: Fixtura;
   B: Fixtura;
   resumo(): Promise<Resumo>;
-  /** Volta a Família ao estado do fixture, a partir do molde. */
+  /** Volta a Família e o central ao estado do fixture, a partir do molde. */
   recriar(letra: Letra): Promise<void>;
   encerrar(): Promise<void>;
 };
@@ -113,16 +119,17 @@ export function tabelasAlteradas(antes: ResumoDoBanco, depois: ResumoDoBanco): s
     .sort();
 }
 
-/** Resumo de todas as tabelas de `public`, lidas do catálogo. Com `donos`, só as linhas que citam um deles. */
+/** Resumo de todas as tabelas de `public`, lidas do catálogo. Com `donos`, só as linhas que citam (ou não) um deles. */
 export async function resumirBanco(
   sql: postgres.Sql | postgres.TransactionSql,
   donos: string[] | null = null,
+  citam = true,
 ): Promise<ResumoDoBanco> {
   const tabelas = await sql<{ nome: string }[]>`
     SELECT tablename AS nome FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename
   `;
   const filtro = donos
-    ? 'WHERE EXISTS (SELECT 1 FROM unnest($1::text[]) d WHERE strpos(t::text, d) > 0)'
+    ? `WHERE ${citam ? '' : 'NOT '}EXISTS (SELECT 1 FROM unnest($1::text[]) d WHERE strpos(t::text, d) > 0)`
     : '';
   // Uma consulta só: todas as tabelas no mesmo instante.
   const consulta = tabelas
@@ -166,14 +173,19 @@ export async function criarMundo(): Promise<Mundo> {
   const admin = postgres(url('postgres'), { max: 1, onnotice: () => {} });
   let bancosDoSistema: string[] = [];
 
+  /** O Postgres só copia um banco sem conexão aberta. */
+  async function fecharConexoesDoApp() {
+    await globais.__finahHouseholdResolver?.closeAll().catch(() => {});
+    await globais.__finahCentralDb?.$client.end({ timeout: 5 }).catch(() => {});
+    delete globais.__finahCentralDb;
+  }
+
   async function encerrar() {
     process.env.DATABASE_URL = base;
     if (centralAnterior === undefined) delete process.env.CENTRAL_DATABASE_URL;
     else process.env.CENTRAL_DATABASE_URL = centralAnterior;
-    await globais.__finahHouseholdResolver?.closeAll().catch(() => {});
-    await globais.__finahCentralDb?.$client.end({ timeout: 5 }).catch(() => {});
+    await fecharConexoesDoApp();
     delete globais.__finahHouseholdResolver;
-    delete globais.__finahCentralDb;
     for (const banco of BANCOS) {
       await admin.unsafe(`DROP DATABASE IF EXISTS ${banco} WITH (FORCE)`).catch(() => {});
     }
@@ -220,6 +232,7 @@ export async function criarMundo(): Promise<Mundo> {
       await comoSuper(CENTRAL, (sql) => registrarNoCentral(familias[letra], sql));
       await copiar(BANCO[letra], MOLDE[letra]);
     }
+    await copiar(CENTRAL, MOLDE_DO_CENTRAL);
 
     process.env.DATABASE_URL = urlApp(BANCO.A);
     process.env.CENTRAL_DATABASE_URL = urlApp(CENTRAL);
@@ -229,16 +242,18 @@ export async function criarMundo(): Promise<Mundo> {
     return {
       ...familias,
       async resumo() {
-        const [A, B, centralDeB] = await Promise.all([
+        const [A, B, centralDeB, centralSemB] = await Promise.all([
           comoSuper(BANCO.A, (sql) => resumirBanco(sql)),
           comoSuper(BANCO.B, (sql) => resumirBanco(sql)),
           comoSuper(CENTRAL, (sql) => resumirBanco(sql, donosNoCentral)),
+          comoSuper(CENTRAL, (sql) => resumirBanco(sql, donosNoCentral, false)),
         ]);
-        return { A, B, centralDeB };
+        return { A, B, centralDeB, centralSemB };
       },
       async recriar(letra) {
-        await globais.__finahHouseholdResolver?.closeAll();
+        await fecharConexoesDoApp();
         await copiar(MOLDE[letra], BANCO[letra]);
+        await copiar(MOLDE_DO_CENTRAL, CENTRAL);
       },
       encerrar,
     };
@@ -254,6 +269,8 @@ async function preencher(letra: Letra, superSql: postgres.Sql, urlDoApp: string)
   const textos: string[] = [];
   const texto = (area: string) => {
     const t = `ZZ${letra}-${area}`;
+    const ambiguo = textos.find((outro) => outro.startsWith(t) || t.startsWith(outro));
+    if (ambiguo) throw new Error(`Fixture: "${t}" e "${ambiguo}" se confundem na busca.`);
     textos.push(t);
     return t;
   };
@@ -303,7 +320,7 @@ async function preencher(letra: Letra, superSql: postgres.Sql, urlDoApp: string)
     ids.contaRepetida = idFixo(letra, 'contaRepetida');
     await superSql`
       INSERT INTO bank_accounts (id, name, opening_balance_date)
-      VALUES (${ids.contaRepetida}, ${texto('conta-repetida')}, '2026-10-01')
+      VALUES (${ids.contaRepetida}, ${texto('repetida-conta')}, '2026-10-01')
     `;
 
     const ctx: ServiceCtx = { db, userId: ids.pessoa, householdId: ids.familia, today: today() };
@@ -312,7 +329,7 @@ async function preencher(letra: Letra, superSql: postgres.Sql, urlDoApp: string)
       return fixar('categories', chave, id);
     };
     await categoria('categoria', 'categoria');
-    await categoria('categoriaRepetida', 'categoria-repetida');
+    await categoria('categoriaRepetida', 'repetida-categoria');
 
     const cartao = async (
       chave: 'cartao' | 'cartaoLivre' | 'cartaoRepetido',
@@ -333,7 +350,7 @@ async function preencher(letra: Letra, superSql: postgres.Sql, urlDoApp: string)
     };
     await cartao('cartao', 'cartao', valores.limite);
     await cartao('cartaoLivre', 'livre', valores.limiteLivre);
-    await cartao('cartaoRepetido', 'repetido', valores.limiteRepetido);
+    await cartao('cartaoRepetido', 'repetido-cartao', valores.limiteRepetido);
 
     const compra = await createCardPurchase(
       ctx,
@@ -365,7 +382,7 @@ async function preencher(letra: Letra, superSql: postgres.Sql, urlDoApp: string)
       return fixar('stock_products', chave, id);
     };
     await produto('produto', 'produto');
-    await produto('produtoRepetido', 'produto-repetido');
+    await produto('produtoRepetido', 'repetido-produto');
   } finally {
     await client.end({ timeout: 5 });
   }

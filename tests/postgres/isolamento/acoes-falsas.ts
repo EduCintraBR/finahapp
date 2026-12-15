@@ -1,0 +1,34 @@
+/**
+ * Ações erradas de propósito, só para provar que o arnês acusa (EDU-90). Nenhuma é importada pelo app.
+ */
+import { eq } from 'drizzle-orm';
+import { getCentralDb } from '@/db/central-client';
+import { accounts } from '@/db/central-schema';
+import { creditCards } from '@/db/schema';
+import { type ActionResult, fail, ok } from '@/lib/action-result';
+import { getServiceCtx } from '@/server/session';
+
+const RECUSA = fail('Cartão não encontrado.');
+
+async function cartaoExiste(id: string): Promise<boolean> {
+  const { db } = await getServiceCtx();
+  return (await db.select().from(creditCards).where(eq(creditCards.id, id))).length > 0;
+}
+
+/** Lê `de` e `para`, e só confere `de`. */
+export async function confereSoDe(_anterior: unknown, fd: FormData): Promise<ActionResult<null>> {
+  fd.get('para');
+  return (await cartaoExiste(String(fd.get('de')))) ? ok(null) : RECUSA;
+}
+
+/** Lê o formulário inteiro de uma vez: não dá para saber que campo faltou. */
+export async function leTudo(_anterior: unknown, fd: FormData): Promise<ActionResult<null>> {
+  return (await cartaoExiste(String(Object.fromEntries(fd).de))) ? ok(null) : RECUSA;
+}
+
+/** Recusa certo, mas antes mexe na conta de quem chamou, no central. */
+export async function recusaEMudaCentral(): Promise<ActionResult<null>> {
+  const { userId } = await getServiceCtx();
+  await getCentralDb().update(accounts).set({ name: 'ZZA-mudou' }).where(eq(accounts.id, userId));
+  return RECUSA;
+}

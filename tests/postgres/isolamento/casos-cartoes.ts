@@ -3,7 +3,7 @@ import { type CasoAcao, type CasoPagina, formularioCom } from './arnes';
 /** Lista sem id no caminho: é onde um resolvedor errado aparece sem nenhum id trocado. */
 export const listaDeCartoes: CasoPagina = {
   arquivo: 'src/app/(app)/cartoes/page.tsx',
-  mostra: ['cartao', 'livre', 'repetido'],
+  mostra: ['cartao', 'livre', 'repetido-cartao'],
 };
 
 export const paginaDoCartao: CasoPagina = {
@@ -16,7 +16,7 @@ export const paginaDoCartao: CasoPagina = {
 export const paginaDoCartaoRepetido: CasoPagina = {
   ...paginaDoCartao,
   parametros: { id: 'cartaoRepetido' },
-  mostra: ['repetido', 'emissor-repetido'],
+  mostra: ['repetido-cartao', 'emissor-repetido-cartao'],
 };
 
 export const arquivarCartao: CasoAcao = {

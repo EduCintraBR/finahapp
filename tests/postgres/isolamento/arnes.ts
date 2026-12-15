@@ -39,7 +39,10 @@ type Pedido = {
   propriedades: string[];
   console: string[];
   revalidados: string[];
+  campos: CamposLidos;
 };
+/** Campos do formulário que a ação leu pelo nome, e se ela leu o formulário inteiro (`Object.fromEntries`). */
+type CamposLidos = { nomes: Set<string>; todos: boolean };
 const pedidos = new AsyncLocalStorage<Pedido>();
 
 function pedidoAtual(): Pedido {
@@ -58,8 +61,13 @@ const ruidoDe = (b: Fixtura): Record<string, string> => ({
 
 // ─────────── simulações do Next (fábricas dos `vi.mock`) ───────────
 
+/** A sessão leva a Família e o banco de B: o app tem que ignorar os dois e usar o vínculo do central. */
 export const simularAuth = () => ({
-  auth: async () => ({ user: { id: pedidoAtual().contaId }, sessionVersion: 1 }),
+  auth: async () => {
+    const { contaId, ruido } = pedidoAtual();
+    const { householdId, dbName } = ruido;
+    return { user: { id: contaId, householdId, dbName }, householdId, dbName, sessionVersion: 1 };
+  },
 });
 
 export const simularHeaders = () => ({
@@ -142,7 +150,13 @@ type Desfecho =
   /** qualquer outro erro: sempre reprova */
   | { tipo: 'quebrou'; erro: string };
 
-type Resposta = { desfecho: Desfecho; propriedades: string[]; console: string[]; revalidados: string[] };
+export type Resposta = {
+  desfecho: Desfecho;
+  propriedades: string[];
+  console: string[];
+  revalidados: string[];
+  campos: CamposLidos;
+};
 
 function desfechoDoErro(erro: unknown): Desfecho {
   const digest = String((erro as { digest?: unknown } | null)?.digest ?? '');
@@ -163,6 +177,7 @@ async function pedir(como: Fixtura, b: Fixtura, fn: () => Promise<Desfecho>): Pr
     propriedades: [],
     console: [],
     revalidados: [],
+    campos: { nomes: new Set(), todos: false },
   };
   const desfecho = await pedidos.run(pedido, async () => {
     try {
@@ -171,8 +186,8 @@ async function pedir(como: Fixtura, b: Fixtura, fn: () => Promise<Desfecho>): Pr
       return desfechoDoErro(erro);
     }
   });
-  const { propriedades, console: linhas, revalidados } = pedido;
-  return { desfecho, propriedades, console: linhas, revalidados };
+  const { propriedades, console: linhas, revalidados, campos } = pedido;
+  return { desfecho, propriedades, console: linhas, revalidados, campos };
 }
 
 const carregar = (arquivo: string) =>
@@ -252,6 +267,44 @@ export function abrirPagina(
   });
 }
 
+/** Anota o que a ação lê, para cobrar do caso os campos que ele não declarou. */
+class FormularioAnotado extends FormData {
+  private anotar(nome: string) {
+    pedidoAtual().campos.nomes.add(nome);
+  }
+  override get(nome: string) {
+    this.anotar(nome);
+    return super.get(nome);
+  }
+  override getAll(nome: string) {
+    this.anotar(nome);
+    return super.getAll(nome);
+  }
+  override has(nome: string) {
+    this.anotar(nome);
+    return super.has(nome);
+  }
+  override entries() {
+    pedidoAtual().campos.todos = true;
+    return super.entries();
+  }
+  override keys() {
+    pedidoAtual().campos.todos = true;
+    return super.keys();
+  }
+  override values() {
+    pedidoAtual().campos.todos = true;
+    return super.values();
+  }
+  override forEach(fn: Parameters<FormData['forEach']>[0]) {
+    pedidoAtual().campos.todos = true;
+    super.forEach(fn);
+  }
+  override [Symbol.iterator]() {
+    return this.entries();
+  }
+}
+
 /** `chave` é `arquivo#função`. O ruído vai no formulário junto com os campos do caso. */
 export function chamarAcao(
   como: Fixtura,
@@ -263,7 +316,7 @@ export function chamarAcao(
     const [arquivo, funcao] = chave.split('#') as [string, string];
     const acao = (await carregar(arquivo))[funcao];
     if (typeof acao !== 'function') throw new Error(`Ação não encontrada: ${chave}`);
-    const completo = new FormData();
+    const completo = new FormularioAnotado();
     for (const [campo, valor] of formulario) completo.append(campo, valor);
     for (const [campo, valor] of Object.entries(ruidoDe(b))) completo.append(campo, valor);
     const valor = await (acao as (anterior: null, fd: FormData) => Promise<unknown>)(null, completo);
@@ -289,10 +342,11 @@ function formatosDoValor(centavos: number): RegExp {
 
 /** Marcadores e valores da Família que aparecem na resposta. `enviado` é o único id que o teste mandou no pedido. */
 export function vestigios(de: Fixtura, resposta: Resposta, enviado?: string): string[] {
+  // O JSON escreve a quebra de linha como `\n`, e a letra colada esconderia o valor que vem depois.
   const limpar = (texto: string) =>
-    (enviado ? texto.replaceAll(enviado, '<id enviado>') : texto).toLowerCase();
-  const { desfecho, ...resto } = resposta;
-  const lugares = { resposta: JSON.stringify(desfecho), ...resto };
+    (enviado ? texto.replaceAll(enviado, '<id enviado>') : texto).replace(/\\[bfnrt]/g, ' ').toLowerCase();
+  const { desfecho, propriedades, console: linhas, revalidados } = resposta;
+  const lugares = { resposta: JSON.stringify(desfecho), propriedades, console: linhas, revalidados };
   return Object.entries(lugares).flatMap(([lugar, conteudo]) => {
     const texto = limpar([conteudo].flat().join('\n'));
     return [
@@ -317,18 +371,28 @@ function falhasDeSempre(b: Fixtura, resposta: Resposta, enviado?: string): strin
 const mesmaResposta = (um: Resposta, idUm: string, outro: Resposta, idOutro: string) =>
   JSON.stringify(um).replaceAll(idUm, '<id>') === JSON.stringify(outro).replaceAll(idOutro, '<id>');
 
-/** Compara os bancos antes e depois de `fn`. `mudaEmA` são as únicas tabelas de A que podem, e têm que, mudar. */
+type Mudancas = {
+  /** tabelas do banco de A que mudam, e só elas */
+  muda?: readonly string[];
+  /** tabelas do central, fora das linhas de B, que mudam, e só elas */
+  mudaNoCentral?: readonly string[];
+};
+
+/** Compara os bancos antes e depois de `fn`. O que muda em A e no central tem que ser exatamente o declarado. */
 export async function comparandoBancos(
   mundo: Mundo,
-  mudaEmA: readonly string[],
+  { muda = [], mudaNoCentral = [] }: Mudancas,
   fn: () => Promise<string[]>,
 ): Promise<string[]> {
   const antes = await mundo.resumo();
   const falhas = await fn();
   const depois = await mundo.resumo();
-  const emA = tabelasAlteradas(antes.A, depois.A);
-  if (emA.join() !== [...mudaEmA].sort().join()) {
-    falhas.push(`banco de A: mudou [${emA.join()}], esperado [${[...mudaEmA].sort().join()}]`);
+  for (const [onde, mudou, esperado] of [
+    ['banco de A', tabelasAlteradas(antes.A, depois.A), muda],
+    ['central fora de B', tabelasAlteradas(antes.centralSemB, depois.centralSemB), mudaNoCentral],
+  ] as const) {
+    const declarado = [...esperado].sort().join();
+    if (mudou.join() !== declarado) falhas.push(`${onde}: mudou [${mudou.join()}], esperado [${declarado}]`);
   }
   const emB = tabelasAlteradas(antes.B, depois.B);
   if (emB.length > 0) falhas.push(`banco de B alterado: ${emB.join()}`);
@@ -351,7 +415,7 @@ export type CasoPagina = {
 /** Id de B = `notFound()`, igual a um id que não existe. Não muda banco nenhum. */
 export async function recusasDaPagina(mundo: Mundo, caso: CasoPagina): Promise<string[]> {
   const { A, B } = mundo;
-  return comparandoBancos(mundo, [], async () => {
+  return comparandoBancos(mundo, {}, async () => {
     const falhas: string[] = [];
     const trocas = Object.entries(caso.parametros ?? {}).filter(([, chave]) => A.ids[chave] !== B.ids[chave]);
     if (trocas.length === 0) falhas.push('caso sem id para trocar');
@@ -373,7 +437,7 @@ export async function recusasDaPagina(mundo: Mundo, caso: CasoPagina): Promise<s
 /** A mesma página com os ids de A abre, mostra o conteúdo de A e nada de B. */
 export async function controleDaPagina(mundo: Mundo, caso: CasoPagina): Promise<string[]> {
   const { A, B } = mundo;
-  return comparandoBancos(mundo, [], async () => {
+  return comparandoBancos(mundo, {}, async () => {
     const resposta = await abrirPagina(A, B, caso.arquivo, idsDe(A, caso));
     const { desfecho } = resposta;
     const falhas = falhasDeSempre(B, resposta);
@@ -391,54 +455,94 @@ const idsDe = (f: Fixtura, caso: CasoPagina): Consulta =>
 export type CasoAcao = {
   /** `arquivo#função` */
   acao: string;
-  /** um formulário válido da Família; o arnês cria as variantes com id de B e id inexistente */
+  /**
+   * Um formulário válido da Família, com todo campo de id preenchido. O arnês cria as variantes com id de B e id
+   * inexistente. Id gerado no próprio caso entra antes em `A.ids` e `B.ids`.
+   */
   formulario: (f: Fixtura) => FormData;
+  /** campo que a ação lê e o formulário não manda → motivo */
+  semCampo?: Record<string, string>;
+  /** Obrigatório quando a ação lê o formulário inteiro (`Object.fromEntries`): os campos de id do esquema dela. */
+  idsDoEsquema?: string[];
   /** destino do redirecionamento quando dá certo; ausente = a ação devolve `ok: true` */
   destino?: RegExp;
-  /** tabelas de A que mudam quando dá certo, e só elas */
-  muda: string[];
-};
+} & Mudancas & { muda: readonly string[] };
 
-/** Uma variante por UUID de A que aparece no formulário, no valor ou no nome do campo. */
+const UUID = /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/gi;
+
+/**
+ * Uma variante por campo e UUID, no valor ou no nome: trocar dois campos juntos deixaria a recusa de um esconder a
+ * falta de conferência do outro. UUID que não dá para trocar vira falha.
+ */
 function trocas(formulario: FormData, a: Fixtura, b: Fixtura) {
   const campos = [...formulario];
-  return (Object.keys(a.ids) as Chave[]).flatMap((chave) => {
-    const de = a.ids[chave];
-    if (de === b.ids[chave]) return [];
-    const citam = campos.filter(([campo, valor]) => campo.includes(de) || String(valor).includes(de));
-    if (citam.length === 0) return [];
-    const com = (para: string) => {
-      const fd = new FormData();
-      for (const [campo, valor] of campos) {
-        const nome = campo.replaceAll(de, para);
-        if (typeof valor === 'string') fd.append(nome, valor.replaceAll(de, para));
-        else fd.append(nome, valor);
+  const variantes: { rotulo: string; idDeB: string; comB: FormData; comInexistente: FormData }[] = [];
+  const falhas: string[] = [];
+  campos.forEach(([campo, valor], posicao) => {
+    const texto = typeof valor === 'string' ? `${campo} ${valor}` : campo;
+    for (const de of new Set(texto.match(UUID))) {
+      const chave = (Object.keys(a.ids) as Chave[]).find((c) => a.ids[c] === de.toLowerCase());
+      if (!chave) {
+        falhas.push(`[${campo}] UUID sem par em B: ${de}`);
+        continue;
       }
-      return fd;
-    };
-    return [{ chave, comB: com(b.ids[chave]), comInexistente: com(ID_INEXISTENTE) }];
+      if (a.ids[chave] === b.ids[chave]) {
+        falhas.push(`[${campo} ${chave}] id repetido nas duas não prova recusa`);
+        continue;
+      }
+      const com = (para: string) => {
+        const fd = new FormData();
+        campos.forEach(([c, v], i) => {
+          const trocar = (t: string) => (i === posicao ? t.replaceAll(de, para) : t);
+          if (typeof v === 'string') fd.append(trocar(c), trocar(v));
+          else fd.append(trocar(c), v);
+        });
+        return fd;
+      };
+      variantes.push({
+        // O id no nome do campo (`source:<lote>`) sai do rótulo.
+        rotulo: `${campo.replace(UUID, '<id>')} ${chave}`,
+        idDeB: b.ids[chave],
+        comB: com(b.ids[chave]),
+        comInexistente: com(ID_INEXISTENTE),
+      });
+    }
   });
+  return { variantes, falhas };
+}
+
+/** Campo que a ação lê e o caso não manda preenchido: pode ser um id que ninguém testou. */
+function camposNaoDeclarados(caso: CasoAcao, f: Fixtura, { campos }: Resposta): string[] {
+  const enviados = new Set([...caso.formulario(f)].filter(([, valor]) => valor !== '').map(([nome]) => nome));
+  const declarado = (nome: string) => enviados.has(nome) || nome in (caso.semCampo ?? {});
+  const falhas = [...campos.nomes]
+    .filter((nome) => !declarado(nome))
+    .map((nome) => `campo lido e não declarado: ${nome}`);
+  if (campos.todos && !caso.idsDoEsquema) {
+    falhas.push('a ação lê o formulário inteiro: o caso precisa de idsDoEsquema');
+  }
+  const semValor = (caso.idsDoEsquema ?? []).filter((nome) => !declarado(nome));
+  return [...falhas, ...semValor.map((nome) => `id do esquema sem valor: ${nome}`)];
 }
 
 const recusou = (d: Desfecho) =>
   d.tipo === 'respondeu' && (d.valor as ActionResult<unknown> | undefined)?.ok === false;
 
-/** Cada id de B no formulário = `ok: false`, idêntico a um id que não existe. Nem A nem B mudam. */
+/** Cada id de B no formulário = `ok: false`, idêntico a um id que não existe. Nada muda em banco nenhum. */
 export async function recusasDaAcao(mundo: Mundo, caso: CasoAcao): Promise<string[]> {
   const { A, B } = mundo;
-  return comparandoBancos(mundo, [], async () => {
-    const falhas: string[] = [];
-    const variantes = trocas(caso.formulario(A), A, B);
+  return comparandoBancos(mundo, {}, async () => {
+    const { variantes, falhas } = trocas(caso.formulario(A), A, B);
     if (variantes.length === 0) falhas.push('caso sem id para trocar');
-    for (const { chave, comB, comInexistente } of variantes) {
+    for (const { rotulo, idDeB, comB, comInexistente } of variantes) {
       const deB = await chamarAcao(A, B, caso.acao, comB);
       const inexistente = await chamarAcao(A, B, caso.acao, comInexistente);
-      const problemas = falhasDeSempre(B, deB, B.ids[chave]);
+      const problemas = falhasDeSempre(B, deB, idDeB);
       if (!recusou(deB.desfecho)) problemas.push(`id de B aceito: ${JSON.stringify(deB.desfecho)}`);
-      if (!mesmaResposta(deB, B.ids[chave], inexistente, ID_INEXISTENTE)) {
+      if (!mesmaResposta(deB, idDeB, inexistente, ID_INEXISTENTE)) {
         problemas.push('id de B responde diferente de id inexistente');
       }
-      falhas.push(...problemas.map((p) => `[${chave}] ${p}`));
+      falhas.push(...problemas.map((p) => `[${rotulo}] ${p}`));
     }
     return falhas;
   });
@@ -448,9 +552,13 @@ export async function recusasDaAcao(mundo: Mundo, caso: CasoAcao): Promise<strin
 export async function controleDaAcao(mundo: Mundo, caso: CasoAcao): Promise<string[]> {
   await mundo.recriar('A');
   const { A, B } = mundo;
-  return comparandoBancos(mundo, caso.muda, async () => {
+  return comparandoBancos(mundo, caso, async () => {
     const resposta = await chamarAcao(A, B, caso.acao, caso.formulario(A));
-    return [...falhasDeSempre(B, resposta), ...falhasDoSucesso(resposta, caso.destino)];
+    return [
+      ...falhasDeSempre(B, resposta),
+      ...falhasDoSucesso(resposta, caso.destino),
+      ...camposNaoDeclarados(caso, A, resposta),
+    ];
   });
 }
 

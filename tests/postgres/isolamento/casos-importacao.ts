@@ -16,6 +16,7 @@ export const enviarFatura: CasoAcao = {
   acao: 'src/app/(app)/importacoes/actions.ts#uploadStatementAction',
   formulario: (f) =>
     formularioCom({ cardId: f.ids.cartaoLivre, file: new File([OFX], `ZZ${f.letra}-fatura.ofx`) }),
+  semCampo: { referenceMonth: 'mês da fatura em CSV; não é id' },
   destino: /^\/importacoes\/[0-9a-f-]{36}$/,
   muda: ['audit_log', 'import_batches', 'import_lines', 'invoices'],
 };
@@ -42,11 +43,11 @@ export async function mesmoArquivoNasDuas(mundo: Mundo): Promise<string[]> {
   if (tabelasAlteradas(antes.A, depois.A).length > 0)
     falhas.push('B primeiro: o envio de B mudou o banco de A');
 
-  const emA = await comparandoBancos(mundo, enviarFatura.muda, async () => {
+  const emA = await comparandoBancos(mundo, enviarFatura, async () => {
     const resposta = await enviar(A);
     return [...falhasDoSucesso(resposta, enviarFatura.destino), ...vestigios(B, resposta)];
   });
-  const deNovo = await comparandoBancos(mundo, [], async () => {
+  const deNovo = await comparandoBancos(mundo, {}, async () => {
     const { desfecho } = await enviar(A);
     const texto = JSON.stringify(desfecho);
     return texto.includes('Este arquivo já foi importado.') ? [] : [`devia recusar a repetição: ${texto}`];
