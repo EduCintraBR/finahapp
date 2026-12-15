@@ -22,7 +22,7 @@ import { createCentralDb, type AnyCentralDB } from './central-client';
 import { accounts, households, memberships } from './central-schema';
 import { centralDatabaseUrl } from './central-setup';
 import { createDb, type AnyDB } from './client';
-import { ROLES } from './roles';
+import { ROLES, sanitizeErrorMessage } from './roles';
 import { auditLog, bankAccounts, categories, users } from './schema';
 import { seedCategories } from './seed-data';
 
@@ -287,6 +287,24 @@ export async function seed(db: AnyDB, config: SeedConfig, central?: SeedCentralO
   return report;
 }
 
+/**
+ * Mensagem do erro com a causa do Postgres. O Drizzle põe os parâmetros da consulta (e-mail, hash da senha) na
+ * mensagem, depois de `params:`: esse trecho nunca é impresso.
+ */
+export function describeSeedError(err: unknown): string {
+  const message = (err instanceof Error ? err.message : String(err)).split('\nparams:')[0]!;
+  const cause =
+    err instanceof Error ? (err.cause as { message?: string; code?: string } | undefined) : undefined;
+  const code = cause?.code ?? (err as { code?: string } | null | undefined)?.code;
+  const reason = cause?.message || cause?.code;
+  // 3D000 = banco não existe; 42P01 = tabela não existe.
+  const hint =
+    code === '3D000' || code === '42P01'
+      ? ' Rode `pnpm db:migrate` antes (cria também o banco central).'
+      : '';
+  return sanitizeErrorMessage(`${message}${reason ? ` (causa: ${reason})` : ''}${hint}`, []);
+}
+
 export async function runSeedCli(
   env: Record<string, string | undefined> = process.env,
   deps: {
@@ -328,7 +346,7 @@ export async function runSeedCli(
       log('[seed] household ok:', { dbName: res.dbName, created: res.created });
       return 0;
     } catch (err) {
-      error(`[seed] falhou: ${err instanceof Error ? err.message : String(err)}`);
+      error(`[seed] falhou: ${describeSeedError(err)}`);
       return 1;
     } finally {
       await Promise.all([familyClient.end(), centralClient.end()]);
@@ -345,7 +363,7 @@ export async function runSeedCli(
     if (!report.accountCreated) log('[seed] conta principal já existia: saldo inicial mantido.');
     return 0;
   } catch (err) {
-    error(`[seed] falhou: ${err instanceof Error ? err.message : String(err)}`);
+    error(`[seed] falhou: ${describeSeedError(err)}`);
     return 1;
   } finally {
     await Promise.all([client.end(), centralClient.end()]);

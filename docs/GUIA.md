@@ -8,13 +8,17 @@ Regras de negócio em [docs/SPEC.md](SPEC.md), fases em [docs/ROADMAP.md](ROADMA
 Requisitos: Node 24+, pnpm (via `corepack enable`) e Docker (para o Postgres).
 
 ```bash
-cp .env.example .env          # preencha POSTGRES_PASSWORD, FINAH_APP_DB_PASSWORD, FINAH_PROVISIONER_DB_PASSWORD, DATABASE_URL, AUTH_SECRET e os SEED_*
+cp .env.example .env          # preencha POSTGRES_PASSWORD, FINAH_APP_DB_PASSWORD, FINAH_PROVISIONER_DB_PASSWORD, DATABASE_URL, CENTRAL_DATABASE_URL, AUTH_SECRET e os SEED_*
 docker compose up -d db       # só o Postgres, em 127.0.0.1:5432
 pnpm install
-pnpm db:migrate
-pnpm db:seed
+pnpm db:migrate               # banco da Família, papéis do Postgres e banco central (finah_central)
+pnpm db:seed                  # os dois usuários, nos dois bancos
 pnpm dev                      # http://localhost:3000
 ```
+
+O `pnpm db:migrate` faz tudo o que o banco local precisa, nesta ordem: migrações do banco da Família, papéis (`pnpm db:roles`) e banco central (`pnpm db:central prepare`, `migrate` e `grants`). Pode rodar de novo à vontade. As contas e o login ficam no central: sem ele, o seed falha e ninguém entra.
+
+**Seu banco local é de antes do banco central?** O `pnpm db:migrate` recusa quando já há usuários no banco da Família e o central ainda está vazio. Em desenvolvimento, o caminho é recriar o volume e refazer os passos acima: `docker compose down` + `docker volume rm finah_pgdata`. **Isso apaga todos os dados locais**; se algo neles importa, faça antes uma cópia com `docker compose exec -T db pg_dump -U finah -d finah -Fc > copia-local.dump`.
 
 Armadilhas comuns no `.env` (o seed e o login falham sem uma mensagem clara):
 
@@ -96,10 +100,8 @@ Testes de navegador (Playwright, tela de celular): `docker compose up -d db` e d
    ```bash
    docker compose --profile vps up -d --build
    ```
-4. Crie os usuários pela cópia do banco. Uma produção nova sobe **sem usuários**: o seed não vai para a produção e ainda não há cadastro nem convite (o seed sai de vez com os convites do painel, nas fases 4 e 5 do plano de várias Famílias). Até lá, o único caminho é copiar o banco da sua máquina, que já tem os dois usuários:
-   1. Na sua máquina, com o Docker local ligado e o banco local com os dois usuários: `VPS=deploy@<ip-da-vps> bash scripts/sync-db-to-vps.sh` (detalhes em "Copiar os dados do banco local para a VPS", abaixo). O script substitui o banco da VPS pelo local e confere as contagens.
-   2. O script termina com `docker compose up -d` na VPS: o `migrate` recria os papéis do banco e troca os donos a cada subida. Se ele parar no meio, rode na VPS `cd /opt/finah && docker compose up -d` antes de testar.
-5. Acesse `https://<DOMAIN>` e entre com cada um dos dois usuários. O 2FA copiado só vale se o `AUTH_SECRET` da VPS for o mesmo da sua máquina; se for diferente, zere o 2FA dos dois (comando em "Segurança") e cada um cadastra o autenticador de novo no 1º login.
+4. Usuários: uma produção nova sobe **sem usuários, e hoje não há um passo pronto para criá-los**. O seed não vai para a produção, ainda não há cadastro nem convite (chegam com o painel, nas fases 4 e 5 do plano de várias Famílias) e a cópia do banco local (`scripts/sync-db-to-vps.sh`) **não serve mais**: as contas e o login ficam no banco central (`finah_central`), que ela não leva. Para refazer uma produção que já existia, recupere **os dois bancos da mesma data**, o da Família e o central.
+5. Com as contas no central, acesse `https://<DOMAIN>` e entre com cada usuário. O 2FA restaurado só vale com o mesmo `AUTH_SECRET` da época do backup; se for outro, zere o 2FA de cada um (comando em "Segurança") e cada um cadastra o autenticador de novo no 1º login.
 
 O seed (`pnpm db:seed`) é só para desenvolvimento e testes: ele fica fora da imagem de produção e só roda com `NODE_ENV=development` ou `NODE_ENV=test` (qualquer outro valor, inclusive vazio, é recusado). O `pnpm db:seed` usa `development` por padrão (`scripts/seed-dev.env`); um `NODE_ENV` do ambiente ou do `.env` vence esse padrão.
 
@@ -161,7 +163,7 @@ tar --exclude=./node_modules --exclude=./.next --exclude=./.next-e2e --exclude=.
 ssh deploy@<ip-da-vps> 'cd /opt/finah && docker compose up -d --build'
 ```
 
-**Copiar os dados do banco local para a VPS** (uma vez, ou para refazer a produção a partir do local): `VPS=deploy@<ip-da-vps> bash scripts/sync-db-to-vps.sh`. Só funciona com o Docker local ligado. O script faz um backup de segurança da VPS, substitui o banco da VPS pelo local e confere as contagens. Ele recusa se a VPS já tiver lançamentos (use `--force` só se for isso mesmo que você quer). Depois que a produção passa a ser a fonte dos dados, **não rode mais**: ele apagaria o que foi lançado só na VPS.
+**Copiar os dados do banco local para a VPS** (`scripts/sync-db-to-vps.sh`): **não vale mais para uma VPS com o banco central**. O script copia só o banco da Família, e as contas ficam no `finah_central`: ninguém conseguiria entrar depois da cópia. Por isso ele recusa, sem alterar nada, quando a VPS já tem o `finah_central`, mesmo com `--force`. Para refazer uma produção, recupere os dois bancos da mesma data, o da Família e o central.
 
 ### Instalar no celular
 
@@ -177,7 +179,8 @@ Para usar a imagem publicada pelo workflow `Imagem` (amd64 + arm64): `FINAH_IMAG
 - **Login**: senha + **código do app autenticador** (Google Authenticator, 1Password, Authy…). No 1º login o app mostra um QR code para cadastrar o autenticador e **10 códigos de recuperação**: guarde-os no gerenciador de senhas. Cada código de recuperação entra uma vez só, no lugar do código do app.
 - **Ajustes → Segurança**: trocar a senha (pelo menos 12 caracteres; derruba todas as sessões), gerar novos códigos de recuperação, trocar de app autenticador (celular novo) e **sair de todos os aparelhos** (celular perdido).
 - **Perdi o celular**: entre com um código de recuperação e use "Trocar de app autenticador" em Ajustes. **Perdi o celular e os códigos**: na VPS, zere o 2FA da pessoa no banco central (`finah_central`) e ela cadastra de novo no próximo login:
-  `docker compose exec backup psql -d finah_central -c "update accounts set totp_secret = null, totp_pending_secret = null, totp_enabled_at = null, totp_last_step = null, recovery_code_hashes = '{}', pending_recovery_code_hashes = '{}', session_version = session_version + 1 where email = 'email@da.pessoa'"`
+  `docker compose exec backup psql -d finah_central -c "with u as (update accounts set totp_secret = null, totp_pending_secret = null, totp_enabled_at = null, totp_last_step = null, recovery_code_hashes = '{}', pending_recovery_code_hashes = '{}', session_version = session_version + 1 where email = 'email@da.pessoa' returning id) insert into account_audit (account_id, action, after) select id, 'UPDATE', '{\"mfa\":\"reset_by_operator\"}'::jsonb from u"`
+  O comando também registra o evento na auditoria da conta. A resposta certa é `INSERT 0 1`; `INSERT 0 0` quer dizer que o e-mail não existe e nada mudou.
 - **Ajustes pede novos códigos de recuperação**: gere os novos em "Novos códigos de recuperação" e guarde-os no lugar dos antigos. Os antigos continuam valendo até você gerar os novos.
 - **AUTH_SECRET**: assina as sessões, cifra os segredos do 2FA e protege os códigos de recuperação. Trocar ou perder o AUTH_SECRET derruba todas as sessões **e** invalida os autenticadores **e** os códigos de recuperação: nesse caso o código de recuperação não serve de saída. Rode o comando acima para os dois e cadastrem de novo.
 - **Restaurar backup**: o 2FA e os códigos de recuperação do backup só valem com o mesmo AUTH_SECRET da época do backup. Com outro AUTH_SECRET, rode o comando acima para os dois.

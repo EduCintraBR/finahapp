@@ -11,6 +11,8 @@ export const accountAuditAfterSchema = z.union([
       remaining: z.number().int().min(0),
     })
     .strict(),
+  // Só pelo comando manual do docs/GUIA.md (Segurança); o app nunca grava este valor.
+  z.object({ mfa: z.literal('reset_by_operator') }).strict(),
   z.object({ security: z.enum(['password_changed', 'logout_everywhere']) }).strict(),
 ]);
 

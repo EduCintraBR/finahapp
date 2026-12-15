@@ -16,7 +16,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { authConfig } from '@/auth.config';
 import type { AnyCentralDB } from '@/db/central-client';
 import { accountAudit, accounts, centralMeta, households, memberships } from '@/db/central-schema';
-import { recordAccountAudit } from '@/server/auth/account-audit';
+import { accountAuditAfterSchema, recordAccountAudit } from '@/server/auth/account-audit';
 import { changePassword, logoutEverywhere, regenerateRecoveryCodes } from '@/server/auth/account-security';
 import { authenticate, beginLogin } from '@/server/auth/authenticate';
 import { hashPassword } from '@/server/auth/password';
@@ -327,5 +327,34 @@ describe('EDU-82 · login e sessão pelo banco central', () => {
     await db.delete(accounts).where(eq(accounts.id, accountId));
     const afterDelete = await db.select().from(accountAudit);
     expect(afterDelete.length).toBe(rows.length);
+  });
+
+  it('GUIA · o comando manual que zera o 2FA derruba a sessão, pede cadastro novo e grava a auditoria', async () => {
+    const line = readFileSync('docs/GUIA.md', 'utf8')
+      .split('\n')
+      .find((l) => l.includes('psql -d finah_central -c "with u as (update accounts'));
+    // O que o shell entrega ao psql: o texto entre as aspas duplas, com \" virando ".
+    const command = /-c "(.*)"`$/.exec(line ?? '')?.[1]?.replaceAll('\\"', '"');
+    expect(command).toBeDefined();
+    const run = (email: string) => pg.query(command!.replace('email@da.pessoa', email));
+
+    const before = await db.select().from(accountAudit);
+    await run('ninguem@central.test');
+    expect(await db.select().from(accountAudit)).toHaveLength(before.length);
+    expect(await validSession(db, accountId, 1)).not.toBeNull();
+
+    await run(EMAIL);
+    expect(await validSession(db, accountId, 1)).toBeNull();
+    const begin = await beginLogin(
+      db,
+      new LoginRateLimiter(),
+      { email: EMAIL, password: PASSWORD, ip: '127.0.0.1' },
+      keys,
+    );
+    expect(begin).toMatchObject({ ok: true, step: 'enroll' });
+    const added = (await db.select().from(accountAudit)).filter((r) => !before.some((b) => b.id === r.id));
+    expect(added).toHaveLength(1);
+    expect(added[0]).toMatchObject({ accountId, action: 'UPDATE' });
+    expect(accountAuditAfterSchema.parse(added[0]!.after)).toEqual({ mfa: 'reset_by_operator' });
   });
 });

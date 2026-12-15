@@ -8,6 +8,7 @@ describe('accountAuditAfterSchema', () => {
     { mfa: 'recovery_codes_regenerated' },
     { mfa: 'recovery_code_used', remaining: 0 },
     { mfa: 'recovery_code_used', remaining: 9 },
+    { mfa: 'reset_by_operator' },
     { security: 'password_changed' },
     { security: 'logout_everywhere' },
   ])('aceita marcador fechado: %j', (value) => {
@@ -20,6 +21,7 @@ describe('accountAuditAfterSchema', () => {
     { mfa: 'recovery_code_used', remaining: 1.5 },
     { mfa: 'enabled', remaining: 1 },
     { mfa: 'outro' },
+    { mfa: 'reset_by_operator', email: 'a@b.test' },
     { security: 'outro' },
     { security: 'password_changed', passwordHash: 'hash' },
     { security: 'logout_everywhere', email: 'a@b.test' },
