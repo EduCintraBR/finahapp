@@ -26,7 +26,7 @@ const CASA_TODA = [
   'dosagem',
 ];
 
-export const PAGINAS: CasoPagina[] = [
+const CASOS: CasoPagina[] = [
   app('(inicio)', {
     mostra: ['conta', 'cartao', 'livre', 'salario', 'gasto', 'boleto', 'luz', 'renda', 'emprestimo', 'vale'],
     mostraValores: ['salario', 'gasto', 'limiteLivre', 'credito', 'divida', 'orcamento'],
@@ -167,29 +167,34 @@ export const PAGINAS: CasoPagina[] = [
     mostra: ['fatura.ofx', 'linha-da-fatura', 'categoria', 'sub', 'cartao', 'pessoa', 'conjuge'],
   }),
   app('lancamentos', {
+    repassaConsulta: true,
     mostra: ['salario', 'gasto', 'boleto', 'luz', 'renda', 'emprestimo', 'categoria', 'conjuge'],
     mostraValores: ['salario', 'gasto', 'boleto'],
     podeMudar: GERACAO,
   }),
   app('lancamentos', {
+    repassaConsulta: true,
     nome: 'categoria',
     consulta: { categoria: 'categoria' },
     mostra: ['gasto', 'boleto', 'luz'],
     podeMudar: GERACAO,
   }),
   app('lancamentos', {
+    repassaConsulta: true,
     nome: 'quem lançou e de quem é',
     consulta: { lancou: 'pessoa', dequem: 'conjuge' },
     mostra: ['salario', 'gasto', 'boleto'],
     podeMudar: GERACAO,
   }),
   app('lancamentos', {
+    repassaConsulta: true,
     nome: 'detalhe',
     consulta: { detalhe: 'gasto' },
     mostra: ['gasto', 'nota-gasto'],
     podeMudar: GERACAO,
   }),
   app('lancamentos', {
+    repassaConsulta: true,
     nome: 'busca',
     consulta: { q: { fixo: 'ZZ' } },
     mostra: ['salario', 'gasto', 'boleto'],
@@ -230,8 +235,9 @@ export const PAGINAS: CasoPagina[] = [
     mostraValores: ['orcamento'],
     podeMudar: GERACAO,
   }),
-  app('relatorios', { mostra: ['categoria'] }),
+  app('relatorios', { repassaConsulta: true, mostra: ['categoria'] }),
   app('relatorios', {
+    repassaConsulta: true,
     nome: 'filtros',
     consulta: {
       visao: { fixo: 'bruto' },
@@ -250,7 +256,13 @@ export const PAGINAS: CasoPagina[] = [
   app('relatorios/categoria/[id]', {
     nome: 'filtros',
     parametros: { id: 'categoria' },
-    consulta: { lancou: 'pessoa', dequem: 'pessoa', cartao: 'cartao', sub: 'subcategoria' },
+    consulta: {
+      lancou: 'pessoa',
+      dequem: 'pessoa',
+      cartao: 'cartao',
+      categoria: 'categoria',
+      sub: 'subcategoria',
+    },
     mostra: ['categoria', 'sub'],
   }),
   app('relatorios/projecao', { mostraValores: ['luz', 'renda', 'assinatura'], podeMudar: GERACAO }),
@@ -276,7 +288,65 @@ export const PAGINAS: CasoPagina[] = [
     podeMudar: GERACAO,
   }),
   { arquivo: 'src/app/login/page.tsx', semDadoDaFamilia: 'fora da sessão: pede só e-mail e senha' },
+  {
+    nome: 'moldura do app',
+    arquivo: 'src/app/(app)/layout.tsx',
+    mostraDoCentral: ['pessoa'],
+    repassaConsulta: true,
+  },
+  { arquivo: 'src/app/manifest.ts', semDadoDaFamilia: 'nome, cores e ícones fixos' },
+  { arquivo: 'src/app/layout.tsx', semDadoDaFamilia: 'só o <html>, sem sessão' },
+  ...['src/app', 'src/app/(app)'].map((pasta) => ({
+    arquivo: `${pasta}/not-found.tsx`,
+    semDadoDaFamilia: 'aviso fixo',
+  })),
+  ...[
+    '',
+    '(inicio)/',
+    'beneficios/',
+    'cartoes/',
+    'casa/',
+    'lancamentos/',
+    'orcamentos/',
+    'relatorios/',
+    'relatorios/projecao/',
+    'resumo/',
+  ].map((pasta) => ({
+    arquivo: `src/app/(app)/${pasta}loading.tsx`,
+    semDadoDaFamilia: 'esqueleto fixo, antes dos dados',
+  })),
 ];
+
+const OPCAO = 'opção de uma lista fixa, não é id';
+const NUMERO = 'número, não é id';
+
+/** Parâmetro que a página lê e nenhum caso manda → motivo. */
+const CONSULTA_SEM_CASO: Record<string, Record<string, string>> = {
+  'src/app/(app)/cartoes/novo/page.tsx': { tipo: OPCAO },
+  'src/app/(app)/casa/entrada/page.tsx': { embalagens: NUMERO },
+  'src/app/(app)/casa/etiquetas/page.tsx': { n: NUMERO, inicio: NUMERO },
+  'src/app/(app)/casa/produtos/novo/page.tsx': { nome: 'texto que preenche o campo' },
+  'src/app/(app)/categorias/[id]/page.tsx': { voltar: OPCAO },
+  'src/app/(app)/lancamentos/page.tsx': { tipo: OPCAO, status: OPCAO, meio: OPCAO },
+  'src/app/(app)/lancamentos/[id]/page.tsx': { voltar: 'caminho do link de volta' },
+  'src/app/(app)/relatorios/page.tsx': { meio: OPCAO },
+  'src/app/(app)/relatorios/categoria/[id]/page.tsx': { visao: OPCAO, de: OPCAO, meio: OPCAO },
+  'src/app/(app)/relatorios/projecao/page.tsx': { ate: 'mês' },
+  'src/app/login/page.tsx': { callbackUrl: 'caminho para depois do login' },
+};
+
+/** O que um caso manda na consulta vale como declarado nos outros casos da mesma página. */
+export const PAGINAS: CasoPagina[] = CASOS.map((caso) => ({
+  ...caso,
+  consultaSemCaso: {
+    ...CONSULTA_SEM_CASO[caso.arquivo],
+    ...Object.fromEntries(
+      CASOS.filter(({ arquivo }) => arquivo === caso.arquivo).flatMap(({ consulta = {} }) =>
+        Object.keys(consulta).map((nome) => [nome, 'outro caso desta página']),
+      ),
+    ),
+  },
+}));
 
 /** Páginas que não rodam → motivo. Outra dispensa precisa do OK do Arquiteto e da Cibersecurity. */
 export const PAGINAS_DISPENSADAS: Record<string, string> = {

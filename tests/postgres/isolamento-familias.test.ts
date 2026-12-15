@@ -28,6 +28,8 @@ import { ROTAS, TOKEN_DE_SAUDE } from './isolamento/casos-rotas';
 import { criarMundo, type Mundo } from './isolamento/familias';
 
 vi.mock('@/auth', async () => (await import('./isolamento/arnes')).simularAuth());
+// A fonte é trocada na compilação do Next; fora dela, o módulo não é uma função.
+vi.mock('next/font/local', () => ({ default: () => ({ variable: '' }) }));
 vi.mock('next-auth', async () => (await import('./isolamento/arnes')).simularNextAuth());
 vi.mock('next/headers', async () => (await import('./isolamento/arnes')).simularHeaders());
 vi.mock('next/cache', async () => (await import('./isolamento/arnes')).simularCache());
@@ -98,16 +100,6 @@ describe('isolamento entre duas Famílias (EDU-90)', () => {
     it('o mesmo OFX entra nas duas Famílias, e a repetição é recusada só em quem já tem', async () => {
       expect(await mesmoArquivoNasDuas(mundo)).toEqual([]);
     });
-  });
-
-  it('a moldura do app mostra o nome de A, do central, e nada de B', async () => {
-    const { A, B } = mundo;
-    const falhas = await comparandoBancos(mundo, {}, async () => {
-      const resposta = await abrirPagina(A, B, 'src/app/(app)/layout.tsx');
-      expect(String((resposta.desfecho as { valor?: unknown }).valor)).toContain('ZZA-pessoa');
-      return vestigios(B, resposta);
-    });
-    expect(falhas).toEqual([]);
   });
 
   it('a primeira tela do dia gera os fixos e os benefícios só no banco de A', async () => {

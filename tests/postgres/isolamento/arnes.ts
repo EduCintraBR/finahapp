@@ -26,6 +26,7 @@ import {
   type ReactNode,
 } from 'react';
 import { renderToPipeableStream } from 'react-dom/server';
+import { MONTH_PARAM } from '@/components/layout/month-link';
 import type { ActionResult } from '@/lib/action-result';
 import { invalidateDailyGeneration } from '@/server/daily-generation';
 import {
@@ -50,7 +51,7 @@ type Pedido = {
   revalidados: string[];
   campos: CamposLidos;
 };
-/** Campos do formulário que a ação leu pelo nome, e se ela leu o formulário inteiro (`Object.fromEntries`). */
+/** Campos do formulário ou da consulta lidos pelo nome, e se o app leu tudo de uma vez (`Object.fromEntries`). */
 type CamposLidos = { nomes: Set<string>; todos: boolean };
 const pedidos = new AsyncLocalStorage<Pedido>();
 
@@ -182,6 +183,8 @@ export type Resposta = {
   console: string[];
   revalidados: string[];
   campos: CamposLidos;
+  /** ver `CasoPagina.repassaConsulta` */
+  repassaConsulta?: boolean;
 };
 
 function desfechoDoErro(erro: unknown): Desfecho {
@@ -262,7 +265,24 @@ function desenhar(arvore: ReactNode): Promise<string> {
   });
 }
 
-/** `arquivo` é o `page.tsx` (ou `layout.tsx`), a partir da raiz do repositório. O valor da resposta é título + HTML. */
+/** Anota os parâmetros que a página lê, como o `FormularioAnotado`. */
+const consultaAnotada = (consulta: Consulta): Consulta =>
+  new Proxy(consulta, {
+    get(alvo, nome) {
+      // `then`: a promessa pergunta por ele ao devolver o objeto.
+      if (typeof nome === 'string' && nome !== 'then') pedidoAtual().campos.nomes.add(nome);
+      return Reflect.get(alvo, nome) as unknown;
+    },
+    ownKeys(alvo) {
+      pedidoAtual().campos.todos = true;
+      return Reflect.ownKeys(alvo);
+    },
+  });
+
+/**
+ * `arquivo` é o `page.tsx` (ou `layout.tsx`, `loading.tsx`…), a partir da raiz do repositório. O valor da resposta é
+ * título + HTML.
+ */
 export function abrirPagina(
   como: Fixtura,
   b: Fixtura,
@@ -274,14 +294,18 @@ export function abrirPagina(
     const pagina = await carregar(arquivo);
     const caminho = `/${arquivo
       .replace(/^src\/app\//, '')
-      .replace(/\/?(?:page|layout)\.tsx$/, '')
+      .replace(/\/?[\w-]+\.tsx$/, '')
       .replace(/\([^)]+\)\/?/g, '')
       .replace(/\[(\w+)\]/g, (_tudo, nome: string) => parametros[nome] ?? '')}`;
     const consulta = { ...consultaDoCaso, ...ruidoDe(b) };
     const props: PropsDaPagina = {
       params: Promise.resolve(parametros),
-      searchParams: Promise.resolve(consulta),
+      searchParams: Promise.resolve(consultaAnotada(consulta)),
     };
+    // `manifest`, `sitemap` e `robots` devolvem dados, e não uma tela.
+    if (arquivo.endsWith('.ts')) {
+      return { tipo: 'respondeu', valor: JSON.stringify(await (pagina.default as () => unknown)()) };
+    }
     const titulo =
       typeof pagina.generateMetadata === 'function'
         ? await (pagina.generateMetadata as (p: PropsDaPagina) => unknown)(props)
@@ -387,7 +411,10 @@ export function chamarRota(
 
 // ─────────── o que reprova ───────────
 
-/** 765431 → `7.654,31`, `7654,31`, `7654.31` e `765431`, sem casar no meio de um número ou de um UUID. */
+/**
+ * 765431 → `7.654,31`, `7654,31`, `7654.31` e `765431`, sem casar no meio de um número ou de um UUID. Antes do valor o
+ * `-` é aceito, porque pode ser o sinal; depois dele, só pode ser UUID.
+ */
 function formatosDoValor(centavos: number): RegExp {
   const inteiro = String(Math.floor(centavos / 100));
   const decimal = String(centavos % 100).padStart(2, '0');
@@ -398,13 +425,13 @@ function formatosDoValor(centavos: number): RegExp {
     `${inteiro}.${decimal}`,
     String(centavos),
   ];
-  return new RegExp(`(?<![\\w.,])(?:${formas.map((f) => f.replaceAll('.', '\\.')).join('|')})(?!\\w)`);
+  return new RegExp(`(?<![\\w.,])(?:${formas.map((f) => f.replaceAll('.', '\\.')).join('|')})(?![\\w-])`);
 }
 
 /**
- * Tela que repassa a consulta inteira nos links e nos campos escondidos devolve o ruído que o teste mandou. Sai só o par
- * exato `chave=valor` do ruído, também dentro de outro endereço (`volta=%2F…`): o mesmo valor em qualquer outro lugar
- * continua acusado.
+ * Tela que repassa a consulta inteira nos links e nos campos escondidos devolve o ruído que o teste mandou. Só vale no
+ * caso que declara `repassaConsulta`, e sai só o par exato `chave=valor` do ruído, também dentro de outro endereço
+ * (`volta=%2F…`): o mesmo valor em qualquer outro lugar continua acusado.
  */
 function semEco(texto: string, dono: Fixtura): string {
   const pares = Object.entries(ruidoDe(dono)).flatMap(([chave, valor]) => [
@@ -425,7 +452,10 @@ export function vestigios(de: Fixtura, resposta: Resposta, enviados: readonly st
   // O JSON escreve a quebra de linha como `\n`, e a letra colada esconderia o valor que vem depois.
   const limpar = (texto: string) =>
     enviados
-      .reduce((t, id) => t.replaceAll(id, '<id enviado>'), semEco(texto, de))
+      .reduce(
+        (t, id) => t.replaceAll(id, '<id enviado>'),
+        resposta.repassaConsulta ? semEco(texto, de) : texto,
+      )
       .replace(/\\[bfnrt]/g, ' ')
       .toLowerCase();
   const { desfecho, propriedades, console: linhas, revalidados } = resposta;
@@ -457,7 +487,7 @@ function falhasDeSempre(b: Fixtura, resposta: Resposta, enviados?: readonly stri
 function mesmaResposta(b: Fixtura, deB: Resposta, idDeB: string, inexistente: Resposta): boolean {
   const comparavel = ({ desfecho, propriedades, console: linhas, revalidados }: Resposta, id: string) =>
     [JSON.stringify(desfecho), '#', ...propriedades, '#', ...linhas, '#', ...revalidados]
-      .map((texto) => semEco(texto, b).replaceAll(id, '<id>'))
+      .map((texto) => (deB.repassaConsulta ? semEco(texto, b) : texto).replaceAll(id, '<id>'))
       .join('\n');
   return comparavel(deB, idDeB) === comparavel(inexistente, ID_INEXISTENTE);
 }
@@ -508,6 +538,13 @@ export type CasoPagina = {
   parametros?: Record<string, Preenchimento>;
   /** parâmetro da consulta (`?nome=`) → valor */
   consulta?: Record<string, Preenchimento>;
+  /** parâmetro da consulta que a página lê e este caso não manda → motivo, ou o caso que manda */
+  consultaSemCaso?: Record<string, string>;
+  /**
+   * A página lê a consulta inteira e a repassa nos links. O que ela ler de uma cópia o arnês não vê: entra à mão em
+   * `consultaSemCaso`.
+   */
+  repassaConsulta?: boolean;
   /** textos da Família que a tela tem que mostrar, sem o `ZZA-` */
   mostra?: string[];
   /** o mesmo, para o que vem do banco central: não muda com o banco da Família, e fica fora da busca cega */
@@ -544,8 +581,28 @@ export function idsParaTrocar({ A, B }: Mundo, caso: CasoPagina) {
   );
 }
 
-const abrir = (como: Fixtura, b: Fixtura, caso: CasoPagina, { parametros, consulta }: Ids) =>
-  abrirPagina(como, b, caso.arquivo, parametros, consulta);
+async function abrir(como: Fixtura, b: Fixtura, caso: CasoPagina, ids: Ids): Promise<Resposta> {
+  const resposta = await abrirPagina(como, b, caso.arquivo, ids.parametros, ids.consulta);
+  return { ...resposta, repassaConsulta: caso.repassaConsulta };
+}
+
+/** Parâmetro que a página lê e nenhum caso manda: pode ser um id que ninguém testou. O mês não é id e vale em todas. */
+function consultaNaoDeclarada(caso: CasoPagina, b: Fixtura, { campos }: Resposta): string[] {
+  const { consulta, consultaSemCaso, repassaConsulta } = caso;
+  // Quem percorre a consulta inteira passa também pelos nomes do ruído.
+  const declarados = {
+    [MONTH_PARAM]: '',
+    ...consulta,
+    ...consultaSemCaso,
+    ...(repassaConsulta && ruidoDe(b)),
+  };
+  const falhas = [...campos.nomes]
+    .filter((nome) => !(nome in declarados))
+    .map((nome) => `parâmetro lido e não declarado: ${nome}`);
+  if (campos.todos && !repassaConsulta)
+    falhas.push('a página lê a consulta inteira: o caso precisa de repassaConsulta');
+  return falhas;
+}
 
 /**
  * Id de B responde igual a um id que não existe. No caminho, é 404. Na consulta, pode ser também a tela de A sem o item.
@@ -589,7 +646,11 @@ export async function controleDaPagina(mundo: Mundo, caso: CasoPagina): Promise<
     ...falhas.map((f) => `B primeiro: ${f}`),
     ...(await comparandoBancos(mundo, { podeMudar: caso.podeMudar }, async () => {
       const deA = await abrir(A, B, caso, idsDe(A, caso));
-      return [...falhasDeSempre(B, deA), ...oQueFalta(caso, A, deA).map((f) => `controle de A: ${f}`)];
+      return [
+        ...falhasDeSempre(B, deA),
+        ...oQueFalta(caso, A, deA).map((f) => `controle de A: ${f}`),
+        ...consultaNaoDeclarada(caso, B, deA),
+      ];
     })),
   ];
 }

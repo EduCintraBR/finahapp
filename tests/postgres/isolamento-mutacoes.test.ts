@@ -14,6 +14,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   type CasoAcao,
+  type CasoPagina,
   capturarConsole,
   controleDaAcao,
   controleDaPagina,
@@ -134,7 +135,10 @@ describe('mutações da prova de isolamento (EDU-90)', () => {
 
     // Se a busca não achar cada marca que o caso declara, a página poderia vazar e a prova ficaria verde.
     it.each(
-      PAGINAS.filter((caso) => !caso.semDadoDaFamilia).map((caso) => [nomeDoCaso(caso), caso] as const),
+      PAGINAS.filter(
+        ({ mostra, mostraValores, redireciona, semDadoDaFamilia }) =>
+          !semDadoDaFamilia && (mostra || mostraValores || redireciona),
+      ).map((caso) => [nomeDoCaso(caso), caso] as const),
     )('nenhuma marca passa às cegas: %s', async (_nome, caso) => {
       await ligarBancoDeB(mundo, caso.arquivo);
       expect(await marcasNaoAcusadas(mundo, caso)).toEqual([]);
@@ -162,6 +166,14 @@ describe('mutações da prova de isolamento (EDU-90)', () => {
       formulario: () => new FormData(),
       muda: [],
       ...caso,
+    });
+
+    const resposta = (valor: string): Resposta => ({
+      desfecho: { tipo: 'respondeu', valor },
+      propriedades: [],
+      console: [],
+      revalidados: [],
+      campos: { nomes: new Set(), todos: false },
     });
 
     it('a mesma id em dois campos: acusa o campo que a ação não confere', async () => {
@@ -233,15 +245,26 @@ describe('mutações da prova de isolamento (EDU-90)', () => {
       expect((await mundo.resumo()).centralSemB).toEqual(original);
     });
 
-    it('valor de B logo depois de uma quebra de linha é achado', () => {
-      const vazia = {
-        propriedades: [],
-        console: [],
-        revalidados: [],
-        campos: { nomes: new Set(), todos: false },
+    it('página que lê um parâmetro sem declarar é acusada', async () => {
+      const caso: CasoPagina = {
+        arquivo: 'tests/postgres/isolamento/pagina-falsa.tsx',
+        semDadoDaFamilia: 'página falsa',
       };
-      const resposta = { ...vazia, desfecho: { tipo: 'respondeu', valor: '\n7.654,31' } } as Resposta;
-      expect(vestigios(mundo.B, resposta)).toEqual(['resposta: valor 765431']);
+      expect(await controleDaPagina(mundo, caso)).toEqual(['parâmetro lido e não declarado: cartao']);
+      const consultaSemCaso = { cartao: 'motivo' };
+      expect(await controleDaPagina(mundo, { ...caso, consultaSemCaso })).toEqual([]);
+    });
+
+    it('o ruído repassado num link só passa no caso que declara', () => {
+      const link = resposta(`/x?userId=${mundo.B.ids.pessoa}`);
+      expect(vestigios(mundo.B, link)).toEqual([`resposta: ${mundo.B.ids.pessoa}`]);
+      expect(vestigios(mundo.B, { ...link, repassaConsulta: true })).toEqual([]);
+    });
+
+    it('valor de B logo depois de uma quebra de linha é achado, e pedaço de UUID não é valor', () => {
+      expect(vestigios(mundo.B, resposta('\n7.654,31'))).toEqual(['resposta: valor 765431']);
+      expect(vestigios(mundo.A, resposta('-20,03'))).toEqual(['resposta: valor 2003']);
+      expect(vestigios(mundo.A, resposta('9f1c2ab3-2003-4c1d-8a2b-0123456789ab'))).toEqual([]);
     });
   });
 });

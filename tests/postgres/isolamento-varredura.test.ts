@@ -45,6 +45,8 @@ describe('varredura: tudo que existe tem caso (EDU-90)', () => {
         async function salvar() { 'use server'; }
         return <form action={salvar} />;
       }`,
+      'src/app/(app)/nova/opengraph-image.tsx': 'export default function Imagem() {}',
+      'src/app/(app)/nova/error.tsx': `'use client'; export default function Erro() {}`,
       'src/app/api/nova/route.ts': 'export const GET = async () => new Response(); export function POST() {}',
       'src/app/(app)/nova/actions.ts': `'use server';
         import 'server-only';
@@ -60,6 +62,7 @@ describe('varredura: tudo que existe tem caso (EDU-90)', () => {
       }
       const extra = varrer(raiz);
       expect(diferencas([...existe.paginas, ...extra.paginas], paginasComCaso)).toEqual([
+        'sem caso: src/app/(app)/nova/opengraph-image.tsx',
         'sem caso: src/app/(app)/nova/page.tsx',
       ]);
       expect(diferencas([...existe.rotas, ...extra.rotas], rotasComCaso)).toEqual([

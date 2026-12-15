@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import ts from 'typescript';
 
 export type Varredura = {
-  /** `src/app/…/page.tsx` */
+  /** `src/app/…/page.tsx`, e as outras partes de tela que rodam no servidor: `layout`, `loading`, `sitemap`… */
   paginas: string[];
   /** `src/app/…/route.ts#GET`: um item por método, porque um método novo num arquivo que já tem caso também é porta nova */
   rotas: string[];
@@ -16,6 +16,13 @@ export type Varredura = {
   /** o que a varredura não sabe listar, e por isso reprova */
   falhas: string[];
 };
+
+/**
+ * Nomes de arquivo que o Next transforma em tela ou em arquivo público. `error` e `global-error` ficam de fora: são
+ * obrigatoriamente `'use client'`, sem sessão nem banco.
+ */
+const TELA =
+  /^src\/app\/(?:.*\/)?(?:page|layout|template|default|loading|(?:global-)?not-found|forbidden|unauthorized|(?:icon|apple-icon|opengraph-image|twitter-image)\d?|sitemap|robots|manifest)\.[jt]sx?$/;
 
 const METODOS = ['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'];
 
@@ -31,7 +38,7 @@ export function varrer(raiz: string): Varredura {
       ts.ScriptTarget.Latest,
       true,
     );
-    if (/^src\/app\/(?:.*\/)?page\.[jt]sx?$/.test(arquivo)) achados.paginas.push(arquivo);
+    if (TELA.test(arquivo)) achados.paginas.push(arquivo);
     if (/^src\/app\/(?:.*\/)?route\.[jt]sx?$/.test(arquivo)) anotarRotas(fonte, achados);
     anotarAcoes(fonte, achados);
   }
