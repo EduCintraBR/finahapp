@@ -3,22 +3,23 @@ import { EntryForm } from '@/components/entries/entry-form';
 import { PageHeader } from '@/components/layout/page-header';
 import { FormCard } from '@/components/forms/form-card';
 import { CardContent } from '@/components/ui/card';
-import { getServiceCtx } from '@/server/session';
+import { getPeople, getServiceCtx } from '@/server/session';
 import { listBenefitCards } from '@/db/queries/benefits';
 import { getPrimaryAccount } from '@/db/queries/accounts';
 import { getPurchaseTarget, listActiveCards, listCardSummaries } from '@/db/queries/cards';
-import { listCategories, listUsers } from '@/db/queries/lookups';
+import { listCategories } from '@/db/queries/lookups';
 import { formatMonthLabel, monthStart, today } from '@/domain/dates';
 
 export const metadata: Metadata = { title: 'Novo lançamento' };
 
 export default async function NewEntryPage({ searchParams }: PageProps<'/lancamentos/novo'>) {
   const { tipo, cartao, carteira, fatura } = await searchParams;
-  const { db } = await getServiceCtx();
+  const ctx = await getServiceCtx();
+  const { db } = ctx;
   const hoje = today();
-  const [categories, users, cards, benefitCards, account] = await Promise.all([
+  const [categories, people, cards, benefitCards, account] = await Promise.all([
     listCategories(db),
-    listUsers(db),
+    getPeople(ctx),
     listActiveCards(db),
     listBenefitCards(db, hoje, monthStart(hoje)),
     getPrimaryAccount(db),
@@ -56,7 +57,7 @@ export default async function NewEntryPage({ searchParams }: PageProps<'/lancame
             // escolher outro tipo no (+) já estando aqui muda só a URL: a key recria o formulário no tipo novo
             key={`${tipo ?? ''}:${cartao ?? ''}:${carteira ?? ''}:${target?.invoiceId ?? ''}`}
             categories={categories}
-            users={users}
+            people={people}
             today={hoje}
             returnTo="/lancamentos"
             cards={cards.map((c) => ({

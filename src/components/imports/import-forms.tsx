@@ -15,7 +15,9 @@ import { MonthField } from '@/components/forms/month-field';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import type { LineCandidate } from '@/db/queries/imports';
-import type { CategoryOption, UserOption } from '@/db/queries/lookups';
+import { PersonField } from '@/components/forms/person-field';
+import type { CategoryOption } from '@/db/queries/lookups';
+import { choosesPerson, type People } from '@/domain/people';
 import { CandidatePicker } from './batch-tools';
 import { formatDateBR } from '@/domain/dates';
 import { cn } from '@/lib/utils';
@@ -78,13 +80,13 @@ export type LineView = {
 export function PendingLineActions({
   line,
   categories,
-  users,
+  people,
   fallbackCategoryId,
   invoiceLabels,
 }: {
   line: LineView;
   categories: CategoryOption[];
-  users: UserOption[];
+  people: People;
   fallbackCategoryId: string;
   invoiceLabels: { this: string; previous: string };
 }) {
@@ -165,7 +167,11 @@ export function PendingLineActions({
                   defaultValue={line.description}
                 />
               </Field>
-              <Field label="Categoria" htmlFor={`cat-${line.id}`} className="col-span-2 sm:col-span-1">
+              <Field
+                label="Categoria"
+                htmlFor={`cat-${line.id}`}
+                className={cn('col-span-2', choosesPerson(people) && 'sm:col-span-1')}
+              >
                 <NativeSelect
                   id={`cat-${line.id}`}
                   name="categoryId"
@@ -180,16 +186,12 @@ export function PendingLineActions({
                     ))}
                 </NativeSelect>
               </Field>
-              <Field label="De quem é" htmlFor={`ben-${line.id}`} className="col-span-2 sm:col-span-1">
-                <NativeSelect id={`ben-${line.id}`} name="beneficiaryUserId" defaultValue="">
-                  <option value="">Casal</option>
-                  {users.map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {u.name}
-                    </option>
-                  ))}
-                </NativeSelect>
-              </Field>
+              <PersonField
+                people={people}
+                id={`ben-${line.id}`}
+                defaultValue={null}
+                className="col-span-2 sm:col-span-1"
+              />
               {firstOfMany && (
                 <Field
                   label="Valor total da compra"

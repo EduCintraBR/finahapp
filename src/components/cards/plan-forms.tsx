@@ -9,7 +9,9 @@ import { Button } from '@/components/ui/button';
 import { useActionDone } from '@/components/ui/sheet-action';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import type { CategoryOption, UserOption } from '@/db/queries/lookups';
+import { PersonField, personRowCols } from '@/components/forms/person-field';
+import type { CategoryOption } from '@/db/queries/lookups';
+import type { People } from '@/domain/people';
 import { cn } from '@/lib/utils';
 
 export type InvoiceOption = { id: string; label: string; open: boolean };
@@ -236,13 +238,13 @@ export function RefundForm({
 export function PurchaseEditForm({
   planId,
   categories,
-  users,
+  people,
   defaults,
   amountEditable,
 }: {
   planId: string;
   categories: CategoryOption[];
-  users: UserOption[];
+  people: People;
   defaults: {
     description: string;
     categoryId: string;
@@ -292,7 +294,7 @@ export function PurchaseEditForm({
           estorno.
         </p>
       )}
-      <div className="grid grid-cols-2 gap-3">
+      <div className={cn('grid gap-3', personRowCols(people, defaults.beneficiaryUserId))}>
         <Field label="Categoria" htmlFor="pe-cat">
           <CategoryPicker
             id="pe-cat"
@@ -303,16 +305,7 @@ export function PurchaseEditForm({
             onChange={setCategoryId}
           />
         </Field>
-        <Field label="De quem é" htmlFor="pe-ben">
-          <NativeSelect id="pe-ben" name="beneficiaryUserId" defaultValue={defaults.beneficiaryUserId ?? ''}>
-            <option value="">Casal</option>
-            {users.map((u) => (
-              <option key={u.id} value={u.id}>
-                {u.name}
-              </option>
-            ))}
-          </NativeSelect>
-        </Field>
+        <PersonField people={people} id="pe-ben" defaultValue={defaults.beneficiaryUserId} />
       </div>
       <Field label="Observações" htmlFor="pe-notes">
         <Textarea id="pe-notes" name="notes" rows={2} maxLength={2000} defaultValue={defaults.notes ?? ''} />

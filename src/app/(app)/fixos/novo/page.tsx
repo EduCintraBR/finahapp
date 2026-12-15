@@ -3,18 +3,19 @@ import { TemplateForm } from '@/components/recurring/template-form';
 import { CardContent } from '@/components/ui/card';
 import { FormCard } from '@/components/forms/form-card';
 import { PageHeader } from '@/components/layout/page-header';
-import { getServiceCtx } from '@/server/session';
+import { getPeople, getServiceCtx } from '@/server/session';
 import { listActiveCards } from '@/db/queries/cards';
-import { listCategories, listUsers } from '@/db/queries/lookups';
+import { listCategories } from '@/db/queries/lookups';
 import { today, toMonthParam } from '@/domain/dates';
 
 export const metadata: Metadata = { title: 'Novo fixo' };
 
 export default async function NewTemplatePage() {
-  const { db } = await getServiceCtx();
-  const [categories, users, cards] = await Promise.all([
+  const ctx = await getServiceCtx();
+  const { db } = ctx;
+  const [categories, people, cards] = await Promise.all([
     listCategories(db),
-    listUsers(db),
+    getPeople(ctx),
     listActiveCards(db),
   ]);
   return (
@@ -24,7 +25,7 @@ export default async function NewTemplatePage() {
         <CardContent>
           <TemplateForm
             categories={categories}
-            users={users}
+            people={people}
             currentMonth={toMonthParam(today())}
             cards={cards.filter((c) => c.kind === 'CARD').map((c) => ({ id: c.id, name: c.name }))}
           />

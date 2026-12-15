@@ -27,6 +27,11 @@ export type FilterGroup = {
 export function MoreFilters({ groups }: { groups: FilterGroup[] }) {
   const activeCount = groups.filter((g) => Boolean(g.value)).length;
   const label = activeCount > 0 ? `Mais filtros (${activeCount})` : 'Mais filtros';
+  // EDU-107: com 1 pessoa sobra só "Meio"; a descrição para leitor de tela acompanha
+  const description =
+    groups.length === 1 && groups[0]?.label === 'Meio'
+      ? 'Escolha o meio de pagamento.'
+      : 'Escolha meio de pagamento, de quem é ou quem lançou.';
   return (
     <Dialog>
       <DialogTrigger asChild>
@@ -38,9 +43,7 @@ export function MoreFilters({ groups }: { groups: FilterGroup[] }) {
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Mais filtros</DialogTitle>
-          <DialogDescription className="sr-only">
-            Escolha meio de pagamento, de quem é ou quem lançou.
-          </DialogDescription>
+          <DialogDescription className="sr-only">{description}</DialogDescription>
         </DialogHeader>
         <div className="max-h-[65dvh] space-y-5 overflow-y-auto py-1">
           {groups.map((g) => (
