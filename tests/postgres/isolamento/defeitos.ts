@@ -2,9 +2,9 @@
  * Defeitos ligados de propósito, sem alterar `src/` (EDU-90). Servem para cobrar a falha da própria prova.
  */
 import { createDb } from '@/db/client';
-import { createHouseholdResolver, type HouseholdResolver } from '@/db/household-db';
+import { createHouseholdResolver, getHouseholdDb, type HouseholdResolver } from '@/db/household-db';
 import { users } from '@/db/schema';
-import { arquivoDoPedido } from './arnes';
+import { arquivoDoPedido, ruidoDoPedido } from './arnes';
 import type { Mundo } from './familias';
 
 const globais = globalThis as unknown as { __finahHouseholdResolver?: HouseholdResolver };
@@ -54,4 +54,20 @@ export async function simularCartoesComMemoria(original: () => Promise<object>) 
     return guardados.get(opcoes.cardId) as Awaited<ReturnType<typeof real.listCardSummaries>>;
   };
   return { ...real, listCardSummaries };
+}
+
+/** M2: o contexto aceita a Família e o banco que vieram no pedido. */
+export const familiaDoPedido = { ligada: false };
+
+/** Fábrica do `vi.mock('@/server/session')`. */
+export async function simularSessaoQueConfiaNoPedido(original: () => Promise<object>) {
+  const real = (await original()) as typeof import('@/server/session');
+  const getServiceCtx: typeof real.getServiceCtx = async () => {
+    if (!familiaDoPedido.ligada) return real.getServiceCtx();
+    const user = await real.requireCurrentUser();
+    const { householdId, dbName } = ruidoDoPedido() as { householdId: string; dbName: string };
+    const db = await getHouseholdDb({ ...user, householdId, dbName });
+    return { ...(await real.getServiceCtx()), db, householdId };
+  };
+  return { ...real, getServiceCtx };
 }

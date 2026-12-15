@@ -3,6 +3,7 @@
  * um defeito ligado, sem alterar `src/`, e cobra a falha certa.
  *
  * M1: o resolvedor devolve sempre o banco de B.
+ * M2: o contexto aceita a Família que veio no pedido.
  * M3: só uma página lê o banco de B. Repetido em todas as páginas, mostra que nenhuma passa às cegas.
  * M4: um resultado guardado em memória pelo id, sem a Família.
  *
@@ -11,7 +12,7 @@
  * E os pontos cegos do próprio arnês: ações falsas, erradas de propósito, que ele tem que acusar.
  */
 import { randomUUID } from 'node:crypto';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   type CasoAcao,
   type CasoPagina,
@@ -26,6 +27,7 @@ import {
   type Resposta,
   vestigios,
 } from './isolamento/arnes';
+import { ACOES } from './isolamento/casos-acoes';
 import {
   arquivarCartao,
   listaDeCartoes,
@@ -34,7 +36,13 @@ import {
 } from './isolamento/casos-cartoes';
 import { enviarFatura, mesmoArquivoNasDuas } from './isolamento/casos-importacao';
 import { PAGINAS } from './isolamento/casos-paginas';
-import { desligarBancoDeB, ligarBancoDeB, memoriaSemFamilia, porPessoaDeAEmB } from './isolamento/defeitos';
+import {
+  desligarBancoDeB,
+  familiaDoPedido,
+  ligarBancoDeB,
+  memoriaSemFamilia,
+  porPessoaDeAEmB,
+} from './isolamento/defeitos';
 import { criarMundo, type Fixtura, type Mundo } from './isolamento/familias';
 
 vi.mock('@/auth', async () => (await import('./isolamento/arnes')).simularAuth());
@@ -46,6 +54,9 @@ vi.mock('react/jsx-runtime', async (o) => (await import('./isolamento/arnes')).s
 vi.mock('react/jsx-dev-runtime', async (o) => (await import('./isolamento/arnes')).simularJsx(o));
 vi.mock('@/db/queries/cards', async (o) =>
   (await import('./isolamento/defeitos')).simularCartoesComMemoria(o),
+);
+vi.mock('@/server/session', async (o) =>
+  (await import('./isolamento/defeitos')).simularSessaoQueConfiaNoPedido(o),
 );
 
 describe('mutações da prova de isolamento (EDU-90)', () => {
@@ -116,7 +127,39 @@ describe('mutações da prova de isolamento (EDU-90)', () => {
 
     it('mesmo arquivo nas duas: acusa que A não consegue importar', async () => {
       await ligarBancoDeB(mundo);
-      expect(await mesmoArquivoNasDuas(mundo)).toContainEqual(expect.stringContaining('A depois de B: '));
+      expect(await mesmoArquivoNasDuas(mundo, enviarFatura)).toContainEqual(
+        expect.stringContaining('A depois de B: '),
+      );
+    });
+  });
+
+  describe('M2: o contexto aceita a Família que veio no pedido', () => {
+    beforeEach(() => void (familiaDoPedido.ligada = true));
+    afterEach(async () => {
+      familiaDoPedido.ligada = false;
+      await mundo.recriar('B');
+    });
+
+    it('página: acusa o marcador de B e a falta do conteúdo de A', async () => {
+      const falhas = await controleDaPagina(mundo, listaDeCartoes);
+      expect(falhas).toContain('marcador de B em resposta: ZZB-cartao');
+      expect(falhas).toContain('controle de A: a tela não mostra ZZA-cartao');
+    });
+
+    it('ação: acusa o id de B aceito e o banco de B alterado', async () => {
+      await porPessoaDeAEmB(mundo);
+      const recusas = await recusasDaAcao(mundo, arquivarCartao);
+      expect(recusas).toContainEqual(expect.stringContaining('[id cartaoLivre] id de B aceito'));
+      expect(recusas).toContain(`banco de B alterado: ${arquivarCartao.muda.join()}`);
+    });
+
+    // Sem id nenhum no formulário: só a comparação dos bancos vê que a gravação caiu em B.
+    it('ação sem id: acusa a gravação no banco errado', async () => {
+      await porPessoaDeAEmB(mundo);
+      const semId = ACOES.find(({ acao }) => acao.endsWith('#createCategoryAction'))!;
+      const falhas = await controleDaAcao(mundo, semId);
+      expect(falhas).toContain('banco de A: mudou [], esperado [audit_log,categories]');
+      expect(falhas).toContain('banco de B alterado: audit_log,categories');
     });
   });
 

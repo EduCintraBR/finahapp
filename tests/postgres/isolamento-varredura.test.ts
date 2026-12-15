@@ -1,18 +1,20 @@
 /**
- * Nenhuma página ou rota fica fora da prova de isolamento (EDU-90). Não usa banco: lê `src` e compara com as listas de
+ * Nenhuma página, rota ou ação fica fora da prova de isolamento (EDU-90). Não usa banco: lê `src` e compara com as listas de
  * casos, nos dois sentidos.
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { casoVazio, nomeDoCaso } from './isolamento/arnes';
+import { casoVazio, nomeDaAcao, nomeDoCaso } from './isolamento/arnes';
+import { ACOES, ACOES_DISPENSADAS } from './isolamento/casos-acoes';
 import { PAGINAS, PAGINAS_DISPENSADAS } from './isolamento/casos-paginas';
 import { ROTAS, ROTAS_DISPENSADAS } from './isolamento/casos-rotas';
 import { diferencas, varrer } from './isolamento/varredura';
 
 const paginasComCaso = [...PAGINAS.map((c) => c.arquivo), ...Object.keys(PAGINAS_DISPENSADAS)];
 const rotasComCaso = [...ROTAS.map((c) => c.rota), ...Object.keys(ROTAS_DISPENSADAS)];
+const acoesComCaso = [...ACOES.map((c) => c.acao), ...Object.keys(ACOES_DISPENSADAS)];
 
 describe('varredura: tudo que existe tem caso (EDU-90)', () => {
   const existe = varrer(process.cwd());
@@ -26,16 +28,19 @@ describe('varredura: tudo que existe tem caso (EDU-90)', () => {
   it('toda rota tem caso ou motivo', () => {
     expect(diferencas(existe.rotas, rotasComCaso)).toEqual([]);
   });
-  it.todo('toda ação tem caso ou motivo (etapa 3)');
+  it('toda ação tem caso ou motivo', () => {
+    expect(diferencas(existe.acoes, acoesComCaso)).toEqual([]);
+  });
 
   it('todo caso declara o que a tela mostra, ou por que não mostra nada', () => {
     expect(PAGINAS.filter(casoVazio).map(nomeDoCaso)).toEqual([]);
   });
   it('cada caso tem nome próprio, e nenhum item está nos casos e nas dispensas', () => {
-    const nomes = [...PAGINAS.map(nomeDoCaso), ...ROTAS.map((c) => c.nome)];
+    const nomes = [...PAGINAS.map(nomeDoCaso), ...ROTAS.map((c) => c.nome), ...ACOES.map(nomeDaAcao)];
     expect(nomes.filter((nome, i) => nomes.indexOf(nome) !== i)).toEqual([]);
     expect(PAGINAS.filter((c) => c.arquivo in PAGINAS_DISPENSADAS)).toEqual([]);
     expect(ROTAS.filter((c) => c.rota in ROTAS_DISPENSADAS)).toEqual([]);
+    expect(ACOES.filter((c) => c.acao in ACOES_DISPENSADAS)).toEqual([]);
   });
 
   it('M5: página, rota e ação novas sem caso são acusadas pelo nome', () => {
@@ -69,7 +74,7 @@ describe('varredura: tudo que existe tem caso (EDU-90)', () => {
         'sem caso: src/app/api/nova/route.ts#GET',
         'sem caso: src/app/api/nova/route.ts#POST',
       ]);
-      expect(diferencas(extra.acoes, [])).toEqual([
+      expect(diferencas([...existe.acoes, ...extra.acoes], acoesComCaso)).toEqual([
         'sem caso: src/app/(app)/nova/actions.ts#criar',
         'sem caso: src/app/(app)/nova/actions.ts#apagar',
         'sem caso: src/app/(app)/nova/page.tsx#inline1',

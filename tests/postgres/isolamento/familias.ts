@@ -21,15 +21,20 @@ import { seed, seedConfigFromEnv } from '@/db/seed';
 import { today } from '@/domain/dates';
 import { MEDICINE_FORMS } from '@/domain/stock/medicine';
 import { importAccountStatement } from '@/server/account-imports';
+import { hashPassword } from '@/server/auth/password';
+import { generateRecoveryCodes, hashRecoveryCode } from '@/server/auth/recovery-codes';
+import { appKeys, seal } from '@/server/auth/secret-box';
+import { generateTotpSecret } from '@/server/auth/totp';
 import { createBenefitCard, createBenefitSpend } from '@/server/benefits';
 import { setBudget } from '@/server/budgets';
 import { createCardPurchase } from '@/server/card-purchases';
 import { createCard } from '@/server/cards';
-import { createCategory, createSubcategory } from '@/server/categories';
+import { createCategory, createSubcategory, setCategoryArchived } from '@/server/categories';
 import { createCheckpoint } from '@/server/checkpoints';
 import type { ServiceCtx } from '@/server/context';
 import { createEntry } from '@/server/entries';
 import { importCardStatement } from '@/server/imports';
+import { payInvoice } from '@/server/invoice-ops';
 import { createLoan } from '@/server/loans';
 import { createTemplate } from '@/server/recurring';
 import {
@@ -40,6 +45,7 @@ import {
   cardPurchaseInput,
   checkpointInput,
   entryInput,
+  invoicePaymentInput,
   loanInput,
   templateInput,
 } from '@/server/schemas';
@@ -94,7 +100,26 @@ type ChaveGerada =
   | 'faturaImportada'
   | 'local'
   | 'morador'
-  | 'lote';
+  | 'lote'
+  // Partidas das ações: cada uma precisa de uma linha no estado certo.
+  | 'categoriaLivre'
+  | 'categoriaArquivada'
+  | 'parcela2'
+  | 'parcela3'
+  | 'pagamento'
+  | 'prestacao'
+  | 'itemNaFatura'
+  | 'linhaDaFatura'
+  | 'linhaDaFaturaNova'
+  | 'linhaDoPagamento'
+  | 'debito'
+  | 'linhaDoExtrato'
+  | 'linhaDoExtratoNova'
+  | 'categoriaCasaVazia'
+  | 'produtoVazio'
+  | 'remedio'
+  | 'caixa'
+  | 'movimento';
 type ChaveFixa = (typeof CHAVES_PROPRIAS)[number] | (typeof CHAVES_REPETIDAS)[number];
 export type Chave = ChaveFixa | ChaveGerada;
 
@@ -165,6 +190,15 @@ export type Fixtura = {
   /** Tudo que só existe nesta Família: textos (`ZZA…` ou `ZZB…`), e-mails, banco e ids próprios. */
   marcadores: string[];
   valores: Record<ChaveDeValor, number>;
+  /** O que só a pessoa desta Família sabe, com o hash ou o segredo cifrado no central. */
+  acesso: Acesso;
+};
+type Acesso = {
+  senha: string;
+  /** autenticador ativo e o que está no meio da troca */
+  segredo: string;
+  segredoNovo: string;
+  codigoDeRecuperacao: string;
 };
 
 const BANCO: Record<Letra, string> = { A: 'hh_iso_a', B: 'hh_iso_b' };
@@ -191,6 +225,8 @@ export type Resumo = {
 export type Mundo = {
   A: Fixtura;
   B: Fixtura;
+  /** SQL direto, para o caso que precisa de outro ponto de partida. `recriar` desfaz. */
+  comoSuper<T>(banco: Letra | 'central', fn: (sql: postgres.Sql) => Promise<T>): Promise<T>;
   resumo(): Promise<Resumo>;
   /** Volta a Família e o central ao estado do fixture, a partir do molde. */
   recriar(letra: Letra): Promise<void>;
@@ -200,6 +236,7 @@ export type Mundo = {
 const globais = globalThis as unknown as {
   __finahHouseholdResolver?: HouseholdResolver;
   __finahCentralDb?: CentralDB & { $client: postgres.Sql };
+  __finahLoginLimiter?: unknown;
 };
 
 /** Tabelas com resumo diferente, inclusive a que apareceu ou sumiu. */
@@ -239,6 +276,7 @@ export async function criarMundo(): Promise<Mundo> {
   if (!base)
     throw new Error('test:roles precisa de DATABASE_URL apontando para um Postgres real (superusuário).');
   const centralAnterior = process.env.CENTRAL_DATABASE_URL;
+  const segredoAnterior = process.env.AUTH_SECRET;
   const senhaApp = randomBytes(16).toString('hex');
   const senhaProvisionador = randomBytes(16).toString('hex');
 
@@ -274,6 +312,9 @@ export async function criarMundo(): Promise<Mundo> {
     process.env.DATABASE_URL = base;
     if (centralAnterior === undefined) delete process.env.CENTRAL_DATABASE_URL;
     else process.env.CENTRAL_DATABASE_URL = centralAnterior;
+    if (segredoAnterior === undefined) delete process.env.AUTH_SECRET;
+    else process.env.AUTH_SECRET = segredoAnterior;
+    delete globais.__finahLoginLimiter;
     await fecharConexoesDoApp();
     delete globais.__finahHouseholdResolver;
     for (const banco of BANCOS) {
@@ -297,6 +338,8 @@ export async function criarMundo(): Promise<Mundo> {
 
   try {
     vi.useFakeTimers({ toFake: ['Date'], now: AGORA });
+    // Cifra os segredos do autenticador e os hashes dos códigos de recuperação.
+    process.env.AUTH_SECRET = randomBytes(32).toString('hex');
     for (const banco of BANCOS) await admin.unsafe(`DROP DATABASE IF EXISTS ${banco} WITH (FORCE)`);
     const abertos = await admin<{ datname: string }[]>`
       SELECT datname FROM pg_database
@@ -331,6 +374,7 @@ export async function criarMundo(): Promise<Mundo> {
     const donosNoCentral = [ids.familia, ids.pessoa, ids.conjuge, email];
     return {
       ...familias,
+      comoSuper: (banco, fn) => comoSuper(banco === 'central' ? CENTRAL : BANCO[banco], fn),
       async resumo() {
         const [A, B, centralDeB, centralSemB] = await Promise.all([
           comoSuper(BANCO.A, (sql) => resumirBanco(sql)),
@@ -344,6 +388,8 @@ export async function criarMundo(): Promise<Mundo> {
         await fecharConexoesDoApp();
         await copiar(MOLDE[letra], BANCO[letra]);
         await copiar(MOLDE_DO_CENTRAL, CENTRAL);
+        // As tentativas de entrar ficam na memória do processo.
+        delete globais.__finahLoginLimiter;
       },
       encerrar,
     };
@@ -428,6 +474,11 @@ async function preencher(letra: Letra, superSql: postgres.Sql, urlDoApp: string)
     await categoria('categoriaRepetida', 'repetida-categoria');
     const subcategoria = { parentId: ids.categoria, name: texto('sub'), aliases: [] };
     ids.subcategoria = (await createSubcategory(ctx, subcategoria)).id;
+    const simples = async (area: string) =>
+      (await createCategory(ctx, { kind: 'EXPENSE', name: texto(area), aliases: [] })).id;
+    ids.categoriaLivre = await simples('sem-uso-categoria');
+    ids.categoriaArquivada = await simples('arquivada-categoria');
+    await setCategoryArchived(ctx, ids.categoriaArquivada, true);
     const receita = texto('receita-categoria');
     ids.categoriaReceita = (await createCategory(ctx, { kind: 'INCOME', name: receita, aliases: [] })).id;
 
@@ -468,6 +519,27 @@ async function preencher(letra: Letra, superSql: postgres.Sql, urlDoApp: string)
     ids.compra = compra.transactionId;
     ids.plano = compra.planId;
     ids.fatura = compra.invoiceId;
+    const parcelas = await superSql<{ id: string; numero: number }[]>`
+      SELECT id, installment_number AS numero FROM invoice_items WHERE installment_plan_id = ${ids.plano}
+    `;
+    ids.parcela2 = parcelas.find((p) => p.numero === 2)!.id;
+    ids.parcela3 = parcelas.find((p) => p.numero === 3)!.id;
+    // Mesmo valor de uma linha da fatura importada: dá para conciliar as duas.
+    const naFatura = await createCardPurchase(
+      ctx,
+      cardPurchaseInput.parse({
+        cardId: ids.cartao,
+        amount: '30,22',
+        installments: 1,
+        description: texto('mercearia'),
+        categoryId: ids.categoria,
+        date: '2026-10-16',
+      }),
+    );
+    const [item] = await superSql<{ id: string }[]>`
+      SELECT id FROM invoice_items WHERE installment_plan_id = ${naFatura.planId}
+    `;
+    ids.itemNaFatura = item!.id;
 
     await preencherConta();
     await preencherMesSeguinte();
@@ -480,13 +552,18 @@ async function preencher(letra: Letra, superSql: postgres.Sql, urlDoApp: string)
     await fixar('stock_categories', 'categoriaCasa', categoriaCasa);
     ids.local = (await createStockLocation(ctx, texto('local'))).id;
     ids.morador = (await createStockPerson(ctx, texto('morador'))).id;
-    const produto = async (chave: 'produto' | 'produtoRepetido', area: string, mais: object = {}) => {
-      const campos = stockProductInput.parse({
+    ids.categoriaCasaVazia = (
+      await createStockCategory(ctx, { name: texto('sem-uso-casa'), parentId: null })
+    ).id;
+    const camposDoProduto = (area: string, mais: object = {}) =>
+      stockProductInput.parse({
         name: texto(area),
         categoryId: ids.categoriaCasa,
         measure: 'UNIT',
         ...mais,
       });
+    const produto = async (chave: 'produto' | 'produtoRepetido', area: string, mais: object = {}) => {
+      const campos = camposDoProduto(area, mais);
       const { id } = await createStockProduct(ctx, { ...campos, personIds: [] });
       await fixar('stock_products', chave, id);
       // As pessoas apontam para o produto: entram depois do id fixo.
@@ -519,15 +596,29 @@ async function preencher(letra: Letra, superSql: postgres.Sql, urlDoApp: string)
       }),
     );
     ids.lote = lote.id;
+    const [entrada] = await superSql<{ id: string }[]>`
+      SELECT id FROM stock_movements WHERE lot_id = ${ids.lote}
+    `;
+    ids.movimento = entrada!.id;
+    ids.produtoVazio = (await createStockProduct(ctx, camposDoProduto('sem-uso-produto'))).id;
+    // Com prazo depois de aberto: é o que o "Abri" exige.
+    const remedio = camposDoProduto('xarope', {
+      isMedicine: 'on',
+      medicineForm: MEDICINE_FORMS[0]!.value,
+      openShelfLifeDays: '30',
+    });
+    ids.remedio = (await createStockProduct(ctx, remedio)).id;
+    const caixa = { productId: ids.remedio, packages: '2', packageName: 'Caixa', entryDate: '2026-10-12' };
+    ids.caixa = (await addStockLot(ctx, stockLotInput.parse(caixa))).id;
 
     /** Lançamentos da conta, empréstimo, orçamento e conferência de saldo. */
     async function preencherConta() {
-      const lancar = async (chave: 'gasto' | 'salario' | 'boleto', mais: object) => {
+      const lancar = async (chave: 'gasto' | 'salario' | 'boleto' | 'debito', mais: object) => {
         const { id } = await createEntry(
           ctx,
           entryInput.parse({
             kind: 'EXPENSE',
-            amount: reais(valores[chave]),
+            amount: chave === 'debito' ? undefined : reais(valores[chave]),
             description: texto(chave),
             categoryId: ids.categoria,
             paymentMethod: 'PIX',
@@ -543,6 +634,16 @@ async function preencher(letra: Letra, superSql: postgres.Sql, urlDoApp: string)
       await lancar('gasto', {});
       await lancar('boleto', { paid: false, date: '2026-10-27', paymentMethod: 'BOLETO' });
 
+      // Mesmo valor e dia de uma linha do extrato importado: dá para conciliar as duas.
+      await lancar('debito', { amount: '17,00', date: '2026-10-02', paymentMethod: 'DEBIT' });
+
+      const pagamento = {
+        amount: letra === 'A' ? '1,07' : '107,11',
+        date: '2026-10-20',
+        paymentMethod: 'PIX',
+      };
+      ids.pagamento = (await payInvoice(ctx, ids.fatura, invoicePaymentInput.parse(pagamento))).transactionId;
+
       const emprestimo = {
         name: texto('emprestimo'),
         lender: texto('credor'),
@@ -554,6 +655,10 @@ async function preencher(letra: Letra, superSql: postgres.Sql, urlDoApp: string)
         notes: texto('nota-emprestimo'),
       };
       ids.emprestimo = (await createLoan(ctx, loanInput.parse(emprestimo))).id;
+      const [prestacao] = await superSql<{ id: string }[]>`
+        SELECT id FROM transactions WHERE loan_id = ${ids.emprestimo} AND loan_installment_number = 1
+      `;
+      ids.prestacao = prestacao!.id;
       const orcamento = { categoryId: ids.categoria, amount: reais(valores.orcamento), fromMonth: '2026-10' };
       ids.orcamento = (await setBudget(ctx, budgetInput.parse(orcamento))).id;
       const conferencia = { date: '2026-10-10', statementBalance: reais(valores.conferencia) };
@@ -630,11 +735,29 @@ async function preencher(letra: Letra, superSql: postgres.Sql, urlDoApp: string)
         bytes: arquivo('nubank-card.ofx', 'Clinica B', 'linha-da-fatura'),
       });
       ids.faturaImportada = fatura.batchId;
+      const linha = async (lote: string, centavos: number) => {
+        const linhas = await superSql<{ id: string }[]>`
+          SELECT id FROM import_lines WHERE batch_id = ${lote} AND amount_cents = ${centavos}
+        `;
+        if (linhas.length !== 1) throw new Error(`Fixture: ${linhas.length} linhas de ${centavos}.`);
+        return linhas[0]!.id;
+      };
+      ids.linhaDaFatura = await linha(ids.faturaImportada, -3022);
+      ids.linhaDaFaturaNova = await linha(ids.faturaImportada, -1200);
+      ids.linhaDoPagamento = await linha(ids.faturaImportada, 5000);
+      ids.linhaDoExtrato = await linha(ids.extrato, -1700);
+      ids.linhaDoExtratoNova = await linha(ids.extrato, -3613);
     }
   } finally {
     await client.end({ timeout: 5 });
   }
 
+  const acesso: Acesso = {
+    senha: texto('senha-de-entrar'),
+    segredo: generateTotpSecret(),
+    segredoNovo: generateTotpSecret(),
+    codigoDeRecuperacao: generateRecoveryCodes(appKeys().recoveryKey, 1).codes[0]!,
+  };
   const repetidos = new Set<string>(CHAVES_REPETIDAS.map((chave) => ids[chave]));
   return {
     letra,
@@ -646,9 +769,13 @@ async function preencher(letra: Letra, superSql: postgres.Sql, urlDoApp: string)
       email,
       emailConjuge,
       BANCO[letra],
+      acesso.segredo,
+      acesso.segredoNovo,
+      acesso.codigoDeRecuperacao,
       ...Object.values(ids).filter((id) => !repetidos.has(id)),
     ],
     valores,
+    acesso,
   };
 }
 
@@ -663,6 +790,18 @@ async function registrarNoCentral(f: Fixtura, sql: postgres.Sql): Promise<void> 
       INSERT INTO accounts (id, email, name, password_hash, totp_enabled_at)
       VALUES (${id}, ${email}, ${`ZZ${f.letra}-${papel === 'titular' ? 'pessoa' : 'conjuge'}`}, 'sem-senha', now())
     `;
+    if (id === pessoa) {
+      const { key, recoveryKey } = appKeys();
+      const { senha, segredo, segredoNovo, codigoDeRecuperacao } = f.acesso;
+      await sql`
+        UPDATE accounts
+           SET password_hash = ${await hashPassword(senha)},
+               totp_secret = ${seal(segredo, key)},
+               totp_pending_secret = ${seal(segredoNovo, key)},
+               recovery_code_hashes = ${[hashRecoveryCode(codigoDeRecuperacao, recoveryKey)]}
+         WHERE id = ${id}
+      `;
+    }
     await sql`INSERT INTO memberships (account_id, household_id, role) VALUES (${id}, ${familia}, ${papel})`;
   }
 }

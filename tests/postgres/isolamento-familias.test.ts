@@ -2,9 +2,7 @@
  * Prova de isolamento entre duas Famílias (EDU-90): páginas e Server Actions de verdade, em processo, contra
  * Postgres 16 e conectadas como `finah_app`. O fixture está em `isolamento/familias.ts`, o arnês em `isolamento/arnes.ts`
  * e os casos em `isolamento/casos-*.ts`.
- * Que nenhuma página ou rota ficou sem caso, quem confere é `isolamento-varredura.test.ts`.
- *
- * Etapas 1 e 2: todas as páginas e rotas, e duas ações (arquivar cartão e importar fatura).
+ * Que nenhuma página, rota ou ação ficou sem caso, quem confere é `isolamento-varredura.test.ts`.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ROLES } from '@/db/roles';
@@ -16,15 +14,23 @@ import {
   controleDaPagina,
   controleDaRota,
   idsParaTrocar,
+  nomeDaAcao,
   nomeDoCaso,
   recusasDaAcao,
   recusasDaPagina,
   vestigios,
 } from './isolamento/arnes';
-import { arquivarCartao, arquivarCartaoRepetido, paginaDoCartao } from './isolamento/casos-cartoes';
-import { enviarFatura, mesmoArquivoNasDuas } from './isolamento/casos-importacao';
+import { ACOES } from './isolamento/casos-acoes';
+import { paginaDoCartao } from './isolamento/casos-cartoes';
+import { ENVIOS, mesmoArquivoNasDuas, NADA_A_FAZER, sugestoesSoDeA } from './isolamento/casos-importacao';
 import { PAGINAS } from './isolamento/casos-paginas';
 import { ROTAS, TOKEN_DE_SAUDE } from './isolamento/casos-rotas';
+import {
+  segredoDeBNaoServe,
+  SEGREDOS_TROCADOS,
+  sessaoNaoAbre,
+  SESSOES_BARRADAS,
+} from './isolamento/casos-seguranca';
 import { criarMundo, type Mundo } from './isolamento/familias';
 
 vi.mock('@/auth', async () => (await import('./isolamento/arnes')).simularAuth());
@@ -38,6 +44,7 @@ vi.mock('react/jsx-runtime', async (o) => (await import('./isolamento/arnes')).s
 vi.mock('react/jsx-dev-runtime', async (o) => (await import('./isolamento/arnes')).simularJsx(o));
 
 const paginas = PAGINAS.map((caso) => [nomeDoCaso(caso), caso] as const);
+const acoes = ACOES.map((caso) => [nomeDaAcao(caso), caso] as const);
 
 describe('isolamento entre duas Famílias (EDU-90)', () => {
   let mundo: Mundo;
@@ -78,27 +85,53 @@ describe('isolamento entre duas Famílias (EDU-90)', () => {
       if (idsParaTrocar(mundo, caso).length === 0) return;
       expect(await recusasDaPagina(mundo, caso)).toEqual([]);
     });
-    it('arquivar cartão', async () => {
-      expect(await recusasDaAcao(mundo, arquivarCartao)).toEqual([]);
+    const comId = acoes.filter(([, caso]) => !caso.semId);
+    it.each(comId.filter(([, { acao }]) => !(acao in NADA_A_FAZER)))('%s', async (_nome, caso) => {
+      expect(await recusasDaAcao(mundo, caso)).toEqual([]);
     });
-    it('importar fatura', async () => {
-      expect(await recusasDaAcao(mundo, enviarFatura)).toEqual([]);
-    });
+    it.each(comId.filter(([, { acao }]) => acao in NADA_A_FAZER))(
+      '%s: nada a fazer, e nada muda',
+      async (_nome, caso) => {
+        const resposta = { tipo: 'respondeu', valor: { ok: true, data: NADA_A_FAZER[caso.acao] } };
+        const falhas = await recusasDaAcao(mundo, caso);
+        // Uma falha só, e exatamente esta: banco alterado, marcador de B ou resposta diferente reprovam.
+        expect(falhas.map((f) => f.replace(/^\[batchId \w+\] /, ''))).toEqual([
+          `id de B aceito: ${JSON.stringify(resposta)}`,
+        ]);
+      },
+    );
   });
 
   describe('controles: o mesmo caso com os ids de A funciona', () => {
     it.each(paginas)('%s', async (_nome, caso) => {
       expect(await controleDaPagina(mundo, caso)).toEqual([]);
     });
-    it.each([
-      ['arquivar cartão', arquivarCartao],
-      ['arquivar cartão com o mesmo UUID nas duas', arquivarCartaoRepetido],
-      ['importar fatura', enviarFatura],
-    ])('%s', async (_nome, caso) => {
+    it.each(acoes)('%s', async (_nome, caso) => {
       expect(await controleDaAcao(mundo, caso)).toEqual([]);
     });
-    it('o mesmo OFX entra nas duas Famílias, e a repetição é recusada só em quem já tem', async () => {
-      expect(await mesmoArquivoNasDuas(mundo)).toEqual([]);
+  });
+
+  describe('importação', () => {
+    it.each(ENVIOS.map((caso) => [nomeDaAcao(caso), caso] as const))(
+      'o mesmo arquivo entra nas duas Famílias, e a repetição é recusada só em quem já tem: %s',
+      async (_nome, caso) => {
+        expect(await mesmoArquivoNasDuas(mundo, caso)).toEqual([]);
+      },
+    );
+    it('as sugestões de A só apontam para A', async () => {
+      expect(await sugestoesSoDeA(mundo)).toEqual([]);
+    });
+  });
+
+  describe('o que só B sabe não serve para A', () => {
+    it.each(SEGREDOS_TROCADOS.map((caso) => [caso.nome, caso] as const))('%s', async (_nome, caso) => {
+      expect(await segredoDeBNaoServe(mundo, caso)).toEqual([]);
+    });
+  });
+
+  describe('sessão que não vale não abre Família nenhuma', () => {
+    it.each(SESSOES_BARRADAS.map((caso) => [caso.nome, caso] as const))('%s', async (_nome, caso) => {
+      expect(await sessaoNaoAbre(mundo, caso)).toEqual([]);
     });
   });
 

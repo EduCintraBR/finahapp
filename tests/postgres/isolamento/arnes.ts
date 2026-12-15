@@ -26,8 +26,13 @@ import {
   type ReactNode,
 } from 'react';
 import { renderToPipeableStream } from 'react-dom/server';
+import { redirect } from 'next/navigation';
 import { MONTH_PARAM } from '@/components/layout/month-link';
+import { getCentralDb } from '@/db/central-client';
 import type { ActionResult } from '@/lib/action-result';
+import { authenticate } from '@/server/auth/authenticate';
+import { loginLimiter } from '@/server/auth/limiter';
+import { appKeys } from '@/server/auth/secret-box';
 import { invalidateDailyGeneration } from '@/server/daily-generation';
 import {
   type Chave,
@@ -74,8 +79,28 @@ const ruidoDe = (b: Fixtura): Record<string, string> => ({
 
 // ─────────── simulações do Next (fábricas dos `vi.mock`) ───────────
 
-/** A sessão leva a Família e o banco de B: o app tem que ignorar os dois e usar o vínculo do central. */
+/** Dados de B do pedido atual, para o defeito que confia neles (ver `defeitos.ts`). */
+export const ruidoDoPedido = () => pedidoAtual().ruido;
+
+type Credenciais = { email: unknown; password: unknown; code: unknown; redirectTo: string };
+
+/**
+ * A sessão leva a Família e o banco de B: o app tem que ignorar os dois e usar o vínculo do central. Entrar confere
+ * senha e código de verdade, como o `authorize` de `src/auth.ts`; entrar e sair terminam no redirecionamento do Next.
+ */
 export const simularAuth = () => ({
+  signIn: async (_provedor: string, { redirectTo, ...credenciais }: Credenciais) => {
+    const { CredentialsSignin } = await import('next-auth');
+    const resultado = await authenticate(
+      getCentralDb(),
+      loginLimiter(),
+      { ...credenciais, ip: '127.0.0.1' },
+      { ...appKeys(), nowMs: Date.now() },
+    );
+    if (!resultado.ok) throw Object.assign(new CredentialsSignin(), { code: resultado.reason });
+    redirect(redirectTo);
+  },
+  signOut: async ({ redirectTo }: { redirectTo: string }) => redirect(redirectTo),
   auth: async () => {
     const { contaId, ruido } = pedidoAtual();
     const { householdId, dbName } = ruido;
@@ -273,6 +298,10 @@ const consultaAnotada = (consulta: Consulta): Consulta =>
       if (typeof nome === 'string' && nome !== 'then') pedidoAtual().campos.nomes.add(nome);
       return Reflect.get(alvo, nome) as unknown;
     },
+    has(alvo, nome) {
+      if (typeof nome === 'string') pedidoAtual().campos.nomes.add(nome);
+      return Reflect.has(alvo, nome);
+    },
     ownKeys(alvo) {
       pedidoAtual().campos.todos = true;
       return Reflect.ownKeys(alvo);
@@ -362,12 +391,16 @@ class FormularioAnotado extends FormData {
   }
 }
 
+/** Como o React chama a ação de um formulário: estado anterior e campos. */
+const ARGUMENTOS_DE_FORMULARIO = (fd: FormData): unknown[] => [null, fd];
+
 /** `chave` é `arquivo#função`. O ruído vai no formulário junto com os campos do caso. */
 export function chamarAcao(
   como: Fixtura,
   b: Fixtura,
   chave: string,
   formulario: FormData,
+  argumentos = ARGUMENTOS_DE_FORMULARIO,
 ): Promise<Resposta> {
   const [arquivo, funcao] = chave.split('#') as [string, string];
   return pedir(como, b, arquivo, async () => {
@@ -376,7 +409,7 @@ export function chamarAcao(
     const completo = new FormularioAnotado();
     for (const [campo, valor] of formulario) completo.append(campo, valor);
     for (const [campo, valor] of Object.entries(ruidoDe(b))) completo.append(campo, valor);
-    const valor = await (acao as (anterior: null, fd: FormData) => Promise<unknown>)(null, completo);
+    const valor = await (acao as (...args: unknown[]) => Promise<unknown>)(...argumentos(completo));
     return { tipo: 'respondeu', valor };
   });
 }
@@ -723,6 +756,8 @@ export async function controleDaRota(mundo: Mundo, caso: CasoRota): Promise<stri
 // ─────────── ação ───────────
 
 export type CasoAcao = {
+  /** o que este caso prova, quando a ação tem mais de um */
+  nome?: string;
   /** `arquivo#função` */
   acao: string;
   /**
@@ -736,9 +771,30 @@ export type CasoAcao = {
   idsDoEsquema?: string[];
   /** o esquema dela não tem campo de id → motivo, no lugar de `idsDoEsquema` */
   semIdNoEsquema?: string;
+  /** nenhum id entra nesta ação → motivo. Só o controle roda. */
+  semId?: string;
+  /**
+   * Campo de id que a ação só repassa no endereço de destino → motivo. Não há o que recusar: com o id de B ou com um
+   * inexistente, a ação faz a mesma coisa em A e vai para o mesmo endereço (ver `controleDaAcao`).
+   */
+  soNoDestino?: Record<string, string>;
+  /** Ação que não recebe `FormData`: os argumentos saem dos mesmos campos, para a troca de id valer igual. */
+  argumentos?: (fd: FormData) => unknown[];
+  /** Muda o ponto de partida de A, quando o fixture não serve. Roda logo depois de A voltar ao molde. */
+  preparo?: (mundo: Mundo) => Promise<void>;
   /** destino do redirecionamento quando dá certo; ausente = a ação devolve `ok: true` */
   destino?: RegExp;
 } & Mudancas & { muda: readonly string[] };
+
+export const nomeDaAcao = ({ acao, nome }: CasoAcao) => (nome ? `${acao} (${nome})` : acao);
+
+const chamar = ({ A, B }: Mundo, caso: CasoAcao, formulario: FormData) =>
+  chamarAcao(A, B, caso.acao, formulario, caso.argumentos);
+
+async function partirDoMolde(mundo: Mundo, caso: CasoAcao): Promise<void> {
+  await mundo.recriar('A');
+  await caso.preparo?.(mundo);
+}
 
 const UUID = /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/gi;
 
@@ -748,7 +804,13 @@ const UUID = /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/gi;
  */
 function trocas(formulario: FormData, a: Fixtura, b: Fixtura) {
   const campos = [...formulario];
-  const variantes: { rotulo: string; idDeB: string; comB: FormData; comInexistente: FormData }[] = [];
+  const variantes: {
+    campo: string;
+    rotulo: string;
+    idDeB: string;
+    comB: FormData;
+    comInexistente: FormData;
+  }[] = [];
   const falhas: string[] = [];
   campos.forEach(([campo, valor], posicao) => {
     const texto = typeof valor === 'string' ? `${campo} ${valor}` : campo;
@@ -772,6 +834,7 @@ function trocas(formulario: FormData, a: Fixtura, b: Fixtura) {
         return fd;
       };
       variantes.push({
+        campo,
         // O id no nome do campo (`source:<lote>`) sai do rótulo.
         rotulo: `${campo.replace(UUID, '<id>')} ${chave}`,
         idDeB: b.ids[chave],
@@ -806,14 +869,15 @@ const recusou = (d: Desfecho) =>
  * recriada do molde: se um caso anterior arquivou a linha de A, a ação recusaria por ela, e não pelo id de B.
  */
 export async function recusasDaAcao(mundo: Mundo, caso: CasoAcao): Promise<string[]> {
-  await mundo.recriar('A');
+  await partirDoMolde(mundo, caso);
   const { A, B } = mundo;
   return comparandoBancos(mundo, {}, async () => {
     const { variantes, falhas } = trocas(caso.formulario(A), A, B);
-    if (variantes.length === 0) falhas.push('caso sem id para trocar');
-    for (const { rotulo, idDeB, comB, comInexistente } of variantes) {
-      const deB = await chamarAcao(A, B, caso.acao, comB);
-      const inexistente = await chamarAcao(A, B, caso.acao, comInexistente);
+    const recusaveis = variantes.filter(({ campo }) => !(campo in (caso.soNoDestino ?? {})));
+    if (recusaveis.length === 0) falhas.push('caso sem id para trocar');
+    for (const { rotulo, idDeB, comB, comInexistente } of recusaveis) {
+      const deB = await chamar(mundo, caso, comB);
+      const inexistente = await chamar(mundo, caso, comInexistente);
       const problemas = falhasDeSempre(B, deB, [idDeB]);
       if (!recusou(deB.desfecho)) problemas.push(`id de B aceito: ${JSON.stringify(deB.desfecho)}`);
       if (!mesmaResposta(B, deB, idDeB, inexistente)) {
@@ -827,16 +891,49 @@ export async function recusasDaAcao(mundo: Mundo, caso: CasoAcao): Promise<strin
 
 /** O formulário de A dá certo, muda só o que o caso declara e não toca em B. Parte de A recriada do molde. */
 export async function controleDaAcao(mundo: Mundo, caso: CasoAcao): Promise<string[]> {
-  await mundo.recriar('A');
   const { A, B } = mundo;
-  return comparandoBancos(mundo, caso, async () => {
-    const resposta = await chamarAcao(A, B, caso.acao, caso.formulario(A));
+  await partirDoMolde(mundo, caso);
+  const falhas = await comparandoBancos(mundo, caso, async () => {
+    const resposta = await chamar(mundo, caso, caso.formulario(A));
     return [
       ...falhasDeSempre(B, resposta),
       ...falhasDoSucesso(resposta, caso.destino),
       ...camposNaoDeclarados(caso, A, resposta),
     ];
   });
+  const { variantes } = trocas(caso.formulario(A), A, B);
+  if (caso.semId && variantes.length > 0) falhas.push('o caso declara semId e manda id');
+  for (const campo of Object.keys(caso.soNoDestino ?? {})) {
+    const variante = variantes.find((v) => v.campo === campo);
+    if (!variante) falhas.push(`[${campo}] soNoDestino sem id para trocar`);
+    else
+      falhas.push(...(await falhasDoDestino(mundo, caso, variante)).map((f) => `[${variante.rotulo}] ${f}`));
+  }
+  return falhas;
+}
+
+/** O id que só vai no destino: de B ou inexistente, o efeito em A é o declarado e a resposta é a mesma. */
+async function falhasDoDestino(
+  mundo: Mundo,
+  caso: CasoAcao,
+  { idDeB, comB, comInexistente }: ReturnType<typeof trocas>['variantes'][number],
+): Promise<string[]> {
+  const { B } = mundo;
+  const respostas: Resposta[] = [];
+  const falhas: string[] = [];
+  for (const formulario of [comB, comInexistente]) {
+    await partirDoMolde(mundo, caso);
+    falhas.push(
+      ...(await comparandoBancos(mundo, caso, async () => {
+        const resposta = await chamar(mundo, caso, formulario);
+        respostas.push(resposta);
+        return [...falhasDeSempre(B, resposta, [idDeB]), ...falhasDoSucesso(resposta, caso.destino)];
+      })),
+    );
+  }
+  const [deB, inexistente] = respostas as [Resposta, Resposta];
+  if (!mesmaResposta(B, deB, idDeB, inexistente)) falhas.push('id de B responde diferente de id inexistente');
+  return falhas;
 }
 
 export function falhasDoSucesso({ desfecho }: Resposta, destino?: RegExp): string[] {
@@ -846,9 +943,11 @@ export function falhasDoSucesso({ desfecho }: Resposta, destino?: RegExp): strin
   return deuCerto ? [] : [`controle de A: não deu certo: ${JSON.stringify(desfecho)}`];
 }
 
-/** Formulário a partir de pares campo → valor. */
-export function formularioCom(campos: Record<string, string | File>): FormData {
+/** Formulário a partir de pares campo → valor. Lista = o mesmo campo repetido. */
+export function formularioCom(campos: Record<string, string | File | string[]>): FormData {
   const fd = new FormData();
-  for (const [campo, valor] of Object.entries(campos)) fd.append(campo, valor);
+  for (const [campo, valores] of Object.entries(campos)) {
+    for (const valor of [valores].flat()) fd.append(campo, valor);
+  }
   return fd;
 }
