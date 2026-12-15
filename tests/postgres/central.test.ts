@@ -5,7 +5,7 @@
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, readdirSync } from 'node:fs';
-import { eq, sql as dsql } from 'drizzle-orm';
+import { eq, sql as dsql, TransactionRollbackError } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import { PgBoss } from 'pg-boss';
@@ -901,16 +901,22 @@ describe('banco central e permissões C1 (EDU-80)', () => {
   });
 
   describe('fila de jobs no central (EDU-85, H2)', () => {
-    /** Dono e ACL do schema pgboss e de tudo dentro dele, direto do catálogo. */
+    /**
+     * Dono e ACL efetiva do schema pgboss e de tudo dentro dele, direto do catálogo. ACL nula vale o padrão do
+     * Postgres (`acldefault`): em função, o padrão inclui PUBLIC, então não pode contar como fechada.
+     */
     async function pgbossAcl() {
-      return central<{ kind: string; name: string; owner: string; acl: string | null }[]>`
-        SELECT 'schema' AS kind, n.nspname AS name, pg_get_userbyid(n.nspowner) AS owner, n.nspacl::text AS acl
+      return central<{ kind: string; name: string; owner: string; acl: string }[]>`
+        SELECT 'schema' AS kind, n.nspname AS name, pg_get_userbyid(n.nspowner) AS owner,
+               coalesce(n.nspacl, acldefault('n', n.nspowner))::text AS acl
           FROM pg_namespace n WHERE n.nspname = 'pgboss'
         UNION ALL
-        SELECT c.relkind::text, c.relname, pg_get_userbyid(c.relowner), c.relacl::text
+        SELECT c.relkind::text, c.relname, pg_get_userbyid(c.relowner),
+               coalesce(c.relacl, acldefault(CASE c.relkind WHEN 'S' THEN 's' ELSE 'r' END::"char", c.relowner))::text
           FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'pgboss'
         UNION ALL
-        SELECT 'function', p.proname, pg_get_userbyid(p.proowner), p.proacl::text
+        SELECT 'function', p.proname, pg_get_userbyid(p.proowner),
+               coalesce(p.proacl, acldefault('f', p.proowner))::text
           FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'pgboss'
         ORDER BY 1, 2
       `;
@@ -954,7 +960,7 @@ describe('banco central e permissões C1 (EDU-80)', () => {
       expect(objects.filter((o) => o.kind === 'r').length).toBeGreaterThan(0);
       for (const o of objects) {
         expect(o.owner, `${o.kind} ${o.name}`).toBe(ROLES.app);
-        expect(o.acl ?? '', `${o.kind} ${o.name}`).not.toMatch(/(^|[{,])=|finah_admin|finah_provisioner/);
+        expect(o.acl, `${o.kind} ${o.name}`).not.toMatch(/(^|[{,])=|finah_admin|finah_provisioner/);
       }
 
       await expectInsufficientPrivilege(() => asAdmin(central, (tx) => tx`SELECT count(*) FROM pgboss.job`));
@@ -994,7 +1000,7 @@ describe('banco central e permissões C1 (EDU-80)', () => {
           tx.rollback();
         })
         .catch((err: unknown) => {
-          if (!(err instanceof Error && err.name === 'TransactionRollbackError')) throw err;
+          if (!(err instanceof TransactionRollbackError)) throw err;
         });
       expect(Object.keys(ids)).toHaveLength(5);
     });
