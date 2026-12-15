@@ -4,7 +4,7 @@
  * Toda escrita: db.transaction() + audit_log + lock otimista (coluna version).
  */
 import { and, eq, isNull, sql } from 'drizzle-orm';
-import { bankAccounts, benefitWallets, categories, transactions, users } from '@/db/schema';
+import { bankAccounts, benefitWallets, categories, transactions } from '@/db/schema';
 import { isEarlyPayment } from '@/domain/account/early-payment';
 import { checkNotBeforeOpening } from '@/domain/account/rules';
 import { compareDates } from '@/domain/dates';
@@ -12,6 +12,7 @@ import { formatBRL } from '@/domain/money';
 import { audit } from './audit';
 import { type ServiceCtx, type Tx, UserError } from './context';
 import { recordFunding, requireFunding } from './funding';
+import { checkPerson } from './people';
 import type { ConfirmPaymentInput, EntryInput } from './schemas';
 import { walletBalance } from './wallet-balance';
 
@@ -38,12 +39,6 @@ async function checkCategory(tx: Tx, categoryId: string, kind: 'INCOME' | 'EXPEN
       kind === 'INCOME' ? 'Escolha uma categoria de receita.' : 'Escolha uma categoria de despesa.',
     );
   }
-}
-
-async function checkUser(tx: Tx, userId: string | null) {
-  if (userId === null) return;
-  const [u] = await tx.select({ id: users.id }).from(users).where(eq(users.id, userId));
-  if (!u) throw new UserError('Pessoa não encontrada.');
 }
 
 async function loadForUpdate(tx: Tx, id: string): Promise<TxRow> {
@@ -91,7 +86,7 @@ export async function createEntry(
     const dateError = checkNotBeforeOpening(input.date, account.openingBalanceDate);
     if (dateError) throw new UserError(dateError);
     await checkCategory(tx, input.categoryId, input.kind);
-    await checkUser(tx, input.beneficiaryUserId);
+    await checkPerson(ctx, tx, input.beneficiaryUserId);
 
     // D69/D93: lançamento do app pode ficar "a pagar"/"a receber" (vence na data informada, atrasado se já passou) até a
     // baixa ("Já paguei"/"Recebi"). Importação e chamadas diretas não informam a chave e seguem já pagos.
@@ -170,7 +165,7 @@ export async function updateEntry(ctx: ServiceCtx, id: string, version: number, 
     const dateError = checkNotBeforeOpening(input.date, account.openingBalanceDate);
     if (dateError) throw new UserError(dateError);
     await checkCategory(tx, input.categoryId, input.kind, row.categoryId);
-    await checkUser(tx, input.beneficiaryUserId);
+    await checkPerson(ctx, tx, input.beneficiaryUserId, row.beneficiaryUserId);
 
     const pending = row.status === 'PENDING';
     const reopen = input.paid === false && row.status === 'POSTED';

@@ -2,8 +2,10 @@ import { auth } from '@/auth';
 import { getCentralDb } from '@/db/central-client';
 import { getHouseholdDb } from '@/db/household-db';
 import { today } from '@/domain/dates';
+import type { People } from '@/domain/people';
 import { validSession, type ValidSession } from './auth/session-check';
 import { type ServiceCtx, UserError } from './context';
+import { loadPeople } from './people';
 
 export type SessionUser = ValidSession;
 
@@ -26,5 +28,20 @@ export async function requireCurrentUser(): Promise<SessionUser> {
  */
 export async function getServiceCtx(): Promise<ServiceCtx> {
   const user = await requireCurrentUser();
-  return { db: await getHouseholdDb(user), userId: user.id, householdId: user.householdId, today: today() };
+  const db = await getHouseholdDb(user);
+  let people: Promise<People> | undefined;
+  return {
+    db,
+    userId: user.id,
+    householdId: user.householdId,
+    today: today(),
+    // EDU-107: a Família vem do vínculo da sessão (acima), nunca da URL nem do formulário
+    people: (tx) => (people ??= loadPeople(getCentralDb(), tx ?? db, user.householdId)),
+  };
+}
+
+/** Pessoas da Família da requisição (páginas). Erro ao ler vira erro de tela: nunca assumir 1 pessoa. */
+export function getPeople(ctx: ServiceCtx): Promise<People> {
+  if (!ctx.people) throw new Error('Contexto sem pessoas da Família.');
+  return ctx.people();
 }

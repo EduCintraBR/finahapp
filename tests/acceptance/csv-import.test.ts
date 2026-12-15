@@ -27,7 +27,10 @@ vi.mock('@/db/client', async (original) => ({
   ...(await original<typeof import('@/db/client')>()),
   getDb: () => db,
 }));
-vi.mock('@/server/session', () => ({ getServiceCtx: async () => ctx }));
+vi.mock('@/server/session', () => ({
+  getServiceCtx: async () => ctx,
+  getPeople: async () => ({ active: [], left: [] }),
+}));
 vi.mock('next/cache', () => ({ revalidatePath: () => {} }));
 vi.mock('next/navigation', async (original) => ({
   ...(await original<typeof import('next/navigation')>()),

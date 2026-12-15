@@ -11,7 +11,6 @@ import {
   invoices,
   refundRecords,
   transactions,
-  users,
 } from '@/db/schema';
 import { invoiceRows } from '@/db/queries/cards';
 import { checkNotBeforeOpening } from '@/domain/account/rules';
@@ -34,6 +33,7 @@ import {
   type InvoiceRow,
 } from './cards';
 import { getPrimaryAccount } from './entries';
+import { checkPerson } from './people';
 import type { CardPurchaseEditInput, CardPurchaseInput, OnboardingInput } from './schemas';
 
 /** `keepId`: a categoria atual do lançamento pode continuar mesmo arquivada (D49). */
@@ -44,12 +44,6 @@ export async function checkExpenseCategory(tx: Tx, categoryId: string, keepId?: 
     .where(eq(categories.id, categoryId));
   if (!cat || (cat.archivedAt && categoryId !== keepId)) throw new UserError('Categoria não encontrada.');
   if (cat.kind !== 'EXPENSE') throw new UserError('Escolha uma categoria de despesa.');
-}
-
-export async function checkUser(tx: Tx, userId: string | null) {
-  if (!userId) return;
-  const [u] = await tx.select({ id: users.id }).from(users).where(eq(users.id, userId));
-  if (!u) throw new UserError('Pessoa não encontrada.');
 }
 
 /** D73: o valor da compra (sem juros) não passa do total a pagar. */
@@ -163,7 +157,7 @@ export async function createCardPurchase(
     checkOriginal(input.originalAmount, input.amount);
     const card = await loadCard(tx, input.cardId, { forUpdate: Boolean(input.expectedInvoiceId) });
     await checkExpenseCategory(tx, input.categoryId);
-    await checkUser(tx, input.beneficiaryUserId);
+    await checkPerson(ctx, tx, input.beneficiaryUserId);
     if (input.expectedInvoiceId) {
       await checkExpectedInvoice(
         tx,
@@ -261,7 +255,7 @@ export async function createOnboardingPlan(ctx: ServiceCtx, input: OnboardingInp
   return ctx.db.transaction(async (tx) => {
     let card = await loadCard(tx, input.cardId);
     await checkExpenseCategory(tx, input.categoryId);
-    await checkUser(tx, input.beneficiaryUserId);
+    await checkPerson(ctx, tx, input.beneficiaryUserId);
     if (card.kind === 'STORE_CREDIT') {
       // crediário (D73): o vencimento informado manda no mês; sem faturas ainda, define também o dia do ciclo
       if (!input.currentInvoiceDue) throw new UserError('Informe o vencimento da fatura da parcela atual.');
@@ -332,7 +326,7 @@ export async function updateCardPurchase(ctx: ServiceCtx, planId: string, input:
   return ctx.db.transaction(async (tx) => {
     const { plan, tx: t } = await loadPlan(tx, planId);
     await checkExpenseCategory(tx, input.categoryId, t.categoryId);
-    await checkUser(tx, input.beneficiaryUserId);
+    await checkPerson(ctx, tx, input.beneficiaryUserId, t.beneficiaryUserId);
     const newTotal = input.amount ?? plan.totalAmountCents;
     const changesAmount = newTotal !== plan.totalAmountCents;
     const newOriginal = input.originalAmount ?? plan.originalAmountCents;

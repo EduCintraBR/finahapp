@@ -15,11 +15,12 @@ import { Tag } from '@/components/ui/tag';
 import type { AnyDB } from '@/db/client';
 import { listBenefitCards, payableWallets } from '@/db/queries/benefits';
 import { getAnticipationLink, getEntry, planIdOfTransaction } from '@/db/queries/entries';
-import { listCategories, listUsers } from '@/db/queries/lookups';
+import { listCategories } from '@/db/queries/lookups';
 import { paymentAdjustment } from '@/domain/account/early-payment';
 import { isScheduled } from '@/domain/account/rules';
 import { isPlainBenefitSpend } from '@/domain/benefits/spend';
 import { formatDateBR, monthStart, today } from '@/domain/dates';
+import { beneficiaryLabel, type People, personName } from '@/domain/people';
 import { KIND_LABEL, PAYMENT_METHOD_LABEL } from '@/lib/labels';
 import { cn } from '@/lib/utils';
 
@@ -34,16 +35,14 @@ const SOURCE_LABEL: Record<string, string> = {
 
 export const isEntryId = (v: string | undefined): v is string => !!v && /^[0-9a-f-]{36}$/i.test(v);
 
-type Users = Awaited<ReturnType<typeof listUsers>>;
-
 /**
  * Carrega o detalhe de um lançamento (D-UI-8: o mesmo para a página `/lancamentos/[id]` e o painel ao lado da lista).
- * Compra de cartão volta como `plan` (a página redireciona; o painel mostra o link). `users` já carregados
- * pela lista são reaproveitados.
+ * Compra de cartão volta como `plan` (a página redireciona; o painel mostra o link). `people`: pessoas da Família da
+ * sessão (EDU-107), as mesmas da lista.
  */
-export async function loadEntryDetail(db: AnyDB, id: string, loaded?: { users: Users }) {
+export async function loadEntryDetail(db: AnyDB, id: string, people: People) {
   if (!db) throw new Error('db é obrigatório.');
-  const [entry, users] = await Promise.all([getEntry(db, id), loaded?.users ?? listUsers(db)]);
+  const entry = await getEntry(db, id);
   if (!entry || entry.categoryId === undefined) return { kind: 'missing' as const };
   if (entry.creditCardId) {
     const planId = await planIdOfTransaction(db, entry.id);
@@ -61,7 +60,7 @@ export async function loadEntryDetail(db: AnyDB, id: string, loaded?: { users: U
     // pagamento antecipado (D70): o vínculo entre a conta original (vencimento) e o pagamento
     getAnticipationLink(db, entry),
   ]);
-  return { kind: 'ok' as const, entry, users, categories, benefitCards, link, hoje };
+  return { kind: 'ok' as const, entry, people, categories, benefitCards, link, hoje };
 }
 
 type Detail = Extract<Awaited<ReturnType<typeof loadEntryDetail>>, { kind: 'ok' }>;
@@ -87,7 +86,8 @@ export function EntryDetailView({
   /** painel: a URL atual (lista + `detalhe`), para onde a edição volta */
   paneHref?: string;
 }) {
-  const { entry, users, categories, benefitCards, link, hoje } = detail;
+  const { entry, people, categories, benefitCards, link, hoje } = detail;
+  const beneficiary = beneficiaryLabel(people, entry.beneficiaryId, entry.beneficiaryName);
   const pane = variant === 'pane';
   const benefitCard = benefitCards.find((c) => c.wallets.some((w) => w.id === entry.benefitWalletId));
   const wallet = benefitCard?.wallets.find((w) => w.id === entry.benefitWalletId);
@@ -386,10 +386,15 @@ export function EntryDetailView({
           )}
           <dt className="text-muted-foreground">Lançado</dt>
           <dd>
-            por {entry.createdByName} {SOURCE_LABEL[entry.source] ?? ''}
+            por {personName(people, entry.createdById, entry.createdByName)}{' '}
+            {SOURCE_LABEL[entry.source] ?? ''}
           </dd>
-          <dt className="text-muted-foreground">De quem é</dt>
-          <dd>{entry.beneficiaryName ?? 'Casal'}</dd>
+          {beneficiary && (
+            <>
+              <dt className="text-muted-foreground">De quem é</dt>
+              <dd>{beneficiary}</dd>
+            </>
+          )}
           {entry.notes && (
             <>
               <dt className="text-muted-foreground">Observações</dt>
@@ -472,7 +477,7 @@ export function EntryDetailView({
             <EntryForm
               key={entry.version} // depois de uma baixa o formulário recomeça com os valores novos, não os de antes
               categories={categories}
-              users={users}
+              people={people}
               today={hoje}
               returnTo={editReturn}
               wallets={walletOptions}
@@ -509,15 +514,15 @@ export async function EntryDetailPane({
   id,
   listHref,
   paneHref,
-  users,
+  people,
 }: {
   db: AnyDB;
   id: string;
   listHref: string;
   paneHref: string;
-  users: Users;
+  people: People;
 }) {
-  const detail = isEntryId(id) ? await loadEntryDetail(db, id, { users }) : { kind: 'missing' as const };
+  const detail = isEntryId(id) ? await loadEntryDetail(db, id, people) : { kind: 'missing' as const };
   if (detail.kind === 'ok') {
     return (
       <EntryDetailView

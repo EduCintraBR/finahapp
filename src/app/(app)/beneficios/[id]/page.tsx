@@ -24,10 +24,11 @@ import {
   monthStart,
   toMonthParam,
 } from '@/domain/dates';
+import { personName } from '@/domain/people';
 import { resolveMonth } from '@/lib/month';
 import { cn } from '@/lib/utils';
 import { ensureOccurrences } from '@/server/ensure-occurrences';
-import { getServiceCtx } from '@/server/session';
+import { getPeople, getServiceCtx } from '@/server/session';
 import { deleteBenefitSpendAction } from '../actions';
 
 export const metadata: Metadata = { title: 'Cartão de benefícios' };
@@ -46,7 +47,10 @@ export default async function BenefitCardPage({ params, searchParams }: PageProp
   if (!card) notFound();
   // filtro do histórico por carteira (D78): ?carteira=<id>; id que não é deste cartão vale como "Todas"
   const filtered = card.wallets.find((w) => w.id === carteira);
-  const movements = await listBenefitMovements(db, id, { walletId: filtered?.id });
+  const [movements, people] = await Promise.all([
+    listBenefitMovements(db, id, { walletId: filtered?.id }),
+    getPeople(ctx),
+  ]);
   const pageHref = (walletId?: string) => {
     const qs = new URLSearchParams();
     if (typeof mes === 'string') qs.set(MONTH_PARAM, mes);
@@ -231,7 +235,7 @@ export default async function BenefitCardPage({ params, searchParams }: PageProp
                   formatDateBR(m.date),
                   m.walletName,
                   spend && m.categoryName,
-                  spend && `por ${m.createdByName}`,
+                  spend && `por ${personName(people, m.createdById, m.createdByName)}`,
                 ]
                   .filter(Boolean)
                   .join(', ');

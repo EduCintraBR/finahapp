@@ -18,6 +18,7 @@ export function ListRow({
   href,
   action,
   chevron,
+  below,
   className,
   ...props
 }: Omit<React.ComponentProps<'li'>, 'title' | 'value'> & {
@@ -32,6 +33,8 @@ export function ListRow({
   action?: React.ReactNode;
   /** seta de navegação no fim da linha; só com `href` e sem `value` */
   chevron?: boolean;
+  /** conteúdo sob a linha, fora do link (ex.: aviso com botão), alinhado ao título; vazio não ocupa espaço */
+  below?: React.ReactNode;
 }) {
   // Com `action` (ex.: "Paguei"), o valor sai da direita e abre a 2ª linha, antes da situação (esboço UX §7.1): o título
   // fica com a largura toda ao lado da ação e a Tag de atraso não disputa espaço com o valor.
@@ -87,7 +90,11 @@ export function ListRow({
   );
   const rowBox = 'flex min-h-16 min-w-0 items-center gap-3 px-4 py-2 pointer-fine:min-h-13';
   return (
-    <li data-slot="list-row" className={cn('flex items-center', className)} {...props}>
+    <li
+      data-slot="list-row"
+      className={cn('flex items-center', below !== undefined && 'flex-wrap', className)}
+      {...props}
+    >
       {href ? (
         <Link
           href={href}
@@ -103,6 +110,11 @@ export function ListRow({
         <div className={cn(rowBox, 'flex-1')}>{body}</div>
       )}
       {action && <div className="shrink-0 pr-4">{action}</div>}
+      {below && (
+        <div className={cn('w-full px-4 pb-3 empty:hidden', icon !== undefined && 'pl-[3.75rem]')}>
+          {below}
+        </div>
+      )}
     </li>
   );
 }

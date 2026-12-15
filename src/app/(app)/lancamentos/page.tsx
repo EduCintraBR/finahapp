@@ -14,15 +14,16 @@ import { PageHeader } from '@/components/layout/page-header';
 import { FilterChip } from '@/components/ui/filter-chip';
 import { Input } from '@/components/ui/input';
 import { listEntries, type EntryFilters } from '@/db/queries/entries';
-import { listCategories, listUsers } from '@/db/queries/lookups';
+import { listCategories } from '@/db/queries/lookups';
 import { cashSummary } from '@/db/queries/reports';
 import { categoryLabel } from '@/domain/categories';
 import { monthStart, toMonthParam } from '@/domain/dates';
+import { beneficiaryFilter, filterPeople, hasCouple, personFilter, personName } from '@/domain/people';
 import { ACCOUNT_PAYMENT_METHODS, PAYMENT_METHOD_LABEL } from '@/lib/labels';
 import { resolveMonth } from '@/lib/month';
 import { cn } from '@/lib/utils';
 import { ensureOccurrences } from '@/server/ensure-occurrences';
-import { getServiceCtx } from '@/server/session';
+import { getPeople, getServiceCtx } from '@/server/session';
 
 export const metadata: Metadata = { title: 'Lançamentos' };
 
@@ -37,6 +38,7 @@ export default async function EntriesPage({ searchParams }: PageProps<'/lancamen
   const sp = await searchParams;
   const month = await resolveMonth(searchParams);
   const { db, today: hoje } = ctx;
+  const people = await getPeople(ctx);
 
   const filters: EntryFilters = {
     month,
@@ -44,16 +46,15 @@ export default async function EntriesPage({ searchParams }: PageProps<'/lancamen
     status: oneOf(str(sp.status), ['POSTED', 'PENDING'] as const),
     categoryId: uuidOrUndefined(str(sp.categoria)),
     paymentMethod: oneOf(str(sp.meio), ACCOUNT_PAYMENT_METHODS),
-    createdBy: uuidOrUndefined(str(sp.lancou)),
-    beneficiary: str(sp.dequem) === 'casal' ? 'casal' : uuidOrUndefined(str(sp.dequem)),
+    createdBy: personFilter(people, str(sp.lancou)),
+    beneficiary: beneficiaryFilter(people, str(sp.dequem)),
     q: str(sp.q)?.slice(0, 100),
   };
-  const [session, entries, categories, users, summary] = await Promise.all([
+  const [session, entries, categories, summary] = await Promise.all([
     auth(),
     // D72: os atrasados de antes que ainda pedem baixa entram no mês (a lista bate com o A pagar / A receber)
     listEntries(db, { ...filters, overdueAsOf: filters.status === 'POSTED' ? undefined : hoje }),
     listCategories(db, { includeArchived: true }),
-    listUsers(db),
     cashSummary(db, month, hoje),
   ]);
 
@@ -130,22 +131,27 @@ export default async function EntriesPage({ searchParams }: PageProps<'/lancamen
         ACCOUNT_PAYMENT_METHODS.map((m): [string, string] => [m, PAYMENT_METHOD_LABEL[m] ?? m]),
       ),
     },
-    {
-      label: 'De quem é',
-      ...chip('dequem', filters.beneficiary, 'De qualquer um', [
-        ['casal', 'Do casal'],
-        ...users.map((u): [string, string] => [u.id, `De ${u.name}`]),
-      ]),
-    },
-    {
-      label: 'Quem lançou',
-      ...chip(
-        'lancou',
-        filters.createdBy,
-        'Qualquer um',
-        users.map((u) => [u.id, `Lançado por ${u.name}`]),
-      ),
-    },
+    // EDU-107: com 1 pessoa os filtros de pessoa somem; com quem saiu, só ele aparece (com o sufixo)
+    ...(filterPeople(people).length > 0
+      ? [
+          {
+            label: 'De quem é',
+            ...chip('dequem', filters.beneficiary, 'De qualquer um', [
+              ...(hasCouple(people) ? ([['casal', 'Do casal']] as [string, string][]) : []),
+              ...filterPeople(people).map((u): [string, string] => [u.id, `De ${personName(people, u.id)}`]),
+            ]),
+          },
+          {
+            label: 'Quem lançou',
+            ...chip('lancou', filters.createdBy, 'Qualquer um', [
+              ...filterPeople(people).map((u): [string, string] => [
+                u.id,
+                `Lançado por ${personName(people, u.id)}`,
+              ]),
+            ]),
+          },
+        ]
+      : []),
   ];
 
   const activeFilters = Object.entries(filters).filter(([k, v]) => k !== 'month' && v !== undefined).length;
@@ -218,6 +224,7 @@ export default async function EntriesPage({ searchParams }: PageProps<'/lancamen
           <EntrySplitList activeId={detailId}>
             <EntryList
               entries={entries}
+              people={people}
               today={hoje}
               returnTo={returnTo}
               month={month}
@@ -244,7 +251,7 @@ export default async function EntriesPage({ searchParams }: PageProps<'/lancamen
                   id={detailId}
                   listHref={listHref}
                   paneHref={paneHref}
-                  users={users}
+                  people={people}
                 />
               </Suspense>
             </DetailErrorBoundary>

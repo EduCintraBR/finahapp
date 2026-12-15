@@ -7,9 +7,11 @@ import { Button } from '@/components/ui/button';
 import { ListRow } from '@/components/ui/list-row';
 import { EmptyState } from '@/components/ui/states';
 import { Tag } from '@/components/ui/tag';
-import { getServiceCtx } from '@/server/session';
+import { ClearLeftPerson } from '@/components/recurring/clear-left-person';
+import { getPeople, getServiceCtx } from '@/server/session';
 import { listTemplates, type TemplateRow } from '@/db/queries/entries';
 import { compareDates, formatMonthShort, monthStart, today } from '@/domain/dates';
+import { hasCouple, isLeft, personName } from '@/domain/people';
 import { PAYMENT_METHOD_LABEL } from '@/lib/labels';
 
 export const metadata: Metadata = { title: 'Fixos e recorrentes' };
@@ -24,8 +26,8 @@ function statusOf(t: TemplateRow, month: string) {
 }
 
 export default async function TemplatesPage() {
-  const { db } = await getServiceCtx();
-  const templates = await listTemplates(db);
+  const ctx = await getServiceCtx();
+  const [templates, people] = await Promise.all([listTemplates(ctx.db), getPeople(ctx)]);
   const month = monthStart(today());
   const sections = [
     {
@@ -109,6 +111,21 @@ export default async function TemplatesPage() {
                             direction={t.direction === 'INCOME' ? 'in' : 'out'}
                             className="font-medium"
                           />
+                        }
+                        // EDU-107: fixo ativo de quem saiu; fora do link da linha (não aninha botão em link)
+                        below={
+                          st.active && people.left.length > 0 ? (
+                            <ClearLeftPerson
+                              id={t.id}
+                              title={t.description}
+                              name={
+                                isLeft(people, t.beneficiaryUserId)
+                                  ? personName(people, t.beneficiaryUserId!)
+                                  : null
+                              }
+                              couple={hasCouple(people)}
+                            />
+                          ) : undefined
                         }
                       />
                     );

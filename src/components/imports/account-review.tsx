@@ -7,7 +7,9 @@ import { Amount } from '@/components/money/amount';
 import { Tag } from '@/components/ui/tag';
 import type { getAccountImportReview } from '@/db/queries/imports';
 import type { LineCandidate } from '@/db/queries/imports';
-import type { CategoryOption, UserOption } from '@/db/queries/lookups';
+import type { CategoryOption } from '@/db/queries/lookups';
+import type { People } from '@/domain/people';
+import { hasCouple } from '@/domain/people';
 import { formatDateBR } from '@/domain/dates';
 
 type Review = NonNullable<Awaited<ReturnType<typeof getAccountImportReview>>>;
@@ -26,12 +28,12 @@ const H2 = 'text-[1.1875rem] font-semibold tracking-[-0.01em]';
 export function AccountReview({
   r,
   categories,
-  users,
+  people,
   candidates,
 }: {
   r: Review;
   categories: CategoryOption[];
-  users: UserOption[];
+  people: People;
   candidates: Record<string, LineCandidate[]>;
 }) {
   const pending = r.lines.filter((l) => l.status === 'PENDING_REVIEW');
@@ -85,7 +87,12 @@ export function AccountReview({
           <AccountBatchActions batchId={r.batch.id} suggested={suggested} fresh={fresh} />
         )}
         {pending.length > 0 && (
-          <BulkIgnoreBar batchId={r.batch.id} pending={pending.length} additionalCard={false} />
+          <BulkIgnoreBar
+            batchId={r.batch.id}
+            pending={pending.length}
+            additionalCard={false}
+            solo={!hasCouple(people)}
+          />
         )}
         {pending.length > 0 && <RefreshSuggestionsButton batchId={r.batch.id} kind="BANK_STATEMENT" />}
         <Link
@@ -129,7 +136,7 @@ export function AccountReview({
                     candidates: (candidates[l.id] ?? []).filter((c) => c.id !== l.suggestionId),
                   }}
                   categories={categories}
-                  users={users}
+                  people={people}
                   invoices={r.invoiceOptions}
                 />
               </article>
