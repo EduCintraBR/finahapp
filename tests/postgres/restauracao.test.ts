@@ -4,7 +4,7 @@
  * fictícios e bancos próprios, apagados ao terminar.
  */
 import { type ChildProcess, execFileSync, spawn, spawnSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
@@ -684,6 +684,90 @@ abrir_papel
       expect(r.status).toBe(130);
       expect(await existe(DESTINO)).toBe(false);
       expect(await papeis()).toEqual([]);
+    },
+  );
+
+  it.each(SHELLS)(
+    'restore interrompido com o banco ainda em criação no servidor (%s): não sobra nada',
+    async (shell) => {
+      // O banco só aparece quando o papel já está sendo apagado, e por isso esse drop falha.
+      const criou = path.join(raiz, 'criou');
+      const pasta = psqlFalso(`case "$*" in
+  *"create database"*) kill -TERM $PPID; exit 1 ;;
+  *"drop role if exists"*) [ -e "${criou}" ] || {
+    : > "${criou}"
+    "$PSQL" -Xq -d postgres -c "create database ${DESTINO} owner \\"$(printf '%s' "$*" | grep -o 'finah_restauracao_[0-9a-f]*' | head -n 1)\\""
+  } ;;
+esac`);
+      const [comando, ...resto] = [...shell.split(' '), ...argumentos('restore.sh', [dumpFamilia, DESTINO])];
+      const r = spawnSync(comando!, resto, {
+        env: { ...env, PATH: `${pasta}:${env.PATH}`, TRECHO: '' },
+        encoding: 'utf8',
+      });
+      const tentou = existsSync(criou);
+      rmSync(criou, { force: true });
+      expect(tentou).toBe(true);
+      expect(r.stdout).toContain(`"${DESTINO}", criado nesta execução, foi apagado`);
+      expect(r.status).toBe(130);
+      expect(await existe(DESTINO)).toBe(false);
+      expect(await papeis()).toEqual([]);
+    },
+  );
+
+  it.each(SHELLS.flatMap((shell) => ['TERM', 'KILL'].map((sinal) => ({ shell, sinal }))))(
+    'restore interrompido ($sinal, $shell) enquanto cria o processo da soma: a sobra não segura nada',
+    async ({ shell, sinal }) => {
+      const arquivo = path.join(raiz, 'restore.sh');
+      const original = readFileSync(arquivo, 'utf8');
+      const anotar = '    soma_pid=$!\n';
+      expect(original.split(anotar)).toHaveLength(2);
+      writeFileSync(
+        arquivo,
+        original.replace(anotar, () => `    kill -${sinal} $$\n${anotar}`),
+      );
+      const herdados = new Set(abertosPor('self'));
+      const trava = path.join(raiz, 'familia.lock');
+      const args = ['--alvo', 'central', '--dump', path.basename(dumpCentral), '--sem-retrato'];
+      const soma = createHash('sha256').update(readFileSync(dumpCentral)).digest('hex');
+      try {
+        // Como o familia-restaurar.sh chama: com a trava no descritor 9.
+        const r = spawnSync(
+          'bash',
+          [
+            '-c',
+            `exec 9> "${trava}"; flock -n 9; exec ${shell} "$@"`,
+            'sh',
+            ...argumentos('restore.sh', [...args, '--sha256', soma, '-', DESTINO]),
+          ],
+          { env, input: readFileSync(dumpCentral), timeout: 15_000, killSignal: 'SIGKILL' },
+        );
+        expect(r.error).toBeUndefined();
+        expect(spawnSync('flock', ['-n', trava, 'true']).status).toBe(0);
+        if (sinal === 'TERM') {
+          expect(r.status).toBe(130);
+          expect(processos()).toEqual([]);
+          expect(readdirSync(path.join(raiz, 'tmp'))).toEqual([]);
+        } else {
+          expect(r.signal).toBe('SIGKILL');
+          const abertos = processos()
+            .flatMap((pid) => abertosPor(pid))
+            .filter((a) => !herdados.has(a));
+          expect(abertos.join(' ')).not.toMatch(/pipe:|socket:|\.lock|\.dump/);
+          // Com a vigia encerrada, a execução seguinte apaga o que sobrou.
+          const vigias = () =>
+            admin`SELECT 1 FROM pg_stat_activity WHERE application_name ~ '^finah_restauracao_'`;
+          await expect.poll(async () => (await vigias()).length, { timeout: 10_000 }).toBe(0);
+          writeFileSync(arquivo, original);
+          expect(rodar('restore.sh', [dumpFamilia, DESTINO_2]).code).toBe(0);
+        }
+        expect(await existe(DESTINO)).toBe(false);
+        expect(await papeis()).toEqual([]);
+      } finally {
+        writeFileSync(arquivo, original);
+        for (const pid of processos()) process.kill(pid, 'SIGKILL');
+        for (const sobra of readdirSync(path.join(raiz, 'tmp')))
+          rmSync(path.join(raiz, 'tmp', sobra), { recursive: true });
+      }
     },
   );
 

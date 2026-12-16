@@ -1,5 +1,14 @@
-import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -41,6 +50,7 @@ function sandbox({ local, drive }: Listas) {
     );
   }
   // FALHA=<subcomando>: aquele comando falha como um Drive fora do ar. DOBRADO=1: dois arquivos com o mesmo nome.
+  // LENTO=<subcomando>: aquele comando anota o próprio pid e fica parado.
   writeFileSync(
     path.join(dir, 'bin/rclone'),
     `#!/bin/sh
@@ -48,6 +58,7 @@ function sandbox({ local, drive }: Listas) {
 shift 2
 echo "$*" >> "${dir}/chamadas"
 [ "$1" != "\${FALHA:-}" ] || exit 1
+[ "$1" != "\${LENTO:-}" ] || { echo $$ > "${dir}/pid"; exec sleep 30; }
 case "$1" in
   lsf) [ "$2" = drive:finah ] || exit 3
     ls "${dir}/drive"; [ -z "\${DOBRADO:-}" ] || ls "${dir}/drive" ;;
@@ -58,35 +69,39 @@ esac
 `,
   );
   chmodSync(path.join(dir, 'bin/rclone'), 0o755);
-  const ler = (shell: string[], deletados = '', extra: Record<string, string> = {}) => {
-    const r = spawnSync(
-      shell[0]!,
-      [
-        ...shell.slice(1),
-        '-euc',
-        `say() { echo "$*"; }
+  const args = (shell: string[], deletados = '') => [
+    ...shell.slice(1),
+    '-euc',
+    `say() { echo "$*"; }
 . "${dir}/banco-novo.sh"; . "${dir}/exclusoes.sh"
-if ler_exclusoes "$1"; then echo "ids=$exclusoes_ids"; else echo "erro=$exclusoes_erro"; fi`,
-        'ler',
-        deletados,
-      ],
-      {
-        env: {
-          ...process.env,
-          PATH: `${dir}/bin:${process.env.PATH}`,
-          TMPDIR: path.join(dir, 'tmp'),
-          RCLONE_REMOTE: 'drive:finah/',
-          ...extra,
-        },
-        encoding: 'utf8',
-      },
-    );
+eval "\${FALSO:-}"
+if ler_exclusoes "$1"; then echo "ids=$exclusoes_ids"; else echo "erro=$exclusoes_erro"; fi
+[ -z "\${VISTA:-}" ] || ! familia_vista "$VISTA" || echo vista`,
+    'ler',
+    deletados,
+  ];
+  const ambiente = (extra: Record<string, string>) => ({
+    ...process.env,
+    PATH: `${dir}/bin:${process.env.PATH}`,
+    TMPDIR: path.join(dir, 'tmp'),
+    RCLONE_REMOTE: 'drive:finah/',
+    ...extra,
+  });
+  const temporarios = () => readdirSync(path.join(dir, 'tmp'));
+  const ler = (shell: string[], deletados = '', extra: Record<string, string> = {}) => {
+    const r = spawnSync(shell[0]!, args(shell, deletados), { env: ambiente(extra), encoding: 'utf8' });
     expect(r.stderr).toBe('');
+    expect(temporarios()).toEqual([]);
     return r.stdout;
+  };
+  /** Começa a ler e devolve o processo e o código de saída, sem esperar. */
+  const comecar = (shell: string[], extra: Record<string, string>) => {
+    const filho = spawn(shell[0]!, args(shell), { env: ambiente(extra), stdio: 'ignore' });
+    return { filho, fim: new Promise<number | null>((ok) => filho.on('exit', ok)) };
   };
   const conteudo = (qual: keyof typeof arquivos) =>
     existsSync(arquivos[qual]) ? readFileSync(arquivos[qual], 'utf8') : null;
-  return { dir, ler, conteudo };
+  return { dir, ler, comecar, temporarios, conteudo };
 }
 
 describe.each(SHELLS.map((s) => [s.join(' '), s] as const))('lista de exclusões (%s)', (_nome, shell) => {
@@ -163,6 +178,30 @@ describe.each(SHELLS.map((s) => [s.join(' '), s] as const))('lista de exclusões
     }
   });
 
+  // Funções, e não arquivos no PATH: o busybox usa os comandos dele mesmo.
+  it.each([
+    ['cut', 'cut() { return 137; }'],
+    ['sort', 'sort() { return 137; }'],
+    ['tr', 'tr() { return 137; }'],
+    ['cat', 'cat() { case "$1" in */nomes) return 137 ;; esac; command cat "$@"; }'],
+  ])('%s morre no meio da leitura: recusa', (_comando, FALSO) => {
+    const s = sandbox({ local: `${linha(A)}\n`, drive: `${linha(B)}\n` });
+    expect(s.ler(shell, '', { FALSO })).toMatch(/^erro=/);
+    expect(s.conteudo('drive')).toBe(`${linha(B)}\n`);
+  });
+
+  it('mesmo sem confiar na lista, procura a Família na cópia que respondeu', () => {
+    const soLocal = sandbox({ local: `${linha(A)}\n`, drive: `${linha(B)}\n` });
+    const foraDoAr = { FALHA: 'lsf' };
+    expect(soLocal.ler(shell, '', { ...foraDoAr, VISTA: A })).toBe('erro=drive_indisponivel\nvista\n');
+    expect(soLocal.ler(shell, '', { ...foraDoAr, VISTA: B })).toBe('erro=drive_indisponivel\n');
+
+    const soDrive = sandbox({ drive: `${linha(B)}\n` });
+    mkdirSync(path.join(soDrive.dir, 'backups/exclusoes.txt'));
+    expect(soDrive.ler(shell, '', { VISTA: B })).toBe('erro=lista_local_indisponivel\nvista\n');
+    expect(soDrive.ler(shell, '', { VISTA: A })).toBe('erro=lista_local_indisponivel\n');
+  });
+
   it('dois arquivos com o mesmo nome no Drive: recusa', () => {
     const s = sandbox({ local: `${linha(A)}\n`, drive: `${linha(A)}\n` });
     expect(s.ler(shell, '', { DOBRADO: '1' })).toBe('erro=lista_invalida\n');
@@ -173,6 +212,24 @@ describe.each(SHELLS.map((s) => [s.join(' '), s] as const))('lista de exclusões
     expect(s.ler(shell, `${A}\n${B}`)).toBe('erro=lista_incompleta\n');
     expect(s.conteudo('drive')).toBeNull();
     expect(s.ler(shell, A)).toContain(`ids=${A} `);
+  });
+
+  it.each(
+    ['lsf', 'cat', 'copyto'].flatMap((onde) =>
+      (['SIGTERM', 'SIGHUP'] as const).map((s) => [onde, s] as const),
+    ),
+  )('interrompida durante o %s (%s): sai logo, sem deixar pasta nem rclone', async (onde, sinal) => {
+    const s = sandbox({ local: `${linha(A)}\n`, drive: onde === 'copyto' ? undefined : `${linha(A)}\n` });
+    const { filho, fim } = s.comecar(shell, { LENTO: onde });
+    const pid = () => Number(existsSync(`${s.dir}/pid`) && readFileSync(`${s.dir}/pid`, 'utf8'));
+    await expect.poll(pid).toBeGreaterThan(0);
+    expect(s.temporarios()).toHaveLength(1);
+    const inicio = Date.now();
+    filho.kill(sinal);
+    expect(await fim).toBe(130);
+    expect(Date.now() - inicio).toBeLessThan(5000);
+    expect(s.temporarios()).toEqual([]);
+    await expect.poll(() => spawnSync('kill', ['-0', String(pid())]).status).not.toBe(0);
   });
 
   it('local que não é um arquivo comum: recusa', () => {

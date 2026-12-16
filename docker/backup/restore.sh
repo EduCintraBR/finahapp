@@ -305,6 +305,8 @@ finish() {
   code=$?
   trap - EXIT
   trap '' INT TERM HUP PIPE
+  # Interrompida antes de anotar o processo da soma: o último processo criado que não é a vigia é ele.
+  if [ -z "$soma_pid" ] && [ -n "$WORK" ] && [ "${!-}" != "$vigia_pid" ]; then soma_pid="${!-}"; fi
   [ -z "$soma_pid" ] || kill "$soma_pid" 2>/dev/null || true
   [ -z "$WORK" ] || rm -rf "$WORK"
   # Um sinal durante a criação chega antes do criado=1: aí quem prova que o banco é desta execução é o dono dele.
@@ -315,7 +317,15 @@ finish() {
       say "ERRO: não consegui apagar o banco \"$target\", criado nesta execução: apague à mão"
     fi
   fi
-  descartar_papel || say "ERRO: não consegui apagar o papel temporário: a próxima restauração apaga"
+  _f_papel="$papel" # descartar_papel esvazia a variável
+  if ! descartar_papel; then
+    # O servidor ainda terminava de criar o banco: agora ele existe, e o dono prova que é desta execução.
+    papel="$_f_papel"
+    if [ "$code" -ne 0 ] && banco_do_papel "$target" "$papel" && apagar_banco "$target" "$papel"; then
+      say "o banco \"$target\", criado nesta execução, foi apagado"
+    fi
+    descartar_papel || say "ERRO: não consegui apagar o papel temporário: a próxima restauração apaga"
+  fi
   exit "$code"
 }
 trap finish EXIT
@@ -335,7 +345,11 @@ restaurou=0
 case "$src" in
   - | *.age)
     WORK="$(mktemp -d)" && mkfifo "$WORK/fluxo" || fail "não consegui criar a pasta temporária"
-    sha256sum < "$WORK/fluxo" > "$WORK/soma" &
+    # Até o fluxo abrir, a soma fica parada: não pode segurar a saída, a entrada, a vigia nem a trava de quem chamou.
+    (
+      exec > "$WORK/soma" 2>/dev/null 3<&- 8>&- 9>&-
+      exec sha256sum < "$WORK/fluxo"
+    ) &
     soma_pid=$!
     set -o pipefail
     if [ "$src" = - ]; then
@@ -349,6 +363,8 @@ case "$src" in
       soma_pid=""
       soma_lida="$(cut -d' ' -f1 "$WORK/soma")"
       [ -z "$soma_dump" ] || [ "$soma_lida" = "$soma_dump" ] || fail "falhou: a soma SHA-256 do dump aberto não confere"
+      rm -rf "$WORK"
+      WORK=""
     fi
     ;;
   *) restaurar_dump "$target" "$src" || restaurou=1 ;;

@@ -60,6 +60,10 @@ base_de() { # base_de <banco>: hh_x, hh_x_r e hh_x_r2 são da mesma Família (ba
   printf '%s\n' "$1" | sed -n 's/_r[0-9]*$//; /^hh_./p'
 }
 
+recusar_sem_banco_atual() { # "Restaurar" serve só à Família principal
+  recusar banco_atual_ausente "o banco atual desta Família não existe, e ainda não há roteiro para isso: pare e chame o responsável técnico. Não use os comandos de \"Restaurar\" do guia, que trocam o banco principal"
+}
+
 existe_banco() { # existe_banco <banco>
   _eb="$(psql_admin postgres -c "select count(*) from pg_database where datname = '$1'" 2>/dev/null)" ||
     fail "não consegui ler a lista de bancos"
@@ -79,9 +83,13 @@ recusas_da_familia() { # status, pedido de exclusão e lista de exclusões
   _rf="$(central -c "select count(*) from public.households h where h.id = '$id' and exists (select 1 $PEDIDO_ABERTO)")" ||
     fail "não consegui ler os pedidos de exclusão"
   [ "$_rf" = 0 ] || recusar pedido_de_exclusao "há um pedido de exclusão aberto para esta Família"
-  _rf="$(central -c "select id from public.households where status = 'deleted'")" || fail "não consegui ler o banco central"
-  ler_exclusoes "$_rf" || recusar "$exclusoes_erro" "a lista de exclusões não está confiável: nada pode ser restaurado"
+  ler_lista || recusar "$exclusoes_erro" "a lista de exclusões não está confiável: nada pode ser restaurado"
   ! familia_excluida "$id" || recusar familia_excluida "esta Família está na lista de exclusões"
+}
+
+ler_lista() {
+  _rl="$(central -c "select id from public.households where status = 'deleted'")" || fail "não consegui ler o banco central"
+  ler_exclusoes "$_rl"
 }
 
 # ── preparar ────────────────────────────────────────────────────────────────
@@ -98,8 +106,7 @@ preparar() { # preparar <latest|arquivo|->
   [ -n "$_p_banco" ] && [ "$(base_de "$_p_banco")" = "$base" ] ||
     recusar dump_de_outro_banco "o nome do dump não é de um banco desta Família (com -, informe --dump <nome>)"
 
-  existe_banco "$fam_banco" ||
-    recusar banco_atual_ausente "o banco atual da Família não existe: siga \"Restaurar\" no docs/GUIA.md"
+  existe_banco "$fam_banco" || recusar_sem_banco_atual
   _p_bytes="$(psql_admin postgres -c "select pg_database_size('$fam_banco')" 2>/dev/null)" || fail "não consegui medir o banco atual"
   _p_livre="$(df -Pk /backups | awk 'NR == 2 { print $4 }')"
   [ "$_p_livre" -ge $((_p_bytes / 512 + 1)) ] ||
@@ -252,11 +259,16 @@ mover() { # usa id, acao, de, para, versao_de, versao_para, anterior, retomando
     esperar_sem_conexoes "$de" || fail "o banco \"$de\" continua em uso"
 
     # passo 4: backup da situação atual e banco de saída fechado
-    fazer_backup || fail "o backup falhou"
+    if ! fazer_backup; then
+      # Na volta, o banco que sai pode estar com defeito: ele fica guardado, então nada se perde.
+      [ "$acao" = voltar ] || fail "o backup falhou"
+      say "AVISO: o backup falhou, mas a volta segue: o banco \"$de\" fica guardado por 7 dias"
+    fi
     permitir_conexoes "$de" false && esperar_sem_conexoes "$de" || fail "não consegui fechar o banco \"$de\""
     permitir_conexoes "$para" true || fail "não consegui abrir o banco \"$para\""
 
-    # passo 5: a troca, tudo ou nada
+    # passo 5: a troca, tudo ou nada. Daqui em diante, uma interrupção não para mais no meio
+    trap '' INT TERM
     _m="$(central -c "with f as (
         update public.households h set db_name = '$para', schema_version = nullif('$versao_para', '-'), updated_at = now()
         where h.id = '$id' and h.db_name = '$de' and h.status = 'blocked' and not exists (select 1 $PEDIDO_ABERTO)
@@ -267,8 +279,8 @@ mover() { # usa id, acao, de, para, versao_de, versao_para, anterior, retomando
     [ "$_m" = 1 ] || fail "a Família mudou no central durante a troca"
   fi
 
-  # passo 6: daqui em diante a Família já usa o banco novo. Só "voltar" desfaz
-  trap '' INT TERM
+  # passo 6: a Família já usa o banco novo. Só "voltar" desfaz
+  trap '' INT TERM # de novo: quem retoma não passa pelo passo 5
   em_troca=1
   esperar "$ESPERA_CACHE"
 
@@ -284,6 +296,19 @@ mover() { # usa id, acao, de, para, versao_de, versao_para, anterior, retomando
 backup_final() {
   fazer_backup || fail "a Família já usa o banco \"$para\", mas o backup dele falhou: corrija e rode backup.sh"
   say "ok: a Família usa o banco \"$para\". O banco \"$de\" fica guardado e fechado por 7 dias: depois, \"descartar\""
+}
+
+terminar() { # a troca do registro já valeu: só falta o fim. Sem a lista, segue com aviso, para o Drive fora do ar não prender a Família
+  ler_lista || say "AVISO: a lista de exclusões não está confiável ($exclusoes_erro): confira depois se esta Família não está nela"
+  ! familia_vista "$id" || recusar familia_excluida "esta Família está na lista de exclusões: a troca não será terminada"
+  de="$reg_de"
+  para="$reg_para"
+  versao_de="$reg_versao_de"
+  versao_para="$reg_versao_para"
+  anterior="$reg_status"
+  retomando=1
+  say "a Família já usa o banco \"$para\": terminando o que faltou"
+  mover
 }
 
 confirmar() { # confirmar <banco>
@@ -305,6 +330,10 @@ trocar() { # trocar <banco novo>
   if [ "$reg_fase" = iniciada ]; then
     [ "$reg_acao" = trocar ] && [ "$reg_para" = "$para" ] ||
       recusar troca_pendente "há outra troca pela metade: termine com \"$reg_acao\" ou \"voltar\""
+    if [ "$fam_banco" = "$para" ]; then
+      terminar
+      return 0
+    fi
     retomando=1
   elif [ "$reg_acao $reg_para $fam_banco" = "trocar $para $para" ]; then
     de="$reg_de"
@@ -319,14 +348,14 @@ trocar() { # trocar <banco novo>
     de="$reg_de"
     versao_de="$reg_versao_de"
     anterior="$reg_status"
-    [ "$fam_banco" = "$de" ] || [ "$fam_banco" = "$para" ] || recusar dado_invalido "o central aponta para outro banco"
+    [ "$fam_banco" = "$de" ] || recusar dado_invalido "o central aponta para outro banco"
   else
     de="$fam_banco"
     versao_de="$fam_versao"
     anterior="$fam_status"
     ! em_uso_no_central "$para" && ! no_registro "$para" || recusar banco_ja_usado "\"$para\" já esteve em uso: prepare outro"
   fi
-  existe_banco "$de" || recusar banco_atual_ausente "o banco atual da Família não existe"
+  existe_banco "$de" || recusar_sem_banco_atual
   versao_para="$catalogo_versao"
   banco_fechado "$para" || recusar banco_aberto "\"$para\" está aberto para PUBLIC ou finah_admin"
 
@@ -359,6 +388,10 @@ voltar() {
         desfazer || fail "não consegui desfazer a troca: rode \"voltar\" de novo"
         say "ok: a troca que tinha parado foi desfeita. A Família continua no banco \"$de\""
         return 0
+      elif [ "$reg_acao" = voltar ] && [ "$fam_banco" = "$reg_para" ]; then
+        acao=voltar
+        terminar
+        return 0
       fi
       ;;
     "concluida trocar")
@@ -386,7 +419,7 @@ voltar() {
     versao_de="$reg_versao_de"
     versao_para="$reg_versao_para"
   fi
-  [ "$fam_banco" = "$de" ] || [ "$fam_banco" = "$para" ] || recusar dado_invalido "o central aponta para outro banco"
+  [ "$fam_banco" = "$de" ] || recusar dado_invalido "o central aponta para outro banco"
   recusas_da_familia
   existe_banco "$para" || recusar banco_inexistente "o banco de antes, \"$para\", já foi apagado"
   say "ATENÇÃO: o que foi lançado depois da troca some da tela. Avise antes, fora do app, as duas pessoas da Família."

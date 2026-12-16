@@ -299,7 +299,7 @@ unset CHAVE
 
 O `familia-restaurar.sh` volta os dados de uma Família para um backup sem tocar nas outras nem no banco central. O banco em uso nunca é sobrescrito: a cópia vai para um banco novo (`hh_<id>_r`) e, na troca, a Família passa a usar esse banco. O antigo fica guardado e fechado.
 
-> **Ainda incompleto, não use em produção:** o `trocar` recusa sempre, até a conferência da estrutura do banco restaurado ficar pronta, e o `preparar` recusa enquanto não existir a lista de Famílias excluídas (`exclusoes.txt`), que ainda não é gerada. O roteiro abaixo já está escrito para quando as duas partes chegarem.
+> **Ainda incompleto, não use em produção:** o `trocar` recusa sempre, até a conferência da estrutura do banco restaurado ficar pronta, e o `preparar` recusa enquanto não existir a lista de Famílias excluídas (`exclusoes.txt`), que ainda não é gerada. O roteiro abaixo já está escrito para quando as duas partes chegarem. Antes da primeira restauração em produção também faltam o vencimento dos backups locais feitos com o nome antigo do banco e o aviso da monitoria quando o banco antigo passa de 7 dias.
 
 1. **Prepare.** O app continua funcionando, e a Família nem percebe:
 
@@ -325,11 +325,14 @@ O `familia-restaurar.sh` volta os dados de uma Família para um backup sem tocar
    docker compose exec backup familia-conferir.sh <household_id>
    ```
 
-Se algo não bater, ou se a troca parar no meio, `familia-restaurar.sh voltar <household_id>` retorna ao banco de antes. O que foi lançado depois da troca some da tela. Se a troca parou no meio, rodar o mesmo `trocar` de novo também termina o que faltou.
+Se algo não bater, ou se a troca parar no meio, `familia-restaurar.sh voltar <household_id>` retorna ao banco de antes. O que foi lançado depois da troca some da tela. Se a troca parou no meio, rodar o mesmo `trocar` de novo também termina o que faltou. Na volta, uma falha do backup só gera um aviso, porque o banco que sai fica guardado.
 
 O banco antigo fica guardado por 7 dias. Depois, `familia-restaurar.sh descartar <household_id> <banco>` apaga, com confirmação. O mesmo comando apaga um banco preparado que você não vai usar.
 
-Quando o comando recusa, a mensagem traz o motivo entre parênteses, por exemplo `recusado (pedido_de_exclusao)`. Nada muda nesse caso. A Família principal (`finah`) não passa por aqui: siga [Restaurar](#restaurar). Se o banco atual da Família não existir mais, também.
+Quando o comando recusa, a mensagem traz o motivo entre parênteses, por exemplo `recusado (pedido_de_exclusao)`. Nada muda nesse caso.
+
+- **Família principal (`finah`):** não passa por aqui. Siga [Restaurar](#restaurar).
+- **O banco atual de outra Família não existe mais** (`banco_atual_ausente`): ainda não há roteiro. Pare e chame o responsável técnico. Não use os comandos de [Restaurar](#restaurar): eles trocam o banco principal.
 
 ## Estrutura
 

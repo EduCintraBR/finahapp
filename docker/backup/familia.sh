@@ -61,7 +61,8 @@ conferir_dono_dos_dados() { # conferir_dono_dos_dados: depois de cruzar_pessoas
 }
 
 relatar_pessoas() { # devolve 1 se as pessoas do banco e os vínculos ativos no central não são os mesmos
-  say "pessoas no banco: $(($(quantos desta) + $(quantos outra) + $(quantos sem_registro))); vínculos ativos no central: $(quantos ativo)"
+  # Sem conta do shell: um sinal no meio dela seria erro de sintaxe no busybox, que sai sem fazer a limpeza.
+  say "pessoas no banco: $(printf '%s\n' "$situacao" | grep -cE '^(desta|outra|sem_registro) '); vínculos ativos no central: $(quantos ativo)"
   _rp=0
   relatar_diferenca falta "com vínculo ativo no central, mas fora do banco" || _rp=1
   relatar_diferenca saiu "no banco, mas sem vínculo ativo no central" || _rp=1

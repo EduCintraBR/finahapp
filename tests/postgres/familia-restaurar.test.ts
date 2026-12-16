@@ -249,7 +249,7 @@ exit "\${CODIGO_BACKUP:-0}"
     for (const d of ['tmp', 'bin', 'drive', 'backups']) mkdirSync(path.join(raiz, d));
     writeFileSync(
       path.join(raiz, 'bin/rclone'),
-      `#!/bin/sh\nshift 2\ncase "$1" in\n  lsf) ls "${raiz}/drive" ;;\n  cat) cat "${raiz}/drive/exclusoes.txt" ;;\n  *) exit 9 ;;\nesac\n`,
+      `#!/bin/sh\n[ -z "$DRIVE_FORA" ] || exit 1\nshift 2\ncase "$1" in\n  lsf) ls "${raiz}/drive" ;;\n  cat) cat "${raiz}/drive/exclusoes.txt" ;;\n  *) exit 9 ;;\nesac\n`,
     );
     chmodSync(path.join(raiz, 'bin/rclone'), 0o755);
     env = {
@@ -462,6 +462,17 @@ exit "\${CODIGO_BACKUP:-0}"
       for (const f of [renomeado, renomeado.replace('.dump', '.retrato')]) rmSync(f);
     });
 
+    it('interrompido durante o relatório de pessoas: não sobra banco nem papel', async () => {
+      const dir = instalar({
+        'familia.sh': (t) =>
+          t.replace(/^relatar_pessoas\(\) \{.*\n/m, '$&  grep() { kill -TERM $$$$; return 143; }\n'),
+      });
+      const r = rodar(dir, ['preparar', A, dumpA]);
+      expect(r.code).toBe(130);
+      expect(await restaurados()).toEqual([]);
+      expect(await admin`SELECT 1 FROM pg_roles WHERE rolname ~ '^finah_restauracao_'`).toHaveLength(0);
+    });
+
     it('uma pessoa de outra Família no meio já basta para recusar', async () => {
       await central`UPDATE memberships SET household_id = ${B} WHERE account_id = ${contas[A]![0]!}`;
       recusado(rodar(entregue, ['preparar', A, dumpA]), 'dump_de_outra_familia');
@@ -480,11 +491,14 @@ exit "\${CODIGO_BACKUP:-0}"
       expect(await restaurados()).toEqual([]);
     });
 
-    it('public.users que não é uma tabela comum: recusa', async () => {
-      const dump = await dumpAlterado(
+    it.each([
+      [
+        'uma view',
         'ALTER TABLE public.users RENAME TO u; CREATE VIEW public.users AS SELECT * FROM public.u;',
-        '20261202-030000',
-      );
+      ],
+      ['uma tabela com regra por linha', 'ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;'],
+    ])('public.users que não é uma tabela comum (%s): recusa', async (_caso, sql) => {
+      const dump = await dumpAlterado(sql, '20261202-030000');
       const r = rodar(entregue, ['preparar', '--sem-retrato', A, dump]);
       recusado(r, 'dump_estrutura');
       expect(await restaurados()).toEqual([]);
@@ -527,6 +541,16 @@ exit "\${CODIGO_BACKUP:-0}"
       expect(await familia()).toMatchObject({ status: 'active', db_name: BANCO_A });
     });
   });
+
+  it.each(['postgres', 'template1', CENTRAL])(
+    'conferidor: a Família não pode apontar para %s',
+    async (banco) => {
+      await central`UPDATE households SET db_name = ${banco} WHERE id = ${A}`;
+      const r = rodar(entregue, [A], { script: 'familia-conferir.sh' });
+      expect(r.out).toContain('não achei esta Família no central ou não consegui ler');
+      expect(r.code).toBe(1);
+    },
+  );
 
   it('conferidor: passa quando as pessoas são as mesmas', () => {
     const r = rodar(entregue, [A], { script: 'familia-conferir.sh' });
@@ -622,7 +646,10 @@ exit "\${CODIGO_BACKUP:-0}"
       recusado(rodar(discoCheio, ['preparar', A, dumpA]), 'sem_espaco');
       await central`UPDATE households SET db_name = 'hh_nao_existe_test' WHERE id = ${A}`;
       const sumido = gravarBackup(BANCO_A, A, { nome: 'hh_nao_existe_test' });
-      recusado(rodar(entregue, ['preparar', A, sumido]), 'banco_atual_ausente');
+      const semBanco = rodar(entregue, ['preparar', A, sumido]);
+      recusado(semBanco, 'banco_atual_ausente');
+      expect(semBanco.out).toContain('ainda não há roteiro');
+      expect(semBanco.out).toContain('Não use os comandos de "Restaurar"');
       for (const f of [sumido, sumido.replace('.dump', '.retrato')]) rmSync(f);
 
       const longo = `hh_${'x'.repeat(59)}`;
@@ -805,6 +832,86 @@ exit "\${CODIGO_BACKUP:-0}"
       expect(linhasDoRegistro()).toEqual([TROCA, VOLTA]);
     });
 
+    it.each(quedas.filter(([, , valeu]) => valeu))(
+      'queda %s, com o Drive fora do ar: a mesma ação termina e a Família volta',
+      async (_caso, marca) => {
+        const semDrive = { DRIVE_FORA: '1' };
+        expect(trocar(queda(marca)).sinal).toBe('SIGKILL');
+        // Uma volta nova continua exigindo a lista; terminar a troca que já valeu, não.
+        recusado(voltar(comTroca, semDrive), 'drive_indisponivel');
+        const ida = trocar(comTroca, semDrive);
+        expect(ida.code).toBe(0);
+        if (marca !== '# passo 8:') expect(ida.out).toContain('não está confiável (drive_indisponivel)');
+        expect(await familia()).toEqual(trocada);
+        expect(linhasDoRegistro()).toEqual([TROCA]);
+
+        expect(voltar(queda(marca)).sinal).toBe('SIGKILL');
+        expect(voltar(comTroca, semDrive).code).toBe(0);
+        expect(await familia()).toEqual(original);
+        expect(await estadoDosBancos()).toEqual({ antigo: true, novo: false });
+        expect(linhasDoRegistro()).toEqual([TROCA, VOLTA]);
+        expect(await auditoria()).toHaveLength(2);
+      },
+    );
+
+    it('queda antes de a troca valer, com o Drive fora do ar: trocar recusa, e voltar desfaz', async () => {
+      const semDrive = { DRIVE_FORA: '1' };
+      expect(trocar(queda('# passo 5:')).sinal).toBe('SIGKILL');
+      recusado(trocar(comTroca, semDrive), 'drive_indisponivel');
+      expect(await familia()).toEqual({ ...original, status: 'blocked' });
+      expect(voltar(comTroca, semDrive).code).toBe(0);
+      expect(await familia()).toEqual(original);
+    });
+
+    it.each<[string, [string[], string[]], object]>([
+      ['nas duas listas', [[A], [A]], {}],
+      ['só na do Drive', [[], [A]], {}],
+      ['na local, com o Drive fora do ar', [[A], []], { DRIVE_FORA: '1' }],
+    ])('Família excluída (%s): a troca que já valeu não termina', async (_caso, [local, drive], extra) => {
+      expect(trocar(queda('# passo 6:')).sinal).toBe('SIGKILL');
+      listas(local, drive);
+      recusado(trocar(comTroca, extra), 'familia_excluida');
+      expect(await familia()).toEqual({ ...trocada, status: 'blocked' });
+      listas([]);
+      expect(trocar().code).toBe(0);
+
+      expect(voltar(queda('# passo 6:')).sinal).toBe('SIGKILL');
+      listas(local, drive);
+      recusado(voltar(comTroca, extra), 'familia_excluida');
+      expect(await familia()).toEqual({ ...original, status: 'blocked' });
+    });
+
+    it('sinal logo depois da troca no central: termina', async () => {
+      const dir = instalar({
+        ...COM_TROCA,
+        'familia-restaurar.sh': (t) => t.replace('  # passo 6:', '  kill -TERM $$$$; kill -INT $$$$\n$&'),
+      });
+      expect(trocar(dir).code).toBe(0);
+      expect(await familia()).toEqual(trocada);
+      expect(linhasDoRegistro()).toEqual([TROCA]);
+    });
+
+    it('terminar uma troca que já valeu não reabre a Família com pedido de exclusão', async () => {
+      expect(trocar(queda('# passo 7:')).sinal).toBe('SIGKILL');
+      await central`INSERT INTO deletion_requests (kind, household_id, execute_after) VALUES ('household', ${A}, now() + interval '7 days')`;
+      const r = trocar();
+      expect(r.code).toBe(0);
+      if (anterior === 'active') expect(r.out).toContain('AVISO: o status da Família não voltou');
+      expect(await familia()).toEqual({ ...trocada, status: 'blocked' });
+    });
+
+    it('na volta, o backup que falha só avisa: o banco que sai fica fechado e guardado', async () => {
+      expect(trocar().code).toBe(0);
+      const r = voltar(comTroca, { CODIGO_BACKUP: '1' });
+      expect(r.out).toContain('AVISO: o backup falhou, mas a volta segue');
+      // O backup do fim também falha, e isso continua sendo erro.
+      expect(r.out).toContain('mas o backup dele falhou');
+      expect(r.code).toBe(1);
+      expect(await familia()).toEqual(original);
+      expect(await estadoDosBancos()).toEqual({ antigo: true, novo: false });
+      expect(linhasDoRegistro()).toEqual([TROCA, VOLTA]);
+    });
+
     it('o backup falha: nada é trocado. Só o envio para fora falha: segue com aviso', async () => {
       const falhou = trocar(comTroca, { CODIGO_BACKUP: '1' });
       expect(falhou.out).toContain('o backup falhou');
@@ -865,6 +972,20 @@ exit "\${CODIGO_BACKUP:-0}"
       expect(await familia()).toEqual(original);
       expect(linhasDoRegistro()).toEqual([]);
       expect(await estadoDosBancos()).toEqual({ antigo: true, novo: true });
+    });
+
+    it('interrupção no fim da volta: desfaz e fecha de novo o banco antigo', async () => {
+      expect(trocar().code).toBe(0);
+      const dir = instalar({
+        ...COM_TROCA,
+        'familia-restaurar.sh': (t) => t.replace('# passo 5:', 'kill -TERM $$$$\n$&'),
+      });
+      const r = voltar(dir);
+      expect(r.out).toContain(`nada foi trocado: a Família continua no banco "${NOVO}"`);
+      expect(r.code).toBe(130);
+      expect(await familia()).toEqual(trocada);
+      expect(await estadoDosBancos()).toEqual({ antigo: false, novo: true });
+      expect(linhasDoRegistro()).toEqual([TROCA]);
     });
 
     it('interrupção antes de anotar: o registro das trocas anteriores fica como estava', async () => {
