@@ -122,7 +122,9 @@ deploy() {
   # porque este arquivo é uma cópia instalada fora do repositório). A saída dele não vai para o log público.
   compose build </dev/null || return 1
   compose up -d --no-build --no-recreate --no-deps --wait --wait-timeout 180 db </dev/null || return 1
-  if ! compose run --rm --no-deps -T migrate >"${HOME:-/tmp}/finah-dev-migrate.log" 2>&1 </dev/null; then
+  local mlog="${HOME:-/tmp}/finah-dev-migrate.log"
+  : >"$mlog" && chmod 600 "$mlog" || return 1
+  if ! compose run --rm --no-deps -T migrate >"$mlog" 2>&1 </dev/null; then
     log "migrate falhou: app e worker não foram trocados (saída no servidor, em ~/finah-dev-migrate.log)"
     return 1
   fi

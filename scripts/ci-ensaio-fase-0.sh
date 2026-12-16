@@ -12,7 +12,7 @@ die() {
 [ "${GITHUB_ACTIONS:-}" = true ] || die "só roda no GitHub Actions; nunca em servidor."
 [ ! -e /opt/finah ] && [ ! -e /opt/finah-dev ] || die "máquina com instalação do Finah: recusado."
 
-PROD_SHA=131b2236bfa2d2d59738e4627f2a36878f9729a6  # main: o que está em produção
+PROD_SHA=131b2236bfa2d2d59738e4627f2a36878f9729a6  # main
 ANTES_SHA=bcce7557503f124aadd7091043adf5231f058c55 # release/fase-0 antes da EDU-151
 NEW_DIR="$PWD"
 ROOT="$(mktemp -d)"
@@ -122,8 +122,8 @@ EOF
 
 cena antes "$ROOT/antes" finah-ci-antes:fase0 antes
 r="$(cat "$ROOT/antes.estado/resultado")"
-echo "ci-ensaio: publicação anterior, serviços $r"
 [ "$r" != mantidos ] || die "a referência deveria falhar no teste; o teste não está provando nada."
+echo "ci-ensaio: referência: pass"
 
 cena depois "$NEW_DIR" finah-ci-nova:fase0 depois
 r="$(cat "$ROOT/depois.estado/resultado")"

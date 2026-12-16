@@ -47,7 +47,9 @@ ensaio_ok() {
   [[ "${GUARD_IMAGE:-}" == "$project"-* ]] && [[ "${GUARD_PREVIOUS_IMAGE:-}" == "$project"-* ]] ||
     die "Ensaio recusado: GUARD_IMAGE e GUARD_PREVIOUS_IMAGE precisam começar com o nome do projeto do ensaio."
   for dir in "$@"; do
-    case "$(realpath -m -- "$dir")/" in
+    # sem realpath a conferência falha fechada
+    dir="$(realpath -m -- "$dir")" && [ -n "$dir" ] || die "Ensaio recusado: pasta da produção ou da dev."
+    case "$dir/" in
       /opt/finah/* | /opt/finah-dev/* | /var/lib/finah-deploy/*) die "Ensaio recusado: pasta da produção ou da dev." ;;
     esac
   done

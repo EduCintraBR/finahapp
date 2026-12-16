@@ -727,6 +727,14 @@ describe('trava contra produção (para antes de qualquer escrita)', () => {
     expectNoWrites(r.calls);
   });
 
+  it.each(['publicar.sh', 'deploy-guard.sh'])('recusa --new-dir com %s sem o modo ensaio', (f) => {
+    writeFileSync(join(NEW_DIR, 'scripts', f), '#!/usr/bin/env bash\n');
+    const r = runEnsaio();
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain('sem scripts/publicar.sh');
+    expectNoWrites(r.calls);
+  });
+
   it('recusa se o dump de origem não existir', () => {
     rmSync(DUMP_FILE);
     const r = runEnsaio();

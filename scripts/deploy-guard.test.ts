@@ -85,7 +85,8 @@ const guard = (args: string[], env: Record<string, string> = {}) =>
   });
 /** A marca que o publicar.sh grava logo antes de trocar os serviços. */
 const trocado = () => write(join(state, 'troca-iniciada'), 'x');
-const UP_SEM_MIGRATE = 'compose up -d --no-build --no-deps --remove-orphans app worker';
+// A ordem de `config --services` (Compose de verdade) muda de uma execução para outra.
+const UP_SEM_MIGRATE = /^compose up -d --no-build --no-deps --remove-orphans (app worker|worker app)$/m;
 const out = (r: ReturnType<typeof guard>) => `${r.stdout}${r.stderr}`;
 const noSecrets = (text: string) => {
   for (const s of [PASS_PG, PASS_APP, PASS_PROV]) expect(text).not.toContain(s);
@@ -314,7 +315,7 @@ describe.skipIf(!hasDocker)('rollback', () => {
     noSecrets(out(r));
     expect(read(join(app, 'docker-compose.yml'))).toBe(COMPOSE_NEW);
     expect(calls()).toContain('tag finah:previous finah:local');
-    expect(calls()).toContain(UP_SEM_MIGRATE);
+    expect(calls()).toMatch(UP_SEM_MIGRATE);
     expect(existsSync(join(state, 'rollback-travado'))).toBe(false);
   });
 
@@ -332,7 +333,7 @@ describe.skipIf(!hasDocker)('rollback', () => {
     guardada(`${COMPOSE_NEW}  migrate:\n    image: finah:local\n`);
     trocado();
     expect(guard(['rollback', app, state]).status).toBe(0);
-    expect(calls()).toContain(`${UP_SEM_MIGRATE}\n`);
+    expect(calls()).toMatch(UP_SEM_MIGRATE);
   });
 
   it('depois da troca, Compose restaurado sem worker: não sobe nada e termina vermelho', () => {

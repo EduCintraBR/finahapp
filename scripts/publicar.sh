@@ -37,7 +37,9 @@ if [ -n "${GUARD_ENSAIO:-}${GUARD_PROJECT:-}" ]; then
     die "ensaio recusado: GUARD_PROJECT ausente ou sem 'ensaio' no nome."
   [ "$build" = 0 ] || die "ensaio recusado: só com --no-build."
   for dir in "$PWD" "$STATE_DIR"; do
-    case "$(realpath -m -- "$dir")/" in
+    # sem realpath a conferência falha fechada
+    dir="$(realpath -m -- "$dir")" && [ -n "$dir" ] || die "ensaio recusado: pasta da produção ou da dev."
+    case "$dir/" in
       /opt/finah/* | /opt/finah-dev/* | /var/lib/finah-deploy/*) die "ensaio recusado: pasta da produção ou da dev." ;;
     esac
   done

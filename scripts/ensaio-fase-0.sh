@@ -140,7 +140,8 @@ guard_not_production() {
   [ -n "$NEW_DIR" ] || block "informe --new-dir com a pasta da fase 0"
   [ -f "$PROD_DIR/docker-compose.yml" ] || block "docker-compose.yml não encontrado em --prod-dir"
   [ -f "$NEW_DIR/docker-compose.yml" ] || block "docker-compose.yml não encontrado em --new-dir"
-  [ -f "$NEW_DIR/scripts/publicar.sh" ] && [ -f "$NEW_DIR/scripts/deploy-guard.sh" ] \
+  # Uma versão antiga dos scripts ignoraria GUARD_* e usaria as etiquetas da produção: exige o modo ensaio nos dois.
+  grep -qs GUARD_ENSAIO "$NEW_DIR/scripts/publicar.sh" && grep -qs GUARD_ENSAIO "$NEW_DIR/scripts/deploy-guard.sh" \
     || block "--new-dir sem scripts/publicar.sh e scripts/deploy-guard.sh (o ensaio publica como o deploy)"
 
   prod_canon="$(canon_path "$PROD_DIR")"

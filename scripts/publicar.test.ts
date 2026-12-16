@@ -98,6 +98,13 @@ describe('publicar.sh', () => {
     },
   );
 
+  it('ensaio: sem conseguir conferir a pasta (realpath falha), recusa antes de qualquer docker', () => {
+    writeFileSync(join(dir, 'bin/realpath'), '#!/bin/sh\nexit 127\n');
+    chmodSync(join(dir, 'bin/realpath'), 0o755);
+    expect(publicar({ GUARD_ENSAIO: '1', GUARD_PROJECT: 'finah-ensaio-x' }, ['--no-build']).status).toBe(1);
+    expect(calls()).toEqual([]);
+  });
+
   it('ensaio: todo comando leva -p do projeto de ensaio', () => {
     expect(publicar({ GUARD_ENSAIO: '1', GUARD_PROJECT: 'finah-ensaio-x' }, ['--no-build']).status).toBe(0);
     expect(calls()).toHaveLength(4);
