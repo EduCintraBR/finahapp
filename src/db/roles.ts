@@ -292,9 +292,9 @@ export async function applyRoles(sql: postgres.Sql, passwords: RolePasswords): P
       throw new Error('Conexão precisa ser superusuário.');
     }
 
-    // Evita DDL de CREATE/ALTER ROLE no log do Postgres (Cibersecurity, seção 5, item 7) e fixa SCRAM-SHA-256.
     // Com a versão anterior no ar (EDU-151), trocar dono de tabela não pode esperar trava sem fim.
     await tx.unsafe(`SET LOCAL lock_timeout = '5s'`);
+    // Evita DDL de CREATE/ALTER ROLE no log do Postgres (Cibersecurity, seção 5, item 7) e fixa SCRAM-SHA-256.
     await tx.unsafe(`SET LOCAL log_statement = 'none'`);
     await tx.unsafe(`SET LOCAL password_encryption = 'scram-sha-256'`);
 
