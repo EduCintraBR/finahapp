@@ -250,6 +250,8 @@ describe('mutações da prova de isolamento (EDU-90)', () => {
   describe('M6: um pedido aproveita a busca de contexto de outro', () => {
     beforeEach(() => void (contextoEmCurso.ligado = true));
     afterEach(() => void (contextoEmCurso.ligado = false));
+    // Com o defeito ligado, as duas ações gravam no banco de quem buscar o contexto antes, e às vezes é o de B.
+    afterAll(() => mundo.recriar('B'));
 
     it('com um pedido de cada vez, não aparece', async () => {
       expect(await controleDaPagina(mundo, paginaDoCartaoRepetido)).toEqual([]);

@@ -13,6 +13,7 @@ import {
   controleDaAcao,
   controleDaPagina,
   controleDaRota,
+  idsParaTrocar,
   nomeDaAcao,
   nomeDoCaso,
   recusasDaAcao,
@@ -91,6 +92,11 @@ describe('isolamento entre duas Famílias (EDU-90)', () => {
     // Página com `[` no caminho e sem caso aqui reprova em isolamento-varredura.test.ts.
     it.each(paginas.filter(([, caso]) => trocaAlgumId(caso)))('%s', async (_nome, caso) => {
       expect(await recusasDaPagina(mundo, caso)).toEqual([]);
+    });
+    it('toda página com id para trocar está na lista acima', () => {
+      const comTroca = PAGINAS.filter((caso) => idsParaTrocar(mundo, caso).length > 0);
+      expect(comTroca.length).toBeGreaterThan(0);
+      expect(PAGINAS.filter(trocaAlgumId).map(nomeDoCaso)).toEqual(comTroca.map(nomeDoCaso));
     });
     const comId = acoes.filter(([, caso]) => !caso.semId);
     it.each(comId.filter(([, { acao }]) => !(acao in NADA_A_FAZER)))('%s', async (_nome, caso) => {
