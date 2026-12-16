@@ -212,6 +212,16 @@ describe.skipIf(!PG_BIN)('restauração com papel temporário, em Postgres real 
   /** Processos dos scripts deste teste que ainda estão vivos. */
   const processos = () =>
     spawnSync('pgrep', ['-f', raiz], { encoding: 'utf8' }).stdout.split('\n').filter(Boolean).map(Number);
+  /** Para onde apontam os descritores abertos de um processo. */
+  const abertosPor = (pid: number | 'self', menos: string[] = []) =>
+    readdirSync(`/proc/${pid}/fd`).flatMap((fd) => {
+      if (menos.includes(fd)) return [];
+      try {
+        return [readlinkSync(`/proc/${pid}/fd/${fd}`)];
+      } catch {
+        return []; // o descritor da própria leitura da pasta já fechou
+      }
+    });
   const emGrupo: ChildProcess[] = [];
   /** Começa uma restauração que para no meio e devolve quando o dump já está rodando. */
   const comecarLenta = async (arquivo: string, destino: string, script = 'restore.sh', shell = ['bash']) => {
@@ -632,6 +642,8 @@ abrir_papel
     '$script: queda enquanto cria a vigia ($shell): a sobra não segura a saída, a entrada nem a trava',
     ({ script, shell }) => {
       const args = argumentos(script, script === 'ensaio.sh' ? [dumpFamilia] : [dumpFamilia, DESTINO]);
+      // O runner do CI passa canais dele a todo processo filho; só conta o que esta execução abriu.
+      const herdados = new Set(abertosPor('self'));
       try {
         const r = comSinal(MOMENTOS[0]!, 'kill -KILL $$', shell, args);
         expect(r.error).toBeUndefined();
@@ -639,8 +651,9 @@ abrir_papel
         const [sobra, ...outras] = processos();
         expect(outras).toEqual([]);
         // O ensaio não lê a entrada padrão: só o restore a troca.
-        const fds = readdirSync(`/proc/${sobra}/fd`).filter((fd) => script === 'restore.sh' || fd !== '0');
-        const abertos = fds.map((fd) => readlinkSync(`/proc/${sobra}/fd/${fd}`));
+        const abertos = abertosPor(sobra!, script === 'ensaio.sh' ? ['0'] : []).filter(
+          (a) => !herdados.has(a),
+        );
         expect(abertos.join(' ')).not.toMatch(/pipe:|socket:|\.lock|\.dump/);
         expect(rodar('ensaio.sh', [dumpFamilia]).code).toBe(0);
       } finally {
