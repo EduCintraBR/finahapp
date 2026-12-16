@@ -5,7 +5,7 @@ import { globSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type AddressInfo, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { localTestDatabaseUrl } from '../tests/postgres/test-database-url';
 
 const ROOT = join(import.meta.dirname, '..');
@@ -48,6 +48,7 @@ describe('localTestDatabaseUrl', () => {
     ['fragmento', 'postgres://u:p@localhost:5432/db#x'],
     ['barra invertida', 'postgres://u:p@db.example.com\\@localhost:5432/db'],
     ['outro protocolo', 'http://localhost:5432/db'],
+    ['endereço local só no fim', 'http://db.example.com/postgres://localhost/db'],
     ['formato chave=valor', 'host=localhost dbname=db'],
   ])('recusa: %s', (_caso, url) => {
     expect(() => localTestDatabaseUrl(url)).toThrow(REFUSAL);
@@ -57,6 +58,21 @@ describe('localTestDatabaseUrl', () => {
     expect(() => localTestDatabaseUrl('postgres://u:segredo@db.example.com/db')).not.toThrow(
       /segredo|db\.example\.com/,
     );
+  });
+});
+
+describe('preparo do projeto roles', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('usa só o banco de teste: troca DATABASE_URL e esvazia CENTRAL_DATABASE_URL', async () => {
+    const test = 'postgres://finah:finah@localhost:5432/finah_test';
+    vi.stubEnv('TEST_DATABASE_URL', test);
+    vi.stubEnv('DATABASE_URL', 'postgres://finah:finah@db.example.invalid:5432/finah');
+    vi.stubEnv('CENTRAL_DATABASE_URL', 'postgres://finah:finah@db.example.invalid:5432/central');
+    await import('../tests/postgres/setup');
+    expect(process.env.DATABASE_URL).toBe(test);
+    // Vazio, e não ausente: assim um `.env` lido depois também não a preenche.
+    expect(process.env.CENTRAL_DATABASE_URL).toBe('');
   });
 });
 
