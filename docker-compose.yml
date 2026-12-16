@@ -95,6 +95,8 @@ services:
   # limpa a credencial do outro na subshell (A5/A6). Uso manual:
   #   docker compose --profile backfill run --rm backfill
   #   docker compose --profile backfill run --rm backfill --conferir
+  # Se os dois usuários têm a mesma data de criação, os dois comandos pedem no fim: --titular '<e-mail do titular>'
+  # (EDU-148). O uso errado sai com 64 antes de qualquer passo e nunca repete o valor recebido.
   backfill:
     <<: *app
     profiles: [backfill]
@@ -107,14 +109,18 @@ services:
       - sh
       - -ec
       - |
-        if [ "$${1:-}" = "--conferir" ] && [ "$$#" -eq 1 ]; then
-          (export DATABASE_URL="$$APP_DATABASE_URL"; unset APP_DATABASE_URL PROVISIONER_DATABASE_URL; exec node dist/backfill-central.mjs --conferir)
-        elif [ "$$#" -eq 0 ]; then
-          (export DATABASE_URL="$$PROVISIONER_DATABASE_URL"; unset APP_DATABASE_URL PROVISIONER_DATABASE_URL; exec node dist/backfill-central.mjs household)
-          (export DATABASE_URL="$$APP_DATABASE_URL"; unset APP_DATABASE_URL PROVISIONER_DATABASE_URL; exec node dist/backfill-central.mjs accounts)
+        uso() { echo "[backfill] uso: backfill [--conferir] [--titular <e-mail do titular>]" >&2; exit 64; }
+        modo=copiar
+        if [ "$${1:-}" = "--conferir" ]; then modo=conferir; shift; fi
+        if [ "$$#" -ne 0 ]; then
+          if [ "$$#" -ne 2 ] || [ "$$1" != "--titular" ]; then uso; fi
+          case "$$2" in -*) uso ;; *@*) ;; *) uso ;; esac
+        fi
+        if [ "$$modo" = conferir ]; then
+          (export DATABASE_URL="$$APP_DATABASE_URL"; unset APP_DATABASE_URL PROVISIONER_DATABASE_URL; exec node dist/backfill-central.mjs --conferir "$$@")
         else
-          echo "[backfill] uso: backfill [--conferir]" >&2
-          exit 64
+          (export DATABASE_URL="$$PROVISIONER_DATABASE_URL"; unset APP_DATABASE_URL PROVISIONER_DATABASE_URL; exec node dist/backfill-central.mjs household)
+          (export DATABASE_URL="$$APP_DATABASE_URL"; unset APP_DATABASE_URL PROVISIONER_DATABASE_URL; exec node dist/backfill-central.mjs accounts "$$@")
         fi
       - --
     command: []

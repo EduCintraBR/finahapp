@@ -1,6 +1,6 @@
 /**
  * Provas em Postgres real da cópia das contas para o central (EDU-81, Famílias F1-2).
- * Cobre todos os requisitos A1–A7 (contrato do Arquiteto + Cibersecurity).
+ * Cobre todos os requisitos A1–A7 (contrato do Arquiteto + Cibersecurity) e o `--titular` (EDU-148).
  * Usa `DATABASE_URL` (superusuário) e bancos temporários próprios, apagados ao terminar. Só dados fictícios.
  */
 import { spawnSync } from 'node:child_process';
@@ -9,7 +9,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   BACKFILL_CLOSED_KEY,
   backfillCentral,
@@ -18,11 +18,13 @@ import {
   FOUNDING_HOUSEHOLD_ID,
   LOGIN_COLUMNS,
   registerHousehold,
+  runBackfillCli,
   verifyBackfill,
 } from '@/db/backfill-central';
 import { SYSTEM_DATABASES } from '@/db/central';
 import { runCentralStep } from '@/db/central-setup';
 import { applyRoles, ROLES } from '@/db/roles';
+import { seed, seedConfigFromEnv } from '@/db/seed';
 import { deriveKey, open as openSecret, seal } from '@/server/auth/secret-box';
 import { generateTotpSecret, totpCode, totpStep, verifyTotp } from '@/server/auth/totp';
 
@@ -478,6 +480,244 @@ describe('cópia das contas para o central (EDU-81)', () => {
     });
   });
 
+  describe('titular informado com --titular (EDU-148)', () => {
+    const DUDA = 'duda@exemplo.test';
+    const ENZO = 'enzo@exemplo.test';
+    const NOBODY = 'ninguem@exemplo.test';
+    const ONLY_HOUSEHOLD = { households: 1, accounts: 0, memberships: 0, meta: 0 };
+
+    const as = (titularEmail: string) => ({ ...OPTS, titularEmail });
+
+    /** Dois usuários criados pelo seed de verdade: a mesma transação dá a mesma `created_at` aos dois. */
+    const seedTie = async () => {
+      await family`DELETE FROM users`;
+      await seed(
+        drizzle(family),
+        seedConfigFromEnv({
+          SEED_USER1_NAME: 'Duda Sobrenome',
+          SEED_USER1_EMAIL: DUDA,
+          SEED_USER1_PASSWORD: randomBytes(12).toString('hex'),
+          SEED_USER2_NAME: 'Enzo Sobrenome',
+          SEED_USER2_EMAIL: ENZO,
+          SEED_USER2_PASSWORD: randomBytes(12).toString('hex'),
+          SEED_OPENING_BALANCE: '0,00',
+          SEED_OPENING_BALANCE_DATE: '2026-01-01',
+        }),
+      );
+      const [row] = await family<{ total: number; dates: number }[]>`
+        SELECT count(*)::int AS total, count(DISTINCT created_at)::int AS dates FROM users`;
+      expect(row).toEqual({ total: 2, dates: 1 });
+    };
+
+    const rolesByEmail = async () =>
+      Object.fromEntries(
+        (
+          await central<{ email: string; role: string }[]>`
+            SELECT a.email, m.role FROM memberships m JOIN accounts a ON a.id = m.account_id`
+        ).map((r) => [r.email, r.role]),
+      );
+
+    const centralSnapshot = async () =>
+      (
+        await central<{ r: string }[]>`
+          SELECT row_to_json(a)::text AS r FROM accounts a
+          UNION ALL SELECT row_to_json(m)::text FROM memberships m
+          UNION ALL SELECT row_to_json(h)::text FROM households h
+          ORDER BY r`
+      ).map((x) => x.r);
+
+    /** Saída completa da linha de comando, com o central de teste. */
+    const cli = async (args: string[], url: string | undefined = APP_URL()) => {
+      const lines: string[] = [];
+      const push = (line: string) => void lines.push(line);
+      const code = await runBackfillCli(args, url, OPTS, { log: push, error: push });
+      return { code, out: lines.join('\n') };
+    };
+
+    beforeEach(async () => {
+      await resetCentral();
+      await registerHousehold(PROV_URL(), OPTS);
+    });
+
+    afterAll(async () => {
+      await resetUsers();
+      await resetCentral();
+    });
+
+    describe('com empate criado pelo seed', () => {
+      beforeEach(seedTie);
+
+      it('sem --titular: a cópia recusa sem gravar e o --conferir dá DIFERENTE e diz o que falta', async () => {
+        await expect(copyAccounts(APP_URL(), OPTS)).rejects.toThrow('--titular');
+        expect(await centralCounts()).toEqual(ONLY_HOUSEHOLD);
+
+        expect(await verifyBackfill(APP_URL(), OPTS)).toMatchObject({ equal: false, titularMissing: true });
+        const r = await cli(['--conferir']);
+        expect(r.code).toBe(1);
+        expect(r.out).toContain('DIFERENTE');
+        expect(r.out).toContain('falta --titular');
+
+        // Também depois de uma cópia correta: sem o titular informado, os papéis não têm com o que ser conferidos.
+        await copyAccounts(APP_URL(), as(DUDA));
+        const after = await cli(['--conferir']);
+        expect(after.code).toBe(1);
+        expect(after.out).toContain('DIFERENTE');
+        expect(after.out).toContain('falta --titular');
+      });
+
+      it.each([
+        ['o primeiro', DUDA, 'Duda', ENZO, 'Enzo'],
+        ['o segundo', ENZO, 'Enzo', DUDA, 'Duda'],
+      ])(
+        'com --titular sendo %s usuário do seed: copia, e o --conferir confere contra ele',
+        async (_n, titular, titularName, other, otherName) => {
+          const beforeUsers = await usersSnapshot();
+          expect(await copyAccounts(APP_URL(), as(titular))).toEqual({
+            users: 2,
+            accounts: 2,
+            memberships: 2,
+            accountsCreated: 2,
+            membershipsCreated: 2,
+            equal: true,
+          });
+          expect(await rolesByEmail()).toEqual({ [titular]: 'titular', [other]: 'conjuge' });
+          expect(await loginRows(central, 'accounts')).toEqual(await loginRows(family, 'users'));
+          expect(await usersSnapshot()).toEqual(beforeUsers);
+
+          const ok = await cli(['--conferir', '--titular', titular]);
+          expect(ok.code).toBe(0);
+          expect(ok.out).toContain('[backfill] IGUAL');
+          expect(ok.out).toContain(`${titularName} = titular`);
+          expect(ok.out).toContain(`${otherName} = conjuge`);
+
+          const swapped = await cli(['--conferir', '--titular', other]);
+          expect(swapped.code).toBe(1);
+          expect(swapped.out).toContain('DIFERENTE');
+          expect(swapped.out).not.toContain('falta --titular');
+        },
+      );
+
+      it('maiúsculas no --titular e em users não fazem diferença', async () => {
+        await family`UPDATE users SET email = 'Enzo@Exemplo.Test' WHERE email = ${ENZO}`;
+        expect(await copyAccounts(APP_URL(), as('ENZO@exemplo.TEST'))).toMatchObject({ equal: true });
+        expect(await rolesByEmail()).toEqual({ [ENZO]: 'titular', [DUDA]: 'conjuge' });
+        expect(await verifyBackfill(APP_URL(), as('eNZO@EXEMPLO.test'))).toMatchObject({ equal: true });
+      });
+
+      it('2ª execução igual não grava nada novo; com o titular trocado recusa e nada muda', async () => {
+        await copyAccounts(APP_URL(), as(DUDA));
+        const before = await centralSnapshot();
+
+        expect(await copyAccounts(APP_URL(), as(DUDA))).toMatchObject({
+          accountsCreated: 0,
+          membershipsCreated: 0,
+          equal: true,
+        });
+        expect(await centralSnapshot()).toEqual(before);
+
+        await expect(copyAccounts(APP_URL(), as(ENZO))).rejects.toThrow('Vínculos inconsistentes');
+        expect(await centralSnapshot()).toEqual(before);
+        expect(await verifyBackfill(APP_URL(), as(DUDA))).toMatchObject({ equal: true });
+      });
+    });
+
+    describe('sem empate', () => {
+      beforeEach(resetUsers);
+
+      it('e-mail do usuário mais antigo: copia e confere como sem o argumento', async () => {
+        expect(await copyAccounts(APP_URL(), as('BIA@exemplo.test'))).toMatchObject({ equal: true });
+        expect(await rolesByEmail()).toEqual({
+          'bia@exemplo.test': 'titular',
+          'ana@exemplo.test': 'conjuge',
+        });
+        const informed = await verifyBackfill(APP_URL(), as('bia@exemplo.test'));
+        expect(informed).toMatchObject({ equal: true });
+        expect(informed).toEqual(await verifyBackfill(APP_URL(), OPTS));
+      });
+
+      it('e-mail de outro usuário: cópia e --conferir recusam e nada é gravado', async () => {
+        await expect(copyAccounts(APP_URL(), as('ana@exemplo.test'))).rejects.toThrow('mais antigo');
+        await expect(verifyBackfill(APP_URL(), as('ana@exemplo.test'))).rejects.toThrow('mais antigo');
+        expect(await centralCounts()).toEqual(ONLY_HOUSEHOLD);
+
+        // Mesmo com a cópia já certa, o --conferir não aceita o titular errado.
+        await copyAccounts(APP_URL(), OPTS);
+        await expect(verifyBackfill(APP_URL(), as('ana@exemplo.test'))).rejects.toThrow('mais antigo');
+      });
+    });
+
+    it.each([
+      ['com empate', seedTie],
+      ['sem empate', resetUsers],
+    ])('%s: --titular inexistente ou vazio é recusado nos dois comandos, sem gravar', async (_n, prepare) => {
+      await prepare();
+      for (const [email, message] of [
+        [NOBODY, 'não é de nenhum usuário'],
+        ['', 'vazio'],
+        ['   ', 'vazio'],
+      ] as const) {
+        await expect(copyAccounts(APP_URL(), as(email))).rejects.toThrow(message);
+        await expect(verifyBackfill(APP_URL(), as(email))).rejects.toThrow(message);
+      }
+      expect(await centralCounts()).toEqual(ONLY_HOUSEHOLD);
+    });
+
+    it('conta que não está ativa no central: a cópia também diz DIFERENTE, como o --conferir', async () => {
+      await resetUsers();
+      await copyAccounts(APP_URL(), OPTS);
+      for (const status of ['blocked', 'leaving']) {
+        await central`UPDATE accounts SET status = ${status} WHERE id = ${ANA}`;
+        expect(await copyAccounts(APP_URL(), OPTS)).toMatchObject({ accountsCreated: 0, equal: false });
+        expect(await verifyBackfill(APP_URL(), OPTS)).toMatchObject({ equal: false });
+      }
+      await central`UPDATE accounts SET status = 'active' WHERE id = ${ANA}`;
+      expect(await copyAccounts(APP_URL(), OPTS)).toMatchObject({ equal: true });
+    });
+
+    it('nenhuma saída da linha de comando repete o e-mail, nem a de uso errado', async () => {
+      await seedTie();
+      const outputs: { code: number; out: string }[] = [];
+      const run = async (expected: number, args: string[], url?: string) => {
+        const r = await cli(args, url);
+        expect(r.code, `${args[0]}: ${r.out}`).toBe(expected);
+        outputs.push(r);
+      };
+
+      // Uso errado: 64, sem abrir conexão.
+      await run(64, ['household', '--titular', DUDA]);
+      await run(64, ['accounts', DUDA]);
+      await run(64, ['accounts', `--titular=${DUDA}`]);
+      await run(64, ['accounts', '--titular']);
+      await run(64, ['accounts', '--titular', '']);
+      await run(64, ['accounts', '--titular', '--conferir']);
+      await run(64, ['accounts', '--titular', DUDA, ENZO]);
+      await run(64, ['--conferir', '--titular', DUDA, '--titular', ENZO]);
+      await run(64, ['--titular', DUDA]);
+      expect(await centralCounts()).toEqual(ONLY_HOUSEHOLD);
+
+      // Recusas da regra.
+      await run(1, ['accounts']);
+      await run(1, ['accounts', '--titular', NOBODY]);
+      await run(1, ['--conferir', '--titular', NOBODY]);
+      // Falha de conexão e de papel.
+      await run(1, ['accounts', '--titular', DUDA], urlFor(FAMILY, ROLES.app, 'senha-errada'));
+      await run(1, ['accounts', '--titular', DUDA], PROV_URL());
+      // Sucesso e titular trocado.
+      await run(0, ['accounts', '--titular', DUDA]);
+      await run(0, ['--conferir', '--titular', DUDA]);
+      await run(1, ['--conferir', '--titular', ENZO]);
+      await run(1, ['accounts', '--titular', ENZO]);
+      await resetUsers();
+      await run(1, ['accounts', '--titular', 'ana@exemplo.test']);
+      await run(1, ['--conferir', '--titular', 'ana@exemplo.test']);
+
+      const all = outputs.map((o) => o.out).join('\n');
+      expect(all).not.toMatch(/exemplo\.test/i);
+      expect(all).not.toContain('Sobrenome');
+      for (const secret of [APP_PASS, PROV_PASS]) expect(all).not.toContain(secret);
+    });
+  });
+
   describe('A4 e A5 · log sem valores sensíveis e bundle dist/backfill-central.mjs', () => {
     it('erro do Postgres sai só com código e tabela (sem detail nem e-mail); código não toca AUTH_SECRET', async () => {
       const src = readFileSync('src/db/backfill-central.ts', 'utf8');
@@ -510,6 +750,11 @@ describe('cópia das contas para o central (EDU-81)', () => {
       expect(bad.stderr).toContain('[backfill] uso:');
       expect(bad.stdout + bad.stderr).not.toContain('[roles]');
       expect(bad.stdout + bad.stderr).not.toContain('[central]');
+
+      // Uso errado do `--titular` no bundle: 64, sem repetir o e-mail recebido (EDU-148).
+      const misuse = cli(['household', '--titular', 'bia@exemplo.test'], { DATABASE_URL: PROV_URL() });
+      expect(misuse.status).toBe(64);
+      expect(misuse.stdout + misuse.stderr).not.toContain('bia@exemplo.test');
 
       // O CLI usa `finah_central` (que não existe neste Postgres de teste): erro do Postgres sanitizado.
       const failed = cli(['household'], { DATABASE_URL: PROV_URL() });
