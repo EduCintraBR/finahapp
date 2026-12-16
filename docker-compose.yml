@@ -30,7 +30,7 @@ services:
     image: postgres:16-alpine
     restart: unless-stopped
     # Log de erro do banco no formato enxuto: tabela e regra bastam para depurar.
-    # log_connections registra usuário e banco de cada conexão, nunca dados.
+    # log_connections registra origem, usuário e banco de cada conexão (três linhas), nunca dados.
     command: [postgres, -c, log_error_verbosity=terse, -c, log_connections=on]
     logging: *logging
     security_opt: [no-new-privileges:true]

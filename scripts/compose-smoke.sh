@@ -454,7 +454,8 @@ docker compose exec -T backup sh -c 'cat > /tmp/controle' <<<"$key"
 [ "$(no_disco "$key")" = /tmp/controle ] || fail "a busca no disco do contêiner não achou o arquivo de controle"
 docker compose exec -T backup rm -f /tmp/controle
 [ -z "$(no_disco "$chave")" ] || fail "a chave privada ficou no disco do contêiner"
-sobras="$(docker compose exec -T backup sh -c 'find /tmp -type f ! -path "/tmp/offsite-smoke/*"')"
+# /tmp/ensaio.lock é a trava vazia do ensaio.sh, que fica lá de propósito.
+sobras="$(docker compose exec -T backup sh -c 'find /tmp -type f ! -path "/tmp/offsite-smoke/*" ! -path /tmp/ensaio.lock')"
 [ -z "$sobras" ] || fail "o restore deixou arquivo em /tmp: $sobras"
 echo "✓ cópias cifradas da Família 1 e do finah_central restauradas iguais ao retrato, pela chave e pela entrada padrão; chave errada, arquivo cortado e falta de prova falham sem deixar banco; nada em disco"
 
