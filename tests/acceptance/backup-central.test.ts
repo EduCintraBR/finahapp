@@ -54,9 +54,10 @@ function createSandbox() {
   mkdirSync(path.join(dir, 'status'), { recursive: true });
   mkdirSync(path.join(dir, 'remote'), { recursive: true });
 
-  for (const name of ['backup.sh', 'ensaio.sh', 'restore.sh', 'banco-novo.sh']) {
+  for (const name of ['backup.sh', 'ensaio.sh', 'restore.sh', 'banco-novo.sh', 'restauracao.sh']) {
     const raw = readFileSync(path.join('docker/backup', name), 'utf8');
-    const patched = raw
+    // O restore.sh usa pipefail: o sh do contêiner (busybox) aceita, o do CI pode não aceitar, o bash sempre.
+    const patched = (name === 'restore.sh' ? raw.replace('#!/bin/sh', '#!/bin/bash') : raw)
       .replaceAll('/backups', path.join(dir, 'backups'))
       .replaceAll('/tmp/ensaio.lock', path.join(dir, 'ensaio.lock'));
     writeFileSync(path.join(dir, name), patched);
@@ -75,6 +76,9 @@ function createSandbox() {
     'psql',
     `echo "psql $*" >> "$LOG"
 case "$*" in
+  *"d.datname = "*)
+    echo f
+    ;;
   *"pg_database where datname"*)
     [ -z "\${FAIL_PG_DB:-}" ] || exit 2
     echo "\${CENTRAL_EXISTS:-1}"
@@ -106,16 +110,6 @@ case "$*" in
   *pg_database_size*)
     echo 1000
     ;;
-  *pg_catalog.pg_class*)
-    [ -z "\${FAIL_LIST_TABLES:-}" ] || exit 2
-    case "$*" in
-      *"-d finah_central"* | *"-d finah_central_restore"*) printf 'accounts\\nhouseholds\\n' ;;
-      *) printf 'bank_accounts\\nusers\\n' ;;
-    esac
-    ;;
-  *"count(*)"*)
-    echo 2
-    ;;
   *retrato-tabelas.sql*)
     if [ -n "\${MISSING_CENTRAL_TABLE:-}" ]; then
       echo "tabela public.households 1"
@@ -125,6 +119,7 @@ case "$*" in
     fi
     ;;
   *retrato.sql*)
+    [ -z "\${FAIL_READ_RESTORED:-}" ] || exit 2
     echo "tabela public.users 2"
     cur="$(cat "$LAST_RESTORED" 2>/dev/null || true)"
     if [ -n "\${FAIL_SALDO_DB:-}" ] && [ "$cur" = "$FAIL_SALDO_DB" ]; then
@@ -703,7 +698,9 @@ podar_remoto gdrive:finah-backups "$1" alvo
     expect(res.stdout).toContain('use latest:<household_id> ou latest:legado');
     expect(res.calls).not.toContain('pg_restore');
 
-    const legado = run('restore.sh', ['latest:legado', 'finah_dr'], { CENTRAL_EXISTS: '0' });
+    const legado = run('restore.sh', ['--sem-retrato', 'latest:legado', 'finah_dr'], {
+      CENTRAL_EXISTS: '0',
+    });
     expect(legado.status).toBe(0);
     expect(legado.calls).toContain('/backups/daily/finah-20250101-030000.dump');
   });
@@ -1113,9 +1110,9 @@ podar_remoto gdrive:finah-backups "$1" alvo
 
     const centralOk = run('restore.sh', ['latest:finah_central', 'finah_central_restore']);
     expect(centralOk.status).toBe(0);
-    expect(centralOk.stdout).toContain('comparado com "finah_central"');
-    expect(centralOk.stdout).toContain('accounts');
-    expect(centralOk.stdout).toContain('households');
+    expect(centralOk.stdout).toContain('finah_central_restore public.accounts: 2 linhas, passou');
+    expect(centralOk.stdout).toContain('finah_central_restore tabelas: 2 conferidas, passou');
+    expect(centralOk.stdout).toContain('igual ao retrato do backup');
     expect(centralOk.stdout).not.toContain('users');
     expect(centralOk.calls).toContain("status <> 'deleted'");
     expect(centralOk.calls).toContain('/backups/central/daily/finah_central-');
@@ -1126,13 +1123,19 @@ podar_remoto gdrive:finah-backups "$1" alvo
 
     const famAByDb = run('restore.sh', ['latest:hh_familia_a', 'hh_a_restore_ok']);
     expect(famAByDb.status).toBe(0);
-    expect(famAByDb.stdout).toContain('comparado com "hh_familia_a"');
+    expect(famAByDb.stdout).toContain('hh_a_restore_ok saldos: 1 conferidos, passou');
+    expect(famAByDb.stdout).not.toContain('987654321');
     expect(famAByDb.calls).toContain(`/backups/households/${HH_A}/daily/hh_familia_a-`);
 
     const famAByUuid = run('restore.sh', [`latest:${HH_A}`, 'hh_a_uuid_restore']);
     expect(famAByUuid.status).toBe(0);
-    expect(famAByUuid.stdout).toContain('comparado com "hh_familia_a"');
+    expect(famAByUuid.stdout).toContain('igual ao retrato do backup');
     expect(famAByUuid.calls).toContain(`/backups/households/${HH_A}/daily/hh_familia_a-`);
+
+    const semLeitura = run('restore.sh', ['latest', 'finah_restore_err'], { FAIL_READ_RESTORED: '1' });
+    expect(semLeitura.status).toBe(1);
+    expect(semLeitura.stdout).toContain('não consegui ler o banco restaurado');
+    expect(semLeitura.calls).toContain('drop database if exists "finah_restore_err" with (force)');
 
     // K4: com pasta nova vazia e dumps legados presentes em /backups/daily, NÃO pode cair silenciosamente no legado.
     const legacyDir = path.join(dir, 'backups/daily');
@@ -1161,14 +1164,24 @@ podar_remoto gdrive:finah-backups "$1" alvo
     }
 
     // Alvo explícito latest:legado restaura conscientemente de /backups/daily.
-    const legadoOk = run('restore.sh', ['latest:legado', 'finah_legado_restore']);
+    // Dump anterior ao .retrato: sem a opção --sem-retrato, é recusado antes de criar o banco.
+    const legadoSemRetrato = run('restore.sh', ['latest:legado', 'finah_legado_restore']);
+    expect(legadoSemRetrato.status).toBe(1);
+    expect(legadoSemRetrato.stdout).toContain('não achei o .retrato');
+    expect(legadoSemRetrato.calls).not.toContain('create database');
+
+    const legadoOk = run('restore.sh', ['--sem-retrato', 'latest:legado', 'finah_legado_restore']);
     expect(legadoOk.status).toBe(0);
+    expect(legadoOk.stdout).toContain('AVISO: --sem-retrato');
+    expect(legadoOk.stdout).toContain('SEM comparar com o retrato');
     expect(legadoOk.calls).toContain('/backups/daily/finah-20250101-030000.dump');
 
     // Pré-fase 1 (subpasta ".", sem pastas novas): latest segue usando /backups/daily normalmente.
     rmSync(path.join(dir, 'backups/central'), { recursive: true, force: true });
     rmSync(path.join(dir, 'backups/households'), { recursive: true, force: true });
-    const preFase1 = run('restore.sh', ['latest', 'finah_pre_f1'], { CENTRAL_EXISTS: '0' });
+    const preFase1 = run('restore.sh', ['--sem-retrato', 'latest', 'finah_pre_f1'], {
+      CENTRAL_EXISTS: '0',
+    });
     expect(preFase1.status).toBe(0);
     expect(preFase1.calls).toContain('/backups/daily/finah-20250101-030000.dump');
 
@@ -1178,24 +1191,18 @@ podar_remoto gdrive:finah-backups "$1" alvo
     expect(badLatest.calls).toBe('');
 
     for (const live of ['finah', 'finah_central', 'hh_familia_a', 'hh_familia_b']) {
-      const blocked = run('restore.sh', ['latest:legado', live]);
+      const blocked = run('restore.sh', ['--sem-retrato', 'latest:legado', live]);
       expect(blocked.status).toBe(1);
       expect(blocked.calls).not.toContain('pg_restore');
       expect(blocked.calls).not.toContain('drop database');
     }
 
-    const prov = run('restore.sh', ['latest:legado', 'hh_em_preparo'], {
+    const prov = run('restore.sh', ['--sem-retrato', 'latest:legado', 'hh_em_preparo'], {
       HOUSEHOLDS_ALL_ROWS: `${HH_1}|finah\n${HH_A}|hh_em_preparo\n`,
     });
     expect(prov.status).toBe(1);
     expect(prov.calls).not.toContain('pg_restore');
     expect(prov.calls).not.toContain('drop database');
-
-    const listErr = run('restore.sh', ['latest:legado', 'finah_legado_err'], {
-      FAIL_LIST_TABLES: '1',
-    });
-    expect(listErr.status).toBe(1);
-    expect(listErr.stdout).toContain('não consegui listar tabelas');
 
     expect(existsSync(path.join(dir, 'status/backup-status.json'))).toBe(true);
   });
