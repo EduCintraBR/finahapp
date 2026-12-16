@@ -13,11 +13,11 @@ aleatorio() { # aleatorio <bytes>: hexadecimal, falha se vier curto
 }
 
 # Superusuário: SQL por -c ou pela entrada padrão (a senha do papel só passa por ela, nunca pelos argumentos).
-# O servidor não registra o comando e o search_path não depende do banco restaurado.
+# O servidor não registra o comando, o search_path não depende do banco restaurado e a vigia, que fica parada, não expira.
 psql_admin() { # psql_admin <banco> [-c <sql>]...
   _pa_db="$1"
   shift
-  PGOPTIONS='-c search_path=pg_catalog -c client_min_messages=warning -c log_statement=none -c log_duration=off -c log_min_duration_statement=-1 -c log_min_error_statement=panic -c track_activities=off' \
+  PGOPTIONS='-c search_path=pg_catalog -c client_min_messages=warning -c log_statement=none -c log_duration=off -c log_min_duration_statement=-1 -c log_min_error_statement=panic -c track_activities=off -c idle_session_timeout=0' \
     psql -X -q -tA -v ON_ERROR_STOP=1 -d "$_pa_db" "$@"
 }
 
@@ -54,9 +54,17 @@ SQL
   [ "$_ap" = pronto ]
 }
 
-bloquear_papel() { # tira o login e a senha e encerra o que ainda estiver conectado com o papel
-  psql_admin postgres -c "alter role \"$papel\" nologin password null" \
-    -c "select pg_terminate_backend(pid, 5000) from pg_stat_activity where usename = '$papel'" >/dev/null 2>&1
+bloquear_papel() { # bloquear_papel <papel>: tira o login e a senha e encerra o que ainda estiver conectado com ele
+  psql_admin postgres -c "alter role \"$1\" nologin password null" \
+    -c "select pg_terminate_backend(pid, 5000) from pg_stat_activity where usename = '$1'" >/dev/null 2>&1
+}
+
+# Apaga um banco temporário. O papel dono para antes, para não mudar mais nada, e o banco deixa de ser modelo: o Postgres
+# não apaga banco modelo. O alter falha se o banco não existe, e tudo bem: quem decide é o drop.
+apagar_banco() { # apagar_banco <banco> [papel dono]
+  [ -z "${2:-}" ] || bloquear_papel "$2" || true
+  psql_admin postgres -c "alter database \"$1\" is_template false" >/dev/null 2>&1 || true
+  psql_admin postgres -c "drop database if exists \"$1\" with (force)" >/dev/null 2>&1
 }
 
 # Roda um comando com login próprio do papel: senha nova a cada uso, que só este comando recebe e que deixa de valer
@@ -72,7 +80,7 @@ como_papel() { # como_papel <comando> [argumentos]
     "$@"
   ) || _cp_code=$?
   _cp_senha=""
-  bloquear_papel || return 1
+  bloquear_papel "$papel" || return 1
   return "$_cp_code"
 }
 
@@ -85,11 +93,15 @@ soltar_vigia() {
   vigia_pid=""
 }
 
-# Fim com sucesso: banco e objetos passam para o finah_provisioner e o papel some, tudo ou nada.
+# Fim com sucesso: banco e objetos passam para o finah_provisioner e o papel some, tudo ou nada. O banco sai com as opções
+# de um banco recém-criado e sem permissão para ninguém além do dono: quem libera o app é o migrate.
+# O reset vem antes, em outra conexão: os ajustes do banco valem para quem conecta nele.
 entregar_banco() { # entregar_banco <banco>
-  bloquear_papel || return 1
+  bloquear_papel "$papel" || return 1
   psql_admin postgres -c "alter database \"$1\" reset all" >/dev/null 2>&1 || return 1
   psql_admin "$1" -c "begin" -c "reassign owned by \"$papel\" to finah_provisioner" -c "drop owned by \"$papel\"" \
+    -c "alter database \"$1\" with is_template false allow_connections true connection limit -1" \
+    -c "do \$\$ declare quem text; begin for quem in select distinct case a.grantee when 0 then 'public' else quote_ident(pg_get_userbyid(a.grantee)) end from pg_database d, aclexplode(d.datacl) a where d.datname = '$1' and a.grantee <> d.datdba loop execute 'revoke all on database \"$1\" from ' || quem || ' cascade'; end loop; end \$\$" \
     -c "drop role \"$papel\"" -c "commit" >/dev/null 2>&1 || return 1
   soltar_vigia
 }
@@ -115,7 +127,7 @@ limpar_sobras_de_papel() { # limpar_sobras_de_papel <bancos em uso, que nunca s�
     for _ls_db in $_ls_bancos; do
       case " $(printf '%s' "$1" | tr '\n' ' ') " in *" $_ls_db "*) _ls_ok=0; continue ;; esac
       nome_de_banco_valido "$_ls_db" && ! banco_reservado "$_ls_db" &&
-        psql_admin postgres -c "drop database if exists \"$_ls_db\" with (force)" >/dev/null 2>&1 &&
+        apagar_banco "$_ls_db" "$_ls_papel" &&
         say "o banco \"$_ls_db\", de uma execução interrompida, foi apagado" || _ls_ok=0
     done
     [ "$_ls_ok" = 1 ] && psql_admin postgres -c "drop role if exists \"$_ls_papel\"" >/dev/null 2>&1 || _ls_code=1

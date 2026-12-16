@@ -127,19 +127,33 @@ describe.skipIf(!PG_BIN)('restauração com papel temporário, em Postgres real 
     await admin.unsafe(`CREATE DATABASE ${FONTE} TEMPLATE template0`);
     await em(FONTE, (db) => db.unsafe(sql));
   };
-  /** Dump que roda `corpo` (plpgsql) no meio da restauração: a view materializada é calculada de novo no destino. */
-  const dumpQueRoda = async (nome: string, corpo: string) => {
+  /**
+   * Dump que roda cada `passo` (plpgsql) no meio da restauração, em ordem e cada um na sua transação: a view
+   * materializada é calculada de novo no destino.
+   */
+  const dumpQueRoda = async (nome: string, ...passos: string[]) => {
     await recriarFonte(`
       CREATE TABLE public.t (x int);
       INSERT INTO public.t VALUES (1);
-      CREATE FUNCTION public.f() RETURNS int LANGUAGE plpgsql AS $f$
+      ${passos
+        .map(
+          (passo, i) => `
+      CREATE FUNCTION public.f${i}() RETURNS int LANGUAGE plpgsql AS $f$
       BEGIN
-        IF current_database() <> '${FONTE}' THEN ${corpo} END IF;
+        IF current_database() <> '${FONTE}' THEN ${passo} END IF;
         RETURN 1;
       END $f$;
-      CREATE MATERIALIZED VIEW public.m AS SELECT public.f() AS x;
+      CREATE MATERIALIZED VIEW public.m${i} AS SELECT public.f${i}() AS x;`,
+        )
+        .join('')}
     `);
     return gravarBackup(FONTE, nome, 'central');
+  };
+  const noBanco = (comando: string) => `EXECUTE format('${comando}', current_database());`;
+  const VIRA_MODELO = noBanco('ALTER DATABASE %I IS_TEMPLATE true');
+  const apagarBanco = async (banco: string) => {
+    if (await existe(banco)) await admin.unsafe(`ALTER DATABASE ${banco} IS_TEMPLATE false`);
+    await admin.unsafe(`DROP DATABASE IF EXISTS ${banco} WITH (FORCE)`);
   };
 
   const argumentos = (script: string, args: string[]) => [path.join(raiz, script), ...args];
@@ -209,7 +223,7 @@ describe.skipIf(!PG_BIN)('restauração com papel temporário, em Postgres real 
     `;
     sistemaAberto = abertos.map((r) => r.datname);
 
-    for (const banco of BANCOS) await admin.unsafe(`DROP DATABASE IF EXISTS ${banco} WITH (FORCE)`);
+    for (const banco of BANCOS) await apagarBanco(banco);
     await admin.unsafe(`CREATE DATABASE ${FAMILIA} TEMPLATE template0`);
     await prepararFamilia(FAMILIA);
     await em(FAMILIA, async (sql) => {
@@ -232,7 +246,12 @@ describe.skipIf(!PG_BIN)('restauração com papel temporário, em Postgres real 
 
     dumpFamilia = gravarBackup(FAMILIA, 'familia', 'familia');
     dumpCentral = gravarBackup(CENTRAL, 'central', 'central');
-    dumpLento = await dumpQueRoda('lento', 'PERFORM pg_sleep(60);');
+    // O nome da conexão fica igual ao da vigia, para provar que só a do superusuário conta.
+    dumpLento = await dumpQueRoda(
+      'lento',
+      VIRA_MODELO,
+      "PERFORM set_config('application_name', current_user, false); PERFORM pg_sleep(60);",
+    );
   }, 120_000);
 
   async function prepararFamilia(banco: string) {
@@ -252,8 +271,7 @@ describe.skipIf(!PG_BIN)('restauração com papel temporário, em Postgres real 
   }
 
   beforeEach(async () => {
-    for (const banco of [DESTINO, DESTINO_2, ENSAIO])
-      await admin.unsafe(`DROP DATABASE IF EXISTS ${banco} WITH (FORCE)`);
+    for (const banco of [DESTINO, DESTINO_2, ENSAIO]) await apagarBanco(banco);
   });
 
   afterAll(async () => {
@@ -265,8 +283,7 @@ describe.skipIf(!PG_BIN)('restauração com papel temporário, em Postgres real 
       }
     }
     if (admin) {
-      for (const banco of BANCOS)
-        await admin.unsafe(`DROP DATABASE IF EXISTS ${banco} WITH (FORCE)`).catch(() => {});
+      for (const banco of BANCOS) await apagarBanco(banco).catch(() => {});
       for (const papel of [...(await papeis()), PAPEL_EXTRA])
         await admin.unsafe(`DROP ROLE IF EXISTS "${papel}"`).catch(() => {});
       for (const banco of sistemaAberto)
@@ -367,6 +384,75 @@ describe.skipIf(!PG_BIN)('restauração com papel temporário, em Postgres real 
     expect(quem[0]!.super).toBe('off');
   });
 
+  it('banco marcado como modelo no meio do dump: a falha limpa tudo e o ensaio seguinte passa', async () => {
+    const dump = await dumpQueRoda('modelo', VIRA_MODELO, "RAISE EXCEPTION 'falha';");
+    expect(rodar('restore.sh', [dump, DESTINO]).out).toContain('foi apagado');
+    expect(await existe(DESTINO)).toBe(false);
+    expect(rodar('ensaio.sh', [dump]).code).toBe(1);
+    expect(await existe(ENSAIO)).toBe(false);
+    expect(await papeis()).toEqual([]);
+    expect(rodar('ensaio.sh', [dumpFamilia]).code).toBe(0);
+  });
+
+  it('entrega o banco com as opções de um banco novo e sem permissão para mais ninguém', async () => {
+    const dump = await dumpQueRoda(
+      'opcoes',
+      VIRA_MODELO,
+      noBanco('ALTER DATABASE %I CONNECTION LIMIT 1'),
+      noBanco("ALTER DATABASE %I SET work_mem = ''1MB''"),
+      noBanco('GRANT ALL ON DATABASE %I TO finah_app WITH GRANT OPTION'),
+      noBanco('GRANT CONNECT ON DATABASE %I TO PUBLIC'),
+    );
+    const r = rodar('restore.sh', [dump, DESTINO]);
+    expect(r.out).toContain('igual ao retrato do backup');
+    expect(r.code).toBe(0);
+    const [banco] = await admin`
+      SELECT datistemplate AS modelo, datallowconn AS conecta, datconnlimit AS limite,
+             (SELECT count(*)::int FROM pg_db_role_setting WHERE setdatabase = d.oid) AS ajustes,
+             (SELECT count(*)::int FROM aclexplode(d.datacl) WHERE grantee <> d.datdba) AS outros
+        FROM pg_database d WHERE datname = ${DESTINO}
+    `;
+    expect(banco).toEqual({ modelo: false, conecta: true, limite: -1, ajustes: 0, outros: 0 });
+  });
+
+  it('o login do papel só vale durante o comando, com prazo, e as conexões do superusuário ignoram os ajustes do servidor', async () => {
+    const estado = `select rolcanlogin, rolpassword is not null, coalesce(rolvaliduntil between now() + interval '10 minutes' and now() + interval '15 minutes', false) from pg_authid where rolname = '$papel'`;
+    const fixos = [
+      'idle_session_timeout',
+      'log_duration',
+      'log_min_duration_statement',
+      'log_min_error_statement',
+      'log_statement',
+      'track_activities',
+    ];
+    const r = spawnSync(
+      'bash',
+      [
+        '-euc',
+        `say() { echo "$*"; }
+         BIN_DIR="${raiz}"; . "$BIN_DIR/banco-novo.sh"; . "$BIN_DIR/restauracao.sh"
+         ver() { (PGUSER="$dono"; PGPASSWORD="$senha"; psql_admin postgres -c "${estado}"); }
+         dono="$PGUSER"; senha="$PGPASSWORD"
+         abrir_papel; ver; como_papel ver; ver; descartar_papel
+         psql_admin postgres -c "select name, setting from pg_settings where source = 'client' and name in (${fixos.map((f) => `'${f}'`).join(', ')}) order by name"`,
+      ],
+      { env, encoding: 'utf8' },
+    );
+    expect(r.stderr).toBe('');
+    expect(r.stdout.trim().split('\n')).toEqual([
+      'f|f|f',
+      't|t|t',
+      'f|f|t',
+      'idle_session_timeout|0',
+      'log_duration|off',
+      'log_min_duration_statement|-1',
+      'log_min_error_statement|panic',
+      'log_statement|none',
+      'track_activities|off',
+    ]);
+    expect(await papeis()).toEqual([]);
+  });
+
   it('interrompida: apaga o banco e o papel antes de sair', async () => {
     const lenta = await comecarLenta(dumpLento, DESTINO);
     expect(lenta.papel).toMatch(PAPEL);
@@ -388,7 +474,10 @@ describe.skipIf(!PG_BIN)('restauração com papel temporário, em Postgres real 
     await expect
       .poll(
         async () =>
-          (await admin`SELECT 1 FROM pg_stat_activity WHERE application_name = ${lenta.papel}`).length,
+          (
+            await admin`
+              SELECT 1 FROM pg_stat_activity WHERE application_name = ${lenta.papel} AND usename <> ${lenta.papel}`
+          ).length,
       )
       .toBe(0);
 

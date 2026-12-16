@@ -38,8 +38,7 @@ exec 9>/tmp/ensaio.lock
 flock -n 9 || fail "já existe um ensaio em andamento"
 
 drop_db() {
-  PGOPTIONS='-c client_min_messages=warning' \
-    psql -X -q -d postgres -c "drop database if exists \"$TMPDB\" with (force)" >/dev/null 2>&1
+  apagar_banco "$TMPDB" "$papel"
 }
 
 # O banco sai primeiro: enquanto ele existir, o papel é dono de objetos e não pode ser apagado.

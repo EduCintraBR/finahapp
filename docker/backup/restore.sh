@@ -300,7 +300,7 @@ finish() {
   [ -z "$soma_pid" ] || kill "$soma_pid" 2>/dev/null || true
   [ -z "$WORK" ] || rm -rf "$WORK"
   if [ "$code" -ne 0 ] && [ "$criado" = 1 ]; then
-    if psql -X -q -v ON_ERROR_STOP=1 -d postgres -c "drop database if exists \"$target\" with (force)" >/dev/null 2>&1; then
+    if apagar_banco "$target" "$papel"; then
       say "o banco \"$target\", criado nesta execução, foi apagado"
     else
       say "ERRO: não consegui apagar o banco \"$target\", criado nesta execução: apague à mão"
