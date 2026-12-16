@@ -518,6 +518,26 @@ describe.skipIf(!PG_BIN)('restauração com papel temporário, em Postgres real 
     },
   );
 
+  it.skipIf(!BUSYBOX)('saída fechada só na mensagem final: o banco já entregue fica', async () => {
+    // Com --sem-retrato, depois do "banco novo" só vem a mensagem final.
+    const r = spawnSync(
+      'busybox',
+      [
+        'sh',
+        '-c',
+        '{ busybox sh "$@"; echo "código $?" >&2; } | grep -q "banco novo"',
+        'sh',
+        ...argumentos('restore.sh', ['--sem-retrato', dumpCentral, DESTINO]),
+      ],
+      { env, encoding: 'utf8' },
+    );
+    expect(r.stderr).toContain('código 130');
+    const [banco] =
+      await admin`SELECT datdba::regrole::text AS dono FROM pg_database WHERE datname = ${DESTINO}`;
+    expect(banco).toEqual({ dono: 'finah_provisioner' });
+    expect(await papeis()).toEqual([]);
+  });
+
   it.each([
     ['restore.sh', () => [dumpFamilia, DESTINO]],
     ['ensaio.sh', () => [dumpFamilia]],

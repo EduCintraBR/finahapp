@@ -359,6 +359,7 @@ fi
 
 entregar_banco "$target" || fail "falhou: não consegui passar o banco \"$target\" para o finah_provisioner"
 banco_fechado "$target" || fail "falhou: o banco \"$target\" ficou aberto para PUBLIC ou finah_admin"
+criado=0 # entregue e conferido: se só a mensagem final falhar, o banco fica
 
 if [ "$sem_retrato" = 0 ]; then
   say "ok: banco \"$target\" criado a partir de $nome e igual ao retrato do backup"
