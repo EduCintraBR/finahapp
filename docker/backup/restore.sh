@@ -19,6 +19,7 @@
 #   --dump <nome>                         nome do dump que chega por "-" (ex.: finah-20261213-030000.dump)
 #   --sha256 <soma>                       soma SHA-256 do dump aberto
 #   --sem-retrato                         segue sem comparar com o .retrato, com aviso (dump antigo)
+#   --conferir-familia                    recusa o dump se as pessoas dele não forem da Família de --alvo (familia-restaurar.sh)
 #
 # Para promover o restore a banco principal, veja "Restaurar" no docs/GUIA.md.
 set -eu
@@ -43,10 +44,12 @@ alvo=""
 dump_nome=""
 soma_dump=""
 sem_retrato=0
+conferir_familia=0
 posicao=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --sem-retrato) sem_retrato=1 ;;
+    --conferir-familia) conferir_familia=1 ;;
     --alvo | --dump | --sha256)
       [ $# -ge 2 ] && [ -n "$2" ] || uso
       case "$1" in
@@ -101,6 +104,10 @@ case "$alvo" in
     sub="households/$alvo"
     ;;
 esac
+if [ "$conferir_familia" = 1 ]; then
+  uuid_valido "$alvo" || fail "--conferir-familia precisa de --alvo <household_id>"
+  . "$BIN_DIR/familia.sh"
+fi
 
 if [ -n "${AGE_IDENTITY:-}" ] && [ "$AGE_IDENTITY" != /dev/stdin ]; then
   fail "a chave privada não pode vir de um arquivo: use AGE_IDENTITY=/dev/stdin e mande a chave pela entrada padrão"
@@ -346,6 +353,10 @@ case "$src" in
   *) restaurar_dump "$target" "$src" || restaurou=1 ;;
 esac
 [ "$restaurou" = 0 ] || fail "falhou: o dump não restaurou (arquivo cortado ou corrompido, ou chave errada)"
+
+if [ "$conferir_familia" = 1 ]; then
+  conferir_dump_da_familia "$target" "$alvo" "$nome" || fail "falhou: este dump não serve para esta Família"
+fi
 
 if [ "$sem_retrato" = 0 ]; then
   code_retrato=0
