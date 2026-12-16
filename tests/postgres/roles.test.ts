@@ -1,6 +1,7 @@
 /**
  * Provas em Postgres real dos papéis e privilégios mínimos criados por `src/db/roles.ts` (EDU-76).
- * Usa `DATABASE_URL` (superuser) num banco temporário isolado (`finah_roles_test`) e apaga ao terminar.
+ * Usa `TEST_DATABASE_URL` (superuser, só Postgres local) num banco temporário isolado (`finah_roles_test`) e apaga ao
+ * terminar.
  */
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -13,11 +14,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDb } from '@/db/client';
 import { applyRoles, ROLES } from '@/db/roles';
 
-if (existsSync('.env')) process.loadEnvFile('.env');
-
+// Preenchido pelo preparo (`setup.ts`) a partir de TEST_DATABASE_URL.
 const BASE_URL = process.env.DATABASE_URL;
 if (!BASE_URL) {
-  throw new Error('test:roles precisa de DATABASE_URL apontando para um Postgres real (superusuário).');
+  throw new Error(
+    'test:roles precisa de TEST_DATABASE_URL apontando para um Postgres local de teste (superusuário).',
+  );
 }
 
 const TEST_DB = 'finah_roles_test';
