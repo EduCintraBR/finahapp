@@ -662,16 +662,26 @@ describe('cópia das contas para o central (EDU-81)', () => {
       expect(await centralCounts()).toEqual(ONLY_HOUSEHOLD);
     });
 
-    it('conta que não está ativa no central: a cópia também diz DIFERENTE, como o --conferir', async () => {
+    it('conta que não está ativa no central: a cópia também diz DIFERENTE e sai com 1, como o --conferir', async () => {
       await resetUsers();
       await copyAccounts(APP_URL(), OPTS);
       for (const status of ['blocked', 'leaving']) {
         await central`UPDATE accounts SET status = ${status} WHERE id = ${ANA}`;
         expect(await copyAccounts(APP_URL(), OPTS)).toMatchObject({ accountsCreated: 0, equal: false });
         expect(await verifyBackfill(APP_URL(), OPTS)).toMatchObject({ equal: false });
+        for (const mode of ['accounts', '--conferir']) {
+          const r = await cli([mode]);
+          expect(r.out).toContain('DIFERENTE (');
+          expect(r.code, r.out).toBe(1);
+        }
       }
       await central`UPDATE accounts SET status = 'active' WHERE id = ${ANA}`;
       expect(await copyAccounts(APP_URL(), OPTS)).toMatchObject({ equal: true });
+      for (const mode of ['accounts', '--conferir']) {
+        const r = await cli([mode]);
+        expect(r.out).toContain('IGUAL (');
+        expect(r.code, r.out).toBe(0);
+      }
     });
 
     it('nenhuma saída da linha de comando repete o e-mail, nem a de uso errado', async () => {

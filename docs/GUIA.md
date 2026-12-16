@@ -112,18 +112,24 @@ docker compose --profile backfill run --rm backfill
 docker compose --profile backfill run --rm backfill --conferir
 ```
 
-O `--conferir` compara o conteúdo das colunas de login e mostra `IGUAL` ou `DIFERENTE`, contagens e papéis (só primeiro nome). **Se der `DIFERENTE`, não publique a EDU-82.** Depois que a migração da EDU-82 grava a marca `backfill_closed` em `central_meta`, novas execuções do `backfill` recusam sem gravar nada.
+O `--conferir` compara o conteúdo das colunas de login e mostra `IGUAL` ou `DIFERENTE`, contagens e papéis (só primeiro nome). A cópia também mostra `IGUAL` ou `DIFERENTE`, e os dois comandos saem com código 1 quando dá `DIFERENTE`. **Se der `DIFERENTE`, não publique a EDU-82.** Depois que a migração da EDU-82 grava a marca `backfill_closed` em `central_meta`, novas execuções do `backfill` recusam sem gravar nada.
 
-**Dois usuários com a mesma data de criação (EDU-148).** A cópia define o titular pelo usuário mais antigo. Se as datas empatam (é o caso do banco criado pelo seed), ela não escolhe sozinha: a cópia recusa sem gravar conta nenhuma e o `--conferir` dá `DIFERENTE` e avisa que falta o `--titular`. Informe o titular **nos dois comandos**:
+**Dois usuários com a mesma data de criação (EDU-148).** A cópia define o titular pelo usuário mais antigo. Se as datas empatam (é o caso do banco criado pelo seed), ela não escolhe sozinha: a cópia recusa sem gravar conta nenhuma e o `--conferir` dá `DIFERENTE` e avisa que falta o `--titular`. Informe o titular **nos dois comandos**. Primeiro rode só esta linha, digite o e-mail do titular e tecle Enter (assim ele não fica no histórico do terminal):
 
 ```bash
-docker compose --profile backfill run --rm backfill --titular '<e-mail do titular>'
-docker compose --profile backfill run --rm backfill --conferir --titular '<e-mail do titular>'
+read -r TITULAR
+```
+
+Depois, no mesmo terminal:
+
+```bash
+docker compose --profile backfill run --rm backfill --titular "$TITULAR"
+docker compose --profile backfill run --rm backfill --conferir --titular "$TITULAR"
 ```
 
 Maiúsculas no e-mail não fazem diferença, e nenhuma mensagem repete o valor informado. Sem empate o argumento é opcional e só vale o e-mail do usuário mais antigo; qualquer outro é recusado.
 
-**Antes de publicar a EDU-82, leia na saída do `--conferir` o nome ao lado de `titular` e confirme que é a pessoa certa.** Se não for, pare: rodar a cópia de novo com outro `--titular` não corrige, porque ela nunca altera um vínculo que já existe. Até a EDU-82 o login continua em `users`, então parar aqui não derruba nada.
+**Antes de publicar a EDU-82, leia na saída do `--conferir` o nome ao lado de `titular` e confirme que é a pessoa certa.** Se não for, pare: rodar a cópia de novo com outro `--titular` não corrige, porque ela nunca altera um vínculo que já existe. Quem corrige o titular errado é o time, à mão, antes da EDU-82; depois, rode o `--conferir` de novo e leia os papéis outra vez. Até a EDU-82 o login continua em `users`, então parar aqui não derruba nada.
 
 **Volta automática completa.** Antes de enviar o código, o deploy guarda, no próprio servidor, uma cópia fiel do `docker-compose.yml` que está no ar, com o hash conferido, numa **pasta de estado fora de `/opt/finah`** (o `rsync --delete` não alcança) e só do usuário de deploy (modo 700). Se o deploy falhar depois do envio, a volta devolve **a imagem anterior e o Compose guardado juntos**, ou não muda nada (cópia ausente, hash diferente ou imagem anterior ausente = falha fechada). Depois do primeiro deploy bom da fase 0 o deploy grava ali a **marca da fase 0**; com a marca, a volta **recusa** (e deixa tudo como está) qualquer Compose guardado em que `app` e `worker` não entrem como `finah_app`: o superusuário nunca volta para eles. Só na 1ª publicação da fase 0 (sem marca) a volta pode devolver o Compose antigo; ela **trava os próximos deploys antes de mexer** (a trava vale mesmo se a subida falhar), termina **vermelha** e registra o fato, até o Eduardo conferir o servidor e liberar (nova tentativa só com ele presente). Nenhuma automação apaga a marca nem a trava. A conferência do Compose usa `python3` no servidor.
 
