@@ -1,0 +1,47 @@
+name: Ensaio da fase 0 (dados inventados)
+
+# Docker real, sem segredo, sem servidor e sem artefato: scripts/ci-ensaio-fase-0.sh.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/ensaio-fase-0.yml
+      - scripts/ci-ensaio-fase-0.sh
+      - scripts/ensaio-fase-0.sh
+      - scripts/publicar.sh
+      - scripts/deploy-guard.sh
+      - docker-compose.yml
+      - Dockerfile
+      - src/db/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ensaio-fase-0-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ensaio:
+    name: publicação e ensaio (Compose ${{ matrix.compose }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        compose: [runner, v2.29.7]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # o script usa os commits de produção e de referência
+      - name: Compose antigo (v2.29.7)
+        if: matrix.compose == 'v2.29.7'
+        run: |
+          curl -fsSL -o /tmp/docker-compose \
+            https://github.com/docker/compose/releases/download/v2.29.7/docker-compose-linux-x86_64
+          echo "383ce6698cd5d5bbf958d2c8489ed75094e34a77d340404d9f32c4ae9e12baf0  /tmp/docker-compose" |
+            sha256sum -c --strict -
+          sudo install -D -m 755 /tmp/docker-compose /usr/local/lib/docker/cli-plugins/docker-compose
+          docker compose version | grep -F 'v2.29.7'
+      - run: docker compose version
+      - run: bash scripts/ci-ensaio-fase-0.sh

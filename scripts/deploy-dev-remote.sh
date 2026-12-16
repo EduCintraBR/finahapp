@@ -72,15 +72,40 @@ else
   log "sem imagem anterior"
 fi
 
+# Lista explícita e --no-deps: o `up` não roda o migrate de novo (mesma forma do scripts/publicar.sh).
+swapped=0
+up_sem_migrate() {
+  local list s app=0 worker=0 services=()
+  list="$(compose config --services </dev/null)" || return 1
+  while IFS= read -r s; do
+    case "$s" in
+      '' | migrate) ;;
+      *)
+        services+=("$s")
+        [ "$s" != app ] || app=1
+        [ "$s" != worker ] || worker=1
+        ;;
+    esac
+  done <<<"$list"
+  [ "$app$worker" = 11 ] || { log "lista de serviços sem app e worker: nada foi trocado"; return 1; }
+  swapped=1
+  compose up -d --no-build --no-deps --remove-orphans "${services[@]}" </dev/null
+}
+
 rollback() {
   log "falhou: voltando para a versão anterior"
   # Só estado e código de saída (o log do Actions é público). Logs: SSH no servidor.
   compose ps -a --format '{{.Service}} {{.State}} {{.Health}} exit={{.ExitCode}}' || true
   log "para ver os logs: no servidor, docker compose -p $PROJECT logs --tail=100 app migrate worker"
   if [ -n "$prev_sha" ]; then g checkout -q --force --detach "$prev_sha" && clean_untracked || true; fi
-  if docker image inspect finah-dev:previous >/dev/null 2>&1; then
-    docker tag finah-dev:previous "$IMAGE"
-    compose up -d --no-build || true
+  if docker image inspect finah-dev:previous >/dev/null 2>&1 </dev/null; then
+    docker tag finah-dev:previous "$IMAGE" </dev/null
+    # Só sobe de novo se os serviços chegaram a ser trocados; senão, a versão anterior nunca saiu do ar.
+    if [ "$swapped" = 1 ]; then
+      up_sem_migrate || log "os serviços da versão anterior não subiram: confira o servidor"
+    else
+      log "os serviços não chegaram a ser trocados: nada a subir"
+    fi
   else
     log "sem imagem anterior para restaurar"
   fi
@@ -93,7 +118,15 @@ deploy() {
   g -c advice.detachedHead=false checkout -q --force --detach "$sha" || return 1
   clean_untracked || return 1
 
-  compose up -d --build --remove-orphans || return 1
+  # O migrate roda antes da troca, com a versão anterior no ar (mesma ordem do scripts/publicar.sh, repetida aqui
+  # porque este arquivo é uma cópia instalada fora do repositório). A saída dele não vai para o log público.
+  compose build </dev/null || return 1
+  compose up -d --no-build --no-recreate --no-deps --wait --wait-timeout 180 db </dev/null || return 1
+  if ! compose run --rm --no-deps -T migrate >"${HOME:-/tmp}/finah-dev-migrate.log" 2>&1 </dev/null; then
+    log "migrate falhou: app e worker não foram trocados (saída no servidor, em ~/finah-dev-migrate.log)"
+    return 1
+  fi
+  up_sem_migrate || return 1
 
   local code i bad=''
   for i in $(seq 1 40); do

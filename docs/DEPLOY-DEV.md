@@ -9,9 +9,11 @@ O `deploy-dev.yml` roda num runner da GitHub (`ubuntu-latest`), entra na tailnet
 2. trava (um deploy por vez), guarda a imagem e o commit atuais;
 3. faz o checkout, apaga os arquivos não rastreados (`git clean -fd`, sem `-x`: o que o `.gitignore` ignora fica; e
    `.env*`, `backups/`, `docker/backup/rclone/` e a trava `.deploy.lock` têm exclusão explícita, mesmo que o
-   `.gitignore` mude), `docker compose -p finah-dev up -d --build`, espera `127.0.0.1:3001/api/health` e todos os
-   healthchecks dos containers;
-4. se algo falhar, volta o commit e a imagem anteriores (o banco não volta: migrações só andam para frente);
+   `.gitignore` mude), faz o build, roda o `migrate` com a versão anterior no ar e, só se ele passar, troca os
+   containers; depois espera `127.0.0.1:3001/api/health` e todos os healthchecks. A saída do `migrate` fica em
+   `~/finah-dev-migrate.log`, no servidor;
+4. se algo falhar, volta o commit e a imagem anteriores, subindo containers só se eles chegaram a ser trocados (o
+   banco não volta: migrações só andam para frente);
 5. se der certo, limpa o Docker para o disco não encher: imagens sem etiqueta (`docker image prune -f`) e cache de
    build com mais de 7 dias (`docker builder prune -f --filter until=168h`). A imagem atual e a `finah-dev:previous`
    ficam. Se a limpeza falhar, só avisa no log.

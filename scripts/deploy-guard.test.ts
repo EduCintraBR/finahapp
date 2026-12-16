@@ -77,12 +77,15 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-const guard = (args: string[], extraPath = '') =>
+const guard = (args: string[], env: Record<string, string> = {}) =>
   spawnSync('bash', [SCRIPT, ...args], {
     cwd: dir,
     encoding: 'utf8',
-    env: { NODE_ENV: 'test', PATH: `${extraPath}${join(dir, 'bin')}:${process.env.PATH}`, HOME: dir },
+    env: { NODE_ENV: 'test', PATH: `${join(dir, 'bin')}:${process.env.PATH}`, HOME: dir, ...env },
   });
+/** A marca que o publicar.sh grava logo antes de trocar os serviços. */
+const trocado = () => write(join(state, 'troca-iniciada'), 'x');
+const UP_SEM_MIGRATE = 'compose up -d --no-build --no-deps --remove-orphans app worker';
 const out = (r: ReturnType<typeof guard>) => `${r.stdout}${r.stderr}`;
 const noSecrets = (text: string) => {
   for (const s of [PASS_PG, PASS_APP, PASS_PROV]) expect(text).not.toContain(s);
@@ -305,13 +308,44 @@ describe.skipIf(!hasDocker)('rollback', () => {
 
   it('devolve imagem e Compose juntos e confere o hash (volta com Compose da fase 0)', () => {
     guardada(COMPOSE_NEW);
+    trocado();
     const r = guard(['rollback', app, state]);
     expect(r.status).toBe(0);
     noSecrets(out(r));
     expect(read(join(app, 'docker-compose.yml'))).toBe(COMPOSE_NEW);
     expect(calls()).toContain('tag finah:previous finah:local');
-    expect(calls()).toContain('compose up -d --no-build');
+    expect(calls()).toContain(UP_SEM_MIGRATE);
     expect(existsSync(join(state, 'rollback-travado'))).toBe(false);
+  });
+
+  it('falha antes da troca: volta etiqueta e Compose sem subir nem recriar nada', () => {
+    guardada(COMPOSE_NEW);
+    const r = guard(['rollback', app, state]);
+    expect(r.status).toBe(0);
+    expect(read(join(app, 'docker-compose.yml'))).toBe(COMPOSE_NEW);
+    expect(calls()).toContain('tag finah:previous finah:local');
+    expect(calls()).not.toMatch(/compose up/);
+    expect(read(join(state, 'historico.log'))).toContain('volta-sem-troca');
+  });
+
+  it('depois da troca, o up leva lista explícita, sem o migrate', () => {
+    guardada(`${COMPOSE_NEW}  migrate:\n    image: finah:local\n`);
+    trocado();
+    expect(guard(['rollback', app, state]).status).toBe(0);
+    expect(calls()).toContain(`${UP_SEM_MIGRATE}\n`);
+  });
+
+  it('depois da troca, Compose restaurado sem worker: não sobe nada e termina vermelho', () => {
+    guardada(`services:\n  app:\n${svc(APP_URL)}`);
+    trocado();
+    expect(guard(['rollback', app, state]).status).not.toBe(0);
+    expect(calls()).not.toMatch(/compose up/);
+  });
+
+  it('start-publish apaga a marca de troca da publicação anterior', () => {
+    trocado();
+    expect(guard(['start-publish', app, state]).status).toBe(0);
+    expect(existsSync(join(state, 'troca-iniciada'))).toBe(false);
   });
 
   it('1ª publicação (sem marca): devolve o Compose antigo, termina vermelho (3), registra e trava novas tentativas', () => {
@@ -334,6 +368,7 @@ describe.skipIf(!hasDocker)('rollback', () => {
     ['o tag falha', 'tag-fails', 1],
   ])('1ª publicação: se %s, a trava já está gravada', (_nome, flag, status) => {
     guardada(COMPOSE_OLD);
+    trocado();
     write(join(dir, flag), '');
     expect(guard(['rollback', app, state]).status).toBe(status);
     expect(existsSync(join(state, 'rollback-travado'))).toBe(true);
@@ -343,6 +378,7 @@ describe.skipIf(!hasDocker)('rollback', () => {
 
   it('cópia da fase 0: se o up falha, termina vermelho sem travar', () => {
     guardada(COMPOSE_NEW);
+    trocado();
     write(join(dir, 'up-fails'), '');
     const r = guard(['rollback', app, state]);
     expect(r.status).toBe(1);
@@ -408,6 +444,7 @@ describe.skipIf(!hasDocker)('rollback', () => {
   ])('publicação segue em andamento se %s', (_nome, yml, flag) => {
     guardada(yml);
     guard(['start-publish', app, state]);
+    trocado();
     write(join(dir, 'up-fails'), '');
     if (flag === 'recusa') write(join(state, 'fase0-aplicada'), 'x');
     expect(guard(['rollback', app, state]).status).not.toBe(0);
@@ -436,6 +473,50 @@ describe.skipIf(!hasDocker)('rollback', () => {
   });
 });
 
+describe('modo ensaio: nunca alcança a produção', () => {
+  const ensaio = {
+    GUARD_ENSAIO: '1',
+    GUARD_PROJECT: 'finah-ensaio-x',
+    GUARD_IMAGE: 'finah-ensaio-x-app:atual',
+    GUARD_PREVIOUS_IMAGE: 'finah-ensaio-x-app:anterior',
+  };
+  const recusa = (env: Record<string, string>, appDir = app, stateDir = state) => {
+    for (const cmd of ['prepare-state', 'start-publish', 'mark', 'rollback']) {
+      const r = guard([cmd, appDir, stateDir], env);
+      expect(r.status, cmd).toBe(1);
+      expect(out(r)).toContain('Ensaio recusado');
+    }
+    expect(calls()).toBe('');
+  };
+
+  it.each([
+    ['só GUARD_ENSAIO', { GUARD_ENSAIO: '1' }],
+    ['só a imagem', { GUARD_IMAGE: 'finah-ensaio-x-app:atual' }],
+    ['projeto finah', { ...ensaio, GUARD_PROJECT: 'finah' }],
+    ['projeto finah-dev', { ...ensaio, GUARD_PROJECT: 'finah-dev' }],
+    ['imagem finah:local', { ...ensaio, GUARD_IMAGE: 'finah:local' }],
+    ['imagem de produção com registro', { ...ensaio, GUARD_IMAGE: 'docker.io/library/finah:local' }],
+    ['anterior finah:previous', { ...ensaio, GUARD_PREVIOUS_IMAGE: 'finah:previous' }],
+    ['sem a anterior', { ...ensaio, GUARD_PREVIOUS_IMAGE: '' }],
+  ] as [string, Record<string, string>][])('recusa antes de qualquer docker: %s', (_nome, env) =>
+    recusa(env),
+  );
+
+  it('recusa as pastas da produção', () => {
+    recusa(ensaio, '/opt/finah/nao-existe');
+    recusa(ensaio, app, '/var/lib/finah-deploy');
+  });
+
+  it.skipIf(!hasDocker)('ensaio completo: todo comando do Compose leva -p do projeto de ensaio', () => {
+    expect(guard(['prepare-state', app, state], ensaio).status).toBe(0);
+    trocado();
+    expect(guard(['rollback', app, state], ensaio).status).toBe(0);
+    expect(calls()).toContain('tag finah-ensaio-x-app:anterior finah-ensaio-x-app:atual');
+    expect(calls()).toContain('compose -p finah-ensaio-x up -d --no-build --no-deps');
+    expect(calls()).not.toMatch(/^compose up|finah:(local|previous)/m);
+  });
+});
+
 describe('deploy.yml', () => {
   const yml = readFileSync(join(REPO, '.github/workflows/deploy.yml'), 'utf8');
   const at = (needle: string) => {
@@ -453,7 +534,7 @@ describe('deploy.yml', () => {
       'name: Guarda a imagem atual',
       'name: Marca publicação em andamento',
       'name: Envia o código',
-      'name: Build e restart',
+      'name: Build, migrações e só então a troca de app e worker',
       'name: Volta para a versão anterior se algo falhou',
       'name: Grava a marca da fase 0',
     ].map(at);
@@ -477,6 +558,11 @@ describe('deploy.yml', () => {
     const marca = yml.slice(at('name: Grava a marca da fase 0'));
     expect(marca).not.toMatch(/^\s+if:/m);
     expect(yml.slice(0, at('name: Grava a marca da fase 0'))).toContain('failure()');
+  });
+
+  it('publica pelo publicar.sh, com a pasta de estado, sem `up` completo', () => {
+    expect(yml).toContain(`STATE_DIR='$STATE_DIR' bash -s" < scripts/publicar.sh`);
+    expect(yml).not.toMatch(/compose up -d/);
   });
 
   it('não volta só a imagem: a volta passa pelo script', () => {
