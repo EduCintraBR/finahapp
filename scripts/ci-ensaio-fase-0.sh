@@ -70,9 +70,9 @@ quieto "limpeza do banco inventado" dados down -v --remove-orphans
 # ── publicação com o migrate quebrado: os serviços no ar têm que continuar os mesmos ──
 # cena <nome> <código da fase 0> <imagem> <antes|depois>
 cena() {
-  local name="$1" code="$2" image="$3" mode="$4" live="$ROOT/$1" project="finah-ci-ensaio-$1" ids after result i
+  local name="$1" code="$2" image="$3" mode="$4" live="$ROOT/cena-$1" project="finah-ci-ensaio-$1" ids after result i
   mkdir -p "$live" "$live.estado"
-  cp "$ROOT/prod/docker-compose.yml" "$live/"
+  cp -R "$ROOT/prod/docker-compose.yml" "$ROOT/prod/docker" "$live/"
   install -m 600 "$ROOT/prod/.env" "$live/.env"
   echo "FINAH_IMAGE=$project-app:atual" >>"$live/.env"
   docker tag finah:local "$project-app:atual"
@@ -121,12 +121,12 @@ EOF
 }
 
 cena antes "$ROOT/antes" finah-ci-antes:fase0 antes
-r="$(cat "$ROOT/antes.estado/resultado")"
+r="$(cat "$ROOT/cena-antes.estado/resultado")"
 [ "$r" != mantidos ] || die "a referência deveria falhar no teste; o teste não está provando nada."
 echo "ci-ensaio: referência: pass"
 
 cena depois "$NEW_DIR" finah-ci-nova:fase0 depois
-r="$(cat "$ROOT/depois.estado/resultado")"
+r="$(cat "$ROOT/cena-depois.estado/resultado")"
 echo "ci-ensaio: publicação corrigida, serviços $r"
 [ "$r" = mantidos ] || die "a publicação corrigida não manteve os serviços."
 
