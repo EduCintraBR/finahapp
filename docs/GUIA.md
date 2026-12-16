@@ -252,25 +252,39 @@ O ensaio da VPS não prova que a cópia do Drive abre com a sua chave. A cada 3 
 
 O `restore.sh` nunca toca num banco que já existe, em uso ou não. Para testar o último backup do central num banco novo: `docker compose exec backup restore.sh latest:finah_central finah_central_restore` (ou `latest:<household_id>` para uma Família específica). O banco que ele cria (e o do ensaio) nasce do `template0` e fechado para `PUBLIC` e `finah_admin`. Como escolher o nome e apagar um teste antigo: comandos no começo de [Backup](#backup).
 
-**Restaurar de verdade** (desastre): restaure num banco novo, confira e só então troque os nomes. O banco antigo fica guardado como `finah_antes`. O `up -d` do fim roda o `migrate`, que libera o app no banco novo:
+**Restaurar de verdade** (desastre): restaure num banco novo, confira e só então troque os nomes. O banco antigo fica guardado como `finah_antes`.
+
+Primeiro, só a restauração:
 
 ```bash
-docker compose exec backup restore.sh /backups/households/<id>/daily/<arquivo>.dump finah_novo   # só siga se terminar com "ok"
-docker compose stop app worker
-docker compose exec backup psql -d postgres -1 -v ON_ERROR_STOP=1 -c 'alter database finah rename to finah_antes' -c 'alter database finah_novo rename to finah'
-docker compose up -d
+docker compose exec backup restore.sh /backups/households/<id>/daily/<arquivo>.dump finah_novo
 ```
 
-Se o banco `finah` não existir mais, tire o primeiro `-c` do comando. Com o `-1`, as duas trocas valem juntas ou nenhuma: se o Postgres recusar porque alguém está conectado, nenhum nome muda; feche essa conexão e repita. Depois de conferir o app, apague o `finah_antes`.
+**Só siga se ela terminar com "ok".** Se ela disser que `finah_novo` já existe, esse banco é de uma tentativa anterior, não deste backup: apague-o ou use outro nome aqui e na troca abaixo.
+
+Depois, a troca de nomes. Cada comando só roda se o anterior der certo, e o `up -d` do fim roda o `migrate`, que libera o app no banco novo:
+
+```bash
+docker compose stop app worker &&
+  docker compose exec backup psql -d postgres -1 -v ON_ERROR_STOP=1 -c 'alter database finah rename to finah_antes' -c 'alter database finah_novo rename to finah' &&
+  docker compose up -d
+```
+
+Se o banco `finah` não existir mais, tire o primeiro `-c` do comando. Com o `-1`, as duas trocas valem juntas ou nenhuma: se o Postgres recusar porque alguém está conectado, nenhum nome muda e o app continua parado; feche essa conexão e repita este bloco. Depois de conferir o app, apague o `finah_antes`.
 
 Em desastre total com o banco central ativo (fase 1), restaure primeiro o `finah_central` com o mesmo padrão (restaurar em `finah_central_novo`, parar, trocar os nomes), depois cada banco de Família, e só então rode `docker compose up -d` para o `migrate` reaplicar papéis e conferências.
 
 #### Restaurar uma cópia do Drive
 
-A cópia do Drive é decifrada **no computador do dono dos backups** e vai direto para a VPS pela conexão SSH. A chave não sai do computador, e nem ela nem o dump aberto são salvos em disco, dos dois lados. Baixe o `.dump.age` e rode no terminal (bash ou zsh):
+A cópia do Drive é decifrada **no computador do dono dos backups** e vai direto para a VPS pela conexão SSH. A chave não sai do computador, e nem ela nem o dump aberto são salvos em disco, dos dois lados. Baixe o `.dump.age` e abra o terminal (bash ou zsh). Primeiro, rode só este comando, cole a chave privada e tecle Enter. Ela não aparece na tela nem vira arquivo:
 
 ```bash
-read -rs CHAVE   # cole a chave privada e tecle Enter (ela não aparece na tela nem vira arquivo)
+read -rs CHAVE
+```
+
+Depois, rode a restauração e, no fim, apague a chave da memória:
+
+```bash
 age -d -i <(printf '%s\n' "$CHAVE") <arquivo>.dump.age |
   ssh deploy@<ip-da-vps> 'cd /opt/finah && docker compose exec -T backup restore.sh --alvo <household_id> --dump <arquivo>.dump - finah_drive'
 unset CHAVE
