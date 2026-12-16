@@ -117,10 +117,10 @@ subpasta_remota_valida() { # aceita exclusivamente central ou households/<uuid> 
   esac
 }
 
-rel_dump_age_valido() { # caminho relativo dentro da pasta do alvo terminando em .dump.age, sem traversal nem glob
+rel_age_valido() { # caminho relativo dentro da pasta do alvo terminando em .dump.age ou .retrato.age, sem traversal nem glob
   _rd="$1"
   case "$_rd" in
-    *.dump.age) ;;
+    *.dump.age | *.retrato.age) ;;
     *) return 1 ;;
   esac
   case "$_rd" in

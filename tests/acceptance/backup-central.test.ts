@@ -1,4 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
@@ -206,7 +207,27 @@ if [ -n "\${FAIL_AGE_DB:-}" ]; then
   esac
 fi
 while [ "$1" != --output ]; do shift; done
-echo cifrado > "$2"`,
+for a; do in="$a"; done
+case "$in" in
+  *.retrato) [ -z "\${FAIL_AGE_RETRATO:-}" ] || exit 1 ;;
+esac
+echo "cifrado $(basename "$in")" > "$2"`,
+  );
+
+  stub(
+    'sha256sum',
+    `# a soma só pode aparecer com o nome final depois de completa
+find "$(dirname "$LOG")/backups" -name "\${1%%.*}.sha256" | sed 's/^/SOMA_VISIVEL /' >> "$LOG"
+if [ -n "\${FAIL_SHA_DE:-}" ]; then
+  case "$1" in *"$FAIL_SHA_DE") exit 1 ;; esac
+fi
+PATH="\${PATH#*:}" exec sha256sum "$@"`,
+  );
+
+  stub(
+    'date',
+    `if [ "$*" = "+%u" ] && [ -n "\${FAKE_DOW:-}" ]; then echo "$FAKE_DOW"; exit 0; fi
+PATH="\${PATH#*:}" exec date "$@"`,
   );
 
   // Stub realista do rclone: suporta copy, lsf (--format tsp) e delete (--filter-from + --min-age) sobre $REMOTE_DIR.
@@ -242,7 +263,13 @@ case "$cmd" in
     fi
     ;;
   lsf)
-    for a; do target="$a"; done
+    includes=""
+    prev=""
+    for a; do
+      [ "$prev" != --include ] || includes="$includes $a"
+      prev="$a"
+      target="$a"
+    done
     if [ -n "\${FAIL_RCLONE_LSF:-}" ]; then
       case "$target" in *"$FAIL_RCLONE_LSF"*) exit 3 ;; esac
     fi
@@ -252,7 +279,14 @@ case "$cmd" in
     fi
     dest_local="$(map_remote "$target")"
     [ -d "$dest_local" ] || exit 0
-    find "$dest_local" -type f -name '*.dump.age' | sort | while read -r f; do
+    find "$dest_local" -type f | sort | while read -r f; do
+      ok=""
+      set -f
+      for i in $includes; do
+        case "$(basename "$f")" in $i) ok=1 ;; esac
+      done
+      set +f
+      [ -z "$includes" ] || [ -n "$ok" ] || continue
       rel="\${f#"$dest_local"/}"
       sz="$(stat -c '%s' "$f")"
       ep="$(stat -c '%Y' "$f")"
@@ -506,7 +540,7 @@ describe('backup, retenção remota e ensaio por Família (EDU-88, EDU-92 e EDU-
     },
   );
 
-  it('off-site exige BACKUP_AGE_RECIPIENT, espelha só .dump.age e nunca usa rclone sync/purge (F3, K1, K2)', () => {
+  it('off-site exige BACKUP_AGE_RECIPIENT, espelha só arquivos cifrados e nunca usa rclone sync/purge (F3, K1, K2)', () => {
     const { dir, run } = createSandbox();
 
     // Sem chave pública falha fechado sem enviar nem podar nada.
@@ -518,7 +552,7 @@ describe('backup, retenção remota e ensaio por Família (EDU-88, EDU-92 e EDU-
     expect(semChave.calls).not.toContain('rclone');
     expect(readFileSync(path.join(dir, 'status/backup-status.json'), 'utf8')).toContain('"status":"error"');
 
-    // Com chave pública: espelha pastas e só .dump.age entra em offsite/ e remote/.
+    // Com chave pública: espelha pastas e só arquivos cifrados entram em offsite/ e remote/.
     const { status, calls } = run('backup.sh', [], {
       HOUSEHOLDS_ROWS: `${HH_1}|finah\n${HH_A}|hh_familia_a\n`,
       RCLONE_REMOTE: 'gdrive:finah-backups',
@@ -529,7 +563,7 @@ describe('backup, retenção remota e ensaio por Família (EDU-88, EDU-92 e EDU-
     const offsiteFiles = walkFiles(path.join(dir, 'backups/offsite')).map((f) =>
       path.relative(path.join(dir, 'backups/offsite'), f),
     );
-    expect(offsiteFiles.every((f) => f.endsWith('.dump.age'))).toBe(true);
+    expect(offsiteFiles.every((f) => /\.(dump|retrato)\.age$/.test(f))).toBe(true);
     expect(offsiteFiles.some((f) => /^central\/daily\/finah_central-\d{8}-\d{6}\.dump\.age$/.test(f))).toBe(
       true,
     );
@@ -584,7 +618,12 @@ describe('backup, retenção remota e ensaio por Família (EDU-88, EDU-92 e EDU-
 
     // 1 cópia nova + 9 antigas = 10 nomes: apaga 3. No domingo a semanal repete o nome da diária e não conta de novo.
     const apagadosEsperados = 3;
-    const nomes = (p: string) => new Set(walkFiles(path.join(dir, p)).map((f) => path.basename(f)));
+    const nomes = (p: string) =>
+      new Set(
+        walkFiles(path.join(dir, p))
+          .filter((f) => f.endsWith('.dump.age'))
+          .map((f) => path.basename(f)),
+      );
 
     expect(nomes(`remote/households/${HH_1}`).size).toBe(7);
     // Os 3 mais antigos (20250101, 20250102, 20250103) foram apagados; o mais novo dos antigos (20250109) permaneceu.
@@ -839,7 +878,9 @@ podar_remoto gdrive:finah-backups "$1" alvo
     }
     // Família B recebeu dump novo, retenção local (KEEP_DAILY=1 → 1 dump), copy e retenção remota (7 cópias).
     expect(readdirSync(hhBDaily).filter((f) => f.endsWith('.dump'))).toHaveLength(1);
-    expect(walkFiles(path.join(dir, `remote/households/${HH_B}`))).toHaveLength(7);
+    expect(
+      walkFiles(path.join(dir, `remote/households/${HH_B}`)).filter((f) => f.endsWith('.dump.age')),
+    ).toHaveLength(7);
     expect(failDump.calls).toContain(
       `rclone copy ${dir}/backups/offsite/households/${HH_B} gdrive:finah-backups/households/${HH_B}`,
     );
@@ -1198,5 +1239,175 @@ podar_remoto gdrive:finah-backups "$1" alvo
     expect(listErr.stdout).toContain('não consegui listar tabelas');
 
     expect(existsSync(path.join(dir, 'status/backup-status.json'))).toBe(true);
+  });
+});
+
+const sha = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex');
+const OFFSITE: Record<string, string> = {
+  RCLONE_REMOTE: 'gdrive:finah-backups',
+  BACKUP_AGE_RECIPIENT: 'age1teste',
+};
+const SO_FAMILIA_1 = { HOUSEHOLDS_ROWS: `${HH_1}|finah\n` };
+const nomesEm = (root: string) => walkFiles(root).map((f) => path.relative(root, f));
+
+describe('somas de conferência e retrato cifrado no off-site (EDU-147)', () => {
+  function familia1(dir: string) {
+    const base = path.join(dir, `backups/households/${HH_1}`);
+    const offsite = path.join(dir, `backups/offsite/households/${HH_1}`);
+    const dump = readdirSync(path.join(base, 'daily')).find((f) => f.endsWith('.dump'))!;
+    const nome = dump.replace(/\.dump$/, '');
+    const soma = path.join(base, `somas/${nome}.sha256`);
+    return { base, offsite, nome, soma };
+  }
+
+  it('grava uma soma por backup, fora do off-site, e envia o retrato só cifrado', () => {
+    const { dir, run } = createSandbox();
+    const res = run('backup.sh', [], { ...SO_FAMILIA_1, ...OFFSITE });
+    expect(res.status).toBe(0);
+    expect(res.calls).not.toContain('SOMA_VISIVEL');
+    const { base, offsite, nome, soma } = familia1(dir);
+
+    expect(statSync(path.dirname(soma)).mode & 0o777).toBe(0o700);
+    expect(statSync(soma).mode & 0o777).toBe(0o600);
+    expect(readFileSync(soma, 'utf8')).toBe(
+      [
+        `${sha(path.join(base, `daily/${nome}.dump`))}  ${nome}.dump`,
+        `${sha(path.join(offsite, `daily/${nome}.dump.age`))}  ${nome}.dump.age`,
+        `${sha(path.join(offsite, `daily/${nome}.retrato.age`))}  ${nome}.retrato.age`,
+        '',
+      ].join('\n'),
+    );
+    expect(statSync(path.join(offsite, `daily/${nome}.retrato.age`)).mode & 0o777).toBe(0o600);
+    expect(readdirSync(path.join(dir, 'backups/central/somas'))).toHaveLength(1);
+
+    const fora = [...nomesEm(path.join(dir, 'backups/offsite')), ...nomesEm(path.join(dir, 'remote'))];
+    expect(fora.filter((f) => !/\.(dump|retrato)\.age$/.test(f))).toEqual([]);
+    expect(existsSync(path.join(dir, `remote/households/${HH_1}/daily/${nome}.retrato.age`))).toBe(true);
+  });
+
+  it('sem off-site a soma tem só o dump; no layout legado fica em /backups/somas', () => {
+    const { dir, run } = createSandbox();
+    expect(run('backup.sh', [], { CENTRAL_EXISTS: '0' }).status).toBe(0);
+    const [soma] = walkFiles(path.join(dir, 'backups/somas'));
+    expect(readFileSync(soma!, 'utf8')).toMatch(/^[0-9a-f]{64}  finah-\d{8}-\d{6}\.dump\n$/);
+  });
+
+  it('cifra do dump falha: a soma fica só com a linha do dump', () => {
+    const { dir, run } = createSandbox();
+    const res = run('backup.sh', [], { ...SO_FAMILIA_1, ...OFFSITE, FAIL_AGE_DB: 'finah' });
+    expect(res.status).toBe(1);
+    const { nome, soma, offsite } = familia1(dir);
+    expect(readFileSync(soma, 'utf8')).toMatch(new RegExp(`^[0-9a-f]{64}  ${nome}\\.dump\\n$`));
+    expect(walkFiles(offsite)).toEqual([]);
+  });
+
+  it('cifra do retrato falha: sai 75, o dump cifrado sobe e o retrato não', () => {
+    const { dir, run } = createSandbox();
+    const res = run('backup.sh', [], { ...SO_FAMILIA_1, ...OFFSITE, FAIL_AGE_RETRATO: '1' });
+    expect(res.status).toBe(75);
+    const { nome, soma } = familia1(dir);
+    const remoto = nomesEm(path.join(dir, `remote/households/${HH_1}`));
+    expect(remoto).toContain(`daily/${nome}.dump.age`);
+    expect(remoto.filter((f) => f.includes('retrato'))).toEqual([]);
+    expect(readFileSync(soma, 'utf8').trim().split('\n')).toHaveLength(2);
+    expect(walkFiles(path.join(dir, 'backups')).filter((f) => f.endsWith('.partial'))).toEqual([]);
+    const status = readFileSync(path.join(dir, 'status/backup-status.json'), 'utf8');
+    expect(status).toContain('"status":"error"');
+    expect(status).toContain('"offsite":"error"');
+  });
+
+  it.each([
+    ['com off-site', OFFSITE, '.dump.age'],
+    ['sem off-site', {} as Record<string, string>, '.dump'],
+  ])('soma que não grava (%s): sai 75, o backup vale e não fica arquivo pela metade', (_caso, env, falha) => {
+    const { dir, run } = createSandbox();
+    const res = run('backup.sh', [], { ...SO_FAMILIA_1, ...env, FAIL_SHA_DE: falha });
+    expect(res.status).toBe(75);
+    expect(res.stdout).toContain('não consegui gravar a soma');
+    const arquivos = walkFiles(path.join(dir, 'backups'));
+    expect(arquivos.filter((f) => f.endsWith('.dump')).length).toBe(2);
+    expect(arquivos.filter((f) => /\.(sha256|partial)$/.test(f))).toEqual([]);
+  });
+
+  it('a retenção local apaga o retrato cifrado junto do dump e mantém as somas antigas', () => {
+    const { dir, run } = createSandbox();
+    const velho = 'finah-20250101-030000';
+    const soma = path.join(dir, `backups/households/${HH_1}/somas/${velho}.sha256`);
+    const enc = path.join(dir, `backups/offsite/households/${HH_1}/daily/${velho}.dump.age`);
+    const renc = enc.replace('.dump.age', '.retrato.age');
+    writeAgedFile(soma, 'soma antiga\n', 100);
+    const dumpVelho = path.join(dir, `backups/households/${HH_1}/daily/${velho}.dump`);
+    writeAgedFile(dumpVelho, 'x', 100);
+    writeAgedFile(enc, 'x', 100);
+    writeAgedFile(renc, 'x', 100);
+
+    expect(run('backup.sh', [], { ...SO_FAMILIA_1, ...OFFSITE, BACKUP_KEEP_DAILY: '1' }).status).toBe(0);
+    expect(existsSync(dumpVelho)).toBe(false);
+    expect(existsSync(enc)).toBe(false);
+    expect(existsSync(renc)).toBe(false);
+    expect(readFileSync(soma, 'utf8')).toBe('soma antiga\n');
+  });
+
+  it('a cópia semanal leva o retrato, em claro no disco e cifrado no off-site', () => {
+    const { dir, run } = createSandbox();
+    expect(run('backup.sh', [], { ...SO_FAMILIA_1, ...OFFSITE, FAKE_DOW: '7' }).status).toBe(0);
+    const { base, offsite, nome, soma } = familia1(dir);
+    expect(nomesEm(path.join(base, 'weekly'))).toEqual([`${nome}.dump`, `${nome}.retrato`]);
+    expect(nomesEm(path.join(offsite, 'weekly'))).toEqual([`${nome}.dump.age`, `${nome}.retrato.age`]);
+    expect(readdirSync(path.dirname(soma))).toHaveLength(1);
+  });
+
+  // Par dump + retrato cifrados no remoto, com a mesma idade.
+  function par(pasta: string, nome: string, idade: number) {
+    writeAgedFile(path.join(pasta, `${nome}.dump.age`), 'x', idade);
+    writeAgedFile(path.join(pasta, `${nome}.retrato.age`), 'x', idade);
+  }
+
+  it('no Drive o retrato vencido sai junto do dump, inclusive o semanal e o que ficou sem dump', () => {
+    const { dir, run } = createSandbox();
+    const hh1 = path.join(dir, `remote/households/${HH_1}`);
+    for (let i = 1; i <= 9; i++) par(path.join(hh1, 'daily'), `finah-2025010${i}-030000`, 70 - i);
+    par(path.join(hh1, 'weekly'), 'finah-20250101-030000', 69);
+    writeAgedFile(path.join(hh1, 'daily/finah-20240101-030000.retrato.age'), 'x', 200);
+    writeAgedFile(path.join(hh1, 'daily/finah-20261201-030000.retrato.age'), 'x', 10);
+
+    const res = run('backup.sh', [], { ...SO_FAMILIA_1, ...OFFSITE });
+    expect(res.status).toBe(0);
+    // 3 dumps diários e seus 3 retratos, o par semanal e o retrato velho sem dump.
+    expect(res.stdout).toContain(`retenção remota ${HH_1}: 9 arquivo(s) apagado(s)`);
+    const ficou = nomesEm(hh1);
+    for (let i = 1; i <= 9; i++) {
+      for (const ext of ['dump', 'retrato']) {
+        expect(ficou.includes(`daily/finah-2025010${i}-030000.${ext}.age`)).toBe(i > 3);
+      }
+    }
+    expect(ficou.filter((f) => f.startsWith('weekly/'))).toEqual([]);
+    expect(ficou).not.toContain('daily/finah-20240101-030000.retrato.age');
+    expect(ficou).toContain('daily/finah-20261201-030000.retrato.age');
+  });
+
+  it('retrato não conta nas 7 cópias', () => {
+    const { dir, run } = createSandbox();
+    const hh1 = path.join(dir, `remote/households/${HH_1}/daily`);
+    for (let i = 1; i <= 6; i++) par(hh1, `finah-2025010${i}-030000`, 70 - i);
+
+    const res = run('backup.sh', [], { ...SO_FAMILIA_1, ...OFFSITE });
+    expect(res.status).toBe(0);
+    expect(res.stdout).toContain(
+      `retenção remota ${HH_1}: 0 arquivo(s) apagado(s) (7 cópia(s) protegida(s))`,
+    );
+    expect(walkFiles(hh1)).toHaveLength(14);
+  });
+
+  it('retrato recente sozinho não destrava a poda', () => {
+    const { dir, run } = createSandbox();
+    const hh1 = path.join(dir, `remote/households/${HH_1}/daily`);
+    for (let i = 1; i <= 9; i++) par(hh1, `finah-2025010${i}-030000`, 70 - i);
+    writeAgedFile(path.join(hh1, 'finah-20261214-030000.retrato.age'), 'x', 0.1);
+
+    const res = run('backup.sh', [], { ...SO_FAMILIA_1, ...OFFSITE, RCLONE_SKIP_COPY_WRITE: '1' });
+    expect(res.status).toBe(75);
+    expect(res.calls).not.toContain('rclone delete ');
+    expect(walkFiles(hh1)).toHaveLength(19);
   });
 });

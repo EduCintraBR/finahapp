@@ -377,8 +377,21 @@ offsite_backup() { docker compose exec -T -e BACKUP_AGE_RECIPIENT="$key" -e RCLO
 offsite_backup /tmp/offsite-smoke || fail "o backup com cópia off-site deveria terminar bem"
 enc="$(docker compose exec -T backup sh -c "ls -1t /tmp/offsite-smoke/households/$hh1_id/daily/${PG_DB}-*.dump.age | head -n 1")" || fail "a cópia cifrada da Família 1 não chegou ao destino"
 enc_central="$(docker compose exec -T backup sh -c 'ls -1t /tmp/offsite-smoke/central/daily/finah_central-*.dump.age | head -n 1')" || fail "a cópia cifrada do finah_central não chegou ao destino"
-vaza_offsite="$(docker compose exec -T backup sh -c 'find /tmp/offsite-smoke -type f ! -name "*.dump.age"')"
-[ -z "$vaza_offsite" ] || fail "arquivo indevido na cópia off-site (só .dump.age é permitido): $vaza_offsite"
+vaza_offsite="$(docker compose exec -T backup sh -c 'find /tmp/offsite-smoke -type f ! -name "*.dump.age" ! -name "*.retrato.age"')"
+[ -z "$vaza_offsite" ] || fail "arquivo indevido na cópia off-site (só arquivos cifrados): $vaza_offsite"
+
+# O retrato chega cifrado e abre com a chave; a soma guardada no servidor confere com os três arquivos.
+nome="$(basename "$enc" .dump.age)"
+docker compose exec -T backup sh -ec "
+  age -d -i /tmp/chave-teste '${enc%.dump.age}.retrato.age' | grep -q '^tipo familia'
+  base=/backups/households/$hh1_id
+  cifrados=/backups/offsite/households/$hh1_id/daily
+  mkdir /tmp/conf && cp \$base/daily/$nome.dump \$cifrados/$nome.dump.age \$cifrados/$nome.retrato.age /tmp/conf/
+  [ \"\$(stat -c %a \$base/somas/$nome.sha256)\" = 600 ]
+  [ \"\$(wc -l < \$base/somas/$nome.sha256)\" -eq 3 ]
+  cd /tmp/conf && sha256sum -c \$base/somas/$nome.sha256 > /dev/null
+  rm -rf /tmp/conf
+" || fail "retrato cifrado ou soma de conferência não bateram"
 
 # Restaura os arquivos que chegaram ao destino, com o mesmo restore.sh do uso real.
 restore_cifrado() { docker compose exec -T -e AGE_IDENTITY="$1" backup restore.sh "$enc" finah_restore_cifrado; }
@@ -407,22 +420,25 @@ docker compose exec -T backup sh -ec '
     f="/tmp/offsite-smoke/central/daily/finah_central-2025010${i}-030000.dump.age"
     printf "old-%s\n" "$i" > "$f"
     touch -d "2025-01-0${i} 03:00:00" "$f"
+    cp -p "$f" "${f%.dump.age}.retrato.age"
   done
   printf "legado-raiz\n" > /tmp/offsite-smoke/daily/finah-20250101-030000.dump.age
   touch -d "2025-01-01 03:00:00" /tmp/offsite-smoke/daily/finah-20250101-030000.dump.age
 '
 saida_ret="$(offsite_backup /tmp/offsite-smoke 2>&1)" || fail "retenção remota com rclone real falhou: $saida_ret"
-esperado_apagados=3 # 1 nome novo + 9 antigos; a semanal de domingo repete o nome da diária
+esperado_apagados=6 # 1 nome novo + 9 antigos: 3 cópias e os 3 retratos delas; a semanal de domingo repete o nome
 echo "$saida_ret" | grep -q "retenção remota central: ${esperado_apagados} arquivo(s) apagado(s)" \
   || fail "contagem da retenção remota não apareceu no log (esperado $esperado_apagados): $saida_ret"
 restantes="$(docker compose exec -T backup sh -c 'find /tmp/offsite-smoke/central -type f -name "*.dump.age" | sed "s|.*/||" | sort -u | wc -l')"
 [ "$restantes" = 7 ] || fail "retenção remota deveria manter 7 cópias em central (veio: $restantes)"
+retratos="$(docker compose exec -T backup sh -c 'find /tmp/offsite-smoke/central -type f -name "*.retrato.age" | sed "s|.*/||" | sort -u | wc -l')"
+[ "$retratos" = 7 ] || fail "cada cópia mantida deveria ficar com o retrato (veio: $retratos)"
 docker compose exec -T backup test -f /tmp/offsite-smoke/daily/finah-20250101-030000.dump.age \
   || fail "retenção remota tocou arquivo legado na raiz"
 docker compose exec -T -e BACKUP_AGE_RECIPIENT="$key" -e RCLONE_REMOTE=/tmp/offsite-smoke -e REMOTE_RETENTION_DAYS=13 \
   backup backup.sh >/dev/null 2>&1 && fail "REMOTE_RETENTION_DAYS=13 deveria ser recusado"
 docker compose exec -T backup rm -rf /tmp/offsite-smoke
-echo "✓ retenção remota no rclone real: manteve 7 cópias, apagou ${esperado_apagados} antigas, preservou legado na raiz e recusou < 14 dias"
+echo "✓ retenção remota no rclone real: manteve 7 cópias, apagou ${esperado_apagados} arquivos antigos, preservou legado na raiz e recusou < 14 dias"
 
 code=0; offsite_backup remoto-inexistente:backups || code=$?
 [ "$code" = 75 ] || fail "falha só no envio deveria sair com 75 (o deploy depende disso): $code"
