@@ -16,11 +16,14 @@ function sandbox() {
   dirs.push(dir);
   mkdirSync(path.join(dir, 'bin'));
   mkdirSync(path.join(dir, 'daily'));
-  for (const name of ['restore.sh', 'ensaio.sh', 'banco-novo.sh']) {
+  for (const name of ['restore.sh', 'ensaio.sh', 'banco-novo.sh', 'restauracao.sh']) {
     const source = readFileSync(path.join('docker/backup', name), 'utf8');
     writeFileSync(
       path.join(dir, name),
-      source.replaceAll('/backups', dir).replaceAll('/tmp/ensaio.lock', path.join(dir, 'ensaio.lock')),
+      // O restore.sh usa pipefail: o sh do contêiner (busybox) aceita, o do CI pode não aceitar, o bash sempre.
+      (name === 'restore.sh' ? source.replace('#!/bin/sh', '#!/bin/bash') : source)
+        .replaceAll('/backups', dir)
+        .replaceAll('/tmp/ensaio.lock', path.join(dir, 'ensaio.lock')),
     );
     chmodSync(path.join(dir, name), 0o755);
   }
@@ -36,6 +39,7 @@ case "$*" in
   *"create database"*) [ -z "\${FAIL_CREATE:-}" ] || exit 2 ;;
   *"revoke all on database"*) [ -z "\${FAIL_REVOKE:-}" ] || exit 2 ;;
   *"pg_database where datname"*) echo 0 ;;
+  *"d.datname = "*) echo "\${TARGET_EXISTS:-f}" ;;
   *pg_catalog.pg_class*) echo users ;;
   *has_database_privilege*) echo "\${ABERTO:-f}" ;;
   *pg_database_size*) echo 1000 ;;

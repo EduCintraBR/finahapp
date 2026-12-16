@@ -11,10 +11,10 @@ set -eu
 umask 077
 BIN_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$BIN_DIR/banco-novo.sh"
+. "$BIN_DIR/restauracao.sh"
 
 STATUS_FILE="${DRILL_STATUS_FILE:-/ops-status/backup/restore-drill.json}"
 TMPDB=finah_ensaio
-WORK=""
 CAN_DROP=0
 failed_count=0
 failed_targets=""
@@ -61,7 +61,6 @@ finish() {
   if [ "$CAN_DROP" = 1 ]; then
     drop_db || { say "ERRO: não consegui apagar o banco temporário"; code=1; }
   fi
-  [ -z "$WORK" ] || rm -rf "$WORK"
   result=ok
   [ "$code" -eq 0 ] || result=error
   write_status "$result" || { say "ERRO: não consegui gravar o status"; code=1; }
@@ -85,14 +84,6 @@ check_space() { # check_space <lista de bancos separados por espaço/quebra>
   [ "$free_mb" -ge "$need_mb" ] || fail "sem espaço em disco: livre ${free_mb} MB, preciso de ${need_mb} MB"
 }
 
-cleanup_step() {
-  if [ -n "$WORK" ]; then
-    rm -rf "$WORK"
-    WORK=""
-  fi
-  drop_db || true
-}
-
 # Cada passo checa erro explicitamente porque ensaiar_arquivo é chamada em condição (if) no laço por Família.
 ensaiar_arquivo() { # ensaiar_arquivo <rotulo> <arquivo.dump>
   label="$1"
@@ -101,76 +92,35 @@ ensaiar_arquivo() { # ensaiar_arquivo <rotulo> <arquivo.dump>
   say "$(date -Iseconds) abrindo $file ($label)"
   retrato="${file%.dump}.retrato"
   [ -f "$retrato" ] || { say "backup sem retrato ($label): gere um novo com backup.sh"; return 1; }
-  data="$(sed -n 's/^data //p' "$retrato" | head -n 1)"
-  [ -n "$data" ] && grep -q '^tabela ' "$retrato" || { say "retrato incompleto ($label)"; return 1; }
-  tipo="$(sed -n 's/^tipo //p' "$retrato" | head -n 1)"
-  [ -n "$tipo" ] || tipo=familia
-  case "$tipo" in
-    central) sql_file="$BIN_DIR/retrato-tabelas.sql" ;;
-    familia) sql_file="$BIN_DIR/retrato.sql" ;;
-    *) say "tipo de retrato inválido ($label)"; return 1 ;;
+  code_retrato=0
+  ler_retrato "$retrato" || code_retrato=$?
+  case "$code_retrato" in
+    0) ;;
+    2) say "tipo de retrato inválido ($label)"; return 1 ;;
+    *) say "retrato incompleto ($label)"; return 1 ;;
   esac
 
   drop_db || { say "não consegui apagar a sobra de um ensaio anterior ($label)"; return 1; }
   criar_banco_fechado "$TMPDB" >/dev/null 2>&1 || { say "não consegui criar o banco temporário ($label)"; return 1; }
-  # panic: o servidor também não registra o erro desta restauração (a mensagem pode citar um valor da linha).
-  if ! PGOPTIONS='-c log_min_messages=panic -c log_min_error_statement=panic' \
-    pg_restore --no-owner --no-privileges --exit-on-error --dbname="$TMPDB" "$file" >/dev/null 2>&1; then
-    cleanup_step
+  if ! restaurar_dump "$TMPDB" "$file"; then
+    drop_db || true
     say "o arquivo não restaurou ($label)"
     return 1
   fi
   if ! banco_fechado "$TMPDB" 2>/dev/null; then
-    cleanup_step
+    drop_db || true
     say "o banco temporário ficou aberto para PUBLIC ou finah_admin ($label)"
     return 1
   fi
 
-  WORK="$(mktemp -d)" || { cleanup_step; say "não consegui criar pasta temporária ($label)"; return 1; }
-  if ! {
-    echo "data $data"
-    echo "tipo $tipo"
-    psql -X -q -tA -v ON_ERROR_STOP=1 -v data="$data" -d "$TMPDB" -f "$sql_file"
-  } > "$WORK/restaurado" 2>/dev/null; then
-    cleanup_step
-    say "não consegui ler o banco restaurado ($label)"
+  code_retrato=0
+  comparar_com_retrato ensaio "$label" "$TMPDB" "$retrato" || code_retrato=$?
+  if [ "$code_retrato" -ne 0 ]; then
+    drop_db || true
+    [ "$code_retrato" -ne 2 ] || say "não consegui ler o banco restaurado ($label)"
     return 1
   fi
 
-  # Tabelas: nome e contagem. Saldos (só nas Famílias): só quantos conferem (nenhum valor nem identificador vai para o log).
-  if ! awk -v label="$label" -v tipo="$tipo" '
-    { k = $1 " " $2; if (!(k in seen)) { seen[k] = 1; keys[++n] = k } }
-    NR == FNR { a[k] = $3; next }
-    { b[k] = $3 }
-    END {
-      for (i = 1; i <= n; i++) {
-        k = keys[i]; split(k, p, " ")
-        if (p[1] == "data" || p[1] == "tipo") continue
-        ok = (k in a) && (k in b) && a[k] == b[k]
-        if (!ok) bad = 1
-        if (p[1] == "tabela") {
-          tabelas++
-          if (!ok) tabelas_dif++
-          if (!(k in b)) print "[ensaio] " label " " p[2] ": retrato " a[k] " linhas, tabela ausente, falhou"
-          else if (!(k in a)) print "[ensaio] " label " " p[2] ": " b[k] " linhas, fora do retrato, falhou"
-          else if (ok) print "[ensaio] " label " " p[2] ": " b[k] " linhas, passou"
-          else print "[ensaio] " label " " p[2] ": retrato " a[k] " linhas, restaurado " b[k] ", falhou"
-        } else { saldos++; if (!ok) diferentes++ }
-      }
-      if (tipo == "familia") {
-        print "[ensaio] " label " saldos: " saldos + 0 " conferidos, " (diferentes ? diferentes " diferentes, falhou" : "passou")
-      } else {
-        print "[ensaio] " label " tabelas: " tabelas + 0 " conferidas, " (tabelas_dif ? tabelas_dif " diferentes, falhou" : "passou")
-      }
-      exit bad
-    }
-  ' "$retrato" "$WORK/restaurado"; then
-    cleanup_step
-    return 1
-  fi
-
-  rm -rf "$WORK"
-  WORK=""
   drop_db || { say "não consegui apagar o banco temporário ($label)"; return 1; }
   return 0
 }

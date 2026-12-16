@@ -217,6 +217,8 @@ step "Log de erro do banco no formato enxuto (terse)"
 # (\bind), fora do texto do SQL. Nada é gravado, então as contagens do backup não mudam.
 [ "$(docker compose exec -T backup psql -tAc 'show log_error_verbosity')" = terse ] \
   || fail "o banco deveria subir com log_error_verbosity=terse"
+[ "$(docker compose exec -T backup psql -tAc 'show log_connections')" = on ] \
+  || fail "o banco deveria subir com log_connections=on"
 marker="MARCADOR-FICTICIO-$$"
 docker compose exec -T backup psql -q >/dev/null 2>&1 <<SQL || true
 insert into recurring_templates
@@ -234,7 +236,8 @@ for i in $(seq 1 40); do
   sleep 0.5
 done
 grep -q -- "$marker" <<<"$dblog" && fail "o log do banco deveria estar no formato enxuto (o marcador apareceu)"
-echo "✓ log do banco enxuto: só a regra recusada (terse)"
+grep -Eq 'connection authorized: user=[^ ]+ database=' <<<"$dblog" || fail "as conexões deveriam aparecer no log do banco"
+echo "✓ log do banco enxuto: só a regra recusada (terse) e as conexões (usuário e banco)"
 
 step "Backup e restore num banco limpo (Família 1 e central em pastas separadas + C3)"
 hh1_id="$(docker compose exec -T backup psql -d finah_central -X -q -tA -v ON_ERROR_STOP=1 -c \
@@ -269,6 +272,12 @@ central_hh="$(docker compose exec -T backup psql -d finah_central_restore_check 
 for alvo in postgres template1 finah_central 'Nome-Errado' 'x" y'; do
   docker compose exec -T backup restore.sh latest "$alvo" >/dev/null 2>&1 && fail "o restore aceitou o destino '$alvo'"
 done
+# Destino que já existe, em uso ou não, é recusado e segue sendo o mesmo banco (mesmo oid).
+oid_restore() { docker compose exec -T backup psql -d postgres -tAc "select oid from pg_database where datname = 'finah_restore_check'"; }
+oid_antes="$(oid_restore)"
+saida="$(docker compose exec -T backup restore.sh latest finah_restore_check 2>&1)" && fail "o restore aceitou um destino que já existe"
+grep -q 'já existe e não foi alterado' <<<"$saida" || fail "com destino existente, o restore falhou por outro motivo: $saida"
+[ -n "$oid_antes" ] && [ "$(oid_restore)" = "$oid_antes" ] || fail "o banco que já existia foi trocado pelo restore"
 docker compose exec -T backup psql -d postgres -qc 'drop database finah_restore_check' -qc 'drop database finah_uuid_restore_check' -qc 'drop database finah_central_restore_check'
 echo "✓ backup da Família 1 e do finah_central em pastas separadas (0700/0600), legado intacto, restaurados e fechados para PUBLIC e finah_admin"
 
@@ -370,9 +379,11 @@ for svc in app worker; do
   docker compose exec -T "$svc" sh -c 'command -v rclone >/dev/null 2>&1 || test -e /config/rclone' \
     && fail "$svc não deveria ter rclone nem /config/rclone"
 done
-# Chaves de teste: nascem aqui, só dentro do contêiner, e são apagadas depois do restore. Nunca vão para o log.
-docker compose exec -T backup sh -c 'umask 077; age-keygen -o /tmp/chave-teste 2>/dev/null && age-keygen -o /tmp/chave-errada 2>/dev/null'
-key="$(docker compose exec -T backup age-keygen -y /tmp/chave-teste)"
+# Chaves de teste: ficam só em variáveis deste script e entram no contêiner pela entrada padrão. Nunca vão para o disco
+# do contêiner nem para o log.
+chave="$(docker compose exec -T backup age-keygen 2>/dev/null </dev/null | grep '^AGE-SECRET-KEY-')"
+chave_errada="$(docker compose exec -T backup age-keygen 2>/dev/null </dev/null | grep '^AGE-SECRET-KEY-')"
+key="$(docker compose exec -T backup age-keygen -y <<<"$chave")"
 offsite_backup() { docker compose exec -T -e BACKUP_AGE_RECIPIENT="$key" -e RCLONE_REMOTE="$1" backup backup.sh; }
 offsite_backup /tmp/offsite-smoke || fail "o backup com cópia off-site deveria terminar bem"
 enc="$(docker compose exec -T backup sh -c "ls -1t /tmp/offsite-smoke/households/$hh1_id/daily/${PG_DB}-*.dump.age | head -n 1")" || fail "a cópia cifrada da Família 1 não chegou ao destino"
@@ -381,23 +392,71 @@ vaza_offsite="$(docker compose exec -T backup sh -c 'find /tmp/offsite-smoke -ty
 [ -z "$vaza_offsite" ] || fail "arquivo indevido na cópia off-site (só .dump.age é permitido): $vaza_offsite"
 
 # Restaura os arquivos que chegaram ao destino, com o mesmo restore.sh do uso real.
-restore_cifrado() { docker compose exec -T -e AGE_IDENTITY="$1" backup restore.sh "$enc" finah_restore_cifrado; }
-saida="$(restore_cifrado /tmp/chave-errada 2>&1)" && fail "a cópia cifrada abriu com a chave errada"
-echo "$saida" | grep -q 'no identity matched' || fail "com a chave errada o restore falhou por outro motivo: $saida"
-bancos="$(docker compose exec -T backup psql -d postgres -tAc "select count(*) from pg_database where datname = 'finah_restore_cifrado'")"
-[ "$bancos" = 0 ] || fail "com a chave errada nenhum banco deveria ser criado"
-restore_cifrado /tmp/chave-teste || fail "a cópia cifrada não restaurou com as mesmas contagens"
+restore_cifrado() { # restore_cifrado <chave> <opções e arquivo...>: a chave vai só pela entrada padrão
+  local chave_usada="$1"
+  shift
+  docker compose exec -T -e AGE_IDENTITY=/dev/stdin backup restore.sh "$@" <<<"$chave_usada"
+}
+abrir_fora() { docker compose exec -T backup age -d -i - "$enc" <<<"$chave"; } # faz o papel do computador do dono
+sem_cifrado() { # sem_cifrado <motivo>: a falha não pode deixar banco para trás
+  [ "$(docker compose exec -T backup psql -d postgres -tAc "select count(*) from pg_database where datname = 'finah_restore_cifrado'")" = 0 ] \
+    || fail "$1 não deveria deixar banco para trás"
+}
+saida="$(restore_cifrado "$chave_errada" "$enc" finah_restore_cifrado 2>&1)" && fail "a cópia cifrada abriu com a chave errada"
+grep -q 'no identity matched' <<<"$saida" || fail "com a chave errada o restore falhou por outro motivo: $saida"
+sem_cifrado "a chave errada"
+saida="$(docker compose exec -T -e AGE_IDENTITY=/tmp/chave backup restore.sh "$enc" finah_restore_cifrado 2>&1 </dev/null)" \
+  && fail "o restore aceitou chave em arquivo"
+grep -q 'não pode vir de um arquivo' <<<"$saida" || fail "com chave em arquivo o restore falhou por outro motivo: $saida"
+# Cortado na metade, sem retrato nem soma: só a falha do age denuncia.
+docker compose exec -T backup sh -ec 'head -c "$(($(wc -c < "$1") / 2))" "$1" > /tmp/offsite-smoke/cortado.dump.age' _ "$enc"
+saida="$(restore_cifrado "$chave" --sem-retrato /tmp/offsite-smoke/cortado.dump.age finah_restore_cifrado 2>&1)" \
+  && fail "o restore aceitou uma cópia cifrada cortada"
+grep -q 'o dump não restaurou' <<<"$saida" || fail "com a cópia cortada o restore falhou por outro motivo: $saida"
+sem_cifrado "a cópia cortada"
+docker compose exec -T backup rm -f /tmp/offsite-smoke/cortado.dump.age
+restore_cifrado "$chave" "$enc" finah_restore_cifrado || fail "a cópia cifrada não restaurou igual ao retrato"
 fechado finah_restore_cifrado
 usuarios="$(docker compose exec -T backup psql -d finah_restore_cifrado -tAc 'select count(*) from users')"
 [ "$usuarios" = 2 ] || fail "os dados do seed não voltaram da cópia cifrada"
-docker compose exec -T -e AGE_IDENTITY=/tmp/chave-teste backup restore.sh "$enc_central" finah_central_restore_cifrado \
-  || fail "a cópia cifrada do finah_central não restaurou com as mesmas contagens"
+docker compose exec -T backup psql -d postgres -qc 'drop database finah_restore_cifrado'
+restore_cifrado "$chave" "$enc_central" finah_central_restore_cifrado \
+  || fail "a cópia cifrada do finah_central não restaurou igual ao retrato"
 fechado finah_central_restore_cifrado
 central_hh="$(docker compose exec -T backup psql -d finah_central_restore_cifrado -tAc 'select count(*) from households')"
 [ "$central_hh" = 1 ] || fail "households não voltou da cópia cifrada do finah_central (esperado 1, veio: $central_hh)"
-docker compose exec -T backup psql -d postgres -qc 'drop database finah_restore_cifrado' -qc 'drop database finah_central_restore_cifrado'
-docker compose exec -T backup rm -f /tmp/chave-teste /tmp/chave-errada
-echo "✓ cópias cifradas da Família 1 e do finah_central restauradas com as mesmas contagens; chave errada não abre"
+docker compose exec -T backup psql -d postgres -qc 'drop database finah_central_restore_cifrado'
+
+# Caminho preferido: o dump é aberto fora e chega pela entrada padrão, como no docs/GUIA.md.
+nome_enc="$(basename "$enc")"
+restore_entrada() { docker compose exec -T backup restore.sh "$@" - finah_restore_cifrado; }
+abrir_fora | restore_entrada --alvo "$hh1_id" --dump "$nome_enc" || fail "o dump pela entrada padrão não restaurou igual ao retrato"
+fechado finah_restore_cifrado
+docker compose exec -T backup psql -d postgres -qc 'drop database finah_restore_cifrado'
+soma_enc="$(abrir_fora | sha256sum | cut -d' ' -f1)"
+abrir_fora | restore_entrada --sem-retrato --sha256 "$soma_enc" --alvo "$hh1_id" --dump "$nome_enc" \
+  || fail "o dump pela entrada padrão, com a soma certa, não restaurou"
+docker compose exec -T backup psql -d postgres -qc 'drop database finah_restore_cifrado'
+abrir_fora | restore_entrada --sem-retrato --alvo "$hh1_id" --dump "$nome_enc" >/dev/null 2>&1 \
+  && fail "o restore aceitou a entrada padrão sem retrato e sem soma"
+sem_cifrado "a entrada sem prova"
+cortado="$(mktemp)" # dump de dados fictícios do seed
+abrir_fora > "$cortado"
+tamanho="$(wc -c < "$cortado")"
+head -c "$((tamanho / 2))" "$cortado" | restore_entrada --alvo "$hh1_id" --dump "$nome_enc" >/dev/null 2>&1 \
+  && fail "o restore aceitou um dump cortado pela entrada padrão"
+rm -f "$cortado"
+sem_cifrado "o dump cortado"
+
+# Nem a chave nem dump aberto no disco do contêiner. A busca é provada antes com a chave pública, num arquivo de controle.
+no_disco() { docker compose exec -T backup sh -c 'grep -rlF -f - /tmp /var /root /etc /run /home /config /backups /ops-status 2>/dev/null' <<<"$1" || true; }
+docker compose exec -T backup sh -c 'cat > /tmp/controle' <<<"$key"
+[ "$(no_disco "$key")" = /tmp/controle ] || fail "a busca no disco do contêiner não achou o arquivo de controle"
+docker compose exec -T backup rm -f /tmp/controle
+[ -z "$(no_disco "$chave")" ] || fail "a chave privada ficou no disco do contêiner"
+sobras="$(docker compose exec -T backup sh -c 'find /tmp -type f ! -path "/tmp/offsite-smoke/*"')"
+[ -z "$sobras" ] || fail "o restore deixou arquivo em /tmp: $sobras"
+echo "✓ cópias cifradas da Família 1 e do finah_central restauradas iguais ao retrato, pela chave e pela entrada padrão; chave errada, arquivo cortado e falta de prova falham sem deixar banco; nada em disco"
 
 # Retenção remota no rclone real (EDU-93 / C13): 1 cópia < 48 h (+ semanal no domingo) + 9 antigas (> 60 d) → mantém 7 e apaga excedentes; legado na raiz intacto.
 docker compose exec -T backup sh -ec '
