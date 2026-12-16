@@ -161,6 +161,7 @@ test('teclado: o Tab sai do previsto para os lembretes; Enter abre e fecha a lin
   page,
 }) => {
   const box = region(page);
+  await expect(page.getByTestId('end-of-month')).toBeVisible(); // com o esqueleto na tela, o link não recebe foco
   await page.getByTestId('end-of-month').focus();
   await page.keyboard.press('Tab');
   await expect(box.getByTestId('reminder-late').locator('a, summary').first()).toBeFocused();
