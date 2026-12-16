@@ -969,9 +969,9 @@ PUBLIC_CONN="$(dc compose-new exec -T backup psql -X -q -tA -v ON_ERROR_STOP=1 -
 ADMIN_CONN="$(dc compose-new exec -T backup psql -X -q -tA -v ON_ERROR_STOP=1 -c "select has_database_privilege('finah_admin', current_database(), 'CONNECT')" 2>/dev/null)"
 
 PROVA2_OK=1
-grep -qx 'finah_app|t|f|f|f|f|f' <<<"$ROLES_OUT" || PROVA2_OK=0
-grep -qx 'finah_provisioner|t|f|t|f|f|f' <<<"$ROLES_OUT" || PROVA2_OK=0
-grep -qx 'finah_admin|f|f|f|f|f|f' <<<"$ROLES_OUT" || PROVA2_OK=0
+grep -qx 'finah_app|true|false|false|false|false|false' <<<"$ROLES_OUT" || PROVA2_OK=0
+grep -qx 'finah_provisioner|true|false|true|false|false|false' <<<"$ROLES_OUT" || PROVA2_OK=0
+grep -qx 'finah_admin|false|false|false|false|false|false' <<<"$ROLES_OUT" || PROVA2_OK=0
 [ "$PUBLIC_CONN" = f ] || PROVA2_OK=0
 [ "$ADMIN_CONN" = f ] || PROVA2_OK=0
 while IFS='|' read -r rn rlog rsup rcdb rcrl rbyp rrep; do
