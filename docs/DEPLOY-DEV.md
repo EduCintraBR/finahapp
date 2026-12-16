@@ -49,10 +49,13 @@ No painel do Tailscale → **Access controls**, inclua no policy file (ajuste ao
   },
   "hosts": {
     "finah-dev": "<ip-tailnet-do-servidor-de-dev>",
+    // um nome para cada aparelho (e outro para o IPv6, se houver)
+    "meu-celular": "<ip-tailnet-do-celular>",
+    "meu-pc": "<ip-tailnet-do-pc>",
   },
   "grants": [
-    // seus aparelhos continuam como hoje
-    { "src": ["autogroup:member"], "dst": ["*"], "ip": ["*"] },
+    // seus aparelhos: origem por aparelho
+    { "src": ["meu-celular", "meu-pc"], "dst": ["*"], "ip": ["*"] },
     // o CI só chega ao SSH do servidor de dev
     { "src": ["tag:ci"], "dst": ["finah-dev"], "ip": ["tcp:22"] },
   ],
@@ -60,8 +63,8 @@ No painel do Tailscale → **Access controls**, inclua no policy file (ajuste ao
 }
 ```
 
-Atenção: se o policy file ainda tem a regra padrão que libera tudo para todos (`"src": ["*"]`), troque-a pela de
-`autogroup:member` acima. Com `"*"`, o nó do CI também alcançaria os seus outros aparelhos.
+Regra de acesso amplo sempre com **origem por aparelho** (um nome em `hosts` para cada um), nunca `*`, grupo ou
+usuário.
 
 **Tailscale SSH desligado no servidor de dev.** O Tailscale SSH atende a porta 22 da tailnet sem passar pelo `sshd`
 e, portanto, sem o forced command. No servidor de dev:
