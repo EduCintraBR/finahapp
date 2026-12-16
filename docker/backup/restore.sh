@@ -32,7 +32,8 @@ BIN_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$BIN_DIR/banco-novo.sh"
 . "$BIN_DIR/restauracao.sh"
 
-say() { echo "[restore] $*"; }
+# Terminal fechado não pode parar a limpeza no meio.
+say() { echo "[restore] $*" || true; }
 fail() { say "$*"; exit 1; }
 uso() { fail "uso: restore.sh [--alvo <household_id|central|legado>] [--dump <nome>] [--sha256 <soma>] [--sem-retrato] <latest|latest:banco|latest:household_id|latest:legado|arquivo|-> [banco_destino]"; }
 
@@ -296,7 +297,7 @@ criado=0 # só vira 1 depois que este script criou o banco: nenhum outro é apag
 finish() {
   code=$?
   trap - EXIT
-  trap '' INT TERM HUP
+  trap '' INT TERM HUP PIPE
   [ -z "$soma_pid" ] || kill "$soma_pid" 2>/dev/null || true
   [ -z "$WORK" ] || rm -rf "$WORK"
   if [ "$code" -ne 0 ] && [ "$criado" = 1 ]; then
@@ -310,7 +311,7 @@ finish() {
   exit "$code"
 }
 trap finish EXIT
-trap 'exit 130' INT TERM HUP
+trap 'exit 130' INT TERM HUP PIPE
 
 # Restaura o que chega pela entrada e calcula a soma no caminho. O fluxo (fifo) não guarda nada em disco.
 restaurar_fluxo() {

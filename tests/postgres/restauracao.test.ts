@@ -48,6 +48,9 @@ function clientes16(): string | null {
 const PG_BIN = clientes16();
 if (!PG_BIN && process.env.CI)
   throw new Error('faltam psql, pg_dump e pg_restore 16 (ou PG_BIN_DIR) para este teste.');
+/** O shell do contêiner de backup. O bash trata de outro jeito a escrita numa saída fechada. */
+const BUSYBOX = spawnSync('busybox', ['true']).status === 0;
+if (!BUSYBOX && process.env.CI) throw new Error('falta o busybox para este teste.');
 
 const FAMILIA = 'restauracao_familia_test';
 const CENTRAL = 'restauracao_central_test';
@@ -163,12 +166,15 @@ describe.skipIf(!PG_BIN)('restauração com papel temporário, em Postgres real 
   };
   const emGrupo: ChildProcess[] = [];
   /** Começa uma restauração que para no meio e devolve quando o dump já está rodando. */
-  const comecarLenta = async (arquivo: string, destino: string, script = 'restore.sh') => {
-    const filho = spawn('bash', argumentos(script, script === 'ensaio.sh' ? [arquivo] : [arquivo, destino]), {
+  const comecarLenta = async (arquivo: string, destino: string, script = 'restore.sh', shell = ['bash']) => {
+    const args = argumentos(script, script === 'ensaio.sh' ? [arquivo] : [arquivo, destino]);
+    const filho = spawn(shell[0]!, [...shell.slice(1), ...args], {
       env,
       detached: true,
-      stdio: 'ignore',
+      stdio: ['ignore', 'pipe', 'pipe'],
     });
+    filho.stdout.resume();
+    filho.stderr.resume();
     emGrupo.push(filho);
     const fim = new Promise<number | null>((ok) => filho.on('exit', (code) => ok(code)));
     await expect
@@ -184,7 +190,15 @@ describe.skipIf(!PG_BIN)('restauração com papel temporário, em Postgres real 
     const [papel] = await admin<
       { usename: string }[]
     >`SELECT usename FROM pg_stat_activity WHERE datname = ${destino} AND wait_event = 'PgSleep'`;
-    return { papel: papel!.usename, fim, matar: (sinal: NodeJS.Signals) => process.kill(-filho.pid!, sinal) };
+    return {
+      papel: papel!.usename,
+      fim,
+      matar: (sinal: NodeJS.Signals) => process.kill(-filho.pid!, sinal),
+      fecharSaida: () => {
+        filho.stdout.destroy();
+        filho.stderr.destroy();
+      },
+    };
   };
 
   let dumpFamilia: string;
@@ -249,7 +263,8 @@ describe.skipIf(!PG_BIN)('restauração com papel temporário, em Postgres real 
     // O nome da conexão fica igual ao da vigia, para provar que só a do superusuário conta.
     dumpLento = await dumpQueRoda(
       'lento',
-      // No mesmo passo da espera: a troca fica em transação aberta durante a interrupção.
+      // Uma vez num passo já gravado e outra junto da espera, que fica em transação aberta durante a interrupção.
+      VIRA_MODELO,
       `${VIRA_MODELO} PERFORM set_config('application_name', current_user, false); PERFORM pg_sleep(60);`,
     );
   }, 120_000);
@@ -473,6 +488,30 @@ describe.skipIf(!PG_BIN)('restauração com papel temporário, em Postgres real 
       const lenta = await comecarLenta(dumpLento, banco, script);
       expect(lenta.papel).toMatch(PAPEL);
       lenta.matar(sinal);
+      expect(await lenta.fim).toBe(130);
+      expect(await existe(banco)).toBe(false);
+      expect(await papeis()).toEqual([]);
+    },
+  );
+
+  it.skipIf(!BUSYBOX).each([
+    ['restore.sh', DESTINO, 'sinais repetidos'],
+    ['restore.sh', DESTINO, 'falha do pg_restore'],
+    ['ensaio.sh', ENSAIO, 'sinais repetidos'],
+    ['ensaio.sh', ENSAIO, 'falha do pg_restore'],
+  ] as const)(
+    '%s (%s) com a saída fechada e %s: termina a limpeza mesmo assim',
+    async (script, banco, motivo) => {
+      const lenta = await comecarLenta(dumpLento, banco, script, ['busybox', 'sh']);
+      lenta.fecharSaida();
+      if (motivo === 'sinais repetidos') {
+        lenta.matar('SIGHUP');
+        const repete = setInterval(() => lenta.matar('SIGHUP'), 10);
+        void lenta.fim.then(() => clearInterval(repete));
+      } else {
+        await admin`
+          SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = ${banco} AND wait_event = 'PgSleep'`;
+      }
       expect(await lenta.fim).toBe(130);
       expect(await existe(banco)).toBe(false);
       expect(await papeis()).toEqual([]);

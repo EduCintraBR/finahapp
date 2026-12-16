@@ -19,7 +19,8 @@ CAN_DROP=0
 failed_count=0
 failed_targets=""
 
-say() { echo "[ensaio] $*"; }
+# Terminal fechado não pode parar a limpeza no meio.
+say() { echo "[ensaio] $*" || true; }
 fail() { say "$*"; exit 1; }
 
 add_failed_target() { # add_failed_target <central|legado|uuid>
@@ -62,6 +63,7 @@ write_status() { # write_status <ok|error>
 
 finish() {
   code=$?
+  trap '' INT TERM HUP PIPE
   if [ "$CAN_DROP" = 1 ]; then
     limpar_ensaio || { say "ERRO: não consegui apagar o banco ou o papel temporário"; code=1; }
   fi
@@ -72,7 +74,7 @@ finish() {
   exit "$code"
 }
 trap finish EXIT
-trap 'exit 130' INT TERM HUP
+trap 'exit 130' INT TERM HUP PIPE
 
 check_space() { # check_space <lista de bancos separados por espaço/quebra>
   max_bytes=0

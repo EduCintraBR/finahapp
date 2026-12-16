@@ -68,11 +68,11 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # psql, pg_dump e pg_restore 16, a versão do contêiner de backup: a imagem do runner traz outra.
-      - name: Clientes do Postgres 16
+      # Como no contêiner de backup: psql, pg_dump e pg_restore 16 (a imagem do runner traz outra versão) e o sh do busybox.
+      - name: Clientes do Postgres 16 e busybox
         run: |
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-          sudo apt-get install -y --no-install-recommends postgresql-client-16
+          sudo apt-get install -y --no-install-recommends postgresql-client-16 busybox-static
       # Papéis do Postgres (EDU-76) contra o Postgres 16 real do job antes de baixar os navegadores.
       - run: pnpm build:scripts && pnpm test:roles
       # WebKit para o smoke @dispositivos do iPad e a varredura do "Ocultar valores"
