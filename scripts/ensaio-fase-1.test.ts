@@ -25,7 +25,7 @@ const cfg = JSON.parse(fs.readFileSync(path.join(dir, 'cfg.json'), 'utf8'));
 const stateFile = path.join(dir, 'state.json');
 const st = fs.existsSync(stateFile)
   ? JSON.parse(fs.readFileSync(stateFile, 'utf8'))
-  : { stage: '', envf: '', logs: [], users: { sv: 1, codes: {} },
+  : { stage: '', envf: '', logs: [], tags: {}, gen: 0, users: { sv: 1, codes: {} },
       central: { accounts: 0, sv: 1, codes: {}, closed: false, down: false, accountBlocked: false, householdBlocked: false } };
 const total = (codes) => Object.values(codes).reduce((n, list) => n + list.length, 0);
 const save = () => fs.writeFileSync(stateFile, JSON.stringify(st));
@@ -40,6 +40,8 @@ const DOCKER_STUB = `${COMUM}
 const envOf = (file) => Object.fromEntries(fs.readFileSync(file, 'utf8').split('\\n').filter(Boolean)
   .map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
 const cmd = argv[0];
+// Que versão do código cada etiqueta guarda (a de produção é a fase 0).
+const idDe = (t) => st.tags[t] ?? (t.endsWith('-app:mid') ? 'meio' : t.endsWith('-app:new') ? 'f1' : t === 'finah:local' ? 'f0' : t);
 if (cmd === 'ps') {
   if (all.includes('label=com.docker.compose.project=')) {
     if (cfg.existing && all.includes('project=' + cfg.existing)) out('cid-1');
@@ -49,7 +51,11 @@ if (cmd === 'ps') {
   if (argv[1] === 'inspect' && /-app:(mid|new)$/.test(argv[2]) && !cfg.imageExists) process.exit(1);
   if (argv[1] === 'inspect' && /-backup:(fase0|new)$/.test(argv[2]) && cfg.backupImageExists !== argv[2]) process.exit(1);
   if (argv[1] === 'inspect' && argv[2] === 'finah-backup:local' && cfg.noBackupImage) process.exit(1);
+  if (argv[1] === 'inspect' && /-app:(live|previous)$/.test(argv[2]) && !st.tags[argv[2]] && cfg.leftover !== argv[2])
+    process.exit(1);
+  if (argv[1] === 'inspect' && argv[2] === '-f') out('sha-' + idDe(argv[4]));
 } else if (cmd === 'tag') {
+  st.tags[argv[2]] = idDe(argv[1]);
 } else if (cmd === 'build') {
 } else if (cmd === 'inspect') {
   if (all.includes('State.Health')) out('healthy');
@@ -73,30 +79,39 @@ if (cmd === 'ps') {
   if (rest[0] === '--profile') rest = rest.slice(2);
   const [sub, ...args] = rest;
   const project = opt['-p'];
-  const stage = path.basename(opt['--project-directory']);
-  const env = envOf(opt['--env-file']);
+  // Sem --project-directory (publicar.sh e deploy-guard.sh), vale a pasta atual, com o .env e o override dela.
+  const projectDir = opt['--project-directory'] || process.cwd();
+  const stage = path.basename(projectDir);
+  const envFile = opt['--env-file'] || path.join(projectDir, '.env');
+  const env = envOf(envFile);
   // Sem o override do ensaio, o Compose daria ao backup a etiqueta da produção.
-  const backupImage = files.some((f) => f.endsWith('backup-image.yml')) ? env.ENS_BACKUP_IMAGE : 'finah-backup:local';
+  const override = files.length
+    ? files.some((f) => f.endsWith('backup-image.yml'))
+    : fs.existsSync(path.join(projectDir, 'docker-compose.override.yml'));
+  const backupImage = override ? env.ENS_BACKUP_IMAGE : 'finah-backup:local';
   const HH = '0192f3a1-1111-4222-8333-0123456789ab';
-  st.envf = opt['--env-file'];
-  // Cada etapa tem a sua última migração, para o ensaio não confundir as imagens.
-  const versao = (s) => (s === 'f1' ? '0013_fase1' : '0012_meio');
+  st.envf = envFile;
+  // Versão do código que o .env desta pasta manda rodar.
+  const codigo = idDe(env.FINAH_IMAGE);
+  // Cada publicação tem a sua última migração, para o ensaio não confundir as imagens.
+  const versao = codigo === 'f1' ? '0013_fase1' : '0012_meio';
   fs.writeFileSync(path.join(dir, 'segredos.json'), JSON.stringify(
     [env.POSTGRES_PASSWORD, env.FINAH_APP_DB_PASSWORD, env.FINAH_PROVISIONER_DB_PASSWORD, env.AUTH_SECRET, env.OPS_HEALTH_TOKEN]));
   if (process.env.BACKUP_DIR || process.env.COMPOSE_PROFILES) die('ambiente do shell vazou para o compose');
   if (sub === 'config' && args.includes('--services')) {
-    out(['db', 'migrate', 'app', 'worker', 'backup', ...(cfg.backfillNoProfile && stage !== 'f0' ? ['backfill'] : [])].join('\\n'));
+    out(['db', 'migrate', 'app', 'worker', 'backup', ...(cfg.backfillNoProfile && codigo !== 'f0' ? ['backfill'] : [])].join('\\n'));
   } else if (sub === 'config') {
+    const comoApp = { environment: { DATABASE_URL: 'postgres://finah_app:x@db:5432/finah' } };
     const services = {
       db: { ports: [{ host_ip: cfg.openPort ? '0.0.0.0' : '127.0.0.1', published: env.DB_PORT }],
         ...(cfg.devices ? { devices: ['/dev/sda:/dev/sda'] } : {}) },
-      migrate: {}, worker: cfg.pidHost ? { pid: 'host' } : {},
-      app: { ports: [{ host_ip: '127.0.0.1', published: env.APP_PORT }], ...(cfg.capAdd ? { cap_add: ['NET_ADMIN'] } : {}) },
+      migrate: {}, worker: { ...comoApp, ...(cfg.pidHost ? { pid: 'host' } : {}) },
+      app: { ...comoApp, ports: [{ host_ip: '127.0.0.1', published: env.APP_PORT }], ...(cfg.capAdd ? { cap_add: ['NET_ADMIN'] } : {}) },
       backup: { image: backupImage, environment: { RCLONE_REMOTE: cfg.rclone || '' }, volumes: [
         { type: 'bind', source: cfg.badMount || env.BACKUP_DIR }, { type: 'bind', source: env.RCLONE_CONFIG_DIR },
         { type: 'volume', source: 'ops_status' }] },
     };
-    if (stage !== 'f0') services.backfill = { ...(cfg.backfillNoProfile ? {} : { profiles: ['backfill'] }),
+    if (codigo !== 'f0') services.backfill = { ...(cfg.backfillNoProfile ? {} : { profiles: ['backfill'] }),
       environment: { APP_DATABASE_URL: 'a', PROVISIONER_DATABASE_URL: 'p', TZ: 'America/Sao_Paulo',
         ...(cfg.backfillSuper ? { POSTGRES_PASSWORD: 'x' } : {}) } };
     out(JSON.stringify({ name: project, services,
@@ -105,14 +120,13 @@ if (cmd === 'ps') {
       networks: { default: { name: project + '_default' } } }));
   } else if (sub === 'up') {
     if (args.includes('backup')) st.backup = backupImage.split(':').at(-1);
-    if (args.includes('migrate')) {
-      if (st.central.accounts > 0 && !(cfg.f1SchemaStale && stage === 'f1')) st.central.schema = versao(stage);
-      if (stage === 'f1' && st.central.accounts > 0) st.central.closed = true;
-      st.stage = stage;
+    if (args.includes('app')) {
+      if (st.stage !== codigo || args.includes('--force-recreate')) st.gen += 1;
+      st.stage = codigo;
       st.appStopped = false;
-      if (fs.existsSync(path.join(path.dirname(path.dirname(st.envf)), 'origem.dump')))
-        fs.appendFileSync(path.join(dir, 'calls.log'), 'DUMP-AINDA-NO-DISCO\\n');
     }
+    if (args.includes('migrate') && fs.existsSync(path.join(path.dirname(projectDir), 'origem.dump')))
+      fs.appendFileSync(path.join(dir, 'calls.log'), 'DUMP-AINDA-NO-DISCO\\n');
   } else if (sub === 'stop') {
     if (args.includes('backup')) st.backup = null;
     else if (!cfg.stopFails) st.appStopped = true;
@@ -121,6 +135,8 @@ if (cmd === 'ps') {
       if (cfg.psFails) die('ps falhou');
       if (!st.appStopped) out('cid-app\\ncid-worker');
     }
+    else if (args.includes('-q') && ['app', 'worker'].includes(args.at(-1)))
+      out(st.appStopped ? '' : 'cid-' + args.at(-1) + '-' + st.gen);
     else if (args.includes('-q')) out('cid-' + args.at(-1));
     else out('app running healthy\\ndb running healthy\\nworker running healthy');
   } else if (sub === 'logs') {
@@ -128,16 +144,20 @@ if (cmd === 'ps') {
   } else if (sub === 'down') {
     fs.appendFileSync(path.join(dir, 'calls.log'), 'DOWN\\n');
   } else if (sub === 'run' && args.includes('migrate') && args.includes('node')) {
-    out(cfg.badImageVersion ? '' : versao(stage));
+    out(cfg.badImageVersion ? '' : versao);
   } else if (sub === 'run' && args.includes('migrate')) {
-    if (st.central.accounts === 0 && !cfg.migratePasses)
+    if (codigo === 'f1' && st.central.accounts === 0 && !cfg.migratePasses)
       die('Migração do banco central recusada: public.users já tem usuários, mas public.accounts está vazia.'
         + (cfg.leakHashTrap ? ' ' + 'a'.repeat(64) : ''));
-    if (st.central.accounts) {
+    if (st.central.accounts && codigo === 'f1') {
+      st.central.closed = true;
+      if (!cfg.f1SchemaStale) st.central.schema = versao;
+    } else if (st.central.accounts) {
+      // o migrate do passo 3, depois da cópia
       if (cfg.migrateAgainFails) die('migrate falhou');
       if (cfg.migrateAgainLeaks) out('a'.repeat(64));
       st.migratedAgain = true;
-      if (!cfg.schemaStaysNull) st.central.schema = cfg.schemaStale ? '0001_antiga' : versao(stage);
+      if (!cfg.schemaStaysNull) st.central.schema = cfg.schemaStale ? '0001_antiga' : versao;
     }
   } else if (sub === 'run') {
     const conferir = args.includes('--conferir');
@@ -296,6 +316,43 @@ save();
 process.stdout.write(format ? (format.startsWith('\\\\n') ? body + '\\n' : '') + String(code) : body);
 `;
 
+// Dublês dos scripts da EDU-151: só o contrato que o ensaio usa. Os de verdade vêm do código ensaiado.
+const SCRIPT_COMUM = `#!/usr/bin/env bash
+# dublê de teste, no modo GUARD_ENSAIO
+set -eu
+bin="$(dirname -- "$(command -v docker)")"
+cfg() { grep -q "\\"$1\\":true" "$bin/cfg.json"; }
+dc() { docker compose -p "$GUARD_PROJECT" "$@" </dev/null; }
+`;
+
+const PUBLICAR_STUB = `${SCRIPT_COMUM}
+echo "publicar $1" >>"$bin/calls.log"
+! cfg trocaAntesDoMigrate || dc up -d --no-build app worker
+code=0
+dc run --rm --no-deps -T migrate >"$MIGRATE_LOG" 2>&1 || code=$?
+[ "$code" = 0 ] || exit "$code"
+: >"$STATE_DIR/troca-iniciada"
+dc up -d --no-build --no-deps --remove-orphans db app worker backup
+`;
+
+const GUARD_STUB = `${SCRIPT_COMUM}
+echo "guarda $1" >>"$bin/calls.log"
+case $1 in
+  prepare-state) cp "$2/docker-compose.yml" "$3/compose.previous.yml" ;;
+  start-publish) rm -f "$3/troca-iniciada" ;;
+  mark) cfg semMarca || : >"$3/fase0-aplicada" ;;
+  rollback)
+    cfg voltaSemImagem || docker tag "$GUARD_PREVIOUS_IMAGE" "$GUARD_IMAGE"
+    cfg voltaSemCompose || cp "$3/compose.previous.yml" "$2/docker-compose.yml"
+    cd "$2"
+    if cfg voltaRecria; then
+      dc up -d --no-build --no-deps --force-recreate app worker
+    elif [ -f "$3/troca-iniciada" ] && ! cfg voltaNaoSobe; then
+      dc up -d --no-build --no-deps app worker
+    fi ;;
+esac
+`;
+
 /** As pastas de código do ensaio têm que ser um commit conhecido e limpo. */
 function commitar(dir: string) {
   const git = (...a: string[]) =>
@@ -334,7 +391,14 @@ beforeEach(() => {
     "INSERT INTO central_meta VALUES ('backfill_closed');\n",
   );
   writeFileSync(join(T, 'nginx.conf'), 'server { listen 443 ssl; }\n');
-  for (const d of [mid, novo]) commitar(d);
+  // um Compose diferente na fase 1, para a volta ter o que repor
+  writeFileSync(join(novo, 'docker-compose.yml'), `${COMPOSE}# fase 1\n`);
+  for (const d of [mid, novo]) {
+    mkdirSync(join(d, 'scripts'));
+    writeFileSync(join(d, 'scripts', 'publicar.sh'), PUBLICAR_STUB);
+    writeFileSync(join(d, 'scripts', 'deploy-guard.sh'), GUARD_STUB);
+    commitar(d);
+  }
   for (const [name, body] of [
     ['docker', DOCKER_STUB],
     ['curl', CURL_STUB],
@@ -474,6 +538,27 @@ describe('travas (param antes de criar qualquer coisa)', () => {
     expect(r.out).toContain(`código ensaiado: meio=${sha(mid)} fase1=${sha(novo)}`);
   });
 
+  it('recusa projeto sem "ensaio" no nome e sobra das etiquetas do app', () => {
+    recusa({ args: ['--project', 'finah-f1'] }, "precisa conter 'ensaio'");
+    for (const tag of ['finah-ensaio-f1-app:live', 'finah-ensaio-f1-app:previous'])
+      recusa({ cfg: { leftover: tag } }, `docker rmi ${tag}'`);
+  });
+
+  it.each([
+    ['--mid-dir', 'publicar.sh'],
+    ['--new-dir', 'publicar.sh'],
+    ['--new-dir', 'deploy-guard.sh'],
+  ])('recusa %s sem o %s da EDU-151', (opt, script) => {
+    const dir = opt === '--mid-dir' ? dirs().mid : dirs().novo;
+    // sem o arquivo, e com uma versão antiga sem o modo ensaio
+    for (const antigo of [undefined, '#!/usr/bin/env bash\ndocker compose up -d\n']) {
+      if (antigo) writeFileSync(join(dir, 'scripts', script), antigo);
+      else rmSync(join(dir, 'scripts', script));
+      commitar(dir);
+      recusa({}, `${opt} sem scripts/publicar.sh`);
+    }
+  });
+
   it('recusa sem dump de origem', () => {
     rmSync(join(dirs().prod, 'backups'), { recursive: true });
     recusa({}, 'dump de origem');
@@ -509,7 +594,7 @@ describe('fluxo completo', () => {
       'passo 0 (travas): pass',
       'empate: não',
       'passo 1 (retrato na fase 0): pass (usuarios=2',
-      'passo 2 (migracao recusada antes da copia): pass',
+      'passo 2 (migracao recusada antes da copia): pass (app e worker nao trocados; volta sem tocar neles)',
       'passo 3 (copia das contas): pass (conferir=IGUAL contas=2 schema_version=da_imagem)',
       '4a_copia_fechada: pass',
       '4b_login_pelo_central_e_totais: pass',
@@ -535,14 +620,19 @@ describe('fluxo completo', () => {
     expect(r.calls.match(/^SQL-SESSOES parado$/gm)).toHaveLength(2);
     expect(r.calls).not.toContain('SQL-SESSOES no-ar');
     expect(r.calls).not.toContain('DUMP-AINDA-NO-DISCO');
+    // publica como o deploy: meio, fase 1 recusada, fase 1, reaplicação do 4h e passo 7; volta no passo 2 e no 4h
+    expect(r.calls.match(/^publicar --no-build$/gm)).toHaveLength(5);
+    expect(r.calls.match(/^guarda rollback$/gm)).toHaveLength(2);
+    // depois da fase 0 no ar, nada de `up` que rode o migrate
+    expect(r.calls.match(/ up -d .* migrate( |$)/gm)).toHaveLength(1);
     // passo 5 e passo 6 (imagem nova e imagem guardada): três backups, cada um com restauração
     expect(r.calls.match(/exec -T backup backup\.sh$/gm)).toHaveLength(3);
     expect(r.calls.match(/exec -T backup ensaio\.sh$/gm)).toHaveLength(3);
     // a etiqueta da produção é só lida (copiada), nunca construída nem apagada
     expect(r.calls).toContain('docker tag finah-backup:local finah-ensaio-f1-backup:fase0');
     expect(r.calls).not.toMatch(/^docker (build .*-t|image rm -f) finah-backup:local/m);
-    for (const img of ['fase0', 'new'])
-      expect(r.calls).toContain(`docker image rm -f finah-ensaio-f1-backup:${img}`);
+    for (const img of ['backup:fase0', 'backup:new', 'app:live', 'app:previous'])
+      expect(r.calls).toContain(`docker image rm -f finah-ensaio-f1-${img}`);
 
     const segredos = JSON.parse(readFileSync(join(BIN, 'segredos.json'), 'utf8')) as string[];
     expect(segredos).toHaveLength(5);
@@ -586,6 +676,21 @@ describe('fluxo completo', () => {
       script: mutar('--conferir ${TITULAR[@]+"${TITULAR[@]}"}', '--conferir'),
     });
     expect(r.out).toContain('backfill --conferir falhou');
+    expect(r.code).toBe(1);
+  });
+
+  // Publicação e volta que não seguem a regra da EDU-151 reprovam o ensaio.
+  it.each([
+    [{ trocaAntesDoMigrate: true }, 'passo 2: o migrate falhou e app ou worker foram trocados'],
+    [{ voltaRecria: true }, 'passo 2: a volta rodou e app ou worker foram trocados'],
+    [{ voltaSemImagem: true }, 'passo 2: a volta não repôs a imagem'],
+    [{ voltaSemCompose: true }, 'passo 2: a volta não repôs o Compose'],
+    [{ voltaNaoSobe: true }, 'passo 4h: a volta não trocou app e worker'],
+    [{ semMarca: true }, 'não reconheceu a fase 0'],
+  ])('reprova %o', (cfg, motivo) => {
+    const r = run({ cfg });
+    expect(r.out).toContain(motivo);
+    expect(r.out).toContain('passo 8 (limpeza): pass');
     expect(r.code).toBe(1);
   });
 
@@ -762,7 +867,7 @@ describe('fluxo completo', () => {
 
   it('o passo 6 pega o + 1 sozinho, mesmo com o 4h correto', () => {
     const r = run({
-      script: mutar('encerrar_sessoes f0 "passo 6"', 'SALTO=1 encerrar_sessoes f0 "passo 6"'),
+      script: mutar('encerrar_sessoes live "passo 6"', 'SALTO=1 encerrar_sessoes live "passo 6"'),
     });
     expect(r.out).toContain('passo 6: sessão da fase 1 continuou valendo após a volta');
     expect(r.out).toContain('4h_volta_automatica_para_edu81: pass');

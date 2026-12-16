@@ -7,6 +7,7 @@
 #         5 backup e ensaio de restauração (EDU-88/92) · 6 volta para a fase 0, com backup conferido ·
 #         7 reaplica a fase 1 · 8 limpeza
 # Três códigos: --prod-dir (fase 0), --mid-dir (até a EDU-81, sem a migração que fecha a cópia) e --new-dir (fase 1).
+# Publica como o deploy (EDU-151): a partir do passo 2, roda o publicar.sh e o deploy-guard.sh do código publicado.
 #
 # Saída: só pass/fail, contagens e tempos. Nunca senha, hash, 2FA, e-mail, nome real nem valor financeiro.
 # Códigos de saída: 0 não é usado enquanto houver passo pendente · 1 falha · 2 trava · 3 PARCIAL.
@@ -148,6 +149,15 @@ guard_not_production() {
   fecha_a_copia "$NEW_DIR" || block "--new-dir não tem a migração da EDU-82 (não é a fase 1)"
   codigo_confiavel --mid-dir "$MID_DIR"
   codigo_confiavel --new-dir "$NEW_DIR"
+  # Cada publicação e volta do ensaio roda os scripts do código que será publicado (EDU-151). Sem eles, não ensaia.
+  local opt script
+  for opt in --mid-dir --new-dir; do
+    dir="$MID_DIR"; [ "$opt" = --mid-dir ] || dir="$NEW_DIR"
+    for script in publicar.sh deploy-guard.sh; do
+      grep -qs GUARD_ENSAIO "$dir/scripts/$script" \
+        || block "$opt sem scripts/publicar.sh e scripts/deploy-guard.sh da EDU-151 (o ensaio publica como o deploy)"
+    done
+  done
   [ -f "$NEW_DIR/docker/backup/Dockerfile" ] || block "--new-dir sem docker/backup (falta a EDU-88)"
   # A publicação 1 sai com a mesma imagem de backup que o ensaio constrói de --new-dir.
   diff -rq "$MID_DIR/docker/backup" "$NEW_DIR/docker/backup" >/dev/null 2>&1 \
@@ -168,6 +178,7 @@ guard_not_production() {
     || block "projeto ($PROJECT) já possui contêineres; escolha outro nome"
   [ -z "$(docker volume ls -q --filter "label=com.docker.compose.project=${PROJECT}" 2>/dev/null)" ] \
     || block "projeto ($PROJECT) já possui volumes; escolha outro nome"
+  [[ "$PROJECT" == *ensaio* ]] || block "o nome do projeto precisa conter 'ensaio' (publicar.sh e deploy-guard.sh exigem)"
 
   if [ -n "$WORK_DIR_ARG" ]; then
     # A pasta é apagada no fim: só aceita uma que o próprio script cria.
@@ -197,7 +208,7 @@ guard_not_production() {
     || block "sobra de execução anterior: remova com 'docker rmi ${PROJECT}-app:mid'"
   [ -n "$NEW_IMAGE" ] || ! docker image inspect "${PROJECT}-app:new" >/dev/null 2>&1 \
     || block "sobra de execução anterior: remova com 'docker rmi ${PROJECT}-app:new'"
-  for img in "${PROJECT}-backup:fase0" "${PROJECT}-backup:new"; do
+  for img in "${PROJECT}-backup:fase0" "${PROJECT}-backup:new" "${PROJECT}-app:live" "${PROJECT}-app:previous"; do
     ! docker image inspect "$img" >/dev/null 2>&1 \
       || block "sobra de execução anterior: remova com 'docker rmi $img'"
   done
@@ -312,6 +323,7 @@ BACKUP_FASE0="${PROJECT}-backup:fase0"
 BACKUP_NOVO="${PROJECT}-backup:new"
 printf 'services:\n  backup:\n    image: ${ENS_BACKUP_IMAGE}\n' > "$WORK_DIR/backup-image.yml"
 
+# A publicação sobe o backup junto: o agendamento cai em 31/02 para só existir o dump que o ensaio pede.
 write_env() { # <etapa> <imagem> <imagem do backup>
   cat > "$WORK_DIR/$1/.env" <<EOF
 POSTGRES_USER=${ENS_PG_USER}
@@ -328,6 +340,7 @@ BACKUP_DIR=${WORK_DIR}/backups
 RCLONE_CONFIG_DIR=${WORK_DIR}/rclone
 RCLONE_REMOTE=
 BACKUP_AGE_RECIPIENT=
+BACKUP_CRON=0 0 31 2 *
 FINAH_IMAGE=$2
 ENS_BACKUP_IMAGE=$3
 EOF
@@ -337,8 +350,8 @@ write_env meio "$MID_IMAGE" "$BACKUP_NOVO"
 write_env f1 "$NEW_IMAGE" "$BACKUP_NOVO"
 
 # Confere o que o Compose de fato vai montar e publicar, sem imprimir valores.
-verify_rendered_isolation() {
-  local stage="$1" cfg verdict
+verify_rendered_isolation() { # <pasta> [etapa cujo Compose está nela]
+  local stage="$1" tipo="${2:-$1}" cfg verdict
   cfg="$(dc "$stage" --profile backfill config --format json 2>/dev/null)" || fail "docker compose config falhou ($stage)"
   verdict="$(printf '%s\n' "$cfg" | python3 -I -c '
 import json, os, sys
@@ -389,7 +402,7 @@ if stage != "f0":
         if set(bf.get("environment") or {}) - {"APP_DATABASE_URL", "PROVISIONER_DATABASE_URL", "TZ"}:
             erros.append("backfill recebe variável que não deveria")
 print("; ".join(erros))
-' "$PROJECT" "$WORK_DIR" "$ENS_APP_PORT" "$ENS_DB_PORT" "$stage")" || fail "não foi possível conferir o Compose renderizado ($stage)"
+' "$PROJECT" "$WORK_DIR" "$ENS_APP_PORT" "$ENS_DB_PORT" "$tipo")" || fail "não foi possível conferir o Compose renderizado ($stage)"
   [ -z "$verdict" ] || fail "isolamento do Compose ($stage): $verdict"
   if dc "$stage" config --services 2>/dev/null | grep -qx backfill; then
     fail "isolamento do Compose ($stage): backfill sobe sem pedir o perfil"
@@ -592,6 +605,60 @@ encerrar_sessoes() { # <etapa> <rótulo>
 }
 repor_sessoes() { mudar_versao_das_sessoes "$1" "$2" -; }
 
+# ── publicação e volta como no deploy (EDU-151) ──
+# Nada é copiado para cá: publicar.sh e deploy-guard.sh saem do código publicado (--mid-dir na publicação 1,
+# --new-dir na 2). `live` faz o papel de /opt/finah e `estado` o de /var/lib/finah-deploy.
+APP_TAG="${PROJECT}-app:live"
+PREV_TAG="${PROJECT}-app:previous"
+
+na_producao() { # <VAR=valor...> <comando>: roda em `live`, com ambiente limpo e no modo ensaio dos scripts
+  local docker_env=()
+  [ -z "${DOCKER_HOST:-}" ] || docker_env+=("DOCKER_HOST=$DOCKER_HOST")
+  [ -z "${DOCKER_CONTEXT:-}" ] || docker_env+=("DOCKER_CONTEXT=$DOCKER_CONTEXT")
+  (cd "$WORK_DIR/live" && env -i PATH="$PATH" HOME="${HOME:-/root}" ${docker_env[@]+"${docker_env[@]}"} \
+    GUARD_ENSAIO=1 GUARD_PROJECT="$PROJECT" "$@")
+}
+guarda() { # <pasta do código> <comando do deploy-guard.sh>
+  na_producao GUARD_IMAGE="$APP_TAG" GUARD_PREVIOUS_IMAGE="$PREV_TAG" \
+    bash "$1/scripts/deploy-guard.sh" "$2" "$WORK_DIR/live" "$WORK_DIR/estado" >"$WORK_DIR/guarda.log" 2>&1
+}
+# A mesma ordem do deploy.yml: guarda o Compose e a imagem no ar, envia a versão nova e roda o publicar.sh.
+# Devolve o código do publicar.sh: a etapa 2 espera falha.
+publicar() { # <pasta do código> <etapa: meio|f1>
+  local img="$MID_IMAGE"
+  [ "$2" = meio ] || img="$NEW_IMAGE"
+  guarda "$1" prepare-state || fail "publicação ($2): deploy-guard.sh prepare-state falhou"
+  docker tag "$APP_TAG" "$PREV_TAG" >/dev/null || fail "publicação ($2): não consegui guardar a imagem no ar"
+  [[ " ${BUILT_IMAGES[*]} " == *" $PREV_TAG "* ]] || BUILT_IMAGES+=("$PREV_TAG")
+  guarda "$1" start-publish || fail "publicação ($2): deploy-guard.sh start-publish falhou"
+  cp -- "$WORK_DIR/$2/docker-compose.yml" "$WORK_DIR/live/docker-compose.yml"
+  docker tag "$img" "$APP_TAG" >/dev/null || fail "publicação ($2): não consegui etiquetar a imagem nova"
+  verify_rendered_isolation live "$2"
+  : >"$WORK_DIR/migrate.log"
+  na_producao STATE_DIR="$WORK_DIR/estado" MIGRATE_LOG="$WORK_DIR/migrate.log" \
+    bash "$1/scripts/publicar.sh" --no-build >"$WORK_DIR/publicar.log" 2>&1
+}
+publicar_e_conferir() { # <pasta do código> <etapa>: publicação que tem que dar certo
+  publicar "$1" "$2" \
+    || fail "publicação ($2): publicar.sh falhou ($(grep -o 'migrate exit=[0-9]*' "$WORK_DIR/publicar.log" || echo 'antes do migrate'))"
+  wait_health
+  esperar_ops "$2"
+}
+# Religa app e worker sem o migrate, como manda o guia: a volta segue a mesma regra da publicação.
+religar() {
+  dc live up -d --no-build --no-deps app worker >/dev/null 2>&1 || fail "não consegui religar app e worker"
+  wait_health
+  esperar_ops live
+}
+# Contêiner no ar do serviço (vazio se não está rodando).
+cid_no_ar() { dc live ps -q "$1" 2>/dev/null | head -n 1; }
+id_imagem() { docker image inspect -f '{{.Id}}' "$1" 2>/dev/null; }
+exigir_volta() { # <rótulo>: depois do rollback, Compose e imagem da publicação 1
+  cmp -s "$WORK_DIR/live/docker-compose.yml" "$WORK_DIR/meio/docker-compose.yml" \
+    || fail "$1: a volta não repôs o Compose da publicação 1"
+  [ "$(id_imagem "$APP_TAG")" = "$(id_imagem "$MID_IMAGE")" ] || fail "$1: a volta não repôs a imagem da publicação 1"
+}
+
 # ── backup: os dumps ficam em $WORK_DIR/backups, o mesmo /backups do contêiner ──
 subir_backup() { # <etapa> <rótulo>
   dc "$1" up -d --no-build --no-deps --force-recreate backup >/dev/null 2>&1 || fail "$2: o serviço backup não subiu"
@@ -706,17 +773,44 @@ CUT_DATE="$(TZ=America/Sao_Paulo date +%F)"
 retrato f0 T0
 say "passo 1 (retrato na fase 0): pass (usuarios=$NUM_USERS tabelas=$(wc -l < "$WORK_DIR/contagens-T0" | tr -d '[:space:]'))"
 
+# Daqui em diante publica como o deploy. Ponto de partida: a produção de hoje, fase 0 no ar e marcada.
+mkdir "$WORK_DIR/live" "$WORK_DIR/estado"
+chmod 700 "$WORK_DIR/estado"
+write_env live "$APP_TAG" "$BACKUP_NOVO"
+cp -- "$WORK_DIR/backup-image.yml" "$WORK_DIR/live/docker-compose.override.yml"
+cp -- "$WORK_DIR/f0/docker-compose.yml" "$WORK_DIR/live/docker-compose.yml"
+docker tag "$OLD_IMAGE" "$APP_TAG" >/dev/null || fail "não consegui etiquetar a imagem da fase 0"
+BUILT_IMAGES+=("$APP_TAG")
+guarda "$MID_DIR" mark || fail "deploy-guard.sh mark falhou na fase 0"
+[ -f "$WORK_DIR/estado/fase0-aplicada" ] || fail "o deploy-guard.sh não reconheceu a fase 0 no ponto de partida"
+
 # ─────────────────────────── 2. trava da migração que fecha a cópia ───────────────────────────
-subir meio
+publicar_e_conferir "$MID_DIR" meio
+guarda "$MID_DIR" mark || fail "passo 2: deploy-guard.sh mark falhou depois da publicação 1"
 login_todos edu81 2
-if TRAP_OUT="$(dc f1 run --rm --no-deps -T migrate </dev/null 2>&1)"; then
+# Publicação 2 antes da hora: o migrate falha, app e worker não são trocados e a volta não toca neles (EDU-151).
+CID_APP="$(cid_no_ar app)"; CID_WORKER="$(cid_no_ar worker)"
+[ -n "$CID_APP" ] && [ -n "$CID_WORKER" ] || fail "passo 2: app ou worker fora do ar antes da publicação"
+exigir_mesmos_containers() { # <o que aconteceu>
+  [ "$(cid_no_ar app)" = "$CID_APP" ] && [ "$(cid_no_ar worker)" = "$CID_WORKER" ] \
+    || fail "passo 2: $1 e app ou worker foram trocados"
+}
+if publicar "$NEW_DIR" f1; then
   fail "passo 2: a migração da fase 1 passou antes da cópia das contas"
 fi
+TRAP_OUT="$(cat "$WORK_DIR/migrate.log")"
 grep -q 'banco central recusada' <<<"$TRAP_OUT" || fail "passo 2: migrate falhou por outro motivo"
 saida_limpa "$TRAP_OUT" || fail "passo 2: a saída da migração recusada expôs dado sensível"
+exigir_mesmos_containers "o migrate falhou"
+wait_health
+home_abriu "$WORK_DIR/jar-edu81-1" || fail "passo 2: o app parou de atender depois do migrate que falhou"
+guarda "$NEW_DIR" rollback || fail "passo 2: a volta (deploy-guard.sh rollback) falhou"
+exigir_volta "passo 2"
+exigir_mesmos_containers "a volta rodou"
+wait_health
 [ "$(contar meio "$CENTRAL_DB" "select count(*) from public.central_meta where key = 'backfill_closed'")" = 0 ] \
   || fail "passo 2: a cópia foi fechada apesar da recusa"
-say "passo 2 (migracao recusada antes da copia): pass"
+say "passo 2 (migracao recusada antes da copia): pass (app e worker nao trocados; volta sem tocar neles)"
 
 # ─────────────────────────── 3. cópia das contas (EDU-81) ───────────────────────────
 if [ ${#TITULAR[@]} -gt 0 ]; then
@@ -745,7 +839,7 @@ say "passo 3 (copia das contas): pass (conferir=IGUAL contas=$NUM_USERS schema_v
 
 # ─────────────────────────── 4. corte para o central ───────────────────────────
 T_INI="$(date +%s)"
-subir f1
+publicar_e_conferir "$NEW_DIR" f1
 TEMPO_CORTE="$(( $(date +%s) - T_INI ))"
 # A publicação 2 pode trazer migração nova: a Família tem que sair na versão da imagem da fase 1.
 exigir_versao_da_imagem f1 "passo 4"
@@ -826,8 +920,8 @@ home_abriu "$JAR1" || fail "passo 4f: sessão não voltou após o desbloqueio"
 say "  4f_bloqueios: pass"
 say "  4g_provisioner: PENDENTE (EDU-87)"
 
-# 4h: a publicação da EDU-82 falhou e o deploy voltou sozinho para a EDU-81 (versão do meio). Essa volta
-# não encerra sessões; quem faz é o SQL abaixo, com app e worker parados, antes de religar (adendo A1/A2).
+# 4h: a publicação da EDU-82 falhou depois da troca e o deploy voltou sozinho para a EDU-81 (versão do meio). Essa
+# volta não roda o migrate nem encerra sessões; quem encerra é o SQL abaixo, com app e worker parados (adendo A1/A2).
 # Antes, ainda na fase 1, sobe a versão da sessão no central (o que "sair de todos" faz) e emite o cookie de
 # prova: só ele pega o salto errado.
 sql f1 "$CENTRAL_DB" 'update public.accounts set session_version = session_version + 1;' >/dev/null \
@@ -837,13 +931,19 @@ for n in $(seq 1 "$NUM_USERS"); do
     || fail "passo 4h: o cookie da etapa 4 continuou valendo no central depois de subir a versão"
 done
 login_todos novo 5
-subir meio
+CID_APP="$(cid_no_ar app)"; CID_WORKER="$(cid_no_ar worker)"
+guarda "$NEW_DIR" rollback || fail "passo 4h: a volta automática (deploy-guard.sh rollback) falhou"
+exigir_volta "passo 4h"
+[ "$(cid_no_ar app)" != "$CID_APP" ] && [ "$(cid_no_ar worker)" != "$CID_WORKER" ] \
+  || fail "passo 4h: a volta não trocou app e worker"
+wait_health
+esperar_ops meio
 # Controle: sem o SQL o cookie da etapa 4 ainda vale na versão do meio; senão a prova seguinte não prova nada.
 for n in $(seq 1 "$NUM_USERS"); do
   home_abriu "$WORK_DIR/jar-fase1-$n" || fail "passo 4h: controle falhou (cookie já recusado antes do SQL)"
 done
-encerrar_sessoes meio "passo 4h"
-subir meio
+encerrar_sessoes live "passo 4h"
+religar
 for n in $(seq 1 "$NUM_USERS"); do
   for jar in "jar-fase1-$n" "jar-novo-$n"; do
     [[ "$(cookie_home "$WORK_DIR/$jar")" == 30* ]] || fail "passo 4h: sessão da fase 1 continuou valendo após a volta para a EDU-81"
@@ -854,7 +954,8 @@ igual_ao_t0 meio T4H
 say "  4h_volta_automatica_para_edu81: pass"
 # Só no ensaio: devolve users ao valor de antes do 4h, para o passo 6 provar o salto sozinho.
 repor_sessoes f1 "passo 4h"
-subir f1
+publicar_e_conferir "$NEW_DIR" f1
+guarda "$NEW_DIR" mark || fail "passo 4h: deploy-guard.sh mark falhou"
 for n in $(seq 1 "$NUM_USERS"); do
   home_abriu "$WORK_DIR/jar-novo-$n" || fail "passo 4h: o cookie novo não voltou a valer na fase 1 (o central não mudou)"
 done
@@ -876,13 +977,17 @@ say "passo 5 (backup e restauracao): pass (tabelas_central=$N_TABELAS saldos_fam
 # ─────────────────────────── 6. volta para a fase 0 ───────────────────────────
 # O cookie de prova (jar-novo) foi emitido no 4h, depois de subir a versão do central: com `+ 1` ele voltaria a valer.
 T_INI="$(date +%s)"
-subir f0
+dc live stop app worker >/dev/null 2>&1 || fail "passo 6: não consegui parar app e worker"
+cp -- "$WORK_DIR/f0/docker-compose.yml" "$WORK_DIR/live/docker-compose.yml"
+docker tag "$OLD_IMAGE" "$APP_TAG" >/dev/null || fail "passo 6: não consegui voltar a imagem da fase 0"
+verify_rendered_isolation live f0
+religar
 # Controle: sem o SQL o cookie da etapa 4 ainda vale na fase 0; senão a prova seguinte não prova nada.
 for n in $(seq 1 "$NUM_USERS"); do
   home_abriu "$WORK_DIR/jar-fase1-$n" || fail "passo 6: controle falhou (cookie já recusado antes do SQL)"
 done
-encerrar_sessoes f0 "passo 6"
-subir f0
+encerrar_sessoes live "passo 6"
+religar
 for n in $(seq 1 "$NUM_USERS"); do
   for jar in "jar-fase1-$n" "jar-novo-$n"; do
     [[ "$(cookie_home "$WORK_DIR/$jar")" == 30* ]] || fail "passo 6: sessão da fase 1 continuou valendo após a volta"
@@ -912,7 +1017,7 @@ say "  6b_imagem_de_backup_da_fase0: pass"
 say "passo 6 (volta para a fase 0): pass tempo_volta_s=${TEMPO_VOLTA}"
 
 # ─────────────────────────── 7. reaplica a fase 1 ───────────────────────────
-subir f1
+publicar_e_conferir "$NEW_DIR" f1
 login_todos reaplicado 8
 DML="$(sql f1 "$ENS_PG_DB" "
 do \$\$

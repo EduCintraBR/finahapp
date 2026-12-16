@@ -20,6 +20,7 @@ A fase 1 passa o login das contas para um banco central (`finah_central`). Este 
    - **fase 1** (ex.: `/root/finah-ensaio/fase1`): a fase 1 completa.
 5. Espaço livre em disco: ao menos 2x o tamanho do banco + 1 GB, mais os dois builds.
 6. `python3` instalado na VPS.
+   Além disso, `meio` e `fase1` precisam ter `scripts/publicar.sh` e `scripts/deploy-guard.sh` (`EDU-151`); sem eles o ensaio recusa.
 7. Rodar longe da meia-noite de São Paulo: a data de corte dos totais é fixada no início.
 
 ## Como rodar
@@ -32,6 +33,8 @@ sudo bash /root/finah-ensaio/fase1/scripts/ensaio-fase-1.sh \
   --mid-dir /root/finah-ensaio/meio \
   --new-dir /root/finah-ensaio/fase1
 ```
+
+**O ensaio publica como o deploy (`EDU-151`).** Depois do retrato da fase 0, as duas publicações e a volta automática rodam o `publicar.sh` e o `deploy-guard.sh` do próprio código ensaiado (`meio` na publicação 1, `fase1` na 2), numa pasta que faz o papel de `/opt/finah`: o `migrate` roda primeiro, com a versão anterior no ar, e `app` e `worker` só são trocados se ele der certo. A volta não roda o `migrate`. Nada desses dois scripts é copiado para o ensaio. O agendamento do backup fica desligado no ensaio.
 
 Opções úteis:
 
@@ -47,6 +50,8 @@ Antes de criar qualquer pasta, volume ou contêiner, o script sai com código `2
 
 - o projeto for reservado (`finah`, `finah-prod`, `finah-dev`, `prod`, `production`), igual ao `name:` do Compose de produção, de um contêiner da produção, ou já existir;
 - faltar uma das três versões de código, ou elas estiverem na etapa errada;
+- `--mid-dir` ou `--new-dir` não tiver o `publicar.sh` e o `deploy-guard.sh` com modo de ensaio;
+- o nome do projeto não contiver `ensaio`;
 - a pasta temporária já existir, tiver `..` ou ficar dentro de uma pasta de produção ou de código;
 - uma porta colidir com as da produção, ou uma etiqueta de imagem for de produção ou já existir;
 - as pastas `--mid-dir` e `--new-dir` não forem clones limpos do `root` (ver os pré-requisitos);
@@ -73,17 +78,17 @@ Enquanto houver passo pendente, o script nunca sai com `0`.
 | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
 | 0     | Travas                                                                                                                                                                                                                                | pronto              |
 | 1     | Fase 0 com a cópia do dump; usuários trocados por dados de teste; login com 2FA; retrato T0 (contagens por tabela e hash dos saldos)                                                                                                  | pronto              |
-| 2     | Aplicar a fase 1 sem copiar as contas tem que ser **recusado**                                                                                                                                                                        | pronto              |
+| 2     | Publicação 1 como no deploy. Depois, publicação 2 antes da cópia: o `migrate` é **recusado**, `app` e `worker` não são trocados e a volta repõe imagem e Compose sem tocar neles                                                      | pronto              |
 | 3     | Versão do meio: com empate, a cópia sem `--titular` é recusada sem gravar; cópia das contas, `--conferir` igual, segunda rodada sem mudar nada; `migrate` de novo, `schema_version` igual à versão da imagem e `--conferir` outra vez | pronto              |
 | 4a    | Depois da fase 1, a cópia das contas é recusada sem gravar                                                                                                                                                                            | pronto              |
 | 4b/4c | Login pelo banco central; totais iguais a T0; guarda uma sessão da fase 1                                                                                                                                                             | pronto              |
 | 4d    | `app` e `worker` sem credencial privilegiada                                                                                                                                                                                          | pronto              |
 | 4e    | Banco central fora do ar: login e sessão recusados (a prova falha se o login for aceito); ao religar, saúde, worker e geração diária ok                                                                                               | pronto              |
 | 4f    | Conta bloqueada recusada; Família bloqueada recusada também nas telas `/` e `/lancamentos`                                                                                                                                            | pronto              |
-| 4h    | Volta automática `fase 1 → meio` (EDU-81): app e worker parados, salto nas sessões, cookie da fase 1 recusado, login novo, totais iguais a T0                                                                                         | pronto              |
+| 4h    | Volta automática `fase 1 → meio` (EDU-81) depois da troca, sem `migrate`; depois app e worker parados, salto nas sessões, cookie da fase 1 recusado, login novo, totais iguais a T0                                                   | pronto              |
 | 4g    | Criação de uma Família de teste pelo `provisioner`                                                                                                                                                                                    | pendente (`EDU-87`) |
 | 5     | Backup do banco central e da Família 1 com a imagem da fase 1, cada um na sua pasta e com retrato, sem envio externo; `ensaio.sh` restaura os dois                                                                                    | pronto              |
-| 6     | Volta para a fase 0 (app e worker parados, salto nas sessões, só então sobe a fase 0); sessão da fase 1 recusada; login novo; totais iguais a T0; backup conferido                                                                    | pronto              |
+| 6     | Volta para a fase 0 pelo plano manual, sem `migrate` (app e worker parados, salto nas sessões, só então religa); sessão da fase 1 recusada; login novo; totais iguais a T0; backup conferido                                          | pronto              |
 | 7     | Reaplica a fase 1 na cópia (login só com código de recuperação, ver abaixo): login, escrita no banco, geração diária, totais iguais, `nginx` igual                                                                                    | pronto              |
 | 8     | Limpeza (roda também quando um passo falha)                                                                                                                                                                                           | pronto              |
 
@@ -114,10 +119,16 @@ Nunca rode isso com o projeto de produção.
 
 O dev recebe os PRs um a um. O banco de dev vem do seed, com os dois usuários criados no mesmo instante: a cópia só roda com `--titular` (`EDU-148`). Depois que a `EDU-81` e a `EDU-148` forem publicadas no dev, e **antes** de juntar a `EDU-82` na `dev`, rode na VPS de dev:
 
+Primeiro rode só a linha `read`, digite o e-mail do titular e tecle Enter (assim ele não fica no histórico do terminal). Depois, no mesmo terminal:
+
+```bash
+read -r TITULAR
+```
+
 ```bash
 cd /opt/finah-dev
-docker compose -p finah-dev --profile backfill run --rm backfill --titular '<e-mail do titular>'
-docker compose -p finah-dev --profile backfill run --rm backfill --conferir --titular '<e-mail do titular>'
+docker compose -p finah-dev --profile backfill run --rm backfill --titular "$TITULAR"
+docker compose -p finah-dev --profile backfill run --rm backfill --conferir --titular "$TITULAR"
 ```
 
 Só siga se o `--conferir` mostrar `IGUAL` e o número de contas for igual ao de usuários. Sem a cópia, a migração da `EDU-82` é recusada e a publicação no dev falha.
@@ -141,11 +152,15 @@ Só depois do ensaio aprovado numa cópia real, com GO da Cibersecurity e ok esc
 3. Publicar a **publicação 1** (lista fechada, sua própria branch e commit a partir da `main`): `EDU-80`, `EDU-81`, `EDU-88`, `EDU-92`, `EDU-86a`, `EDU-116`, `EDU-124` (item 2), `EDU-134`, `EDU-135`, `EDU-136` e `EDU-148`. O login continua como está. O PR #213 não se junta na publicação 1: a `EDU-116` entra pelo #216.
 4. Copiar as contas e conferir. O comando depende do que o ensaio escreveu no passo 1:
    - `empate: não`: como abaixo, sem `--titular` (o titular é o usuário mais antigo).
-   - `empate: sim`: acrescentar `--titular '<e-mail do titular>'` à cópia e a **todos** os `--conferir` deste guia. A comparação não diferencia maiúsculas.
+   - `empate: sim`: acrescentar `--titular "$TITULAR"` à cópia e a **todos** os `--conferir` deste guia. A comparação não diferencia maiúsculas. Primeiro rodar só o `read`, digitar o e-mail do titular e Enter (não fica no histórico); depois, no mesmo terminal:
 
      ```bash
-     docker compose --profile backfill run --rm backfill --titular '<e-mail do titular>'
-     docker compose --profile backfill run --rm backfill --conferir --titular '<e-mail do titular>'
+     read -r TITULAR
+     ```
+
+     ```bash
+     docker compose --profile backfill run --rm backfill --titular "$TITULAR"
+     docker compose --profile backfill run --rm backfill --conferir --titular "$TITULAR"
      ```
 
    ```bash
@@ -199,10 +214,10 @@ Use se houver problema depois do passo 6 da janela.
 
    O número tem que ser igual ao de usuários. O SQL falhou ou o número não bate: **não subir** `app` nem `worker`.
 
-4. Só agora subir a fase 0 e conferir que o app subiu e que o login com senha e 2FA funciona:
+4. Só agora subir a fase 0 e conferir que o app subiu e que o login com senha e 2FA funciona. A volta **não roda o `migrate`** (`EDU-151`: o banco só anda para frente, e a subida da versão anterior não pode depender dele):
 
    ```bash
-   docker compose up -d --no-build --remove-orphans
+   docker compose up -d --no-build --no-deps --remove-orphans app worker
    ```
 
 5. **Rodar um backup e conferir** (a volta só termina com isto):
@@ -236,7 +251,7 @@ Depois, fazer o passo 5 do plano de volta (backup e conferência).
 O deploy volta sozinho para a versão anterior (a do meio, `EDU-81`). Essa volta **não encerra as sessões**, e a cópia das contas pode já estar fechada. O operador acompanha a publicação até o fim e segue:
 
 1. Conferir que a versão do meio está no ar.
-2. **Obrigatório:** parar `app` e `worker`, rodar o mesmo SQL do salto do plano de volta acima (`+ 1000000`), conferir que o número de linhas é igual ao de usuários e só então religar. SQL falhou: não religar.
+2. **Obrigatório:** parar `app` e `worker`, rodar o mesmo SQL do salto do plano de volta acima (`+ 1000000`), conferir que o número de linhas é igual ao de usuários e só então religar, sem o `migrate`: `docker compose up -d --no-build --no-deps app worker`. SQL falhou: não religar.
 3. Conferir o login com senha e código do aplicativo nas duas contas.
 4. Ninguém troca senha nem 2FA até nova decisão.
 5. Não publicar a `EDU-82` de novo sem passo aprovado pelo Arquiteto e pela Cibersecurity.
