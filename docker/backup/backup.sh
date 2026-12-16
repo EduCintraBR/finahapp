@@ -8,11 +8,15 @@
 # cópia off-site opcional via rclone copy (nunca sync/purge) e retenção remota por pasta (REMOTE_RETENTION_DAYS,
 # padrão 60 dias, piso rígido 14 dias, mantendo as 7 cópias mais novas, exigindo cópia < 48 h e --drive-use-trash=false).
 # A cópia off-site é SEMPRE cifrada com age para a chave pública BACKUP_AGE_RECIPIENT: o Drive/B2 só vê
-# arquivos .dump.age. A chave privada fica com o dono (fora da VPS). Sem a chave pública, nada é enviado.
+# arquivos .dump.age e .retrato.age. A chave privada fica com o dono (fora da VPS). Sem a chave pública, nada é enviado.
 # Rodar na mão: docker compose exec backup backup.sh
 #
 # Cada dump ganha ao lado um .retrato (contagens — e saldos para bancos de Família — do mesmo instante, 0600),
-# que o ensaio.sh confere. O retrato nunca sai da VPS e o dump continua valendo se ele falhar.
+# que o ensaio.sh confere. Em claro ele nunca sai da VPS (no off-site vai só o .retrato.age, apagado junto do dump)
+# e o dump continua valendo se ele falhar.
+#
+# As somas SHA-256 do .dump, do .dump.age e do .retrato.age ficam em <pasta do alvo>/somas/<db>-<data>-<hora>.sha256
+# (formato do sha256sum, 0600). Nunca vão para o off-site, são gravadas uma vez só e a retenção não as apaga.
 #
 # Status para a monitoria (BACKUP_STATUS_FILE, ex.: /ops-status/backup/backup-status.json, lido pelo GET /api/health/ops):
 #   {"status":"ok"|"error","timestamp":<epoch>,"offsite":"ok"|"skipped"|"error","last_ok":<epoch>|null}
@@ -20,8 +24,8 @@
 # Gravado de forma atômica (mktemp na própria pasta, só do root, + mv). "ok" só no fim, depois de todos os bancos
 # e do off-site quando RCLONE_REMOTE está definido; qualquer falha grava "error". last_ok guarda o último sucesso.
 #
-# Código de saída: 0 = tudo certo; 75 = dumps locais gerados, validados e cifrados, mas o envio/retenção off-site falhou
-# (o deploy avisa e segue); qualquer outro = sem backup confiável (o deploy para).
+# Código de saída: 0 = tudo certo; 75 = dumps locais gerados e validados (e cifrados, com off-site), mas falhou o
+# retrato cifrado, o envio/retenção off-site ou a gravação da soma (o deploy avisa e segue); qualquer outro = sem backup confiável (o deploy para).
 set -eu
 # Dumps, cópias cifradas e temporários só para o root (0600); o status é liberado para leitura logo abaixo.
 umask 077
@@ -39,8 +43,17 @@ REMOTE_FRESH_MAX_AGE=172800 # 48 horas em segundos
 CUR_DUMP_PARTIAL=""
 CUR_RETRATO_PARTIAL=""
 CUR_ENC_PARTIAL=""
+CUR_SOMA_PARTIAL=""
 CUR_PRUNE_TMP=""
 CUR_FILTER_TMP=""
+
+# O que o backup do alvo atual terminou de gerar (entra no arquivo de somas).
+FEITO_DUMP=""
+FEITO_ENC=""
+FEITO_RETRATO_ENC=""
+
+offsite_failed=0
+soma_failed=0
 
 failed_count=0
 failed_targets=""
@@ -57,11 +70,13 @@ cleanup_partials() {
   [ -z "$CUR_DUMP_PARTIAL" ] || rm -f "$CUR_DUMP_PARTIAL" "$CUR_DUMP_PARTIAL.ok"
   [ -z "$CUR_RETRATO_PARTIAL" ] || rm -f "$CUR_RETRATO_PARTIAL"
   [ -z "$CUR_ENC_PARTIAL" ] || rm -f "$CUR_ENC_PARTIAL"
+  [ -z "$CUR_SOMA_PARTIAL" ] || rm -f "$CUR_SOMA_PARTIAL"
   [ -z "$CUR_PRUNE_TMP" ] || rm -f "$CUR_PRUNE_TMP"
   [ -z "$CUR_FILTER_TMP" ] || rm -f "$CUR_FILTER_TMP"
   CUR_DUMP_PARTIAL=""
   CUR_RETRATO_PARTIAL=""
   CUR_ENC_PARTIAL=""
+  CUR_SOMA_PARTIAL=""
   CUR_PRUNE_TMP=""
   CUR_FILTER_TMP=""
 }
@@ -129,10 +144,10 @@ alvos="$(listar_alvos)"
 [ -n "$alvos" ] || { echo "[backup] ERRO: nenhum banco listado"; exit 1; }
 
 mkdir -p "$DIR" "$DIR/offsite"
-# Permissões explícitas a cada execução (além do umask 077): pastas 0700 e dumps/cópias/retratos 0600, só o root lê.
+# Permissões explícitas a cada execução (além do umask 077): pastas 0700 e dumps/cópias/retratos/somas 0600, só o root lê.
 # Também corrige dumps antigos que nasceram 0644. Só muda permissão: nada é apagado aqui.
 chmod 700 "$DIR" "$DIR/offsite"
-find "$DIR" -type f \( -name '*.dump' -o -name '*.dump.age' -o -name '*.retrato' \) ! -perm 600 -exec chmod 600 {} +
+find "$DIR" -type f \( -name '*.dump' -o -name '*.dump.age' -o -name '*.retrato' -o -name '*.retrato.age' -o -name '*.sha256' \) ! -perm 600 -exec chmod 600 {} +
 # Sobra de backup que morreu no meio (.partial com mais de 1 dia): a retenção não olha para ela.
 find "$DIR" -type f -name '*.partial' -mtime +0 -exec rm -f {} +
 
@@ -191,8 +206,23 @@ prune() { # prune <dir> <prefixo_banco> <quantos manter>
 
 pruneage() { # pruneage <dir> <prefixo_banco> <quantos manter>
   ls -1t "$1"/"$2"-*.dump.age 2>/dev/null | tail -n "+$(($3 + 1))" | while read -r old; do
-    rm -f "$old"
+    rm -f "$old" "${old%.dump.age}.retrato.age"
   done
+}
+
+# Somas (formato do sha256sum, só o nome do arquivo) do que este backup gerou. Fica fora de offsite/, que é o que sobe,
+# e nenhuma retenção a apaga: o Drive guarda cópias por mais tempo que o disco. Gravada uma vez só, já completa.
+gravar_somas() { # gravar_somas <subpasta>
+  _s_dir="$(alvo_caminho "$DIR" "$1")/somas"
+  mkdir -p "$_s_dir" && chmod 700 "$_s_dir" || return 1
+  _s_nome="$(basename "$FEITO_DUMP")"
+  CUR_SOMA_PARTIAL="$_s_dir/${_s_nome%.dump}.sha256.partial"
+  for _s_arq in "$FEITO_DUMP" "$FEITO_ENC" "$FEITO_RETRATO_ENC"; do
+    [ -n "$_s_arq" ] || continue
+    (cd "$(dirname "$_s_arq")" && sha256sum "$(basename "$_s_arq")") || return 1
+  done > "$CUR_SOMA_PARTIAL" || return 1
+  chmod 600 "$CUR_SOMA_PARTIAL" && mv "$CUR_SOMA_PARTIAL" "${CUR_SOMA_PARTIAL%.partial}" || return 1
+  CUR_SOMA_PARTIAL=""
 }
 
 # Cada passo checa erro explicitamente porque backup_banco é chamada em condição (if), onde POSIX sh ignora set -e.
@@ -272,11 +302,15 @@ SQL
     return 1
   fi
   CUR_DUMP_PARTIAL=""
+  FEITO_DUMP="$file"
 
   if [ "$dow" = "7" ]; then
     if ! cp "$file" "$weekly_dir/" || ! chmod 600 "$weekly_dir/$(basename "$file")"; then
       echo "[backup] ERRO: cópia semanal falhou ($alvo_id)"
       return 1
+    fi
+    if [ -f "$retrato" ] && { ! cp "$retrato" "$weekly_dir/" || ! chmod 600 "$weekly_dir/$(basename "$retrato")"; }; then
+      echo "[backup] aviso: não consegui copiar o retrato semanal ($alvo_id)"
     fi
     echo "[backup] cópia semanal criada ($alvo_id)"
   fi
@@ -302,11 +336,34 @@ SQL
       return 1
     fi
     CUR_ENC_PARTIAL=""
+    FEITO_ENC="$enc"
     if [ "$dow" = "7" ]; then
       if ! cp "$enc" "$offsite_weekly/" || ! chmod 600 "$offsite_weekly/$(basename "$enc")"; then
         echo "[backup] ERRO: cópia semanal off-site falhou ($alvo_id)"
         return 1
       fi
+    fi
+    # O retrato sobe só cifrado. Se ele falhar, é falha do off-site: o backup local e a cópia do dump seguem valendo.
+    if [ -f "$retrato" ]; then
+      renc="$offsite_daily/$(basename "$retrato").age"
+      CUR_ENC_PARTIAL="$renc.partial"
+      if age --encrypt --recipient "$BACKUP_AGE_RECIPIENT" --output "$renc.partial" "$retrato" &&
+        mv "$renc.partial" "$renc" &&
+        chmod 600 "$renc"; then
+        FEITO_RETRATO_ENC="$renc"
+        if [ "$dow" = "7" ] &&
+          { ! cp "$renc" "$offsite_weekly/" || ! chmod 600 "$offsite_weekly/$(basename "$renc")"; }; then
+          echo "[backup] ERRO: cópia semanal do retrato cifrado falhou ($alvo_id)"
+          offsite_failed=$((offsite_failed + 1))
+          add_failed_target "$alvo_id"
+        fi
+      else
+        rm -f "$renc.partial"
+        echo "[backup] ERRO: cifra do retrato falhou ($alvo_id); o dump segue"
+        offsite_failed=$((offsite_failed + 1))
+        add_failed_target "$alvo_id"
+      fi
+      CUR_ENC_PARTIAL=""
     fi
     pruneage "$offsite_daily" "$db" "$KEEP_DAILY"
     pruneage "$offsite_weekly" "$db" "$KEEP_WEEKLY"
@@ -343,7 +400,8 @@ podar_remoto() { # podar_remoto <remote_norm> <subpasta> <alvo_id>
   fi
 
   _remote_dir="$(normalizar_remoto "$_r_base")/$_r_sub"
-  _list_raw="$(rclone lsf --config /config/rclone/rclone.conf --recursive --files-only --include "*.dump.age" --format "tsp" --separator "|" "$_remote_dir")" || {
+  # O retrato cifrado sai junto do dump dele e não conta nas 7 cópias nem na trava de 48 h.
+  _list_raw="$(rclone lsf --config /config/rclone/rclone.conf --recursive --files-only --include "*.dump.age" --include "*.retrato.age" --format "tsp" --separator "|" "$_remote_dir")" || {
     echo "[backup] ERRO: não consegui listar arquivos remotos ($_r_id)"
     return 1
   }
@@ -399,7 +457,7 @@ podar_remoto() { # podar_remoto <remote_norm> <subpasta> <alvo_id>
         return 1
         ;;
     esac
-    if ! rel_dump_age_valido "$_rel"; then
+    if ! rel_age_valido "$_rel"; then
       cleanup_partials
       echo "[backup] ERRO: caminho relativo inválido na listagem remota ($_r_id); poda abortada"
       return 1
@@ -417,11 +475,15 @@ podar_remoto() { # podar_remoto <remote_norm> <subpasta> <alvo_id>
         ;;
     esac
 
-    _total_files=$((_total_files + 1))
-    _age=$((_now_epoch - _ep))
-    if [ "$_size" -gt 0 ] && [ "$_age" -lt "$REMOTE_FRESH_MAX_AGE" ]; then
-      _fresh_found=1
-    fi
+    case "$_rel" in
+      *.dump.age)
+        _total_files=$((_total_files + 1))
+        _age=$((_now_epoch - _ep))
+        if [ "$_size" -gt 0 ] && [ "$_age" -lt "$REMOTE_FRESH_MAX_AGE" ]; then
+          _fresh_found=1
+        fi
+        ;;
+    esac
     printf '%s|%s\n' "$_ep" "$_rel" >> "$CUR_PRUNE_TMP"
 
     IFS='
@@ -437,21 +499,27 @@ podar_remoto() { # podar_remoto <remote_norm> <subpasta> <alvo_id>
     return 1
   fi
 
-  if [ "$_total_files" -le "$REMOTE_MIN_KEEP" ]; then
-    cleanup_partials
-    echo "[backup] retenção remota $_r_id: 0 arquivo(s) apagado(s) ($_total_files cópia(s) protegida(s))"
-    return 0
-  fi
-
+  # Retrato: sai quando venceu e nenhum dump de mesmo nome vai ficar (inclusive o que já ficou sem dump).
   _eligible="$(LC_ALL=C sort -t'|' -k1,1nr -k2,2r "$CUR_PRUNE_TMP" | awk -F'|' -v now="$_now_epoch" -v min_age="$_min_age_sec" -v keep="$REMOTE_MIN_KEEP" '
-    { n = $2; sub(/.*\//, "", n); if (!(n in ordem)) ordem[n] = ++total }
-    ordem[n] > keep && (now - $1) >= min_age { print $2 }
+    { n = $2; sub(/.*\//, "", n) }
+    n ~ /\.dump\.age$/ {
+      if (!(n in ordem)) ordem[n] = ++total
+      if (ordem[n] > keep && (now - $1) >= min_age) print $2
+      else fica[n] = 1
+      next
+    }
+    { sub(/\.retrato\.age$/, ".dump.age", n); quando[$2] = $1; dump_de[$2] = n }
+    END { for (r in quando) if (!(dump_de[r] in fica) && (now - quando[r]) >= min_age) print r }
   ')"
   rm -f "$CUR_PRUNE_TMP"
   CUR_PRUNE_TMP=""
 
   if [ -z "$_eligible" ]; then
-    echo "[backup] retenção remota $_r_id: 0 arquivo(s) apagado(s)"
+    if [ "$_total_files" -le "$REMOTE_MIN_KEEP" ]; then
+      echo "[backup] retenção remota $_r_id: 0 arquivo(s) apagado(s) ($_total_files cópia(s) protegida(s))"
+    else
+      echo "[backup] retenção remota $_r_id: 0 arquivo(s) apagado(s)"
+    fi
     return 0
   fi
 
@@ -524,11 +592,21 @@ for linha in $alvos; do
     familia) _l_id="${_l_sub#households/}" ;;
     *) _l_id=legado ;;
   esac
+  FEITO_DUMP=""
+  FEITO_ENC=""
+  FEITO_RETRATO_ENC=""
   if backup_banco "$_l_tipo" "$_l_db" "$_l_sub" "$_l_id"; then
     ok_count=$((ok_count + 1))
     offsite_targets="${offsite_targets:+$offsite_targets$_nl}$_l_tipo $_l_sub $_l_id"
   else
     local_failed=$((local_failed + 1))
+    add_failed_target "$_l_id"
+  fi
+  # Uma gravação só, depois da cifra. Vale mesmo se um passo posterior ao dump falhou: ele fica com a linha do que há.
+  if [ -n "$FEITO_DUMP" ] && ! gravar_somas "$_l_sub"; then
+    cleanup_partials
+    echo "[backup] aviso: não consegui gravar a soma de conferência ($_l_id); o backup local vale"
+    soma_failed=$((soma_failed + 1))
     add_failed_target "$_l_id"
   fi
   IFS='
@@ -538,7 +616,6 @@ done
 set +f
 IFS="$_old_ifs"
 
-offsite_failed=0
 if [ -n "$REMOTE_NORM" ]; then
   if [ "$ok_count" -gt 0 ]; then
     _o_ifs="$IFS"
@@ -598,7 +675,7 @@ if [ -n "$REMOTE_NORM" ]; then
       offsite=ok
     fi
   else
-    offsite_failed=1
+    offsite_failed=$((offsite_failed + 1))
   fi
 fi
 
@@ -610,6 +687,11 @@ fi
 if [ "$offsite_failed" -gt 0 ]; then
   # 75 (EX_TEMPFAIL) é fixo: os códigos do próprio rclone (1 a 10) se confundiriam com os dos outros comandos.
   echo "[backup] ERRO: o envio ou a retenção off-site falhou; os backups locais estão preservados em $DIR"
+  exit 75
+fi
+
+if [ "$soma_failed" -gt 0 ]; then
+  echo "[backup] ERRO: faltou gravar soma de conferência; os backups locais estão preservados em $DIR"
   exit 75
 fi
 
