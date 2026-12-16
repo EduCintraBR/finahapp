@@ -1,11 +1,132 @@
 # Partes comuns do restore.sh e do ensaio.sh: abrir o dump num banco novo e comparar com o retrato do backup (.retrato).
-# Carregado com ".", depois do banco-novo.sh e com BIN_DIR definido.
+# Carregado com ".", depois do banco-novo.sh e com BIN_DIR e say() definidos.
 
-# Único ponto dos scripts que restaura um dump. Sem arquivo, lê o dump da entrada padrão.
-# A saída é descartada e o servidor não registra o erro (panic): a mensagem do pg_restore pode citar um valor da linha.
+# O dump é aberto e lido por um papel temporário, sem superusuário, criado só para esta execução (EDU-153):
+#   abrir_papel → criar_banco_fechado <banco> "$papel" → como_papel <comando>… → entregar_banco <banco> ou descartar_papel
+# O superusuário só cria, entrega e apaga o banco e o papel. Sem o papel, a restauração para.
+PAPEL_MODELO='^finah_restauracao_[0-9a-f]{16}$'
+papel="" # preenchido enquanto o papel desta execução existe
+vigia_pid=""
+
+aleatorio() { # aleatorio <bytes>: hexadecimal, falha se vier curto
+  _a="$(od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n')" && [ "${#_a}" -eq $(($1 * 2)) ] && printf '%s' "$_a"
+}
+
+# Superusuário: SQL por -c ou pela entrada padrão (a senha do papel só passa por ela, nunca pelos argumentos).
+# O servidor não registra o comando e o search_path não depende do banco restaurado.
+psql_admin() { # psql_admin <banco> [-c <sql>]...
+  _pa_db="$1"
+  shift
+  PGOPTIONS='-c search_path=pg_catalog -c client_min_messages=warning -c log_statement=none -c log_duration=off -c log_min_duration_statement=-1 -c log_min_error_statement=panic -c track_activities=off' \
+    psql -X -q -tA -v ON_ERROR_STOP=1 -d "$_pa_db" "$@"
+}
+
+# Cria o papel, ainda sem login. A conexão que o cria é a "vigia": fica aberta, com o nome do papel no application_name,
+# enquanto este processo (ou um pg_restore dele) tiver o descritor 8. Se a execução morrer de qualquer jeito, a vigia cai
+# e a execução seguinte sabe que o papel sobrou.
+abrir_papel() {
+  _ap="$(aleatorio 8)" && _ap_dir="$(mktemp -d)" || return 1
+  papel="finah_restauracao_$_ap"
+  mkfifo "$_ap_dir/ida" "$_ap_dir/volta" || {
+    rm -rf "$_ap_dir"
+    papel=""
+    return 1
+  }
+  (
+    export PGAPPNAME="$papel"
+    psql_admin postgres
+  ) < "$_ap_dir/ida" > "$_ap_dir/volta" 2>/dev/null 3<&- 9>&- &
+  vigia_pid=$!
+  exec 8> "$_ap_dir/ida" 7< "$_ap_dir/volta"
+  rm -rf "$_ap_dir"
+  # log_min_*: só o superusuário muda. O erro de um dump pode citar um valor da linha, e não vai para o log do servidor.
+  (
+    cat >&8 <<SQL
+create role "$papel" nologin nosuperuser nocreatedb nocreaterole noinherit noreplication nobypassrls connection limit 2;
+alter role "$papel" set log_min_messages = panic;
+alter role "$papel" set log_min_error_statement = panic;
+\\echo pronto
+SQL
+  ) 2>/dev/null || true
+  _ap=""
+  IFS= read -r _ap <&7 || true
+  exec 7<&-
+  [ "$_ap" = pronto ]
+}
+
+bloquear_papel() { # tira o login e a senha e encerra o que ainda estiver conectado com o papel
+  psql_admin postgres -c "alter role \"$papel\" nologin password null" \
+    -c "select pg_terminate_backend(pid, 5000) from pg_stat_activity where usename = '$papel'" >/dev/null 2>&1
+}
+
+# Roda um comando com login próprio do papel: senha nova a cada uso, que só este comando recebe e que deixa de valer
+# quando ele termina (ou em 15 minutos, para novos logins).
+como_papel() { # como_papel <comando> [argumentos]
+  _cp_senha="$(aleatorio 32)" || return 1
+  printf "select format('alter role %%I login password %%L valid until %%L', '%s', '%s', now() + interval '15 minutes') \\gexec\n" \
+    "$papel" "$_cp_senha" | psql_admin postgres >/dev/null 2>&1 || return 1
+  _cp_code=0
+  (
+    export PGUSER="$papel" PGPASSWORD="$_cp_senha"
+    unset _cp_senha
+    "$@"
+  ) || _cp_code=$?
+  _cp_senha=""
+  bloquear_papel || return 1
+  return "$_cp_code"
+}
+
+soltar_vigia() {
+  papel=""
+  [ -n "$vigia_pid" ] || return 0
+  (printf '\\q\n' >&8) 2>/dev/null || true
+  exec 8>&-
+  wait "$vigia_pid" 2>/dev/null || true
+  vigia_pid=""
+}
+
+# Fim com sucesso: banco e objetos passam para o finah_provisioner e o papel some, tudo ou nada.
+entregar_banco() { # entregar_banco <banco>
+  bloquear_papel || return 1
+  psql_admin postgres -c "alter database \"$1\" reset all" >/dev/null 2>&1 || return 1
+  psql_admin "$1" -c "begin" -c "reassign owned by \"$papel\" to finah_provisioner" -c "drop owned by \"$papel\"" \
+    -c "drop role \"$papel\"" -c "commit" >/dev/null 2>&1 || return 1
+  soltar_vigia
+}
+
+# Fim com falha, ou ensaio: depois que o banco foi apagado, apaga o papel.
+descartar_papel() {
+  [ -n "$papel" ] || { soltar_vigia; return 0; }
+  _dp_code=0
+  psql_admin postgres -c "select pg_terminate_backend(pid, 5000) from pg_stat_activity where usename = '$papel'" \
+    -c "drop role if exists \"$papel\"" >/dev/null 2>&1 || _dp_code=1
+  soltar_vigia
+  return "$_dp_code"
+}
+
+# Papéis de execuções que morreram: apaga o banco que ficou com o papel (nunca terminou de ser conferido) e o papel.
+# Quem ainda tem a vigia (aberta pelo superusuário, e não pelo próprio papel) está em andamento e fica como está.
+limpar_sobras_de_papel() { # limpar_sobras_de_papel <bancos em uso, que nunca são apagados>
+  _ls_papeis="$(psql_admin postgres -c "select r.rolname from pg_roles r where r.rolname ~ '$PAPEL_MODELO' and not exists (select 1 from pg_stat_activity a where a.application_name = r.rolname and a.usename = current_user)" 2>/dev/null)" || return 1
+  _ls_code=0
+  for _ls_papel in $_ls_papeis; do
+    _ls_bancos="$(psql_admin postgres -c "select d.datname from pg_database d join pg_roles r on r.oid = d.datdba where r.rolname = '$_ls_papel'" 2>/dev/null)" || { _ls_code=1; continue; }
+    _ls_ok=1
+    for _ls_db in $_ls_bancos; do
+      case " $(printf '%s' "$1" | tr '\n' ' ') " in *" $_ls_db "*) _ls_ok=0; continue ;; esac
+      nome_de_banco_valido "$_ls_db" && ! banco_reservado "$_ls_db" &&
+        psql_admin postgres -c "drop database if exists \"$_ls_db\" with (force)" >/dev/null 2>&1 &&
+        say "o banco \"$_ls_db\", de uma execução interrompida, foi apagado" || _ls_ok=0
+    done
+    [ "$_ls_ok" = 1 ] && psql_admin postgres -c "drop role if exists \"$_ls_papel\"" >/dev/null 2>&1 || _ls_code=1
+  done
+  return "$_ls_code"
+}
+
+# Único ponto dos scripts que restaura um dump, sempre com o papel temporário. Sem arquivo, lê o dump da entrada padrão.
+# A saída é descartada: a mensagem do pg_restore pode citar um valor da linha.
 restaurar_dump() { # restaurar_dump <banco> [arquivo.dump]
-  PGOPTIONS='-c log_min_messages=panic -c log_min_error_statement=panic' \
-    pg_restore --no-owner --no-privileges --exit-on-error --dbname="$1" ${2:+"$2"} >/dev/null 2>&1
+  como_papel pg_restore --no-owner --no-privileges --exit-on-error --dbname="$1" ${2:+"$2"} >/dev/null 2>&1
 }
 
 ler_retrato() { # ler_retrato <arquivo.retrato>: define retrato_data, retrato_tipo e retrato_sql (1 = incompleto, 2 = tipo inválido)
@@ -22,9 +143,9 @@ ler_retrato() { # ler_retrato <arquivo.retrato>: define retrato_data, retrato_ti
 
 # Compara o banco restaurado com o retrato já lido por ler_retrato. Devolve 1 se algo difere e 2 se não deu para ler o banco.
 # Tabelas: nome e contagem. Saldos (só nas Famílias): só quantos conferem (nenhum valor nem identificador vai para o log).
-# Os saldos lidos ficam só na memória do script, sem arquivo temporário.
+# Os saldos lidos ficam só na memória do script, sem arquivo temporário. Quem lê também é o papel temporário.
 comparar_com_retrato() { # comparar_com_retrato <prefixo> <rotulo> <banco> <arquivo.retrato>
-  _restaurado="$(psql -X -q -tA -v ON_ERROR_STOP=1 -v data="$retrato_data" -d "$3" -f "$retrato_sql" 2>/dev/null)" || return 2
+  _restaurado="$(como_papel psql -X -q -tA -v ON_ERROR_STOP=1 -v data="$retrato_data" -d "$3" -f "$retrato_sql" 2>/dev/null)" || return 2
   printf '%s\n' "$_restaurado" | awk -v prefixo="[$1] $2" -v tipo="$retrato_tipo" '
     NF == 0 || $1 == "data" || $1 == "tipo" { next }
     { k = $1 " " $2; if (!(k in seen)) { seen[k] = 1; keys[++n] = k } }

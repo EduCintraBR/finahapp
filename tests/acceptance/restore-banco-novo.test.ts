@@ -5,6 +5,8 @@ import path from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { psqlDoPapel } from './psql-papel';
+
 // Roda o restore.sh e o ensaio.sh reais com psql e pg_restore falsos, que só anotam as chamadas.
 // O efeito no Postgres de verdade é conferido no scripts/compose-smoke.sh.
 
@@ -44,7 +46,7 @@ case "$*" in
   *has_database_privilege*) echo "\${ABERTO:-f}" ;;
   *pg_database_size*) echo 1000 ;;
   *retrato.sql*) echo "tabela public.users 2" ;;
-  *"count(*)"*) echo 2 ;;
+  *"count(*)"*) echo 2 ;;${psqlDoPapel('$LOG.sql')}
 esac`,
   );
   stub('pg_restore', 'echo "pg_restore $*" >> "$LOG"');

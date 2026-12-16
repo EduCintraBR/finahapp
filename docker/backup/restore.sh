@@ -150,6 +150,9 @@ case " $(printf '%s' "$bancos_ativos" | tr '\n' ' ') " in
   *" $target "*) echo "[restore] o destino não pode ser um banco em uso ($target)"; exit 1 ;;
 esac
 
+limpar_sobras_de_papel "$bancos_ativos" ||
+  say "AVISO: não consegui limpar a sobra de uma restauração interrompida (esta continua)"
+
 # O create database também recusaria, mas aqui a mensagem diz o que fazer.
 existe="$(psql -X -tAq -v ON_ERROR_STOP=1 -d postgres -c "select exists (select 1 from pg_catalog.pg_database d where d.datname = '$target')")" ||
   fail "não consegui conferir se o banco \"$target\" já existe"
@@ -281,6 +284,12 @@ case "$src" in
   *) [ -z "$soma_dump" ] || conferir_soma "$soma_dump" "$src" ;;
 esac
 
+# Os objetos restaurados ficam com o finah_provisioner, nunca com o superusuário.
+tem_provisioner="$(psql -X -tAq -v ON_ERROR_STOP=1 -d postgres -c "select exists (select 1 from pg_catalog.pg_roles where rolname = 'finah_provisioner')")" ||
+  fail "não consegui conferir os papéis do banco"
+[ "$tem_provisioner" = t ] ||
+  fail "o papel finah_provisioner não existe neste servidor: rode antes o serviço migrate (docker compose run --rm migrate). Nada foi restaurado"
+
 WORK=""
 soma_pid=""
 criado=0 # só vira 1 depois que este script criou o banco: nenhum outro é apagado
@@ -297,6 +306,7 @@ finish() {
       say "ERRO: não consegui apagar o banco \"$target\", criado nesta execução: apague à mão"
     fi
   fi
+  descartar_papel || say "ERRO: não consegui apagar o papel temporário: a próxima restauração apaga"
   exit "$code"
 }
 trap finish EXIT
@@ -308,7 +318,8 @@ restaurar_fluxo() {
 }
 
 say "$origem → banco novo \"$target\""
-criar_banco_fechado "$target" || fail "não consegui criar o banco \"$target\""
+abrir_papel || fail "não consegui criar o papel temporário da restauração"
+criar_banco_fechado "$target" "$papel" || fail "não consegui criar o banco \"$target\""
 criado=1
 
 restaurou=0
@@ -335,8 +346,6 @@ case "$src" in
 esac
 [ "$restaurou" = 0 ] || fail "falhou: o dump não restaurou (arquivo cortado ou corrompido, ou chave errada)"
 
-banco_fechado "$target" || fail "falhou: o banco \"$target\" ficou aberto para PUBLIC ou finah_admin"
-
 if [ "$sem_retrato" = 0 ]; then
   code_retrato=0
   comparar_com_retrato restore "$target" "$target" "$retrato" || code_retrato=$?
@@ -345,6 +354,12 @@ if [ "$sem_retrato" = 0 ]; then
     1) fail "falhou: o banco restaurado é diferente do retrato do backup" ;;
     *) fail "falhou: não consegui ler o banco restaurado" ;;
   esac
+fi
+
+entregar_banco "$target" || fail "falhou: não consegui passar o banco \"$target\" para o finah_provisioner"
+banco_fechado "$target" || fail "falhou: o banco \"$target\" ficou aberto para PUBLIC ou finah_admin"
+
+if [ "$sem_retrato" = 0 ]; then
   say "ok: banco \"$target\" criado a partir de $nome e igual ao retrato do backup"
 else
   say "ok: banco \"$target\" criado a partir de $nome, SEM comparar com o retrato"

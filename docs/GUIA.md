@@ -250,7 +250,7 @@ O ensaio da VPS não prova que a cópia do Drive abre com a sua chave. A cada 3 
 
 ### Restaurar
 
-O `restore.sh` nunca toca num banco que já existe, em uso ou não. Para testar o último backup do central num banco novo: `docker compose exec backup restore.sh latest:finah_central finah_central_restore` (ou `latest:<household_id>` para uma Família específica). O banco que ele cria (e o do ensaio) nasce do `template0` e fechado para `PUBLIC` e `finah_admin`. Como escolher o nome e apagar um teste antigo: comandos no começo de [Backup](#backup).
+O `restore.sh` nunca toca num banco que já existe, em uso ou não. Para testar o último backup do central num banco novo: `docker compose exec backup restore.sh latest:finah_central finah_central_restore` (ou `latest:<household_id>` para uma Família específica). O banco que ele cria (e o do ensaio) nasce do `template0` e fechado para `PUBLIC` e `finah_admin`. A restauração usa um papel temporário do Postgres (`finah_restauracao_…`), que some no fim; o banco e tudo o que há nele ficam com o `finah_provisioner`. Se uma execução for interrompida à força, a seguinte apaga o papel e o banco incompleto que sobraram. Servidor novo, ainda sem o `finah_provisioner`: rode antes `docker compose run --rm migrate`, senão o `restore.sh` para com esse aviso e não cria nada. Como escolher o nome e apagar um teste antigo: comandos no começo de [Backup](#backup).
 
 **Restaurar de verdade** (desastre): restaure num banco novo, confira e só então troque os nomes. O banco antigo fica guardado como `finah_antes`.
 

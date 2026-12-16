@@ -15,6 +15,8 @@ import path from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { psqlDoPapel } from './psql-papel';
+
 // Roda o restore.sh real com psql, pg_restore e age de mentira. Os "bancos" são arquivos em bancos/: o dump falso traz as
 // linhas do retrato, então restaurar e comparar mexem em conteúdo de verdade. O pg_restore falso ACEITA dump cortado, de
 // propósito: quem tem que perceber o corte é o restore.sh. Postgres, age e busybox de verdade: scripts/compose-smoke.sh.
@@ -82,12 +84,13 @@ case "$*" in
   *to_regclass*) echo 1 ;;
   *"from public.households"*) echo "${HH}|hh_familia_a" ;;
   *has_database_privilege*) echo f ;;
-  *retrato.sql*) cat "$RAIZ/bancos/$banco" ;;
+  *retrato.sql*) cat "$RAIZ/bancos/$banco" ;;${psqlDoPapel('$RAIZ/status/sql')}
 esac`,
   );
   stub(
     'pg_restore',
     `echo "pg_restore $*" >> "$RAIZ/status/chamadas"
+echo "$PGUSER $PGPASSWORD" >> "$RAIZ/status/logins"
 for a; do case "$a" in --dbname=*) banco="\${a#--dbname=}" ;; -*) ;; *) arquivo="$a" ;; esac; done
 if [ -n "\${arquivo:-}" ]; then dump="$(cat "$arquivo")"; else dump="$(cat)"; fi
 procurar-marcas
@@ -324,6 +327,38 @@ describe('restore.sh: só banco novo, sem chave no disco e com prova do conteúd
     expect(ilegivel.code).toBe(1);
     expect(ilegivel.out).toContain('não traz uma soma válida');
     expect(existsSync(s.banco('hh_alterado'))).toBe(false);
+  });
+
+  it('papel temporário: senha nova a cada execução, que não passa por argumento, saída nem arquivo (EDU-153)', () => {
+    const s = sandbox();
+    const rodadas = ['hh_um', 'hh_dois'].map((destino) => s.run([s.dump, destino]));
+    const logins = readFileSync(path.join(s.dir, 'status/logins'), 'utf8').trim().split('\n');
+    expect(logins).toHaveLength(2);
+    expect(new Set(logins).size).toBe(2);
+    for (const [i, login] of logins.entries()) {
+      expect(login).toMatch(/^finah_restauracao_[0-9a-f]{16} [0-9a-f]{64}$/);
+      const [papel, senha] = login.split(' ') as [string, string];
+      const { code, out, calls } = rodadas[i]!;
+      expect(code).toBe(0);
+      expect(calls).toContain(`owner "${papel}"`);
+      expect(calls).not.toContain(senha);
+      expect(out).not.toContain(senha);
+    }
+    expect(readdirSync(path.join(s.dir, 'tmp'))).toEqual([]);
+  });
+
+  it('papel temporário: sem ele ou sem o finah_provisioner, para antes de criar o banco e não usa o superusuário (EDU-153)', () => {
+    const s = sandbox();
+    for (const [env, mensagem] of [
+      [{ SEM_PAPEL: '1' }, 'não consegui criar o papel temporário'],
+      [{ TEM_PROVISIONER: 'f' }, 'o papel finah_provisioner não existe neste servidor'],
+    ] as const) {
+      const res = s.run([s.dump, 'hh_novo'], '', env);
+      expect(res.code).toBe(1);
+      expect(res.out).toContain(mensagem);
+      expect(res.calls).not.toContain('create database');
+      expect(res.calls).not.toContain('pg_restore');
+    }
   });
 
   it('só um ponto dos scripts restaura dump', () => {
