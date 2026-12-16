@@ -40,7 +40,8 @@ Agora não há runner, não há `rsync` nem comando livre: quem tem a chave só 
 
 ## 1. Tailscale: tag e ACL
 
-No painel do Tailscale → **Access controls**, inclua no policy file (ajuste ao que já existe):
+No painel do Tailscale → **Access controls**, inclua no policy file (ajuste ao que já existe). As regras somam:
+substitua a regra ampla existente, não apenas acrescente a nova.
 
 ```jsonc
 {
@@ -49,7 +50,7 @@ No painel do Tailscale → **Access controls**, inclua no policy file (ajuste ao
   },
   "hosts": {
     "finah-dev": "<ip-tailnet-do-servidor-de-dev>",
-    // um nome para cada aparelho (e outro para o IPv6, se houver)
+    // um nome para cada aparelho (e outro para o IPv6, se houver: ponha também esse nome em src)
     "meu-celular": "<ip-tailnet-do-celular>",
     "meu-pc": "<ip-tailnet-do-pc>",
   },
@@ -64,7 +65,8 @@ No painel do Tailscale → **Access controls**, inclua no policy file (ajuste ao
 ```
 
 Regra de acesso amplo sempre com **origem por aparelho** (um nome em `hosts` para cada um), nunca `*`, grupo ou
-usuário.
+usuário. Só aparelhos pessoais entram na lista, nunca servidor. Ao trocar ou registrar de novo um aparelho, atualize
+o endereço em `hosts`.
 
 **Tailscale SSH desligado no servidor de dev.** O Tailscale SSH atende a porta 22 da tailnet sem passar pelo `sshd`
 e, portanto, sem o forced command. No servidor de dev:
