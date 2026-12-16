@@ -80,7 +80,7 @@ describe('isolamento entre duas Famílias (EDU-90)', () => {
       const achados = vestigios(B, resposta);
       // Texto, id e valor, no HTML e nas propriedades: sem isso, "não achei marcador de B" não prova nada.
       for (const lugar of ['resposta', 'propriedades']) {
-        for (const marca of ['ZZB-cartao', 'ZZB-compra', B.ids.cartao, 'valor 924019', 'valor 765431']) {
+        for (const marca of ['ZZB-cartao', 'ZZB-compra', B.ids.cartao, 'valor 2924021', 'valor 765431']) {
           expect(achados).toContain(`${lugar}: ${marca}`);
         }
       }

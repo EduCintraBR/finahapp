@@ -26,10 +26,28 @@ const CASA_TODA = [
   'dosagem',
 ];
 
+/** Calculados na hora, e não gravados: só o número exato mostra que a soma é de quem abriu. */
+const TOTAIS_DO_INICIO = [
+  'saldoAtual',
+  'previsto',
+  'saiu',
+  'aPagar',
+  'gastoMensal',
+  'gastoBruto',
+  'limiteDisponivel',
+  'saldoDaCarteira',
+] as const satisfies ChaveDeValor[];
+
 const CASOS: CasoPagina[] = [
   app('(inicio)', {
-    mostra: ['conta', 'cartao', 'livre', 'salario', 'gasto', 'boleto', 'luz', 'renda', 'emprestimo', 'vale'],
-    mostraValores: ['salario', 'gasto', 'limiteLivre', 'credito', 'divida', 'orcamento'],
+    mostra: [
+      ...['conta', 'cartao', 'livre', 'loja', 'salario', 'gasto', 'boleto', 'luz', 'renda', 'emprestimo'],
+      'vale',
+    ],
+    mostraValores: [
+      ...(['salario', 'gasto', 'renda', 'limiteLivre', 'credito', 'divida', 'orcamento'] as const),
+      ...TOTAIS_DO_INICIO,
+    ],
     podeMudar: GERACAO,
   }),
   app('ajustes', { mostra: ['conta'], mostraDoCentral: ['pessoa'], mostraValores: ['saldo'] }),
@@ -38,7 +56,7 @@ const CASOS: CasoPagina[] = [
   app('beneficios/[id]', {
     parametros: { id: 'vale' },
     mostra: ['vale', 'operadora', 'carteira', 'mercado'],
-    mostraValores: ['credito', 'carteira', 'mercado'],
+    mostraValores: ['credito', 'carteira', 'mercado', 'saldoDaCarteira'],
     podeMudar: GERACAO,
   }),
   app('beneficios/[id]', {
@@ -52,16 +70,34 @@ const CASOS: CasoPagina[] = [
   listaDeCartoes,
   paginaDoCartao,
   paginaDoCartaoRepetido,
+  {
+    ...paginaDoCartao,
+    nome: 'crediário',
+    parametros: { id: 'loja' },
+    mostra: ['loja', 'geladeira'],
+  },
   app('cartoes/[id]/em-andamento', { parametros: { id: 'cartao' }, mostra: ['cartao', 'pessoa', 'conjuge'] }),
+  app('cartoes/[id]/em-andamento', { nome: 'crediário', parametros: { id: 'loja' }, mostra: ['loja'] }),
   app('cartoes/[id]/importar', { parametros: { id: 'cartao' }, mostra: ['cartao', 'fatura.ofx'] }),
   app('cartoes/compras/[planId]', {
     parametros: { planId: 'plano' },
     mostra: ['compra', 'cartao', 'categoria', 'pessoa'],
     mostraValores: ['compra'],
   }),
+  app('cartoes/compras/[planId]', {
+    nome: 'crediário, com os juros',
+    parametros: { planId: 'compraNaLoja' },
+    mostra: ['geladeira', 'loja'],
+    mostraValores: ['compraNaLoja', 'lojaSemJuros'],
+  }),
   app('cartoes/faturas/[invoiceId]', {
     parametros: { invoiceId: 'fatura' },
     mostra: ['cartao', 'compra', 'categoria'],
+  }),
+  app('cartoes/faturas/[invoiceId]', {
+    nome: 'crediário',
+    parametros: { invoiceId: 'faturaDaLoja' },
+    mostra: ['loja', 'geladeira', 'categoria'],
   }),
   app('cartoes/novo', { semDadoDaFamilia: FORMULARIO_VAZIO }),
   app('casa', { mostra: ['produto', 'local', 'casa-categoria'] }),
@@ -80,7 +116,7 @@ const CASOS: CasoPagina[] = [
     consulta: { categoria: 'categoriaCasa' },
     mostra: ['produto', 'repetido-produto', 'casa-categoria'],
   }),
-  app('casa/etiquetas', { consulta: { lote: 'lote' }, mostra: ['produto', 'embalagem'] }),
+  app('casa/etiquetas', { consulta: { lote: 'lote' }, mostra: ['produto', 'embalagem', '01'] }),
   app('casa/locais', { mostra: ['local'] }),
   app('casa/lotes/[id]', {
     parametros: { id: 'lote' },
@@ -218,6 +254,11 @@ const CASOS: CasoPagina[] = [
     mostra: ['cartao', 'pessoa', 'conjuge'],
   }),
   app('lancamentos/novo', {
+    nome: 'crediário',
+    consulta: { tipo: { fixo: 'cartao' }, cartao: 'loja' },
+    mostra: ['loja'],
+  }),
+  app('lancamentos/novo', {
     nome: 'benefício',
     consulta: { tipo: { fixo: 'beneficio' }, carteira: 'carteira' },
     mostra: ['vale', 'carteira'],
@@ -228,11 +269,15 @@ const CASOS: CasoPagina[] = [
     mostra: ['pessoa', 'conjuge'],
   }),
   app('mais', { semDadoDaFamilia: SO_LINKS }),
-  app('orcamentos', { mostra: ['categoria'], mostraValores: ['orcamento'], podeMudar: GERACAO }),
+  app('orcamentos', {
+    mostra: ['categoria'],
+    mostraValores: ['orcamento', 'gastoMensal'],
+    podeMudar: GERACAO,
+  }),
   app('orcamentos/[id]', {
     parametros: { id: 'orcamento' },
     mostra: ['categoria'],
-    mostraValores: ['orcamento'],
+    mostraValores: ['orcamento', 'gastoMensal'],
     podeMudar: GERACAO,
   }),
   app('relatorios', { repassaConsulta: true, mostra: ['categoria'] }),
@@ -269,9 +314,9 @@ const CASOS: CasoPagina[] = [
   ...(
     [
       ['entrou', ['salario', 'receita-categoria'], ['salario']],
-      ['saiu', ['gasto', 'categoria'], ['gasto']],
+      ['saiu', ['gasto', 'categoria'], ['gasto', 'saiu']],
       ['a-receber', ['renda', 'receita-categoria'], ['renda']],
-      ['a-pagar', ['boleto', 'luz', 'categoria'], ['boleto', 'luz']],
+      ['a-pagar', ['boleto', 'luz', 'categoria'], ['boleto', 'luz', 'aPagar']],
     ] satisfies [string, string[], ChaveDeValor[]][]
   ).map(([tipo, mostra, mostraValores]) =>
     app('resumo/[tipo]', {
@@ -284,7 +329,7 @@ const CASOS: CasoPagina[] = [
   ),
   app('resumo/previsto', {
     mostra: ['conta', 'cartao', 'livre', 'boleto', 'luz', 'renda', 'categoria'],
-    mostraValores: ['saldo', 'boleto', 'luz', 'renda'],
+    mostraValores: ['saldo', 'boleto', 'luz', 'renda', 'saldoAtual', 'previsto'],
     podeMudar: GERACAO,
   }),
   { arquivo: 'src/app/login/page.tsx', semDadoDaFamilia: 'fora da sessão: pede só e-mail e senha' },

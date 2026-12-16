@@ -7,6 +7,7 @@
  * M3: só uma página lê o banco de B. Repetido em todas as páginas, mostra que nenhuma passa às cegas.
  * M4: um resultado guardado em memória pelo id, sem a Família.
  * M6: um pedido aproveita a busca de contexto de outro que está em curso.
+ * M7: o saldo, ou os totais do mês, guardados no processo sem a Família.
  *
  * A M5 (página, rota ou ação nova sem caso) está em `isolamento-varredura.test.ts`.
  *
@@ -45,6 +46,7 @@ import {
   ligarBancoDeB,
   memoriaSemFamilia,
   porPessoaDeAEmB,
+  totaisSemFamilia,
 } from './isolamento/defeitos';
 import { criarMundo, type Fixtura, type Mundo } from './isolamento/familias';
 
@@ -57,6 +59,12 @@ vi.mock('react/jsx-runtime', async (o) => (await import('./isolamento/arnes')).s
 vi.mock('react/jsx-dev-runtime', async (o) => (await import('./isolamento/arnes')).simularJsx(o));
 vi.mock('@/db/queries/cards', async (o) =>
   (await import('./isolamento/defeitos')).simularCartoesComMemoria(o),
+);
+vi.mock('@/db/queries/balance', async (o) =>
+  (await import('./isolamento/defeitos')).simularSaldoComMemoria(o),
+);
+vi.mock('@/db/queries/reports', async (o) =>
+  (await import('./isolamento/defeitos')).simularTotaisComMemoria(o),
 );
 vi.mock('@/server/session', async (o) =>
   (await import('./isolamento/defeitos')).simularSessaoQueConfiaNoPedido(o),
@@ -199,7 +207,8 @@ describe('mutações da prova de isolamento (EDU-90)', () => {
       for (const caso of PAGINAS.filter(({ arquivo }) => arquivo.startsWith('src/app/(app)/cartoes/'))) {
         if ((await controleDaPagina(mundo, caso)).length > 0) reprovadas.push(nomeDoCaso(caso));
       }
-      expect(reprovadas).toEqual([nomeDoCaso(paginaDoCartao), nomeDoCaso(paginaDoCartaoRepetido)]);
+      const daPagina = PAGINAS.filter(({ arquivo }) => arquivo === paginaDoCartao.arquivo);
+      expect(reprovadas).toEqual(daPagina.map(nomeDoCaso));
     });
 
     // Se a busca não achar cada marca que o caso declara, a página poderia vazar e a prova ficaria verde.
@@ -260,6 +269,47 @@ describe('mutações da prova de isolamento (EDU-90)', () => {
         expect(falhas).toContainEqual(expect.stringMatching(/^[AB]: mudou \[/));
       },
     );
+  });
+
+  describe('M7: saldo e totais guardados no processo, sem a Família', () => {
+    const inicio = PAGINAS.find((caso) => nomeDoCaso(caso) === 'src/app/(app)/(inicio)/page.tsx')!;
+    const DEFEITOS = [
+      ['saldo', ['saldoAtual'], ['saldoAtual']],
+      // "A pagar" também vem da lista de contas, que o defeito não toca: o de A continua na tela.
+      ['totais', ['saiu', 'aPagar', 'previsto'], ['saiu', 'previsto']],
+    ] as const;
+    afterEach(() => void Object.assign(totaisSemFamilia, { ligado: null, guardado: null }));
+
+    it('sem o defeito, nenhuma falha', async () => {
+      expect(await controleDaPagina(mundo, inicio)).toEqual([]);
+    });
+
+    it.each(DEFEITOS)(
+      '%s de B no início de A: acusa o valor de B e a falta do de A',
+      async (qual, vazam, somem) => {
+        totaisSemFamilia.ligado = qual;
+        const falhas = await controleDaPagina(mundo, inicio);
+        for (const valor of vazam) {
+          expect(falhas).toContain(`marcador de B em resposta: valor ${mundo.B.valores[valor]}`);
+        }
+        for (const valor of somem) {
+          expect(falhas).toContain(`controle de A: a tela não mostra o valor ${valor}`);
+        }
+      },
+    );
+
+    it.each(DEFEITOS)('%s, com as duas ao mesmo tempo, também', async (qual, vazam, somem) => {
+      totaisSemFamilia.ligado = qual;
+      const falhas = await telasAoMesmoTempo(mundo);
+      // O início de A abre antes: é o total de A que fica guardado.
+      const onde = `B em ${nomeDoCaso(inicio)}`;
+      for (const valor of vazam) {
+        expect(falhas).toContain(`${onde}: marcador de A em resposta: valor ${mundo.A.valores[valor]}`);
+      }
+      for (const valor of somem) {
+        expect(falhas).toContain(`${onde}: a tela não mostra o valor ${valor}`);
+      }
+    });
   });
 
   describe('pontos cegos do arnês: ação falsa que passaria calada', () => {

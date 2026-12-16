@@ -101,6 +101,9 @@ type ChaveGerada =
   | 'local'
   | 'morador'
   | 'lote'
+  | 'loja'
+  | 'compraNaLoja'
+  | 'faturaDaLoja'
   // Partidas das ações: cada uma precisa de uma linha no estado certo.
   | 'categoriaLivre'
   | 'categoriaArquivada'
@@ -142,7 +145,10 @@ const VALORES = {
     limite: 121_001,
     limiteLivre: 133_013,
     limiteRepetido: 147_011,
+    limiteLoja: 151_007,
     compra: 1_999,
+    compraNaLoja: 2_111,
+    lojaSemJuros: 1_907,
     gasto: 2_003,
     salario: 3_011,
     boleto: 1_009,
@@ -159,10 +165,13 @@ const VALORES = {
   },
   B: {
     saldo: 98_101_103,
-    limite: 924_019,
+    limite: 2_924_021,
     limiteLivre: 812_011,
     limiteRepetido: 873_017,
+    limiteLoja: 883_013,
     compra: 765_431,
+    compraNaLoja: 757_019,
+    lojaSemJuros: 747_011,
     gasto: 701_009,
     salario: 711_001,
     boleto: 721_003,
@@ -178,7 +187,40 @@ const VALORES = {
     conferencia: 831_023,
   },
 } as const;
-export type ChaveDeValor = keyof (typeof VALORES)['A'];
+type Valores = Record<keyof (typeof VALORES)['A'], number>;
+
+/** Compras iguais nas duas Famílias: têm o valor de uma linha dos arquivos importados. */
+const DEBITO = 1_700;
+const MERCEARIA = 3_022;
+/** Pago da fatura do cartão. */
+const PAGO: Record<Letra, number> = { A: 107, B: 10_711 };
+
+/**
+ * O que cada Família tem que ver de saldo e de total em `AGORA`, depois da geração do dia (EDU-90). A conta é feita aqui,
+ * pelas fórmulas canônicas do CLAUDE.md, e nunca com funções do app: um total guardado sem a Família não é nenhum dos
+ * valores gravados, e só o número exato o denuncia.
+ */
+function calcular(v: Valores, pago: number) {
+  const saldoAtual = v.saldo + v.salario + v.emprestimo - v.gasto - DEBITO - pago;
+  // A fatura do cartão e a do crediário vencem em novembro.
+  const aPagar = v.boleto + v.luz;
+  const gastoMensal = v.gasto + DEBITO + v.boleto + v.luz + v.mercado;
+  return {
+    saldoAtual,
+    saiu: v.gasto + DEBITO + pago,
+    aPagar,
+    previsto: saldoAtual + v.renda - aPagar,
+    gastoMensal,
+    gastoBruto: gastoMensal + v.compra + MERCEARIA + v.assinatura + v.compraNaLoja,
+    limiteDisponivel: v.limite - v.compra - MERCEARIA - v.assinatura + pago,
+    saldoDaCarteira: v.carteira + v.credito - v.mercado,
+  };
+}
+export type ChaveDeValor = keyof Valores | keyof ReturnType<typeof calcular>;
+const ESPERADOS: Record<Letra, Record<ChaveDeValor, number>> = {
+  A: { ...VALORES.A, ...calcular(VALORES.A, PAGO.A) },
+  B: { ...VALORES.B, ...calcular(VALORES.B, PAGO.B) },
+};
 
 const maiorDivisorComum = (a: number, b: number): number => (b === 0 ? a : maiorDivisorComum(b, a % b));
 
@@ -189,6 +231,7 @@ export type Fixtura = {
   ids: Record<Chave, string>;
   /** Tudo que só existe nesta Família: textos (`ZZA…` ou `ZZB…`), e-mails, banco e ids próprios. */
   marcadores: string[];
+  /** gravados e calculados: cada um só vale para esta Família */
   valores: Record<ChaveDeValor, number>;
   /** O que só a pessoa desta Família sabe, com o hash ou o segredo cifrado no central. */
   acesso: Acesso;
@@ -413,11 +456,15 @@ async function preencher(letra: Letra, superSql: postgres.Sql, urlDoApp: string)
   const reais = (centavos: number) =>
     `${Math.floor(centavos / 100)},${String(centavos % 100).padStart(2, '0')}`;
   const ids = {} as Record<Chave, string>;
+  const etiquetas: string[] = [];
   const numeros = Object.values(valores);
   numeros.forEach((um, i) => {
     const outro = numeros.slice(i + 1).find((n) => maiorDivisorComum(um, n) !== 1);
     if (outro) throw new Error(`Fixture: os valores ${um} e ${outro} têm divisor comum.`);
   });
+  const esperados = LETRAS.flatMap((l) => Object.values(ESPERADOS[l]));
+  const repetido = esperados.find((n, i) => esperados.indexOf(n) !== i);
+  if (repetido) throw new Error(`Fixture: o valor ${repetido} não diz de quem é.`);
 
   /** Troca o id gerado pelo fixo, na linha e na auditoria dela. Só serve antes de outra linha apontar para ela. */
   async function fixar(tabela: string, chave: ChaveFixa, gerado: string): Promise<string> {
@@ -529,7 +576,7 @@ async function preencher(letra: Letra, superSql: postgres.Sql, urlDoApp: string)
       ctx,
       cardPurchaseInput.parse({
         cardId: ids.cartao,
-        amount: '30,22',
+        amount: reais(MERCEARIA),
         installments: 1,
         description: texto('mercearia'),
         categoryId: ids.categoria,
@@ -540,6 +587,28 @@ async function preencher(letra: Letra, superSql: postgres.Sql, urlDoApp: string)
       SELECT id FROM invoice_items WHERE installment_plan_id = ${naFatura.planId}
     `;
     ids.itemNaFatura = item!.id;
+
+    const loja = {
+      kind: 'STORE_CREDIT',
+      name: texto('loja'),
+      limitTotal: reais(valores.limiteLoja),
+      firstDueDays: '40',
+      closeBeforeDays: '7',
+    };
+    ids.loja = (await createCard(ctx, cardInput.parse(loja))).id;
+    const naLoja = {
+      cardId: ids.loja,
+      amount: reais(valores.compraNaLoja),
+      originalAmount: reais(valores.lojaSemJuros),
+      installments: 3,
+      description: texto('geladeira'),
+      categoryId: ids.categoria,
+      date: '2026-10-15',
+      notes: texto('nota-da-loja'),
+    };
+    const compraNaLoja = await createCardPurchase(ctx, cardPurchaseInput.parse(naLoja));
+    ids.compraNaLoja = compraNaLoja.planId;
+    ids.faturaDaLoja = compraNaLoja.invoiceId;
 
     await preencherConta();
     await preencherMesSeguinte();
@@ -609,7 +678,10 @@ async function preencher(letra: Letra, superSql: postgres.Sql, urlDoApp: string)
     });
     ids.remedio = (await createStockProduct(ctx, remedio)).id;
     const caixa = { productId: ids.remedio, packages: '2', packageName: 'Caixa', entryDate: '2026-10-12' };
-    ids.caixa = (await addStockLot(ctx, stockLotInput.parse(caixa))).id;
+    const loteDaCaixa = await addStockLot(ctx, stockLotInput.parse(caixa));
+    ids.caixa = loteDaCaixa.id;
+    // O código da etiqueta vem do nome do produto: `ZZA-01`.
+    etiquetas.push(lote.code, loteDaCaixa.code);
 
     /** Lançamentos da conta, empréstimo, orçamento e conferência de saldo. */
     async function preencherConta() {
@@ -635,10 +707,10 @@ async function preencher(letra: Letra, superSql: postgres.Sql, urlDoApp: string)
       await lancar('boleto', { paid: false, date: '2026-10-27', paymentMethod: 'BOLETO' });
 
       // Mesmo valor e dia de uma linha do extrato importado: dá para conciliar as duas.
-      await lancar('debito', { amount: '17,00', date: '2026-10-02', paymentMethod: 'DEBIT' });
+      await lancar('debito', { amount: reais(DEBITO), date: '2026-10-02', paymentMethod: 'DEBIT' });
 
       const pagamento = {
-        amount: letra === 'A' ? '1,07' : '107,11',
+        amount: reais(PAGO[letra]),
         date: '2026-10-20',
         paymentMethod: 'PIX',
       };
@@ -742,10 +814,10 @@ async function preencher(letra: Letra, superSql: postgres.Sql, urlDoApp: string)
         if (linhas.length !== 1) throw new Error(`Fixture: ${linhas.length} linhas de ${centavos}.`);
         return linhas[0]!.id;
       };
-      ids.linhaDaFatura = await linha(ids.faturaImportada, -3022);
+      ids.linhaDaFatura = await linha(ids.faturaImportada, -MERCEARIA);
       ids.linhaDaFaturaNova = await linha(ids.faturaImportada, -1200);
       ids.linhaDoPagamento = await linha(ids.faturaImportada, 5000);
-      ids.linhaDoExtrato = await linha(ids.extrato, -1700);
+      ids.linhaDoExtrato = await linha(ids.extrato, -DEBITO);
       ids.linhaDoExtratoNova = await linha(ids.extrato, -3613);
     }
   } finally {
@@ -766,6 +838,7 @@ async function preencher(letra: Letra, superSql: postgres.Sql, urlDoApp: string)
     ids,
     marcadores: [
       ...textos,
+      ...etiquetas,
       email,
       emailConjuge,
       BANCO[letra],
@@ -774,7 +847,7 @@ async function preencher(letra: Letra, superSql: postgres.Sql, urlDoApp: string)
       acesso.codigoDeRecuperacao,
       ...Object.values(ids).filter((id) => !repetidos.has(id)),
     ],
-    valores,
+    valores: ESPERADOS[letra],
     acesso,
   };
 }

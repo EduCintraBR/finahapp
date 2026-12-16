@@ -57,6 +57,35 @@ export async function simularCartoesComMemoria(original: () => Promise<object>) 
   return { ...real, listCardSummaries };
 }
 
+/** M7: guarda o saldo, ou os totais do mês, no processo: quem abre depois vê os de quem abriu antes. */
+export const totaisSemFamilia = {
+  ligado: null as 'saldo' | 'totais' | null,
+  guardado: null as Promise<unknown> | null,
+};
+
+/** Um número só, sem texto nem id da outra Família: é o valor exato que tem que acusar. */
+function guardarTotal<F extends (...args: never[]) => Promise<unknown>>(
+  qual: 'saldo' | 'totais',
+  real: F,
+): F {
+  return ((...args) => {
+    if (totaisSemFamilia.ligado !== qual) return real(...args);
+    return (totaisSemFamilia.guardado ??= real(...args));
+  }) as F;
+}
+
+/** Fábrica do `vi.mock('@/db/queries/balance')`. */
+export async function simularSaldoComMemoria(original: () => Promise<object>) {
+  const real = (await original()) as typeof import('@/db/queries/balance');
+  return { ...real, getAccountBalance: guardarTotal('saldo', real.getAccountBalance) };
+}
+
+/** Fábrica do `vi.mock('@/db/queries/reports')`. */
+export async function simularTotaisComMemoria(original: () => Promise<object>) {
+  const real = (await original()) as typeof import('@/db/queries/reports');
+  return { ...real, cashSummary: guardarTotal('totais', real.cashSummary) };
+}
+
 /** M2: o contexto aceita a Família e o banco que vieram no pedido. */
 export const familiaDoPedido = { ligada: false };
 

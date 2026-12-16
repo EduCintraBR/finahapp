@@ -13,7 +13,8 @@ export const GERACAO = [
 /** Lista sem id no caminho: é onde um resolvedor errado aparece sem nenhum id trocado. */
 export const listaDeCartoes: CasoPagina = {
   arquivo: 'src/app/(app)/cartoes/page.tsx',
-  mostra: ['cartao', 'livre', 'repetido-cartao'],
+  mostra: ['cartao', 'livre', 'repetido-cartao', 'loja'],
+  mostraValores: ['limiteDisponivel'],
   podeMudar: GERACAO,
 };
 
@@ -116,6 +117,26 @@ export const ACOES_DE_CARTOES: CasoAcao[] = [
     muda: ['audit_log', 'installment_plans', 'invoice_items', 'transactions'],
   },
   {
+    nome: 'crediário',
+    acao: cartoes('onboardingAction'),
+    formulario: (f) =>
+      formularioCom({
+        cardId: f.ids.loja,
+        categoryId: f.ids.categoria,
+        beneficiaryUserId: f.ids.conjuge,
+        description: novo(f, 'parcelado'),
+        total: '30,00',
+        installments: '3',
+        currentInstallment: '2',
+        purchaseDate: '2026-09-15',
+        currentInvoiceMonth: '2026-11',
+        currentInvoiceDue: '2026-11-24',
+      }),
+    idsDoEsquema: ['cardId', 'categoryId', 'beneficiaryUserId'],
+    destino: FATURA,
+    muda: ['audit_log', 'installment_plans', 'invoice_items', 'transactions'],
+  },
+  {
     acao: cartoes('editPurchaseAction'),
     formulario: (f) =>
       formularioCom({
@@ -154,6 +175,19 @@ export const ACOES_DE_CARTOES: CasoAcao[] = [
     formulario: (f) => formularioCom({ id: f.ids.fatura, closingDate: '2026-11-08', dueDate: '2026-11-17' }),
     idsDoEsquema: ['id'],
     muda: ['audit_log', 'invoices'],
+  },
+  {
+    nome: 'crediário, e as faturas seguintes',
+    acao: cartoes('invoiceDatesAction'),
+    formulario: (f) =>
+      formularioCom({
+        id: f.ids.faturaDaLoja,
+        closingDate: '2026-11-13',
+        dueDate: '2026-11-20',
+        applyToNext: 'on',
+      }),
+    idsDoEsquema: ['id'],
+    muda: ['audit_log', 'credit_cards', 'invoices'],
   },
   {
     acao: cartoes('anticipateAction'),
