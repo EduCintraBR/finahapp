@@ -8,6 +8,8 @@ PAPEL_MODELO='^finah_restauracao_[0-9a-f]{16}$'
 papel="" # preenchido enquanto o papel desta execução existe
 vigia_pid=""
 vigia_aberta=0 # 1 depois que os dois lados da vigia abriram
+_ap_dir=""
+_ap_antes=""
 
 aleatorio() { # aleatorio <bytes>: hexadecimal, falha se vier curto
   _a="$(od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n')" && [ "${#_a}" -eq $(($1 * 2)) ] && printf '%s' "$_a"
@@ -26,6 +28,7 @@ psql_admin() { # psql_admin <banco> [-c <sql>]...
 # enquanto este processo (ou um pg_restore dele) tiver o descritor 8. Se a execução morrer de qualquer jeito, a vigia cai
 # e a execução seguinte sabe que o papel sobrou.
 abrir_papel() {
+  _ap_antes="${!-}"
   _ap="$(aleatorio 8)" && _ap_dir="$(mktemp -d)" || return 1
   papel="finah_restauracao_$_ap"
   mkfifo "$_ap_dir/ida" "$_ap_dir/volta" || {
@@ -33,10 +36,12 @@ abrir_papel() {
     papel=""
     return 1
   }
+  # A saída e os descritores 3 e 9 fecham antes dos fifos: até o outro lado abrir, a vigia fica parada e não pode segurar a
+  # saída, a entrada nem a trava de quem chamou.
   (
     export PGAPPNAME="$papel"
     psql_admin postgres
-  ) < "$_ap_dir/ida" > "$_ap_dir/volta" 2>/dev/null 3<&- 9>&- &
+  ) >/dev/null 2>&1 3<&- 9>&- < "$_ap_dir/ida" > "$_ap_dir/volta" &
   vigia_pid=$!
   exec 8> "$_ap_dir/ida" 7< "$_ap_dir/volta"
   vigia_aberta=1
@@ -69,6 +74,10 @@ apagar_banco() { # apagar_banco <banco> [papel dono]
   psql_admin postgres -c "drop database if exists \"$1\" with (force)" >/dev/null 2>&1
 }
 
+banco_do_papel() { # banco_do_papel <banco> <papel>: verdadeiro se o dono do banco é o papel
+  [ -n "$2" ] && [ "$(psql_admin postgres -c "select 1 from pg_database where datname = '$1' and pg_get_userbyid(datdba) = '$2'" 2>/dev/null)" = 1 ]
+}
+
 # Roda um comando com login próprio do papel: senha nova a cada uso, que só este comando recebe e que deixa de valer
 # quando ele termina (ou em 15 minutos, para novos logins).
 como_papel() { # como_papel <comando> [argumentos]
@@ -88,6 +97,10 @@ como_papel() { # como_papel <comando> [argumentos]
 
 soltar_vigia() {
   papel=""
+  # Interrompida antes de anotar o processo: se a abertura deixou a pasta e há um processo novo, ele é a vigia.
+  if [ -z "$vigia_pid" ] && [ -d "$_ap_dir" ]; then
+    if [ "${!-}" != "$_ap_antes" ]; then vigia_pid=$!; else rm -rf "$_ap_dir"; fi
+  fi
   [ -n "$vigia_pid" ] || return 0
   (printf '\\q\n' >&8) 2>/dev/null || true
   exec 8>&-

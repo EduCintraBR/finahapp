@@ -12,6 +12,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -51,6 +52,14 @@ if (!PG_BIN && process.env.CI)
 /** O shell do contêiner de backup. O bash trata de outro jeito a escrita numa saída fechada. */
 const BUSYBOX = spawnSync('busybox', ['true']).status === 0;
 if (!BUSYBOX && process.env.CI) throw new Error('falta o busybox para este teste.');
+const SHELLS = BUSYBOX ? ['bash', 'busybox sh'] : ['bash'];
+/** Onde um sinal pode chegar enquanto a vigia abre. */
+const MOMENTOS = [
+  'antes de anotar o processo',
+  'antes de abrir',
+  'entre os dois lados',
+  'antes de criar o processo',
+];
 
 const FAMILIA = 'restauracao_familia_test';
 const CENTRAL = 'restauracao_central_test';
@@ -164,6 +173,45 @@ describe.skipIf(!PG_BIN)('restauração com papel temporário, em Postgres real 
     const r = spawnSync('bash', argumentos(script, args), { env: { ...env, ...extra }, encoding: 'utf8' });
     return { code: r.status, out: r.stdout + r.stderr };
   };
+  /** Um psql que, no comando com $TRECHO, roda `desvio`. Devolve a pasta que entra na frente do PATH. */
+  const psqlFalso = (desvio: string) => {
+    const pasta = mkdtempSync(path.join(raiz, 'psql-'));
+    writeFileSync(
+      path.join(pasta, 'psql'),
+      `#!/bin/sh\nPSQL="${PG_BIN}/psql"\ncase "$*" in *"$TRECHO"*) ${desvio} ;; esac\nexec "$PSQL" "$@"\n`,
+    );
+    chmodSync(path.join(pasta, 'psql'), 0o755);
+    return pasta;
+  };
+  /** Roda com um `sinal` no meio da abertura da vigia. Quem ficar com a saída aberta estoura o tempo. */
+  const comSinal = (momento: string, sinal: string, shell: string, args: string[]) => {
+    const arquivo = path.join(raiz, 'restauracao.sh');
+    const original = readFileSync(arquivo, 'utf8');
+    const trocar = (de: string, para: string) => {
+      expect(original.split(de)).toHaveLength(2);
+      writeFileSync(
+        arquivo,
+        original.replace(de, () => para),
+      );
+    };
+    const criar = '  (\n    export PGAPPNAME=';
+    const anotar = '  vigia_pid=$!\n  exec 8>';
+    const abrir = '  exec 8> "$_ap_dir/ida" 7< "$_ap_dir/volta"\n';
+    if (momento === MOMENTOS[0]) trocar(anotar, `  ${sinal}\n${anotar}`);
+    else if (momento === MOMENTOS[1]) trocar(abrir, `  ${sinal}\n${abrir}`);
+    else if (momento === MOMENTOS[2])
+      trocar(abrir, `  exec 8> "$_ap_dir/ida"\n  ${sinal}\n  exec 7< "$_ap_dir/volta"\n`);
+    else trocar(criar, `  ${sinal}\n${criar}`);
+    const [comando, ...resto] = [...shell.split(' '), ...args];
+    try {
+      return spawnSync(comando!, resto, { env, timeout: 15_000, killSignal: 'SIGKILL' });
+    } finally {
+      writeFileSync(arquivo, original);
+    }
+  };
+  /** Processos dos scripts deste teste que ainda estão vivos. */
+  const processos = () =>
+    spawnSync('pgrep', ['-f', raiz], { encoding: 'utf8' }).stdout.split('\n').filter(Boolean).map(Number);
   const emGrupo: ChildProcess[] = [];
   /** Começa uma restauração que para no meio e devolve quando o dump já está rodando. */
   const comecarLenta = async (arquivo: string, destino: string, script = 'restore.sh', shell = ['bash']) => {
@@ -539,50 +587,110 @@ describe.skipIf(!PG_BIN)('restauração com papel temporário, em Postgres real 
   });
 
   it.each(
-    (BUSYBOX ? ['bash', 'busybox sh'] : ['bash']).flatMap((shell) =>
+    SHELLS.flatMap((shell) =>
       ['restore.sh', 'ensaio.sh'].flatMap((script) =>
-        ['antes de abrir', 'entre os dois lados'].map((momento) => ({ script, momento, shell })),
+        MOMENTOS.map((momento) => ({ script, momento, shell })),
       ),
     ),
   )(
     '$script interrompido enquanto abre a vigia ($momento, $shell): sai sem travar e sem sobra',
     ({ script, momento, shell }) => {
-      const abrir = '  exec 8> "$_ap_dir/ida" 7< "$_ap_dir/volta"\n';
-      const sinal = '  kill -TERM $$\n';
-      const arquivo = path.join(raiz, 'restauracao.sh');
-      const original = readFileSync(arquivo, 'utf8');
-      expect(original.split(abrir)).toHaveLength(2);
-      writeFileSync(
-        arquivo,
-        original.replace(abrir, () =>
-          momento === 'antes de abrir'
-            ? sinal + abrir
-            : `  exec 8> "$_ap_dir/ida"\n${sinal}  exec 7< "$_ap_dir/volta"\n`,
-        ),
-      );
       const args = argumentos(script, script === 'ensaio.sh' ? [dumpFamilia] : [dumpFamilia, DESTINO]);
-      try {
-        const [comando, ...resto] = [...shell.split(' '), ...args];
-        const r = spawnSync(comando!, resto, { env, timeout: 15_000, killSignal: 'SIGKILL' });
-        expect(r.status).toBe(130);
-      } finally {
-        writeFileSync(arquivo, original);
-      }
+      expect(comSinal(momento, 'kill -TERM $$', shell, args).status).toBe(130);
       expect(readdirSync(path.join(raiz, 'tmp'))).toEqual([]);
+      expect(processos()).toEqual([]);
     },
   );
+
+  it.each(SHELLS.flatMap((shell) => MOMENTOS.map((momento) => ({ momento, shell }))))(
+    'duas aberturas da vigia, com o sinal na segunda ($momento, $shell): sai sem travar e sem sobra',
+    ({ momento, shell }) => {
+      const arquivo = path.join(raiz, 'duas-vigias.sh');
+      writeFileSync(
+        arquivo,
+        `set -eu
+BIN_DIR='${raiz}'
+. "$BIN_DIR/banco-novo.sh"
+. "$BIN_DIR/restauracao.sh"
+trap 'code=$?; trap - EXIT; descartar_papel; exit "$code"' EXIT
+trap 'exit 130' TERM
+abrir_papel
+descartar_papel
+segunda=1
+abrir_papel
+`,
+      );
+      const r = comSinal(momento, '[ -z "${segunda:-}" ] || kill -TERM $$', shell, [arquivo]);
+      expect(r.stderr.toString()).toBe('');
+      expect(r.status).toBe(130);
+      expect(readdirSync(path.join(raiz, 'tmp'))).toEqual([]);
+      expect(processos()).toEqual([]);
+    },
+  );
+
+  it.each(SHELLS.flatMap((shell) => ['restore.sh', 'ensaio.sh'].map((script) => ({ script, shell }))))(
+    '$script: queda enquanto cria a vigia ($shell): a sobra não segura a saída, a entrada nem a trava',
+    ({ script, shell }) => {
+      const args = argumentos(script, script === 'ensaio.sh' ? [dumpFamilia] : [dumpFamilia, DESTINO]);
+      try {
+        const r = comSinal(MOMENTOS[0]!, 'kill -KILL $$', shell, args);
+        expect(r.error).toBeUndefined();
+        expect(r.signal).toBe('SIGKILL');
+        const [sobra, ...outras] = processos();
+        expect(outras).toEqual([]);
+        // O ensaio não lê a entrada padrão: só o restore a troca.
+        const fds = readdirSync(`/proc/${sobra}/fd`).filter((fd) => script === 'restore.sh' || fd !== '0');
+        const abertos = fds.map((fd) => readlinkSync(`/proc/${sobra}/fd/${fd}`));
+        expect(abertos.join(' ')).not.toMatch(/pipe:|socket:|\.lock|\.dump/);
+        expect(rodar('ensaio.sh', [dumpFamilia]).code).toBe(0);
+      } finally {
+        for (const pid of processos()) process.kill(pid, 'SIGKILL');
+        for (const sobra of readdirSync(path.join(raiz, 'tmp')))
+          rmSync(path.join(raiz, 'tmp', sobra), { recursive: true });
+      }
+    },
+  );
+
+  it.each(
+    SHELLS.flatMap((shell) =>
+      [`create database "${DESTINO}"`, `revoke all on database "${DESTINO}" from public`].map((trecho) => ({
+        trecho,
+        shell,
+      })),
+    ),
+  )(
+    'restore interrompido durante a criação do banco ($trecho, $shell): não sobra nada',
+    async ({ trecho, shell }) => {
+      const pasta = psqlFalso('"$PSQL" "$@"; kill -TERM $PPID; exit 0');
+      const [comando, ...resto] = [...shell.split(' '), ...argumentos('restore.sh', [dumpFamilia, DESTINO])];
+      const r = spawnSync(comando!, resto, {
+        env: { ...env, PATH: `${pasta}:${env.PATH}`, TRECHO: trecho },
+        encoding: 'utf8',
+      });
+      expect(r.stdout).toContain(`"${DESTINO}", criado nesta execução, foi apagado`);
+      expect(r.status).toBe(130);
+      expect(await existe(DESTINO)).toBe(false);
+      expect(await papeis()).toEqual([]);
+    },
+  );
+
+  it('um banco que outra pessoa criou com o nome do destino nunca é apagado', async () => {
+    const pasta = psqlFalso(`"$PSQL" -Xq -d postgres -c 'create database ${DESTINO}'; exec "$PSQL" "$@"`);
+    const r = rodar('restore.sh', [dumpFamilia, DESTINO], {
+      PATH: `${pasta}:${env.PATH}`,
+      TRECHO: `create database "${DESTINO}"`,
+    });
+    expect(r.out).toContain(`não consegui criar o banco "${DESTINO}"`);
+    expect(r.code).toBe(1);
+    expect(await existe(DESTINO)).toBe(true);
+    expect(await papeis()).toEqual([]);
+  });
 
   it.each([
     ['a entrega', 'reassign owned by', 'não consegui passar o banco'],
     ['a conferência de acesso', `has_database_privilege('public', '${DESTINO}'`, 'ficou aberto para'],
   ])('se %s falhar, o banco e o papel somem', async (_passo, trecho, mensagem) => {
-    const pasta = path.join(raiz, 'falha');
-    mkdirSync(pasta, { recursive: true });
-    writeFileSync(
-      path.join(pasta, 'psql'),
-      `#!/bin/sh\ncase "$*" in *"$TRECHO"*) exit 1 ;; esac\nexec "${PG_BIN}/psql" "$@"\n`,
-    );
-    chmodSync(path.join(pasta, 'psql'), 0o755);
+    const pasta = psqlFalso('exit 1');
     const r = rodar('restore.sh', [dumpFamilia, DESTINO], { PATH: `${pasta}:${env.PATH}`, TRECHO: trecho });
     expect(r.out).toContain('saldos: 1 conferidos, passou');
     expect(r.out).toContain(mensagem);

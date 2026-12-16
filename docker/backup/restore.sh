@@ -307,7 +307,8 @@ finish() {
   trap '' INT TERM HUP PIPE
   [ -z "$soma_pid" ] || kill "$soma_pid" 2>/dev/null || true
   [ -z "$WORK" ] || rm -rf "$WORK"
-  if [ "$code" -ne 0 ] && [ "$criado" = 1 ]; then
+  # Um sinal durante a criação chega antes do criado=1: aí quem prova que o banco é desta execução é o dono dele.
+  if [ "$code" -ne 0 ] && { [ "$criado" = 1 ] || banco_do_papel "$target" "$papel"; }; then
     if apagar_banco "$target" "$papel"; then
       say "o banco \"$target\", criado nesta execução, foi apagado"
     else
