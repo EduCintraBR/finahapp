@@ -65,7 +65,7 @@ substitua a regra ampla existente, não apenas acrescente a nova.
 ```
 
 Regra de acesso amplo sempre com **origem por aparelho** (um nome em `hosts` para cada um), nunca `*`, grupo ou
-usuário. Só aparelhos pessoais entram na lista, nunca servidor. Ao trocar ou registrar de novo um aparelho, atualize
+usuário. Só aparelhos pessoais entram como origem (`src`) dessa regra, nunca servidor. Ao trocar ou registrar de novo um aparelho, atualize
 o endereço em `hosts`.
 
 **Tailscale SSH desligado no servidor de dev.** O Tailscale SSH atende a porta 22 da tailnet sem passar pelo `sshd`
