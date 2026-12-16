@@ -47,6 +47,10 @@ describe('SQL do ensaio da fase 1 no esquema real', () => {
     const { pg } = await comDados();
     const linhas = async <T>(s: string) => (await pg.query<T>(s)).rows;
 
+    // O seed cria os dois no mesmo instante: a consulta do empate tem que acusar.
+    const empate = sqlDoScript('select count(*) - count(distinct created_at)', 'from public.users');
+    expect(Object.values((await linhas<Record<string, number>>(empate))[0]!)).toEqual([1]);
+
     await pg.exec(sqlDoScript('update public.users u\n', 'where u.id = s.id;'));
     const users = await linhas<{ email: string; n: number }>(
       'select email, cardinality(recovery_code_hashes) as n from users order by email',
@@ -102,6 +106,9 @@ describe('SQL do ensaio da fase 1 no esquema real', () => {
     const exec = (inicio: string, fim: string) => central.pg.query(sqlDoScript(inicio, fim));
 
     expect((await exec('select count(*) from public.accounts', 'public.accounts')).rows).toEqual([
+      { count: 2 },
+    ]);
+    expect((await exec('select count(*) from public.memberships', 'public.memberships')).rows).toEqual([
       { count: 2 },
     ]);
     await exec("select count(*) from public.central_meta where key = 'backfill_closed'", "'backfill_closed'");

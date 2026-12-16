@@ -553,7 +553,7 @@ saida_limpa() {
 backfill() { dc meio --profile backfill run --rm -T backfill "$@" </dev/null 2>&1; }
 conferir_copia() { # <rótulo>
   local out
-  out="$(backfill --conferir)" || fail "$1: backfill --conferir falhou"
+  out="$(backfill --conferir ${TITULAR[@]+"${TITULAR[@]}"})" || fail "$1: backfill --conferir falhou"
   saida_limpa "$out" || fail "$1: a saída do --conferir expôs dado sensível"
   if ! grep -qw IGUAL <<<"$out" || grep -qw DIFERENTE <<<"$out"; then fail "$1: --conferir não deu IGUAL"; fi
 }
@@ -674,6 +674,16 @@ subir f0
 # A cópia só tem usuários sintéticos daqui em diante. Não cria usuário: a cópia das contas recusa um terceiro.
 NUM_USERS="$(contar f0 "$ENS_PG_DB" 'select count(*) from public.users')"
 [ "$NUM_USERS" -ge 1 ] && [ "$NUM_USERS" -le 2 ] || fail "a cópia precisa ter 1 ou 2 usuários (tem $NUM_USERS)"
+# Mesmo created_at nos dois usuários: a cópia não adivinha quem é o titular (EDU-148). Na saída, só sim ou não.
+EMPATE="$(contar f0 "$ENS_PG_DB" 'select count(*) - count(distinct created_at) from public.users')"
+TITULAR=()
+if [ "$EMPATE" = 0 ]; then
+  say "  empate: não"
+else
+  say "  empate: sim"
+  # O e-mail real não serve: os usuários da cópia ganham e-mails de teste logo abaixo.
+  TITULAR=(--titular ensaio-f1-1@finah.invalid)
+fi
 # shellcheck disable=SC2016 # código JavaScript
 PASS_HASH="$(dc f0 exec -T app node -e '
   const c = require("node:crypto");
@@ -709,11 +719,19 @@ saida_limpa "$TRAP_OUT" || fail "passo 2: a saída da migração recusada expôs
 say "passo 2 (migracao recusada antes da copia): pass"
 
 # ─────────────────────────── 3. cópia das contas (EDU-81) ───────────────────────────
-OUT="$(backfill)" || fail "passo 3: backfill falhou"
+if [ ${#TITULAR[@]} -gt 0 ]; then
+  if OUT="$(backfill)"; then fail "passo 3: com empate, a cópia sem --titular passou"; fi
+  grep -q 'titular' <<<"$OUT" || fail "passo 3: com empate, a cópia sem --titular falhou por outro motivo"
+  saida_limpa "$OUT" || fail "passo 3: a saída da cópia recusada expôs dado sensível"
+  [ "$(contas_no_central)" = 0 ] && [ "$(contar meio "$CENTRAL_DB" 'select count(*) from public.memberships')" = 0 ] \
+    || fail "passo 3: com empate, a cópia recusada gravou no central"
+  say "  3_empate_sem_titular_recusado: pass"
+fi
+OUT="$(backfill ${TITULAR[@]+"${TITULAR[@]}"})" || fail "passo 3: backfill falhou${TITULAR:+ (com empate, --mid-dir precisa da EDU-148)}"
 saida_limpa "$OUT" || fail "passo 3: a saída do backfill expôs dado sensível"
 conferir_copia "passo 3"
 [ "$(contas_no_central)" = "$NUM_USERS" ] || fail "passo 3: contas no central diferentes dos usuários"
-OUT="$(backfill)" || fail "passo 3: 2ª execução do backfill falhou"
+OUT="$(backfill ${TITULAR[@]+"${TITULAR[@]}"})" || fail "passo 3: 2ª execução do backfill falhou"
 grep -q 'novas: 0 contas, 0 vínculos' <<<"$OUT" || fail "passo 3: 2ª execução do backfill não foi idempotente"
 [ "$(contas_no_central)" = "$NUM_USERS" ] || fail "passo 3: 2ª execução mudou o número de contas"
 # A cópia não grava households.schema_version: sem o migrate de novo a Família 1 fica nula, o app mostra

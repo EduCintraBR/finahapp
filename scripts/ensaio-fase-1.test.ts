@@ -144,10 +144,18 @@ if (cmd === 'ps') {
     if (cfg.backfillLeaks) out('[backfill] pessoa@exemplo.invalid');
     if (cfg.backfillLeaksHash) out('[backfill] ' + 'a'.repeat(64));
     const diferente = cfg.different || (cfg.differentAfterMigrate && st.migratedAgain);
+    const titular = args.includes('--titular');
+    const semTitular = cfg.empate && !titular;
+    if (titular && cfg.composeSemTitular) die('[backfill] uso: backfill [--conferir]', 64);
+    if (conferir && semTitular) die('[backfill] DIFERENTE: datas empatadas, falta --titular');
     if (conferir) out('[backfill] ' + (diferente ? 'DIFERENTE' : 'IGUAL') + ' (users: 2, accounts: ' + st.central.accounts + ')');
     else {
       if (st.central.closed && !cfg.backfillIgnoresClose) die('[backfill] Cópia fechada (marca backfill_closed presente no central). Nada foi alterado.'
         + (cfg.leakHashClosed ? ' ' + 'a'.repeat(64) : ''));
+      if (semTitular && !cfg.empateAceita) {
+        if (cfg.empateGrava) st.central.accounts = 2;
+        die('[backfill] falhou: created_at empatados: falta --titular. Nada foi gravado.');
+      }
       const novas = 2 - st.central.accounts;
       if (!st.central.accounts) Object.assign(st.central, { accounts: 2, sv: st.users.sv, codes: { ...st.users.codes } });
       out('[backfill] passo 2 (accounts): IGUAL (users: 2, accounts: 2, memberships: 2, novas: ' + novas + ' contas, ' + novas + ' vínculos).');
@@ -214,6 +222,8 @@ if (cmd === 'ps') {
       else if (sql.includes("'conta '")) out('conta 111 ' + (cfg.totalsChange && st.stage === 'f1' ? 987654322 : 987654321) + '\\nMARCADOR-NOME-REAL');
       else if (sql.includes('cardinality') && sql.includes('public.accounts')) out(String(total(st.central.codes)));
       else if (sql.includes('cardinality')) out(String(total(st.users.codes)));
+      else if (sql.includes('count(distinct created_at)')) out(cfg.empate ? '1' : '0');
+      else if (sql.includes('select count(*) from public.memberships')) out(String(st.central.accounts));
       else if (sql.includes('select count(*) from public.users')) out('2');
       else if (sql.includes('select count(*) from public.accounts')) out(String(st.central.accounts));
       else if (sql.includes('backfill_closed')) out(st.central.closed ? '1' : '0');
@@ -377,6 +387,16 @@ function run({ cfg = {}, args = [], env = {}, script = SCRIPT }: Opts = {}) {
   };
 }
 
+// O stub lê o número do SQL: '+ 1' casa com '+ 1000000' como texto, mas soma só 1.
+const mutar = (de: string, para: string) => {
+  const original = readFileSync(SCRIPT, 'utf8');
+  const mutado = original.replace(de, () => para);
+  expect(mutado).not.toBe(original);
+  const script = join(T, 'mutado.sh');
+  writeFileSync(script, mutado);
+  return script;
+};
+
 describe('travas (param antes de criar qualquer coisa)', () => {
   const recusa = (opts: Opts, motivo: string) => {
     const r = run(opts);
@@ -487,6 +507,7 @@ describe('fluxo completo', () => {
     const r = run({ env: { BACKUP_DIR: '/opt/finah/backups', COMPOSE_PROFILES: 'vps' } });
     for (const linha of [
       'passo 0 (travas): pass',
+      'empate: não',
       'passo 1 (retrato na fase 0): pass (usuarios=2',
       'passo 2 (migracao recusada antes da copia): pass',
       'passo 3 (copia das contas): pass (conferir=IGUAL contas=2 schema_version=da_imagem)',
@@ -532,6 +553,40 @@ describe('fluxo completo', () => {
     for (const proibido of ['987654321', 'MARCADOR', '@finah.invalid', 'v1:ensaio', '$argon2']) {
       expect(r.out).not.toContain(proibido);
     }
+  });
+
+  const EMAIL = '--titular ensaio-f1-1@finah.invalid';
+
+  it('com empate de created_at, prova a recusa sem --titular e copia e confere com o e-mail de teste', () => {
+    const r = run({ cfg: { empate: true } });
+    expect(r.out).toContain('empate: sim');
+    expect(r.out).toContain('3_empate_sem_titular_recusado: pass');
+    expect(r.out).toContain('passo 3 (copia das contas): pass');
+    expect(r.out).not.toContain('@');
+    expect(r.code).toBe(3);
+    const conferencias = r.calls.split('\n').filter((l) => l.includes('--conferir'));
+    expect(conferencias).toHaveLength(2);
+    for (const l of conferencias) expect(l).toContain(`--conferir ${EMAIL}`);
+    expect(r.calls).toContain(`backfill ${EMAIL}`);
+  });
+
+  it.each([
+    [{ empateAceita: true }, 'sem --titular passou'],
+    [{ empateGrava: true }, 'gravou no central'],
+    [{ composeSemTitular: true }, '--mid-dir precisa da EDU-148'],
+  ])('com empate, o passo 3 reprova: %j', (cfg, motivo) => {
+    const r = run({ cfg: { empate: true, ...cfg } });
+    expect(r.out).toContain(motivo);
+    expect(r.code).toBe(1);
+  });
+
+  it('com empate, --conferir sem o --titular reprova o ensaio', () => {
+    const r = run({
+      cfg: { empate: true },
+      script: mutar('--conferir ${TITULAR[@]+"${TITULAR[@]}"}', '--conferir'),
+    });
+    expect(r.out).toContain('backfill --conferir falhou');
+    expect(r.code).toBe(1);
   });
 
   // Mutações: cada proteção quebrada tem que reprovar o ensaio, e a limpeza acontece do mesmo jeito.
@@ -630,16 +685,6 @@ describe('fluxo completo', () => {
     expect(r.out).toContain('--new-dir sem docker/backup');
     expect(r.code).toBe(2);
   });
-
-  // O stub lê o número do SQL: '+ 1' casa com '+ 1000000' como texto, mas soma só 1.
-  const mutar = (de: string, para: string) => {
-    const original = readFileSync(SCRIPT, 'utf8');
-    const mutado = original.replace(de, () => para);
-    expect(mutado).not.toBe(original);
-    const script = join(T, 'mutado.sh');
-    writeFileSync(script, mutado);
-    return script;
-  };
 
   it('recusa docker/backup diferente entre a publicação 1 e a fase 1', () => {
     const { mid, novo } = dirs();

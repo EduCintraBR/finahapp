@@ -69,23 +69,23 @@ Enquanto houver passo pendente, o script nunca sai com `0`.
 
 ## Etapas do ensaio
 
-| Passo | O que faz                                                                                                                                                                  | Situação            |
-| ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
-| 0     | Travas                                                                                                                                                                     | pronto              |
-| 1     | Fase 0 com a cópia do dump; usuários trocados por dados de teste; login com 2FA; retrato T0 (contagens por tabela e hash dos saldos)                                       | pronto              |
-| 2     | Aplicar a fase 1 sem copiar as contas tem que ser **recusado**                                                                                                             | pronto              |
-| 3     | Versão do meio: cópia das contas, `--conferir` igual, segunda rodada sem mudar nada; `migrate` de novo, `schema_version` igual à versão da imagem e `--conferir` outra vez | pronto              |
-| 4a    | Depois da fase 1, a cópia das contas é recusada sem gravar                                                                                                                 | pronto              |
-| 4b/4c | Login pelo banco central; totais iguais a T0; guarda uma sessão da fase 1                                                                                                  | pronto              |
-| 4d    | `app` e `worker` sem credencial privilegiada                                                                                                                               | pronto              |
-| 4e    | Banco central fora do ar: login e sessão recusados (a prova falha se o login for aceito); ao religar, saúde, worker e geração diária ok                                    | pronto              |
-| 4f    | Conta bloqueada recusada; Família bloqueada recusada também nas telas `/` e `/lancamentos`                                                                                 | pronto              |
-| 4h    | Volta automática `fase 1 → meio` (EDU-81): app e worker parados, salto nas sessões, cookie da fase 1 recusado, login novo, totais iguais a T0                              | pronto              |
-| 4g    | Criação de uma Família de teste pelo `provisioner`                                                                                                                         | pendente (`EDU-87`) |
-| 5     | Backup do banco central e da Família 1 com a imagem da fase 1, cada um na sua pasta e com retrato, sem envio externo; `ensaio.sh` restaura os dois                         | pronto              |
-| 6     | Volta para a fase 0 (app e worker parados, salto nas sessões, só então sobe a fase 0); sessão da fase 1 recusada; login novo; totais iguais a T0; backup conferido         | pronto              |
-| 7     | Reaplica a fase 1 na cópia (login só com código de recuperação, ver abaixo): login, escrita no banco, geração diária, totais iguais, `nginx` igual                         | pronto              |
-| 8     | Limpeza (roda também quando um passo falha)                                                                                                                                | pronto              |
+| Passo | O que faz                                                                                                                                                                                                                             | Situação            |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
+| 0     | Travas                                                                                                                                                                                                                                | pronto              |
+| 1     | Fase 0 com a cópia do dump; usuários trocados por dados de teste; login com 2FA; retrato T0 (contagens por tabela e hash dos saldos)                                                                                                  | pronto              |
+| 2     | Aplicar a fase 1 sem copiar as contas tem que ser **recusado**                                                                                                                                                                        | pronto              |
+| 3     | Versão do meio: com empate, a cópia sem `--titular` é recusada sem gravar; cópia das contas, `--conferir` igual, segunda rodada sem mudar nada; `migrate` de novo, `schema_version` igual à versão da imagem e `--conferir` outra vez | pronto              |
+| 4a    | Depois da fase 1, a cópia das contas é recusada sem gravar                                                                                                                                                                            | pronto              |
+| 4b/4c | Login pelo banco central; totais iguais a T0; guarda uma sessão da fase 1                                                                                                                                                             | pronto              |
+| 4d    | `app` e `worker` sem credencial privilegiada                                                                                                                                                                                          | pronto              |
+| 4e    | Banco central fora do ar: login e sessão recusados (a prova falha se o login for aceito); ao religar, saúde, worker e geração diária ok                                                                                               | pronto              |
+| 4f    | Conta bloqueada recusada; Família bloqueada recusada também nas telas `/` e `/lancamentos`                                                                                                                                            | pronto              |
+| 4h    | Volta automática `fase 1 → meio` (EDU-81): app e worker parados, salto nas sessões, cookie da fase 1 recusado, login novo, totais iguais a T0                                                                                         | pronto              |
+| 4g    | Criação de uma Família de teste pelo `provisioner`                                                                                                                                                                                    | pendente (`EDU-87`) |
+| 5     | Backup do banco central e da Família 1 com a imagem da fase 1, cada um na sua pasta e com retrato, sem envio externo; `ensaio.sh` restaura os dois                                                                                    | pronto              |
+| 6     | Volta para a fase 0 (app e worker parados, salto nas sessões, só então sobe a fase 0); sessão da fase 1 recusada; login novo; totais iguais a T0; backup conferido                                                                    | pronto              |
+| 7     | Reaplica a fase 1 na cópia (login só com código de recuperação, ver abaixo): login, escrita no banco, geração diária, totais iguais, `nginx` igual                                                                                    | pronto              |
+| 8     | Limpeza (roda também quando um passo falha)                                                                                                                                                                                           | pronto              |
 
 O ensaio que vale para a produção precisa do passo 4g implementado e da fase 1 completa (inclusive `EDU-85` e `EDU-86`) em `--new-dir`. Por isso o script ainda não confere se `--new-dir` está completo: ele nunca sai com `0` e, quando o passo pendente entrar, essa conferência entra junto. O passo 5 precisa do backup por Família (`EDU-88` e `EDU-92`) em `--new-dir`: sem ele, reprova. A pasta `docker/backup` tem que ser igual em `--mid-dir` e `--new-dir`: a imagem de backup ensaiada é a que a publicação 1 leva.
 
@@ -112,12 +112,12 @@ Nunca rode isso com o projeto de produção.
 
 ## Ambiente de dev
 
-O dev recebe os PRs um a um. Depois que a `EDU-81` for publicada no dev, e **antes** de juntar a `EDU-82` na `dev`, rode na VPS de dev:
+O dev recebe os PRs um a um. O banco de dev vem do seed, com os dois usuários criados no mesmo instante: a cópia só roda com `--titular` (`EDU-148`). Depois que a `EDU-81` e a `EDU-148` forem publicadas no dev, e **antes** de juntar a `EDU-82` na `dev`, rode na VPS de dev:
 
 ```bash
 cd /opt/finah-dev
-docker compose -p finah-dev --profile backfill run --rm backfill
-docker compose -p finah-dev --profile backfill run --rm backfill --conferir
+docker compose -p finah-dev --profile backfill run --rm backfill --titular '<e-mail do titular>'
+docker compose -p finah-dev --profile backfill run --rm backfill --conferir --titular '<e-mail do titular>'
 ```
 
 Só siga se o `--conferir` mostrar `IGUAL` e o número de contas for igual ao de usuários. Sem a cópia, a migração da `EDU-82` é recusada e a publicação no dev falha.
@@ -138,8 +138,15 @@ Só depois do ensaio aprovado numa cópia real, com GO da Cibersecurity e ok esc
 
    As duas etiquetas têm que ser criadas **antes** da publicação 1: ela reconstrói `finah:local` e `finah-backup:local`.
 
-3. Publicar a **publicação 1** (lista fechada, sua própria branch e commit a partir da `main`): `EDU-80`, `EDU-81`, `EDU-88`, `EDU-92`, `EDU-86a`, `EDU-116`, `EDU-124` (item 2), `EDU-134`, `EDU-135` e `EDU-136`. O login continua como está.
-4. Copiar as contas e conferir:
+3. Publicar a **publicação 1** (lista fechada, sua própria branch e commit a partir da `main`): `EDU-80`, `EDU-81`, `EDU-88`, `EDU-92`, `EDU-86a`, `EDU-116`, `EDU-124` (item 2), `EDU-134`, `EDU-135`, `EDU-136` e `EDU-148`. O login continua como está. O PR #213 não se junta na publicação 1: a `EDU-116` entra pelo #216.
+4. Copiar as contas e conferir. O comando depende do que o ensaio escreveu no passo 1:
+   - `empate: não`: como abaixo, sem `--titular` (o titular é o usuário mais antigo).
+   - `empate: sim`: acrescentar `--titular '<e-mail do titular>'` à cópia e a **todos** os `--conferir` deste guia. A comparação não diferencia maiúsculas.
+
+     ```bash
+     docker compose --profile backfill run --rm backfill --titular '<e-mail do titular>'
+     docker compose --profile backfill run --rm backfill --conferir --titular '<e-mail do titular>'
+     ```
 
    ```bash
    cd /opt/finah
@@ -159,7 +166,7 @@ Só depois do ensaio aprovado numa cópia real, com GO da Cibersecurity e ok esc
 
    A consulta tem que mostrar **uma linha, igual** à versão da imagem (a saída do `node -p`); preenchida com outro valor não serve. O `--conferir` repetido tem que continuar `IGUAL`.
 
-5. **Portão de parada:** só continuar se os dois `--conferir` derem `IGUAL`, o número de contas for igual ao de usuários e a `schema_version` for igual à versão da imagem. Se der `DIFERENTE`, parar e não publicar a `EDU-82`.
+5. **Portão de parada:** ler na linha `papéis` do `--conferir` que o nome ao lado de `titular` é o do Eduardo. Se for outro, parar: não publicar a `EDU-82` (rodar a cópia de novo com outro e-mail não corrige). Além disso, só continuar se os dois `--conferir` derem `IGUAL`, o número de contas for igual ao de usuários e a `schema_version` for igual à versão da imagem. Se der `DIFERENTE`, parar e não publicar a `EDU-82`.
 6. Publicar a **publicação 2** (`EDU-82` e o restante aprovado, também com branch e commit próprios). O conteúdo das duas tem que ser o mesmo que foi ensaiado (commits mostrados pelo script): rodar `git diff --quiet <commit ensaiado> <commit na main>` em cada uma; saída diferente de 0 = parar e ensaiar de novo. O login passa para o banco central e a cópia é fechada.
 7. Conferir o login com 2FA das duas contas e a saúde dos serviços. Repetir o `node -p` e a consulta do passo 4: a `schema_version` tem que ser a da imagem da publicação 2.
 
