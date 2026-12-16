@@ -245,7 +245,7 @@ O ensaio da VPS não prova que a cópia do Drive abre com a sua chave. A cada 3 
 
 1. Baixe do Drive, da pasta `finah-backups/central/daily` ou `finah-backups/households/<id>/daily`, o `.dump.age` mais recente.
 2. No terminal (bash ou zsh), leia a chave para a memória: rode `read -rs CHAVE`, cole a chave e tecle Enter. Ela não aparece na tela, não fica no histórico e não vira arquivo.
-3. Decifre sem salvar o resultado: `age -d -i <(printf '%s\n' "$CHAVE") <arquivo>.dump.age | pg_restore --list`. A lista de tabelas precisa aparecer sem erro. Sem o `pg_restore` na máquina, troque a última parte por `> /dev/null`: terminar sem erro já vale.
+3. Abra o arquivo inteiro, sem salvar o resultado: `age -d -i <(printf '%s\n' "$CHAVE") <arquivo>.dump.age > /dev/null && echo "arquivo inteiro"`. Precisa aparecer "arquivo inteiro"; sem essa frase, a conferência falhou. Só depois, como extra, se houver `pg_restore` na máquina, veja a lista de tabelas: `age -d -i <(printf '%s\n' "$CHAVE") <arquivo>.dump.age | pg_restore --list`. A lista sozinha não prova nada: ela lê só o começo do arquivo e aparece até num backup cortado.
 4. Rode `unset CHAVE`, feche o terminal e anote a data e o resultado.
 
 ### Restaurar
@@ -257,11 +257,11 @@ O `restore.sh` nunca toca num banco que já existe, em uso ou não. Para testar 
 ```bash
 docker compose exec backup restore.sh /backups/households/<id>/daily/<arquivo>.dump finah_novo   # só siga se terminar com "ok"
 docker compose stop app worker
-docker compose exec backup psql -d postgres -v ON_ERROR_STOP=1 -c 'alter database finah rename to finah_antes' -c 'alter database finah_novo rename to finah'
+docker compose exec backup psql -d postgres -1 -v ON_ERROR_STOP=1 -c 'alter database finah rename to finah_antes' -c 'alter database finah_novo rename to finah'
 docker compose up -d
 ```
 
-Se o banco `finah` não existir mais, tire o primeiro `-c` do comando. Se o Postgres recusar a troca porque alguém está conectado, feche essa conexão e repita. Depois de conferir o app, apague o `finah_antes`.
+Se o banco `finah` não existir mais, tire o primeiro `-c` do comando. Com o `-1`, as duas trocas valem juntas ou nenhuma: se o Postgres recusar porque alguém está conectado, nenhum nome muda; feche essa conexão e repita. Depois de conferir o app, apague o `finah_antes`.
 
 Em desastre total com o banco central ativo (fase 1), restaure primeiro o `finah_central` com o mesmo padrão (restaurar em `finah_central_novo`, parar, trocar os nomes), depois cada banco de Família, e só então rode `docker compose up -d` para o `migrate` reaplicar papéis e conferências.
 
