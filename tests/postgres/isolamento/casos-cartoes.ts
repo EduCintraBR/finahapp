@@ -13,8 +13,8 @@ export const GERACAO = [
 /** Lista sem id no caminho: é onde um resolvedor errado aparece sem nenhum id trocado. */
 export const listaDeCartoes: CasoPagina = {
   arquivo: 'src/app/(app)/cartoes/page.tsx',
-  mostra: ['cartao', 'livre', 'repetido-cartao', 'loja'],
-  mostraValores: ['limiteDisponivel'],
+  mostra: ['cartao', 'livre', 'repetido-cartao', 'loja', 'do-mes'],
+  mostraValores: ['limiteDisponivel', 'disponivelDoMes', 'faturaDoMes'],
   podeMudar: GERACAO,
 };
 

@@ -13,11 +13,11 @@ import {
   controleDaAcao,
   controleDaPagina,
   controleDaRota,
-  idsParaTrocar,
   nomeDaAcao,
   nomeDoCaso,
   recusasDaAcao,
   recusasDaPagina,
+  trocaAlgumId,
   vestigios,
 } from './isolamento/arnes';
 import { ACOES } from './isolamento/casos-acoes';
@@ -88,9 +88,8 @@ describe('isolamento entre duas Famílias (EDU-90)', () => {
   });
 
   describe('recusas: id de B na sessão de A', () => {
-    // Quem troca id declara algum parâmetro com chave do fixture que não seja repetida nas duas.
-    it.each(paginas)('%s', async (_nome, caso) => {
-      if (idsParaTrocar(mundo, caso).length === 0) return;
+    // Página com `[` no caminho e sem caso aqui reprova em isolamento-varredura.test.ts.
+    it.each(paginas.filter(([, caso]) => trocaAlgumId(caso)))('%s', async (_nome, caso) => {
       expect(await recusasDaPagina(mundo, caso)).toEqual([]);
     });
     const comId = acoes.filter(([, caso]) => !caso.semId);

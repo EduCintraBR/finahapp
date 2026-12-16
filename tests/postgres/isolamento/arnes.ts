@@ -35,6 +35,7 @@ import { loginLimiter } from '@/server/auth/limiter';
 import { appKeys } from '@/server/auth/secret-box';
 import { invalidateDailyGeneration } from '@/server/daily-generation';
 import {
+  CHAVES_REPETIDAS,
   type Chave,
   type ChaveDeValor,
   type Fixtura,
@@ -605,11 +606,19 @@ export function idsDe(f: Fixtura, caso: CasoPagina): Ids {
   return { parametros: preencher(caso.parametros), consulta: preencher(caso.consulta) };
 }
 
-/** Parâmetros com id diferente em A e B: são os que dá para trocar. */
-export function idsParaTrocar({ A, B }: Mundo, caso: CasoPagina) {
+/** Id próprio de cada Família: dá para trocar o de A pelo de B. Texto fixo e id repetido nas duas, não. */
+export const trocavel = (de: Preenchimento): de is Chave =>
+  typeof de === 'string' && !(CHAVES_REPETIDAS as readonly string[]).includes(de);
+
+/** O caso entra na prova de recusa. */
+export const trocaAlgumId = ({ parametros, consulta }: CasoPagina) =>
+  [parametros, consulta].some((campos = {}) => Object.values(campos).some(trocavel));
+
+/** Os parâmetros que dá para trocar, com o id de B. */
+export function idsParaTrocar({ B }: Mundo, caso: CasoPagina) {
   return (['parametros', 'consulta'] as const).flatMap((lugar) =>
     Object.entries(caso[lugar] ?? {}).flatMap(([nome, de]) =>
-      typeof de === 'string' && A.ids[de] !== B.ids[de] ? [{ lugar, nome, idDeB: B.ids[de] }] : [],
+      trocavel(de) ? [{ lugar, nome, idDeB: B.ids[de] }] : [],
     ),
   );
 }

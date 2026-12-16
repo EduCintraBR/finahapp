@@ -34,10 +34,11 @@ import { createCheckpoint } from '@/server/checkpoints';
 import type { ServiceCtx } from '@/server/context';
 import { createEntry } from '@/server/entries';
 import { importCardStatement } from '@/server/imports';
-import { payInvoice } from '@/server/invoice-ops';
+import { anticipate, payInvoice } from '@/server/invoice-ops';
 import { createLoan } from '@/server/loans';
 import { createTemplate } from '@/server/recurring';
 import {
+  anticipationInput,
   benefitCardInput,
   benefitSpendInput,
   budgetInput,
@@ -77,7 +78,12 @@ const CHAVES_PROPRIAS = [
   'produto',
 ] as const;
 /** Linhas com o MESMO UUID em A e B e conteúdo diferente. Id de login nunca repete (é chave no central). */
-const CHAVES_REPETIDAS = ['contaRepetida', 'categoriaRepetida', 'cartaoRepetido', 'produtoRepetido'] as const;
+export const CHAVES_REPETIDAS = [
+  'contaRepetida',
+  'categoriaRepetida',
+  'cartaoRepetido',
+  'produtoRepetido',
+] as const;
 /** Ids que o serviço gera: diferentes em A e B, e ninguém precisa deles fixos. */
 type ChaveGerada =
   | 'compra'
@@ -104,6 +110,9 @@ type ChaveGerada =
   | 'loja'
   | 'compraNaLoja'
   | 'faturaDaLoja'
+  | 'cartaoDoMes'
+  | 'sofa'
+  | 'faturaDoMes'
   // Partidas das ações: cada uma precisa de uma linha no estado certo.
   | 'categoriaLivre'
   | 'categoriaArquivada'
@@ -146,9 +155,12 @@ const VALORES = {
     limiteLivre: 133_013,
     limiteRepetido: 147_011,
     limiteLoja: 151_007,
+    limiteDoMes: 167_009,
     compra: 1_999,
     compraNaLoja: 2_111,
     lojaSemJuros: 1_907,
+    sofa: 4_007,
+    economia: 709,
     gasto: 2_003,
     salario: 3_011,
     boleto: 1_009,
@@ -169,9 +181,12 @@ const VALORES = {
     limiteLivre: 812_011,
     limiteRepetido: 873_017,
     limiteLoja: 883_013,
+    limiteDoMes: 3_011_011,
     compra: 765_431,
     compraNaLoja: 757_019,
     lojaSemJuros: 747_011,
+    sofa: 1_912_003,
+    economia: 307_019,
     gasto: 701_009,
     salario: 711_001,
     boleto: 721_003,
@@ -201,18 +216,33 @@ const PAGO: Record<Letra, number> = { A: 107, B: 10_711 };
  * valores gravados, e só o número exato o denuncia.
  */
 function calcular(v: Valores, pago: number) {
-  const saldoAtual = v.saldo + v.salario + v.emprestimo - v.gasto - DEBITO - pago;
+  // O sofá em 3x: a 1ª parcela (com o resto da divisão) vence em outubro, a 2ª em novembro e a 3ª foi antecipada.
+  const parcelaDoSofa = Math.floor(v.sofa / 3);
+  const faturaDoMes = v.sofa - 2 * parcelaDoSofa;
+  const antecipado = parcelaDoSofa - v.economia;
+
+  const saiu = v.gasto + DEBITO + pago + antecipado;
+  const saldoAtual = v.saldo + v.salario + v.emprestimo - saiu;
   // A fatura do cartão e a do crediário vencem em novembro.
-  const aPagar = v.boleto + v.luz;
-  const gastoMensal = v.gasto + DEBITO + v.boleto + v.luz + v.mercado;
+  const aPagar = v.boleto + v.luz + faturaDoMes;
+  const previsto = saldoAtual + v.renda - aPagar;
+  const naConta = v.gasto + DEBITO + v.boleto + v.luz + v.mercado;
+  // De novembro a abril: 6 meses de fixos, e tudo que foi parcelado já acabou. A 1ª assinatura está na fatura de novembro.
+  const faltaPagar =
+    v.compra + MERCEARIA - pago + v.compraNaLoja + parcelaDoSofa + v.divida + 6 * (v.luz + v.assinatura);
   return {
     saldoAtual,
-    saiu: v.gasto + DEBITO + pago,
+    saiu,
     aPagar,
-    previsto: saldoAtual + v.renda - aPagar,
-    gastoMensal,
-    gastoBruto: gastoMensal + v.compra + MERCEARIA + v.assinatura + v.compraNaLoja,
+    saidasDoMes: saiu + aPagar,
+    previsto,
+    saldoEmAbril: previsto + 6 * v.renda - faltaPagar,
+    faturaDoMes,
+    antecipado,
+    gastoMensal: naConta + faturaDoMes + antecipado,
+    gastoBruto: naConta + v.compra + MERCEARIA + v.assinatura + v.compraNaLoja + v.sofa,
     limiteDisponivel: v.limite - v.compra - MERCEARIA - v.assinatura + pago,
+    disponivelDoMes: v.limiteDoMes - faturaDoMes - parcelaDoSofa,
     saldoDaCarteira: v.carteira + v.credito - v.mercado,
   };
 }
@@ -609,6 +639,34 @@ async function preencher(letra: Letra, superSql: postgres.Sql, urlDoApp: string)
     const compraNaLoja = await createCardPurchase(ctx, cardPurchaseInput.parse(naLoja));
     ids.compraNaLoja = compraNaLoja.planId;
     ids.faturaDaLoja = compraNaLoja.invoiceId;
+
+    // Fechada e a vencer ainda em outubro, com a última parcela antecipada com desconto.
+    const limitTotal = reais(valores.limiteDoMes);
+    const doMes = { name: texto('do-mes'), limitTotal, closingDay: 16, dueDay: 23 };
+    ids.cartaoDoMes = (await createCard(ctx, cardInput.parse(doMes))).id;
+    const sofa = await createCardPurchase(
+      ctx,
+      cardPurchaseInput.parse({
+        cardId: ids.cartaoDoMes,
+        amount: reais(valores.sofa),
+        installments: 3,
+        description: texto('sofa'),
+        categoryId: ids.categoria,
+        date: '2026-10-12',
+      }),
+    );
+    ids.sofa = sofa.planId;
+    ids.faturaDoMes = sofa.invoiceId;
+    const [ultima] = await superSql<{ id: string }[]>`
+      SELECT id FROM invoice_items WHERE installment_plan_id = ${ids.sofa} AND installment_number = 3
+    `;
+    const antecipacao = {
+      itemIds: [ultima!.id],
+      paid: reais(ESPERADOS[letra].antecipado),
+      date: '2026-10-20',
+      settlement: 'DIRECT_PAYMENT',
+    };
+    await anticipate(ctx, ids.sofa, anticipationInput.parse(antecipacao));
 
     await preencherConta();
     await preencherMesSeguinte();

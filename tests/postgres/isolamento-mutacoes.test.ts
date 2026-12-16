@@ -275,8 +275,7 @@ describe('mutações da prova de isolamento (EDU-90)', () => {
     const inicio = PAGINAS.find((caso) => nomeDoCaso(caso) === 'src/app/(app)/(inicio)/page.tsx')!;
     const DEFEITOS = [
       ['saldo', ['saldoAtual'], ['saldoAtual']],
-      // "A pagar" também vem da lista de contas, que o defeito não toca: o de A continua na tela.
-      ['totais', ['saiu', 'aPagar', 'previsto'], ['saiu', 'previsto']],
+      ['totais', ['saiu', 'aPagar', 'previsto'], ['saiu', 'aPagar', 'previsto']],
     ] as const;
     afterEach(() => void Object.assign(totaisSemFamilia, { ligado: null, guardado: null }));
 
