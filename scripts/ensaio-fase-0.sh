@@ -675,8 +675,8 @@ check_pg_stat_activity_no_super() {
     select usename || '|' || coalesce(nullif(application_name, ''), '(vazio)') || '|' || count(*)
     from pg_stat_activity
     where datname = '${ENS_PG_DB}'
-    group by 1, 2
-    order by 1, 2
+    group by usename, application_name
+    order by 1
   " 2>/dev/null)"
   super_conns="$(printf '%s\n' "$out" | awk -F'|' -v u="$ENS_PG_USER" '$1 == u { s += $3 } END { print s + 0 }')"
   app_conns="$(printf '%s\n' "$out" | awk -F'|' '$1 == "finah_app" { s += $3 } END { print s + 0 }')"
