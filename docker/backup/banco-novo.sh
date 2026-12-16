@@ -154,11 +154,11 @@ json_lista_alvos() { # serializa lista de alvos sanitizados (central/legado/<uui
   printf '%s]\n' "$_jl_out"
 }
 
-criar_banco_fechado() { # criar_banco_fechado <nome>
+criar_banco_fechado() { # criar_banco_fechado <nome> [papel dono]
   nome_de_banco_valido "$1" || return 1
   banco_reservado "$1" && return 1
   psql -X -q -v ON_ERROR_STOP=1 -d postgres \
-    -c "create database \"$1\" template template0" || return 1
+    -c "create database \"$1\" template template0${2:+ owner \"$2\"}" || return 1
   if ! psql -X -q -v ON_ERROR_STOP=1 -d postgres \
     -c "revoke all on database \"$1\" from public" \
     -c "do \$\$ begin if exists (select 1 from pg_catalog.pg_roles where rolname = 'finah_admin') then execute 'revoke all on database \"$1\" from finah_admin'; end if; end \$\$"; then

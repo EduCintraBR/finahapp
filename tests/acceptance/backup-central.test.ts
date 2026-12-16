@@ -16,6 +16,8 @@ import path from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { psqlDoPapel } from './psql-papel';
+
 // Testa backup.sh, ensaio.sh e restore.sh com o banco central, Famílias em pastas separadas
 // (/backups/central e /backups/households/<uuid>) e retenção remota segura (EDU-88, EDU-92 e EDU-93),
 // usando psql/pg_dump/pg_restore/age/rclone simulados. A execução real em Postgres/rclone/Docker fica em compose-smoke.sh.
@@ -150,7 +152,7 @@ case "$*" in
     fi
     echo "dump-$DUMP_DB" > "$DUMP"
     : > "$DUMP.ok"
-    ;;
+    ;;${psqlDoPapel('$LOG.sql')}
 esac`,
   );
 
@@ -171,7 +173,7 @@ for a; do case "$a" in --file=*) echo "dump-$db" > "\${a#--file=}";; esac; done`
 
   stub(
     'pg_restore',
-    `echo "pg_restore PGOPTIONS=\${PGOPTIONS:-} $*" >> "$LOG"
+    `echo "pg_restore PGUSER=\${PGUSER:-} $*" >> "$LOG"
 case "$*" in
   *"--list "*)
     if [ -n "\${FAIL_VALIDATE_DB:-}" ]; then
@@ -962,7 +964,7 @@ podar_remoto gdrive:finah-backups "$1" alvo
     expect(emPreparo.calls).not.toContain('drop database');
   });
 
-  it('ensaio.sh testa central e todas as Famílias em sequência, com log_min_messages=panic e sem vazar saldos (F1, F5, F6)', () => {
+  it('ensaio.sh testa central e todas as Famílias em sequência, com papel temporário próprio e sem vazar saldos (F1, F5, F6)', () => {
     const { dir, run } = createSandbox();
     expect(run('backup.sh').status).toBe(0);
 
@@ -981,8 +983,14 @@ podar_remoto gdrive:finah-backups "$1" alvo
 
     const restoreLines = calls.split('\n').filter((l) => l.startsWith('pg_restore '));
     expect(restoreLines).toHaveLength(4);
-    for (const line of restoreLines) {
-      expect(line).toContain('log_min_messages=panic');
+    const papeis = restoreLines.map((line) => /PGUSER=(finah_restauracao_[0-9a-f]{16}) /.exec(line)?.[1]);
+    expect(papeis).not.toContain(undefined);
+    expect(new Set(papeis).size).toBe(4);
+    const sqlDoPapel = readFileSync(path.join(dir, 'calls.log.sql'), 'utf8');
+    for (const papel of papeis) {
+      expect(sqlDoPapel).toContain(`alter role "${papel}" set log_min_messages = panic;`);
+      expect(sqlDoPapel).toContain(`alter role "${papel}" set log_min_error_statement = panic;`);
+      expect(calls).toContain(`drop role if exists "${papel}"`);
     }
     const seqEvents = calls
       .split('\n')

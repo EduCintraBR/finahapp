@@ -19,7 +19,8 @@ CAN_DROP=0
 failed_count=0
 failed_targets=""
 
-say() { echo "[ensaio] $*"; }
+# Terminal fechado não pode parar a limpeza no meio.
+say() { echo "[ensaio] $*" || true; }
 fail() { say "$*"; exit 1; }
 
 add_failed_target() { # add_failed_target <central|legado|uuid>
@@ -38,8 +39,12 @@ exec 9>/tmp/ensaio.lock
 flock -n 9 || fail "já existe um ensaio em andamento"
 
 drop_db() {
-  PGOPTIONS='-c client_min_messages=warning' \
-    psql -X -q -d postgres -c "drop database if exists \"$TMPDB\" with (force)" >/dev/null 2>&1
+  apagar_banco "$TMPDB" "$papel"
+}
+
+# O banco sai primeiro: enquanto ele existir, o papel é dono de objetos e não pode ser apagado.
+limpar_ensaio() {
+  drop_db && descartar_papel
 }
 
 write_status() { # write_status <ok|error>
@@ -58,8 +63,9 @@ write_status() { # write_status <ok|error>
 
 finish() {
   code=$?
+  trap '' INT TERM HUP PIPE
   if [ "$CAN_DROP" = 1 ]; then
-    drop_db || { say "ERRO: não consegui apagar o banco temporário"; code=1; }
+    limpar_ensaio || { say "ERRO: não consegui apagar o banco ou o papel temporário"; code=1; }
   fi
   result=ok
   [ "$code" -eq 0 ] || result=error
@@ -68,7 +74,7 @@ finish() {
   exit "$code"
 }
 trap finish EXIT
-trap 'exit 130' INT TERM
+trap 'exit 130' INT TERM HUP PIPE
 
 check_space() { # check_space <lista de bancos separados por espaço/quebra>
   max_bytes=0
@@ -101,14 +107,19 @@ ensaiar_arquivo() { # ensaiar_arquivo <rotulo> <arquivo.dump>
   esac
 
   drop_db || { say "não consegui apagar a sobra de um ensaio anterior ($label)"; return 1; }
-  criar_banco_fechado "$TMPDB" >/dev/null 2>&1 || { say "não consegui criar o banco temporário ($label)"; return 1; }
+  abrir_papel || { limpar_ensaio || true; say "não consegui criar o papel temporário ($label)"; return 1; }
+  if ! criar_banco_fechado "$TMPDB" "$papel" >/dev/null 2>&1; then
+    limpar_ensaio || true
+    say "não consegui criar o banco temporário ($label)"
+    return 1
+  fi
   if ! restaurar_dump "$TMPDB" "$file"; then
-    drop_db || true
+    limpar_ensaio || true
     say "o arquivo não restaurou ($label)"
     return 1
   fi
   if ! banco_fechado "$TMPDB" 2>/dev/null; then
-    drop_db || true
+    limpar_ensaio || true
     say "o banco temporário ficou aberto para PUBLIC ou finah_admin ($label)"
     return 1
   fi
@@ -116,12 +127,12 @@ ensaiar_arquivo() { # ensaiar_arquivo <rotulo> <arquivo.dump>
   code_retrato=0
   comparar_com_retrato ensaio "$label" "$TMPDB" "$retrato" || code_retrato=$?
   if [ "$code_retrato" -ne 0 ]; then
-    drop_db || true
+    limpar_ensaio || true
     [ "$code_retrato" -ne 2 ] || say "não consegui ler o banco restaurado ($label)"
     return 1
   fi
 
-  drop_db || { say "não consegui apagar o banco temporário ($label)"; return 1; }
+  limpar_ensaio || { say "não consegui apagar o banco ou o papel temporário ($label)"; return 1; }
   return 0
 }
 
@@ -132,6 +143,8 @@ case " $(printf '%s' "$bancos_protegidos" | tr '\n' ' ') " in
   *" $TMPDB "*) fail "nenhum banco listado pode se chamar $TMPDB" ;;
 esac
 CAN_DROP=1
+limpar_sobras_de_papel "$bancos_protegidos" ||
+  say "AVISO: não consegui limpar a sobra de uma restauração interrompida (este ensaio continua)"
 
 bancos_espaco="$(printf '%s\n' "$alvos" | awk '{print $2}')"
 check_space "$bancos_espaco"

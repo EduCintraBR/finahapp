@@ -264,9 +264,20 @@ fechado() { # fechado <banco>: PUBLIC e finah_admin não entram nem criam tempor
   [ "$(docker compose exec -T backup psql -d postgres -tAc "select has_database_privilege('public', '$1', 'CONNECT') or has_database_privilege('public', '$1', 'TEMPORARY') or has_database_privilege('public', '$1', 'CREATE') or has_database_privilege('finah_admin', '$1', 'CONNECT') or has_database_privilege('finah_admin', '$1', 'TEMPORARY') or has_database_privilege('finah_admin', '$1', 'CREATE')")" = f ] \
     || fail "o banco $1 ficou aberto para PUBLIC ou finah_admin"
 }
-fechado finah_restore_check
-fechado finah_uuid_restore_check
-fechado finah_central_restore_check
+# O papel temporário da restauração não fica no servidor, e tudo o que ele criou passa para o finah_provisioner.
+sem_papel() {
+  [ "$(docker compose exec -T backup psql -d postgres -tAc "select count(*) from pg_roles where rolname like 'finah\\_restauracao\\_%'")" = 0 ] \
+    || fail "o papel temporário da restauração ficou para trás"
+}
+do_provisioner() { # do_provisioner <banco>
+  [ "$(docker compose exec -T backup psql -d "$1" -tAc "select string_agg(distinct pg_get_userbyid(o), ',') from (select relowner o from pg_class where oid >= 16384 union select proowner from pg_proc where oid >= 16384 union select typowner from pg_type where oid >= 16384 union select nspowner from pg_namespace where oid >= 16384 union select datdba from pg_database where datname = '$1') x")" = finah_provisioner ] \
+    || fail "o banco $1 ou algum objeto dele não ficou com o finah_provisioner"
+}
+sem_papel
+for banco in finah_restore_check finah_uuid_restore_check finah_central_restore_check; do
+  fechado "$banco"
+  do_provisioner "$banco"
+done
 central_hh="$(docker compose exec -T backup psql -d finah_central_restore_check -tAc 'select count(*) from households')"
 [ "$central_hh" = 1 ] || fail "households não voltou no restore do finah_central (esperado 1, veio: $central_hh)"
 for alvo in postgres template1 finah_central 'Nome-Errado' 'x" y'; do
@@ -305,6 +316,7 @@ sql() { docker compose exec -T backup psql -v ON_ERROR_STOP=1 -qtAc "$1"; }
 ensaio() { docker compose exec -T backup ensaio.sh "$@" 2>&1; }
 sem_banco() {
   [ "$(sql "select count(*) from pg_database where datname = 'finah_ensaio'")" = 0 ] || fail "o banco temporário do ensaio ficou para trás"
+  sem_papel
 }
 docker compose exec -T backup grep -q 'ensaio.sh' /etc/crontabs/root || fail "o ensaio não está agendado"
 # Prova C3 no Postgres real: criar_banco_fechado bloqueia PUBLIC e finah_admin; conceder CONNECT a qualquer um faz banco_fechado falhar.
