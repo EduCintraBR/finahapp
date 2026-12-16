@@ -163,8 +163,8 @@ describe.skipIf(!PG_BIN)('restauração com papel temporário, em Postgres real 
   };
   const emGrupo: ChildProcess[] = [];
   /** Começa uma restauração que para no meio e devolve quando o dump já está rodando. */
-  const comecarLenta = async (arquivo: string, destino: string) => {
-    const filho = spawn('bash', argumentos('restore.sh', [arquivo, destino]), {
+  const comecarLenta = async (arquivo: string, destino: string, script = 'restore.sh') => {
+    const filho = spawn('bash', argumentos(script, script === 'ensaio.sh' ? [arquivo] : [arquivo, destino]), {
       env,
       detached: true,
       stdio: 'ignore',
@@ -249,8 +249,8 @@ describe.skipIf(!PG_BIN)('restauração com papel temporário, em Postgres real 
     // O nome da conexão fica igual ao da vigia, para provar que só a do superusuário conta.
     dumpLento = await dumpQueRoda(
       'lento',
-      VIRA_MODELO,
-      "PERFORM set_config('application_name', current_user, false); PERFORM pg_sleep(60);",
+      // No mesmo passo da espera: a troca fica em transação aberta durante a interrupção.
+      `${VIRA_MODELO} PERFORM set_config('application_name', current_user, false); PERFORM pg_sleep(60);`,
     );
   }, 120_000);
 
@@ -394,7 +394,7 @@ describe.skipIf(!PG_BIN)('restauração com papel temporário, em Postgres real 
     expect(rodar('ensaio.sh', [dumpFamilia]).code).toBe(0);
   });
 
-  it('entrega o banco com as opções de um banco novo e sem permissão para mais ninguém', async () => {
+  it('entrega o banco com as opções de um banco novo e com permissão só para o dono', async () => {
     const dump = await dumpQueRoda(
       'opcoes',
       VIRA_MODELO,
@@ -402,6 +402,7 @@ describe.skipIf(!PG_BIN)('restauração com papel temporário, em Postgres real 
       noBanco("ALTER DATABASE %I SET work_mem = ''1MB''"),
       noBanco('GRANT ALL ON DATABASE %I TO finah_app WITH GRANT OPTION'),
       noBanco('GRANT CONNECT ON DATABASE %I TO PUBLIC'),
+      noBanco('REVOKE ALL ON DATABASE %I FROM CURRENT_USER'),
     );
     const r = rodar('restore.sh', [dump, DESTINO]);
     expect(r.out).toContain('igual ao retrato do backup');
@@ -409,10 +410,18 @@ describe.skipIf(!PG_BIN)('restauração com papel temporário, em Postgres real 
     const [banco] = await admin`
       SELECT datistemplate AS modelo, datallowconn AS conecta, datconnlimit AS limite,
              (SELECT count(*)::int FROM pg_db_role_setting WHERE setdatabase = d.oid) AS ajustes,
-             (SELECT count(*)::int FROM aclexplode(d.datacl) WHERE grantee <> d.datdba) AS outros
+             (SELECT array_agg(DISTINCT grantee::regrole::text) FROM aclexplode(d.datacl)) AS com_permissao,
+             has_database_privilege(d.datdba, d.oid, 'CONNECT') AND has_database_privilege(d.datdba, d.oid, 'CREATE') AS dono
         FROM pg_database d WHERE datname = ${DESTINO}
     `;
-    expect(banco).toEqual({ modelo: false, conecta: true, limite: -1, ajustes: 0, outros: 0 });
+    expect(banco).toEqual({
+      modelo: false,
+      conecta: true,
+      limite: -1,
+      ajustes: 0,
+      com_permissao: ['finah_provisioner'],
+      dono: true,
+    });
   });
 
   it('o login do papel só vale durante o comando, com prazo, e as conexões do superusuário ignoram os ajustes do servidor', async () => {
@@ -453,14 +462,22 @@ describe.skipIf(!PG_BIN)('restauração com papel temporário, em Postgres real 
     expect(await papeis()).toEqual([]);
   });
 
-  it('interrompida: apaga o banco e o papel antes de sair', async () => {
-    const lenta = await comecarLenta(dumpLento, DESTINO);
-    expect(lenta.papel).toMatch(PAPEL);
-    lenta.matar('SIGTERM');
-    expect(await lenta.fim).toBe(130);
-    expect(await existe(DESTINO)).toBe(false);
-    expect(await papeis()).toEqual([]);
-  });
+  it.each([
+    ['restore.sh', DESTINO, 'SIGTERM'],
+    ['restore.sh', DESTINO, 'SIGHUP'],
+    ['ensaio.sh', ENSAIO, 'SIGTERM'],
+    ['ensaio.sh', ENSAIO, 'SIGHUP'],
+  ] as const)(
+    '%s interrompido (%s, %s): apaga o banco e o papel antes de sair',
+    async (script, banco, sinal) => {
+      const lenta = await comecarLenta(dumpLento, banco, script);
+      expect(lenta.papel).toMatch(PAPEL);
+      lenta.matar(sinal);
+      expect(await lenta.fim).toBe(130);
+      expect(await existe(banco)).toBe(false);
+      expect(await papeis()).toEqual([]);
+    },
+  );
 
   it.each([
     ['restore.sh', () => [dumpFamilia, DESTINO]],

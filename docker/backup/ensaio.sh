@@ -72,7 +72,7 @@ finish() {
   exit "$code"
 }
 trap finish EXIT
-trap 'exit 130' INT TERM
+trap 'exit 130' INT TERM HUP
 
 check_space() { # check_space <lista de bancos separados por espaço/quebra>
   max_bytes=0

@@ -94,7 +94,7 @@ soltar_vigia() {
 }
 
 # Fim com sucesso: banco e objetos passam para o finah_provisioner e o papel some, tudo ou nada. O banco sai com as opções
-# de um banco recém-criado e sem permissão para ninguém além do dono: quem libera o app é o migrate.
+# de um banco recém-criado e com permissão só para o dono: quem libera o app é o migrate.
 # O reset vem antes, em outra conexão: os ajustes do banco valem para quem conecta nele.
 entregar_banco() { # entregar_banco <banco>
   bloquear_papel "$papel" || return 1
@@ -102,7 +102,7 @@ entregar_banco() { # entregar_banco <banco>
   psql_admin "$1" -c "begin" -c "reassign owned by \"$papel\" to finah_provisioner" -c "drop owned by \"$papel\"" \
     -c "alter database \"$1\" with is_template false allow_connections true connection limit -1" \
     -c "do \$\$ declare quem text; begin for quem in select distinct case a.grantee when 0 then 'public' else quote_ident(pg_get_userbyid(a.grantee)) end from pg_database d, aclexplode(d.datacl) a where d.datname = '$1' and a.grantee <> d.datdba loop execute 'revoke all on database \"$1\" from ' || quem || ' cascade'; end loop; end \$\$" \
-    -c "drop role \"$papel\"" -c "commit" >/dev/null 2>&1 || return 1
+    -c "grant all on database \"$1\" to finah_provisioner" -c "drop role \"$papel\"" -c "commit" >/dev/null 2>&1 || return 1
   soltar_vigia
 }
 
