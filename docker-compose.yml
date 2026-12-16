@@ -45,10 +45,11 @@ services:
     ports:
       - 127.0.0.1:${DB_PORT:-5432}:5432
     healthcheck:
+      # Cada checagem é uma conexão no log: a cada 30 s, o log guarda mais dias. Ao recriar o banco, a primeira sai em 30 s.
       test: [CMD-SHELL, pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"]
-      interval: 5s
+      interval: 30s
       timeout: 5s
-      retries: 20
+      retries: 4
 
   # Garante os papéis (como superusuário, se dist/roles.mjs existir na imagem), aplica drizzle/ como finah_provisioner
   # e reaplica roles.mjs após as migrações para travar tabelas novas (ex.: audit_log em banco limpo).
