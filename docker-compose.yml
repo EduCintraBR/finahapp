@@ -95,8 +95,8 @@ services:
   # limpa a credencial do outro na subshell (A5/A6). Uso manual:
   #   docker compose --profile backfill run --rm backfill
   #   docker compose --profile backfill run --rm backfill --conferir
-  # Se os dois usuários têm a mesma data de criação, os dois comandos pedem no fim: --titular '<e-mail do titular>'
-  # (EDU-148). O uso errado sai com 64 antes de qualquer passo e nunca repete o valor recebido.
+  # Se os dois usuários têm a mesma data de criação, os dois comandos pedem no fim: --titular "$TITULAR"
+  # (EDU-148; o guia mostra como ler o valor). O uso errado sai com 64 antes de qualquer passo e nunca repete o valor recebido.
   backfill:
     <<: *app
     profiles: [backfill]
