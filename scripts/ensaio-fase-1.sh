@@ -149,6 +149,9 @@ guard_not_production() {
   codigo_confiavel --mid-dir "$MID_DIR"
   codigo_confiavel --new-dir "$NEW_DIR"
   [ -f "$NEW_DIR/docker/backup/Dockerfile" ] || block "--new-dir sem docker/backup (falta a EDU-88)"
+  # A publicação 1 sai com a mesma imagem de backup que o ensaio constrói de --new-dir.
+  diff -rq "$MID_DIR/docker/backup" "$NEW_DIR/docker/backup" >/dev/null 2>&1 \
+    || block "docker/backup difere entre --mid-dir e --new-dir: a imagem de backup ensaiada tem que ser a da publicação 1"
   docker image inspect "$OLD_BACKUP_IMAGE" >/dev/null 2>&1 \
     || block "imagem do backup da fase 0 não encontrada: $OLD_BACKUP_IMAGE"
 

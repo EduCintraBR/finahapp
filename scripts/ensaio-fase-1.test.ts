@@ -313,8 +313,10 @@ beforeEach(() => {
   mkdirSync(join(novo, 'drizzle-central'), { recursive: true });
   for (const d of [prod, mid, novo]) writeFileSync(join(d, 'docker-compose.yml'), COMPOSE);
   writeFileSync(join(prod, '.env'), 'APP_PORT=3000\nDB_PORT=5432\n');
-  mkdirSync(join(novo, 'docker', 'backup'), { recursive: true });
-  writeFileSync(join(novo, 'docker', 'backup', 'Dockerfile'), 'FROM postgres:16-alpine\n');
+  for (const d of [mid, novo]) {
+    mkdirSync(join(d, 'docker', 'backup'), { recursive: true });
+    writeFileSync(join(d, 'docker', 'backup', 'Dockerfile'), 'FROM postgres:16-alpine\n');
+  }
   writeFileSync(join(prod, 'backups', 'daily', 'finah-20261211-030000.dump'), 'PGDMP-fake');
   writeFileSync(join(mid, 'drizzle-central', '0000.sql'), 'CREATE TABLE central_meta (key text);\n');
   writeFileSync(
@@ -638,6 +640,35 @@ describe('fluxo completo', () => {
     writeFileSync(script, mutado);
     return script;
   };
+
+  it('recusa docker/backup diferente entre a publicação 1 e a fase 1', () => {
+    const { mid, novo } = dirs();
+    const recusado = (dir: string) => {
+      commitar(dir);
+      const r = run();
+      expect(r.out).toContain('docker/backup difere');
+      expect(r.code).toBe(2);
+      expect(existsSync(WORK)).toBe(false);
+    };
+    // arquivo só na fase 1
+    writeFileSync(join(novo, 'docker', 'backup', 'backup.sh'), 'novo\n');
+    recusado(novo);
+    // mesmo nome, conteúdo diferente
+    writeFileSync(join(mid, 'docker', 'backup', 'backup.sh'), 'velho\n');
+    recusado(mid);
+    // publicação 1 sem a pasta
+    rmSync(join(mid, 'docker'), { recursive: true });
+    recusado(mid);
+  });
+
+  it('sem a comparação de docker/backup, o ensaio aceita imagem que não é a da publicação 1', () => {
+    const { novo } = dirs();
+    writeFileSync(join(novo, 'docker', 'backup', 'backup.sh'), 'novo\n');
+    commitar(novo);
+    const r = run({ script: mutar('diff -rq "$MID_DIR', 'true "$MID_DIR') });
+    expect(r.out).not.toContain('docker/backup difere');
+    expect(r.code).toBe(3);
+  });
 
   it('sem o SQL de encerrar sessões, a prova de sessão reprova', () => {
     const r = run({ script: mutar('session_version $3 $SALTO', 'session_version') });

@@ -50,6 +50,7 @@ Antes de criar qualquer pasta, volume ou contêiner, o script sai com código `2
 - a pasta temporária já existir, tiver `..` ou ficar dentro de uma pasta de produção ou de código;
 - uma porta colidir com as da produção, ou uma etiqueta de imagem for de produção ou já existir;
 - as pastas `--mid-dir` e `--new-dir` não forem clones limpos do `root` (ver os pré-requisitos);
+- a pasta `docker/backup` for diferente entre `--mid-dir` e `--new-dir`;
 - não houver dump de origem.
 
 Depois, antes de subir cada etapa, confere o Compose renderizado: projeto, lista de serviços, volumes e redes do próprio projeto, pastas montadas só dentro do ensaio, portas só em `127.0.0.1`, sem `pid`/`ipc` do servidor, `devices`, `cap_add` nem volume com pasta do servidor (`driver_opts`), `RCLONE_REMOTE` vazio e o `backfill` só no perfil `backfill`. Falhou: código `1`, sem subir nada. O Compose roda sempre com ambiente limpo (`env -i`).
@@ -86,7 +87,7 @@ Enquanto houver passo pendente, o script nunca sai com `0`.
 | 7     | Reaplica a fase 1 na cópia (login só com código de recuperação, ver abaixo): login, escrita no banco, geração diária, totais iguais, `nginx` igual                         | pronto              |
 | 8     | Limpeza (roda também quando um passo falha)                                                                                                                                | pronto              |
 
-O ensaio que vale para a produção precisa do passo 4g implementado e da fase 1 completa (inclusive `EDU-85` e `EDU-86`) em `--new-dir`. Por isso o script ainda não confere se `--new-dir` está completo: ele nunca sai com `0` e, quando o passo pendente entrar, essa conferência entra junto. O passo 5 precisa do backup por Família (`EDU-88` e `EDU-92`) em `--new-dir`: sem ele, reprova.
+O ensaio que vale para a produção precisa do passo 4g implementado e da fase 1 completa (inclusive `EDU-85` e `EDU-86`) em `--new-dir`. Por isso o script ainda não confere se `--new-dir` está completo: ele nunca sai com `0` e, quando o passo pendente entrar, essa conferência entra junto. O passo 5 precisa do backup por Família (`EDU-88` e `EDU-92`) em `--new-dir`: sem ele, reprova. A pasta `docker/backup` tem que ser igual em `--mid-dir` e `--new-dir`: a imagem de backup ensaiada é a que a publicação 1 leva.
 
 **Backup na volta.** O passo 6 confere as duas situações: (a) a imagem de backup nova com o Compose da fase 0, que é o que a volta automática do deploy deixa (ela devolve só o app e o Compose); o central e a Família 1 continuam nas pastas separadas; (b) a imagem de backup da fase 0 restaurada, que é o plano de volta manual; o dump volta para `daily/`. Nos dois casos o `ensaio.sh` restaura o que foi gravado.
 
@@ -137,7 +138,7 @@ Só depois do ensaio aprovado numa cópia real, com GO da Cibersecurity e ok esc
 
    As duas etiquetas têm que ser criadas **antes** da publicação 1: ela reconstrói `finah:local` e `finah-backup:local`.
 
-3. Publicar a **publicação 1** (lista fechada, sua própria branch e commit a partir da `main`): `EDU-80`, `EDU-81`, `EDU-88`, `EDU-86a`, `EDU-116`, `EDU-124` (item 2), `EDU-134`, `EDU-135` e `EDU-136`. O login continua como está.
+3. Publicar a **publicação 1** (lista fechada, sua própria branch e commit a partir da `main`): `EDU-80`, `EDU-81`, `EDU-88`, `EDU-92`, `EDU-86a`, `EDU-116`, `EDU-124` (item 2), `EDU-134`, `EDU-135` e `EDU-136`. O login continua como está.
 4. Copiar as contas e conferir:
 
    ```bash
@@ -214,7 +215,7 @@ Não é preciso restaurar dump nem apagar o banco central. Senha ou 2FA trocados
 
 ### Se a publicação 1 falhar sozinha
 
-O deploy volta sozinho para a fase 0, mas devolve só o app e o Compose: a imagem de backup nova fica em `finah-backup:local`. O passo 6 do ensaio prova que ela funciona com o Compose da fase 0. Para voltar ao estado anterior por completo:
+O deploy volta sozinho para a fase 0, mas devolve só o app e o Compose: a imagem de backup nova (com `EDU-88` e `EDU-92`) fica em `finah-backup:local`. O passo 6 do ensaio prova que ela funciona com o Compose da fase 0. Para voltar ao estado anterior por completo:
 
 ```bash
 cd /opt/finah
