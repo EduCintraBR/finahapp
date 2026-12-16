@@ -175,7 +175,7 @@ Para usar a imagem publicada pelo workflow `Imagem` (amd64 + arm64): `FINAH_IMAG
 - **Voltar o app para uma versão anterior a esta mudança**: ela não reconhece os códigos de recuperação gerados depois. O app autenticador continua valendo; quem precisar gera códigos novos em Ajustes depois da volta.
 - **O que protege o app**: CSP com nonce (nenhum script de fora roda), cabeçalhos de segurança, HSTS, limite de tentativas de login (no nginx e no app, por email e por IP), sessões que caem quando a senha muda, nada de dado sensível em log.
 - **VPS**: SSH só com chave (login por senha desligado; root só com a chave), fail2ban (bane IP que erra o SSH; reincidente fica 1 semana), atualizações de segurança automáticas (`unattended-upgrades`; reinicie quando `/var/run/reboot-required` existir), ufw só com 22/80/443, banco e app só em `127.0.0.1`, nginx sem versão no cabeçalho e quem acessa pelo IP é recusado. Ver banidos: `fail2ban-client status sshd`.
-- **Chaves que só você tem**: a chave SSH do seu PC (`~/.ssh/id_ed25519`), a **chave privada dos backups** (age) e os códigos de recuperação. Guarde as três no gerenciador de senhas e numa cópia offline.
+- **Chaves que só você tem**: a chave SSH do seu PC (`~/.ssh/id_ed25519`), a **chave privada dos backups** (age) e os códigos de recuperação. Tenha uma cópia de reserva segura de cada uma. Nenhuma das três vai para a VPS, para o Git, para o chat ou para o e-mail.
 
 ## Backup
 
@@ -184,9 +184,9 @@ Cada execução grava o resultado em `/ops-status/backup/backup-status.json` (vo
 O serviço `backup` roda `pg_dump` todo dia às 03:00 (America/Sao_Paulo), um banco por vez, em pastas separadas: `./backups/central/daily` para o banco central (`finah_central`, quando existir) e `./backups/households/<household_id>/daily` para cada Família registrada em `households` (ativas e bloqueadas). Aos domingos, cria cópia semanal em `weekly/` dentro de cada pasta e mantém 14 diários + 8 semanais por pasta (ajustável no `.env`), removendo arquivos antigos só depois de validar o dump novo. Backups anteriores do banco único em `./backups/daily` e `./backups/weekly` permanecem intactos.
 Cópia off-site opcional: coloque um `rclone.conf` em `docker/backup/rclone/` e defina `RCLONE_REMOTE` (ex.: `b2:finah-backups`). O remoto espelha a mesma estrutura (`central/` e `households/<household_id>/`) usando `rclone copy` (nunca `sync` nem `purge`): um disco local vazio nunca apaga o que já está na nuvem. Após cada cópia validada, a retenção remota remove `.dump.age` mais velhos que `REMOTE_RETENTION_DAYS` (padrão: 60 dias, piso mínimo de 14 dias) com `--drive-use-trash=false`, protegendo sempre as 7 cópias mais novas de cada pasta e recusando podar se não houver uma cópia com menos de 48 h; backups legados na raiz do remoto permanecem intactos.
 
-**A cópia off-site sai cifrada** (age) para a chave pública `BACKUP_AGE_RECIPIENT` do `.env`: o Drive só guarda arquivos `.dump.age`, ilegíveis sem a chave privada (`AGE-SECRET-KEY-...`), que fica **só com você** (gerenciador de senhas + cópia offline), nunca na VPS. Com `RCLONE_REMOTE` e sem a chave pública, o backup não envia nada (falha avisando). Os dumps locais da VPS (`./backups/central/` e `./backups/households/`) ficam sem cifra, para restaurar rápido.
+**A cópia off-site sai cifrada** (age) para a chave pública `BACKUP_AGE_RECIPIENT` do `.env`: o Drive só guarda arquivos `.dump.age`, ilegíveis sem a chave privada (`AGE-SECRET-KEY-...`), que fica **só com você**, nunca na VPS. Com `RCLONE_REMOTE` e sem a chave pública, o backup não envia nada (falha avisando). Os dumps locais da VPS (`./backups/central/` e `./backups/households/`) ficam sem cifra, para restaurar rápido.
 
-**Restaurar um backup do Drive**: baixe o `.dump.age`, copie-o e a chave privada para `/opt/finah/backups/` na VPS e rode `docker compose exec -e AGE_IDENTITY=/backups/chave.txt backup restore.sh /backups/<arquivo>.dump.age` (restaura num banco novo e compara as contagens). **Apague a chave da VPS em seguida** (`rm /opt/finah/backups/chave.txt`). Para só decifrar na sua máquina: `age -d -i chave.txt -o backup.dump arquivo.dump.age`.
+**Restaurar um backup do Drive**: veja [Restaurar uma cópia do Drive](#restaurar-uma-cópia-do-drive). A chave privada não é gravada em arquivo nenhum, nem na VPS nem no seu computador.
 
 **Produção (Google Drive):** `RCLONE_REMOTE=gdrive:finah-backups`, com escopo `drive.file` (o backup só enxerga os arquivos que ele mesmo criou, nunca o resto do Drive). Nas pastas `central/` e `households/<household_id>/`, a retenção remota apaga automaticamente cópias com mais de `REMOTE_RETENTION_DAYS` dias (padrão 60, sem lixeira) mantendo as 7 mais novas e exigindo cópia recente (< 48 h); arquivos legados gravados na raiz antes dessa estrutura ficam intocados.
 
@@ -213,9 +213,18 @@ docker compose exec backup backup.sh                                   # backup 
 docker compose exec backup restore.sh latest                           # restaura o último da Família principal em finah_restore
 docker compose exec backup restore.sh latest:finah_central central_chk # restaura o último do banco central
 docker compose exec backup restore.sh latest:<household_id> hh_chk     # restaura o último de uma Família pelo UUID
-docker compose exec backup restore.sh latest:legado finah_legado_chk   # restaura o último backup legado em /backups/daily
 docker compose exec backup restore.sh /backups/households/<id>/daily/<arquivo>.dump outro_nome
+docker compose exec backup restore.sh --sem-retrato latest:legado finah_legado_chk   # último backup legado em /backups/daily
 ```
+
+**O `restore.sh` só cria banco novo.** Se o nome do destino já existir, ele recusa e não mexe nesse banco, então repetir o mesmo comando é recusado. Para repetir, escolha outro nome no fim do comando, por exemplo com a data: `restore.sh latest finah_teste_1612`. O nome aceita só letras minúsculas, números e `_` (até 63), começa com letra ou `_` e não pode ser o de um banco em uso. Para ver os nomes que já existem e apagar um teste antigo (confira o nome antes: não tem volta):
+
+```bash
+docker compose exec backup psql -d postgres -Atc 'select datname from pg_database order by 1'
+docker compose exec backup psql -d postgres -c 'drop database finah_teste_1612'
+```
+
+No fim, ele compara as linhas de todas as tabelas e os saldos com o retrato gravado junto do backup (`.retrato`). Se algo for diferente, o comando falha e o banco que ele criou é apagado. Backup antigo, sem `.retrato`, só restaura com `--sem-retrato`, que avisa que nada foi comparado. Se houver soma SHA-256 guardada do backup, ela é conferida; se não houver, aparece um aviso e a restauração segue.
 
 Se `central/` ou `households/` já têm backup e o banco principal não está na lista de Famílias (por exemplo, `finah_central` perdido), `latest` recusa: use `latest:<household_id>` ou `latest:legado`.
 
@@ -235,22 +244,42 @@ O resultado vai para `/ops-status/backup/restore-drill.json` e o `GET /api/healt
 O ensaio da VPS não prova que a cópia do Drive abre com a sua chave. A cada 3 meses, o dono dos backups faz, **no próprio computador** (a chave privada nunca vai para a VPS). Primeira data: **15/01/2027**; depois 15/04, 15/07 e 15/10.
 
 1. Baixe do Drive, da pasta `finah-backups/central/daily` ou `finah-backups/households/<id>/daily`, o `.dump.age` mais recente.
-2. Decifre: `age -d -i chave.txt -o backup.dump finah-AAAAMMDD-HHMMSS.dump.age`.
-3. Se tiver o `pg_restore` na máquina, rode `pg_restore --list backup.dump`: a lista de tabelas precisa aparecer sem erro. Sem ele, o passo 2 sem erro já vale.
-4. Apague o `backup.dump` (tem seus dados sem cifra) e anote a data e o resultado.
+2. No terminal (bash ou zsh), leia a chave para a memória: rode `read -rs CHAVE`, cole a chave e tecle Enter. Ela não aparece na tela, não fica no histórico e não vira arquivo.
+3. Decifre sem salvar o resultado: `age -d -i <(printf '%s\n' "$CHAVE") <arquivo>.dump.age | pg_restore --list`. A lista de tabelas precisa aparecer sem erro. Sem o `pg_restore` na máquina, troque a última parte por `> /dev/null`: terminar sem erro já vale.
+4. Rode `unset CHAVE`, feche o terminal e anote a data e o resultado.
 
 ### Restaurar
 
-O `restore.sh` nunca toca em nenhum banco em uso (Família ou `finah_central`). Para testar o último backup do central num banco novo: `docker compose exec backup restore.sh latest:finah_central finah_central_restore` (ou `latest:<household_id>` para uma Família específica). O banco que ele cria (e o do ensaio) nasce do `template0` e fechado para `PUBLIC` e `finah_admin`; o nome do destino aceita só letras minúsculas, números e `_`. **Restaurar de verdade** (desastre; o `up -d` do fim roda o `migrate`, que libera o app no banco novo):
+O `restore.sh` nunca toca num banco que já existe, em uso ou não. Para testar o último backup do central num banco novo: `docker compose exec backup restore.sh latest:finah_central finah_central_restore` (ou `latest:<household_id>` para uma Família específica). O banco que ele cria (e o do ensaio) nasce do `template0` e fechado para `PUBLIC` e `finah_admin`. Como escolher o nome e apagar um teste antigo: comandos no começo de [Backup](#backup).
+
+**Restaurar de verdade** (desastre): restaure num banco novo, confira e só então troque os nomes. O banco antigo fica guardado como `finah_antes`. O `up -d` do fim roda o `migrate`, que libera o app no banco novo:
 
 ```bash
+docker compose exec backup restore.sh /backups/households/<id>/daily/<arquivo>.dump finah_novo   # só siga se terminar com "ok"
 docker compose stop app worker
-docker compose exec backup psql -d postgres -v ON_ERROR_STOP=1 -c 'drop database finah' -c 'create database finah template template0' -c 'revoke all on database finah from public'
-docker compose exec backup pg_restore --no-owner --no-privileges --exit-on-error -d finah /backups/households/<id>/daily/<arquivo>.dump
+docker compose exec backup psql -d postgres -v ON_ERROR_STOP=1 -c 'alter database finah rename to finah_antes' -c 'alter database finah_novo rename to finah'
 docker compose up -d
 ```
 
-Em desastre total com o banco central ativo (fase 1), restaure primeiro o `finah_central` com o mesmo padrão (trocando `finah` por `finah_central` e o dump correspondente), depois cada banco de Família, e só então rode `docker compose up -d` para o `migrate` reaplicar papéis e conferências.
+Se o banco `finah` não existir mais, tire o primeiro `-c` do comando. Se o Postgres recusar a troca porque alguém está conectado, feche essa conexão e repita. Depois de conferir o app, apague o `finah_antes`.
+
+Em desastre total com o banco central ativo (fase 1), restaure primeiro o `finah_central` com o mesmo padrão (restaurar em `finah_central_novo`, parar, trocar os nomes), depois cada banco de Família, e só então rode `docker compose up -d` para o `migrate` reaplicar papéis e conferências.
+
+#### Restaurar uma cópia do Drive
+
+A cópia do Drive é decifrada **no computador do dono dos backups** e vai direto para a VPS pela conexão SSH. A chave não sai do computador, e nem ela nem o dump aberto são salvos em disco, dos dois lados. Baixe o `.dump.age` e rode no terminal (bash ou zsh):
+
+```bash
+read -rs CHAVE   # cole a chave privada e tecle Enter (ela não aparece na tela nem vira arquivo)
+age -d -i <(printf '%s\n' "$CHAVE") <arquivo>.dump.age |
+  ssh deploy@<ip-da-vps> 'cd /opt/finah && docker compose exec -T backup restore.sh --alvo <household_id> --dump <arquivo>.dump - finah_drive'
+unset CHAVE
+```
+
+- `--alvo` diz de quem é o dump: o `household_id` da pasta de onde ele veio, `central` ou `legado` (cópias da raiz, anteriores às pastas). `--dump` é o nome do arquivo. Com os dois, o `restore.sh` acha o `.retrato` guardado na VPS e compara tudo no fim. Dump cortado ou alterado no caminho não passa.
+- **Sem o `.retrato`** (VPS nova ou backup antigo): calcule antes a soma do dump aberto, no seu computador, com `age -d -i <(printf '%s\n' "$CHAVE") <arquivo>.dump.age | sha256sum`, e acrescente `--sem-retrato --sha256 <soma>` às opções. Sem retrato e sem soma, o `restore.sh` recusa.
+- **Só se o caminho acima não for possível** (por exemplo, sem o `age` no seu computador): copie o `.dump.age`, ainda cifrado, para `/opt/finah/backups/` e mande só a chave, também pela conexão: `printf '%s\n' "$CHAVE" | ssh deploy@<ip-da-vps> 'cd /opt/finah && docker compose exec -T -e AGE_IDENTITY=/dev/stdin backup restore.sh --alvo <household_id> /backups/<arquivo>.dump.age finah_drive'`. Assim a chave passa pela memória da VPS. Não use este caminho se houver suspeita de acesso indevido à VPS; se precisar usar mesmo assim, trate a chave como exposta e troque-a.
+- Nunca passe a chave como argumento, como valor de variável do contêiner ou em arquivo: `AGE_IDENTITY` só aceita `/dev/stdin`.
 
 ## Estrutura
 
