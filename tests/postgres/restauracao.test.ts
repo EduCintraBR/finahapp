@@ -538,6 +538,59 @@ describe.skipIf(!PG_BIN)('restauração com papel temporário, em Postgres real 
     expect(await papeis()).toEqual([]);
   });
 
+  it.each(
+    (BUSYBOX ? ['bash', 'busybox sh'] : ['bash']).flatMap((shell) =>
+      ['restore.sh', 'ensaio.sh'].flatMap((script) =>
+        ['antes de abrir', 'entre os dois lados'].map((momento) => ({ script, momento, shell })),
+      ),
+    ),
+  )(
+    '$script interrompido enquanto abre a vigia ($momento, $shell): sai sem travar e sem sobra',
+    ({ script, momento, shell }) => {
+      const abrir = '  exec 8> "$_ap_dir/ida" 7< "$_ap_dir/volta"\n';
+      const sinal = '  kill -TERM $$\n';
+      const arquivo = path.join(raiz, 'restauracao.sh');
+      const original = readFileSync(arquivo, 'utf8');
+      expect(original.split(abrir)).toHaveLength(2);
+      writeFileSync(
+        arquivo,
+        original.replace(abrir, () =>
+          momento === 'antes de abrir'
+            ? sinal + abrir
+            : `  exec 8> "$_ap_dir/ida"\n${sinal}  exec 7< "$_ap_dir/volta"\n`,
+        ),
+      );
+      const args = argumentos(script, script === 'ensaio.sh' ? [dumpFamilia] : [dumpFamilia, DESTINO]);
+      try {
+        const [comando, ...resto] = [...shell.split(' '), ...args];
+        const r = spawnSync(comando!, resto, { env, timeout: 15_000, killSignal: 'SIGKILL' });
+        expect(r.status).toBe(130);
+      } finally {
+        writeFileSync(arquivo, original);
+      }
+      expect(readdirSync(path.join(raiz, 'tmp'))).toEqual([]);
+    },
+  );
+
+  it.each([
+    ['a entrega', 'reassign owned by', 'não consegui passar o banco'],
+    ['a conferência de acesso', `has_database_privilege('public', '${DESTINO}'`, 'ficou aberto para'],
+  ])('se %s falhar, o banco e o papel somem', async (_passo, trecho, mensagem) => {
+    const pasta = path.join(raiz, 'falha');
+    mkdirSync(pasta, { recursive: true });
+    writeFileSync(
+      path.join(pasta, 'psql'),
+      `#!/bin/sh\ncase "$*" in *"$TRECHO"*) exit 1 ;; esac\nexec "${PG_BIN}/psql" "$@"\n`,
+    );
+    chmodSync(path.join(pasta, 'psql'), 0o755);
+    const r = rodar('restore.sh', [dumpFamilia, DESTINO], { PATH: `${pasta}:${env.PATH}`, TRECHO: trecho });
+    expect(r.out).toContain('saldos: 1 conferidos, passou');
+    expect(r.out).toContain(mensagem);
+    expect(r.code).not.toBe(0);
+    expect(await existe(DESTINO)).toBe(false);
+    expect(await papeis()).toEqual([]);
+  });
+
   it.each([
     ['restore.sh', () => [dumpFamilia, DESTINO]],
     ['ensaio.sh', () => [dumpFamilia]],

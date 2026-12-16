@@ -7,6 +7,7 @@
 PAPEL_MODELO='^finah_restauracao_[0-9a-f]{16}$'
 papel="" # preenchido enquanto o papel desta execução existe
 vigia_pid=""
+vigia_aberta=0 # 1 depois que os dois lados da vigia abriram
 
 aleatorio() { # aleatorio <bytes>: hexadecimal, falha se vier curto
   _a="$(od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n')" && [ "${#_a}" -eq $(($1 * 2)) ] && printf '%s' "$_a"
@@ -38,6 +39,7 @@ abrir_papel() {
   ) < "$_ap_dir/ida" > "$_ap_dir/volta" 2>/dev/null 3<&- 9>&- &
   vigia_pid=$!
   exec 8> "$_ap_dir/ida" 7< "$_ap_dir/volta"
+  vigia_aberta=1
   rm -rf "$_ap_dir"
   # log_min_*: só o superusuário muda. O erro de um dump pode citar um valor da linha, e não vai para o log do servidor.
   (
@@ -89,8 +91,14 @@ soltar_vigia() {
   [ -n "$vigia_pid" ] || return 0
   (printf '\\q\n' >&8) 2>/dev/null || true
   exec 8>&-
+  # Interrompida antes de abrir, a vigia espera o outro lado para sempre: sem o kill, o wait não volta.
+  if [ "$vigia_aberta" = 0 ]; then
+    kill "$vigia_pid" 2>/dev/null || true
+    rm -rf "$_ap_dir"
+  fi
   wait "$vigia_pid" 2>/dev/null || true
   vigia_pid=""
+  vigia_aberta=0
 }
 
 # Fim com sucesso: banco e objetos passam para o finah_provisioner e o papel some, tudo ou nada. O banco sai com as opções
