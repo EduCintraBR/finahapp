@@ -66,7 +66,7 @@ describe('aporte com o saldo inicial nunca informado', () => {
   it('diz que o saldo inicial falta e leva a Ajustes', () => {
     const html = funding(true);
     expect(text(html)).toContain(
-      'O saldo inicial ainda não foi informado. Informe em Ajustes, em Conta principal .',
+      'O saldo inicial ainda não foi informado. Informe em Ajustes, em Conta principal . Ao sair desta tela, o que você digitou não fica salvo.',
     );
     expect(html).toContain('href="/ajustes#saldo-inicial"');
     expect(html.match(/role="alert"/g)).toBeNull();

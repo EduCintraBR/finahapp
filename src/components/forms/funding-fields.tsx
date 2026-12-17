@@ -59,7 +59,7 @@ export function FundingFields({
             >
               Ajustes, em Conta principal
             </Link>
-            .
+            . Ao sair desta tela, o que você digitou não fica salvo.
           </p>
         )}
       </div>
