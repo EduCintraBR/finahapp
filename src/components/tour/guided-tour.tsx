@@ -1,0 +1,409 @@
+'use client';
+
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
+import { createPortal } from 'react-dom';
+import { Popover as PopoverPrimitive } from 'radix-ui';
+import { Button } from '@/components/ui/button';
+import { HOME_TITLE_ID } from '@/lib/first-balance';
+import { cn } from '@/lib/utils';
+import {
+  availableStops,
+  mapStop,
+  stepFrom,
+  stopButtons,
+  stopContent,
+  stopCounter,
+  type NavForm,
+  type StopId,
+  type TourAnchor,
+} from './tour-steps';
+
+/** Texto do aviso depois de `Pular tour` ou `Esc` (UX-EDU-160). */
+export const TOUR_NOTICE = 'Para ver de novo: Ajustes, Ver o tour de novo.';
+const NOTICE_MS = 5_000;
+/** A moldura fica 6px para fora do item: 4px livres + a linha de 2px (DESENHO-EDU-161). */
+const FRAME_OUT = 6;
+/** Folgas da parada 1 em tela baixa: 12px da moldura ao cartão e 4px do cartão à barra. */
+const CARD_GAP = 12;
+const BAR_GAP = 4;
+
+// ───────────── estado compartilhado: "Ver o tour de novo" e quem se esconde durante o tour ─────────────
+
+let replayRequested = false;
+let tourOpen = false;
+const openListeners = new Set<() => void>();
+
+/**
+ * "Ver o tour de novo" (Ajustes): pede o tour para o próximo Início desta aba. Fica só na memória: recarregar a página
+ * não repete o tour, e nada vai para a barra de endereço.
+ */
+export function requestTourReplay() {
+  replayRequested = true;
+}
+
+function setTourOpen(open: boolean) {
+  if (tourOpen === open) return;
+  tourOpen = open;
+  openListeners.forEach((l) => l());
+}
+
+function subscribeOpen(cb: () => void) {
+  openListeners.add(cb);
+  return () => {
+    openListeners.delete(cb);
+  };
+}
+
+/** Prioridade no Início (UX-EDU-160): o tour vem antes dos "Primeiros passos", que esperam o tour acabar. */
+export function HideWhileTour({ children }: { children: React.ReactNode }) {
+  const open = useSyncExternalStore(
+    subscribeOpen,
+    () => tourOpen,
+    () => false,
+  );
+  return open ? null : children;
+}
+
+// ───────────── leitura da tela ─────────────
+
+function hasBox(el: Element): boolean {
+  const r = el.getBoundingClientRect();
+  return r.width > 0 && r.height > 0;
+}
+
+/** A marca visível: o menu existe três vezes no HTML e o CSS esconde duas. */
+function visibleAnchor(anchor: TourAnchor): HTMLElement | null {
+  for (const el of document.querySelectorAll<HTMLElement>(`[data-tour="${anchor}"]`))
+    if (hasBox(el)) return el;
+  return null;
+}
+
+function currentForm(): NavForm | null {
+  for (const el of document.querySelectorAll<HTMLElement>('[data-nav-form]'))
+    if (hasBox(el)) return el.dataset.navForm as NavForm;
+  return null;
+}
+
+function stopsNow(form: NavForm): StopId[] {
+  return availableStops(form, (s) => visibleAnchor(s) !== null);
+}
+
+type Rect = { top: number; left: number; width: number; height: number };
+
+/** A moldura em volta do item, parada na borda da tela (`Mais` no canto da barra, o trilho colado à esquerda). */
+function frameRect(el: HTMLElement): Rect {
+  const r = el.getBoundingClientRect();
+  const vw = document.documentElement.clientWidth;
+  const vh = window.innerHeight;
+  const left = Math.max(0, r.left - FRAME_OUT);
+  const top = Math.max(0, r.top - FRAME_OUT);
+  const right = Math.min(vw, r.right + FRAME_OUT);
+  const bottom = Math.min(vh, r.bottom + FRAME_OUT);
+  return { left, top, width: right - left, height: bottom - top };
+}
+
+type Tour = { stop: StopId; form: NavForm };
+
+/**
+ * Tour guiado do Início (EDU-163; textos UX-EDU-160, desenho DESENHO-EDU-161). Véu com recorte, moldura de verdade
+ * no item real do menu visível e um cartão (Popover do radix-ui, sem biblioteca nova) com contador, `Pular tour`,
+ * `Voltar` e `Próximo`/`Concluir`. Não troca de tela nem mexe em dado: a única gravação é `onSeen` ("visto"), quando a
+ * primeira parada aparece, e só no tour automático. Se ela falhar, segue sem mensagem e tenta na parada seguinte.
+ */
+export function GuidedTour({
+  autoStart = false,
+  onSeen,
+}: {
+  /** pessoa que ainda não viu o tour (o Início decide no servidor) */
+  autoStart?: boolean;
+  /** grava o "visto" da pessoa da sessão; não recebe id */
+  onSeen?: () => Promise<{ ok: boolean } | void>;
+}) {
+  const [tour, setTour] = useState<Tour | null>(null);
+  const [notice, setNotice] = useState(false);
+  const [frame, setFrame] = useState<Rect | null>(null);
+  const [compact, setCompact] = useState(false);
+  const [tick, setTick] = useState(0);
+  const mark = useRef(false);
+  const seen = useRef<'no' | 'saving' | 'ok'>('no');
+  const cardRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const primaryRef = useRef<HTMLButtonElement>(null);
+  const titleId = useId();
+  const textId = useId();
+
+  // abre sozinho (pessoa nova) ou por "Ver o tour de novo"
+  useEffect(() => {
+    const replay = replayRequested;
+    replayRequested = false;
+    if (!replay && !autoStart) return;
+    mark.current = autoStart && !replay;
+    const id = requestAnimationFrame(() => {
+      const form = currentForm();
+      const first = form && stopsNow(form)[0];
+      // nenhuma parada na tela: não abre e não marca "visto"
+      if (!form || !first) return;
+      window.scrollTo({ top: 0 });
+      setTour({ stop: first, form });
+    });
+    return () => cancelAnimationFrame(id);
+  }, [autoStart]);
+
+  useEffect(() => {
+    setTourOpen(tour !== null);
+  }, [tour]);
+  useEffect(() => () => setTourOpen(false), []);
+
+  // "visto" quando a parada aparece; falhou, tenta de novo na próxima
+  useEffect(() => {
+    if (!tour || !mark.current || !onSeen || seen.current !== 'no') return;
+    seen.current = 'saving';
+    onSeen().then(
+      (r) => {
+        seen.current = r && r.ok === false ? 'no' : 'ok';
+      },
+      () => {
+        seen.current = 'no';
+      },
+    );
+  }, [tour, onSeen]);
+
+  // girar o aparelho, mudar a janela ou recolher o menu: refaz forma, parada, destaque e a conta da tela baixa
+  useEffect(() => {
+    if (!tour) return;
+    const onResize = () => setTick((t) => t + 1);
+    window.addEventListener('resize', onResize);
+    window.visualViewport?.addEventListener('resize', onResize);
+    const mo = new MutationObserver(onResize);
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-sidebar'] });
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.visualViewport?.removeEventListener('resize', onResize);
+      mo.disconnect();
+    };
+  }, [tour]);
+
+  /* eslint-disable react-hooks/set-state-in-effect -- medida do DOM (caixa da âncora, forma do menu) antes da pintura; o estado depende do que está na tela */
+  useLayoutEffect(() => {
+    // sem tour o cartão e a moldura nem renderizam; a moldura velha é trocada antes da pintura ao reabrir
+    if (!tour) return;
+    const form = currentForm();
+    if (form && form !== tour.form) {
+      const mapped = mapStop(tour.stop, tour.form, form);
+      const av = stopsNow(form);
+      const stop = av.includes(mapped)
+        ? mapped
+        : (stepFrom(mapped, 1, form, av) ?? stepFrom(mapped, -1, form, av));
+      setTour(stop ? { stop, form } : null);
+      return;
+    }
+    const el = visibleAnchor(tour.stop);
+    if (!el) {
+      const av = form ? stopsNow(form) : [];
+      const stop = form && (stepFrom(tour.stop, 1, form, av) ?? stepFrom(tour.stop, -1, form, av));
+      setTour(stop && form ? { stop, form } : null);
+      return;
+    }
+    if (tour.stop === 'saldo') {
+      // tela baixa: o saldo inteiro mais o cartão não cabem acima da barra → destaca só o topo (medida real, não px fixo)
+      const card = cardRef.current;
+      const body = bodyRef.current;
+      const cardH = card && body ? card.offsetHeight - body.clientHeight + body.scrollHeight : 0;
+      const bar = tour.form === 'bar' ? document.querySelector('[data-nav-form="bar"]') : null;
+      const limit = bar ? bar.getBoundingClientRect().top - BAR_GAP : window.innerHeight - 16;
+      const fits = el.getBoundingClientRect().bottom + FRAME_OUT + CARD_GAP + cardH <= limit;
+      const top = visibleAnchor('saldo-topo');
+      const useTop = !fits && top !== null;
+      setCompact(useTop);
+      setFrame(frameRect(useTop ? top : el));
+      return;
+    }
+    setCompact(false);
+    setFrame(frameRect(el));
+  }, [tour, tick]);
+  /* eslint-enable react-hooks/set-state-in-effect */
+
+  // o cartão apareceu ou mudou de altura: refaz a conta da parada 1 com a altura real dele
+  const cardShown = tour !== null && frame !== null;
+  useEffect(() => {
+    const card = cardRef.current;
+    if (!cardShown || !card) return;
+    const ro = new ResizeObserver(() => setTick((t) => t + 1));
+    ro.observe(card);
+    return () => ro.disconnect();
+  }, [cardShown]);
+
+  // foco: se o botão focado sumiu (Voltar ao chegar na 1ª), vai para Próximo
+  useEffect(() => {
+    if (!tour) return;
+    const card = cardRef.current;
+    if (card && !card.contains(document.activeElement)) primaryRef.current?.focus();
+  }, [tour]);
+
+  // aviso de 5s
+  useEffect(() => {
+    if (!notice) return;
+    const id = setTimeout(() => setNotice(false), NOTICE_MS);
+    return () => clearTimeout(id);
+  }, [notice]);
+
+  const go = useCallback(
+    (dir: 1 | -1) => {
+      if (!tour) return;
+      const av = stopsNow(tour.form);
+      const to = stepFrom(tour.stop, dir, tour.form, av);
+      if (to) setTour({ stop: to, form: tour.form });
+      else if (dir === 1) setTour(null); // passou da última: Concluir
+    },
+    [tour],
+  );
+  const skip = useCallback(() => {
+    setTour(null);
+    setNotice(true);
+  }, []);
+
+  const available = tour ? stopsNow(tour.form) : [];
+  const content = tour && stopContent(tour.stop, tour.form);
+  const counter = tour && stopCounter(tour.stop, available);
+  const buttons = tour && stopButtons(tour.stop, available);
+  const side = tour?.stop === 'saldo' ? 'bottom' : tour?.form === 'bar' ? 'top' : 'right';
+
+  return (
+    <>
+      <div
+        role="status"
+        className="pointer-events-none fixed inset-x-0 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-[60] flex flex-col items-center px-4 md:bottom-6 md:left-[calc(5rem+env(safe-area-inset-left))] nav-wide:left-60"
+      >
+        {notice && (
+          <div className="max-w-sm animate-in rounded-lg bg-foreground px-4 py-2.5 text-sm text-background shadow-overlay fade-in-0 slide-in-from-bottom-2">
+            {TOUR_NOTICE}
+          </div>
+        )}
+      </div>
+
+      <PopoverPrimitive.Root open={cardShown} modal>
+        {tour &&
+          frame &&
+          createPortal(
+            <>
+              {/* recebe todo toque e não faz nada: tocar fora do cartão não pula o tour */}
+              <div aria-hidden className="fixed inset-0 z-50" data-testid="tour-blocker" />
+              <PopoverPrimitive.Anchor asChild>
+                {/* moldura de verdade (borda), não só sombra: a sombra do véu some no alto contraste, a borda não */}
+                <div
+                  aria-hidden
+                  data-testid="tour-frame"
+                  data-compact={compact ? '' : undefined}
+                  style={frame}
+                  className="pointer-events-none fixed z-50 animate-in rounded-lg border-2 border-card shadow-[0_0_0_200vmax_rgb(0_0_0/0.5)] transition-[top,left,width,height] duration-200 ease-concreto fade-in-0 dark:border-foreground"
+                />
+              </PopoverPrimitive.Anchor>
+            </>,
+            document.body,
+          )}
+        <PopoverPrimitive.Portal>
+          <PopoverPrimitive.Content
+            ref={cardRef}
+            aria-labelledby={titleId}
+            aria-describedby={textId}
+            data-testid="tour-card"
+            side={side}
+            align={tour?.stop === 'saldo' ? 'start' : 'center'}
+            sideOffset={CARD_GAP}
+            collisionPadding={16}
+            updatePositionStrategy="always"
+            onOpenAutoFocus={(e) => {
+              e.preventDefault();
+              primaryRef.current?.focus();
+            }}
+            onCloseAutoFocus={(e) => {
+              e.preventDefault();
+              document.getElementById(HOME_TITLE_ID)?.focus();
+            }}
+            onEscapeKeyDown={(e) => {
+              e.preventDefault();
+              skip();
+            }}
+            onInteractOutside={(e) => e.preventDefault()}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowRight') {
+                e.preventDefault();
+                go(1);
+              } else if (e.key === 'ArrowLeft') {
+                e.preventDefault();
+                go(-1);
+              }
+            }}
+            className={cn(
+              'z-50 flex max-h-[var(--radix-popover-content-available-height)] w-[min(calc(100vw-2rem),21.5rem)] animate-in flex-col gap-3 rounded-lg border bg-card p-4 text-card-foreground shadow-overlay fade-in-0 outline-none dark:border-rule-strong',
+              // celular deitado: mais largo, menos linhas
+              'landscape:[@media(max-height:30rem)]:w-[min(calc(100vw-2rem),30rem)]',
+            )}
+          >
+            {content && counter && buttons && (
+              <>
+                {/* título e texto numa região viva: ao trocar de parada, o leitor de tela lê a nova */}
+                <div aria-live="polite" className="flex min-h-0 flex-col gap-2">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <h2 id={titleId} className="text-lg font-semibold">
+                      {content.title}
+                    </h2>
+                    <span className="shrink-0 text-meta text-muted-foreground tabular-nums">
+                      <span aria-hidden>
+                        {counter.index} de {counter.total}
+                      </span>
+                      <span className="sr-only">
+                        Passo {counter.index} de {counter.total}
+                      </span>
+                    </span>
+                  </div>
+                  {/* rola só o texto, como último recurso (texto a 200% ou tela muito baixa) */}
+                  <div
+                    ref={bodyRef}
+                    id={textId}
+                    key={tour?.stop}
+                    className="min-h-0 animate-in overflow-y-auto text-sm duration-120 fade-in-0"
+                  >
+                    {content.lines.map((line) => (
+                      <p key={line}>{line}</p>
+                    ))}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  {buttons.skip && (
+                    <Button variant="ghost" className="-ml-3 px-3" onClick={skip}>
+                      Pular tour
+                    </Button>
+                  )}
+                  <div className="ml-auto flex gap-2">
+                    {buttons.back && (
+                      <Button variant="outline" onClick={() => go(-1)}>
+                        Voltar
+                      </Button>
+                    )}
+                    <Button ref={primaryRef} onClick={() => go(1)}>
+                      {buttons.finish ? 'Concluir' : 'Próximo'}
+                    </Button>
+                  </div>
+                </div>
+              </>
+            )}
+            <PopoverPrimitive.Arrow asChild>
+              <svg width={20} height={10} viewBox="0 0 20 10" className="-translate-y-px" aria-hidden>
+                <path d="M0 0 L10 10 L20 0" className="fill-card stroke-border dark:stroke-rule-strong" />
+              </svg>
+            </PopoverPrimitive.Arrow>
+          </PopoverPrimitive.Content>
+        </PopoverPrimitive.Portal>
+      </PopoverPrimitive.Root>
+    </>
+  );
+}
