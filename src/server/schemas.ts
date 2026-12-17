@@ -8,7 +8,7 @@ import { compareDates, isISODate, monthStart, parseMonthParam, type ISODate } fr
 import { MAX_BENEFIT_WALLETS } from '@/domain/benefits/credits';
 import { checkStoreCreditTerms } from '@/domain/card/store-credit';
 import { MAX_LOAN_INSTALLMENTS } from '@/domain/loans/loans';
-import { tryParseBRL } from '@/domain/money';
+import { tryParseBRL, type Cents } from '@/domain/money';
 import { ACCOUNT_PAYMENT_METHODS } from '@/lib/labels';
 
 const blankToUndefined = (v: unknown) => (typeof v === 'string' && v.trim() === '' ? undefined : v);
@@ -102,27 +102,34 @@ export const checkpointInput = z.object({
 });
 export type CheckpointInput = z.output<typeof checkpointInput>;
 
-export const openingBalanceInput = z.object({
-  amount: money({ positive: false, label: 'o saldo inicial' }),
-  date: isoDate,
+/**
+ * O teclado numérico do celular não tem a tecla de menos, então a caixa "O saldo está negativo" troca o sinal aqui
+ * (EDU-106).
+ */
+const negativeBox = z.preprocess((v) => v === 'on', z.boolean());
+const withSign = ({ amount, negative, date }: { amount: Cents; negative: boolean; date: ISODate }) => ({
+  amount: negative && amount > 0 ? -amount : amount,
+  date,
 });
+
+export const openingBalanceInput = z
+  .object({
+    amount: money({ positive: false, label: 'o saldo inicial' }),
+    negative: negativeBox,
+    date: isoDate,
+  })
+  .transform(withSign);
 export type OpeningBalanceInput = z.output<typeof openingBalanceInput>;
 
-/**
- * "Vamos começar" (EDU-106): o saldo que a pessoa informa na Família nova. O teclado numérico do celular não tem a
- * tecla de menos, então a caixa "O saldo está negativo" troca o sinal aqui.
- */
+/** "Vamos começar" (EDU-106): o saldo que a pessoa informa na Família nova. */
 export const firstBalanceInput = (today: ISODate) =>
   z
     .object({
       amount: money({ positive: false, label: 'o saldo. Se a conta está zerada, digite 0,00' }),
-      negative: z.preprocess((v) => v === 'on', z.boolean()),
+      negative: negativeBox,
       date: isoDate.refine((d) => compareDates(d, today) <= 0, { error: FUTURE_OPENING_DATE }),
     })
-    .transform(({ amount, negative, date }) => ({
-      amount: negative && amount > 0 ? -amount : amount,
-      date,
-    }));
+    .transform(withSign);
 
 export const createLineInput = z.object({
   description: z.string().trim().min(1, { error: 'Informe uma descrição.' }).max(180),

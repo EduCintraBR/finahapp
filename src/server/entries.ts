@@ -94,7 +94,7 @@ export async function createEntry(
     // quem marca "já paguei" no formulário está tirando dinheiro da conta agora: sem saldo, explica o aporte
     const funding =
       input.kind === 'EXPENSE' && input.paid === true
-        ? await requireFunding(tx, account.id, input.amount, input.date, input)
+        ? await requireFunding(tx, ctx, account.id, input.amount, input.date, input)
         : null;
 
     const [row] = await tx
@@ -289,7 +289,7 @@ export async function confirmPayment(
     // sem saldo na conta: o que faltou precisa de explicação (aporte)
     const funding =
       !wallet && row.kind === 'EXPENSE'
-        ? await requireFunding(tx, row.bankAccountId, input.amount, input.date, input)
+        ? await requireFunding(tx, ctx, row.bankAccountId, input.amount, input.date, input)
         : null;
 
     // D70: conta paga em mês anterior ao do vencimento → o dinheiro vai para um lançamento novo, no mês do pagamento,

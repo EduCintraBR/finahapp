@@ -187,6 +187,7 @@ export function LoanInstallments({
   // fechar o painel ou trocar parcelas esquece a resposta: as parcelas marcadas ficam fora do formulário (D69)
   const { shown, stale, forget, onFormChange } = useFundingRequest(state);
   const fundingShort = shown && !shown.ok ? shown.details?.fundingShortCents : undefined;
+  const openingUnknown = !!shown && !shown.ok && !!shown.details?.openingUnknown;
   const openChange = (next: boolean) => {
     setOpen(next);
     if (!next) forget();
@@ -363,7 +364,12 @@ export function LoanInstallments({
               )}
             </p>
             {fundingShort !== undefined && (
-              <FundingFields shortCents={fundingShort} idPrefix="loan" stale={stale} />
+              <FundingFields
+                shortCents={fundingShort}
+                openingUnknown={openingUnknown}
+                idPrefix="loan"
+                stale={stale}
+              />
             )}
             <FormError message={!stale && shown && !shown.ok ? shown.error : null} />
             <Button

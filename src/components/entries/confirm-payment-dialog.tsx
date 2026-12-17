@@ -147,7 +147,11 @@ export function ConfirmPaymentDialog({
               fica); se ainda faltar saldo, o servidor pede de novo, com a falta nova */}
           {short !== undefined && (
             <fieldset hidden={!funding} disabled={!funding} className="min-w-0">
-              <FundingFields shortCents={short} idPrefix={`pay-${id}`} />
+              <FundingFields
+                shortCents={short}
+                openingUnknown={!!state && !state.ok && !!state.details?.openingUnknown}
+                idPrefix={`pay-${id}`}
+              />
             </fieldset>
           )}
           <FormError message={state && !state.ok && !editing ? state.error : null} />
