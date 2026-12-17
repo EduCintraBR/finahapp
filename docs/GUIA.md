@@ -194,7 +194,8 @@ Para ligar:
 
 1. No `.env`, preencha `FINAH_ADMIN_DB_PASSWORD` (`openssl rand -hex 32`), `ADMIN_AUTH_SECRET` (`openssl rand -base64 33`) e `ADMIN_HOST` (o endereço exato, com a porta se não for a 443). Nenhum valor pode repetir outro do `.env`.
 2. Confira: `bash scripts/check-admin-env.sh`. Ele mostra só o nome do que está errado, nunca o valor.
-3. Suba: `docker compose --profile admin up -d --build admin`. O `migrate` roda antes e cria o login no banco.
+3. Construa só a imagem do painel: `docker compose --profile admin build admin`. Não use `up --build`: ele refaz também a imagem do app, e o `up` seguinte reinicia o app.
+4. Suba: `docker compose --profile admin up -d admin`. O `migrate` roda antes e cria o login no banco.
 
 Para desligar: apague o valor de `FINAH_ADMIN_DB_PASSWORD` no `.env`, rode `docker compose --profile admin rm -sf admin` e depois `docker compose up -d`. O `migrate` tira a senha e a entrada do login.
 

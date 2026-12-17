@@ -56,7 +56,13 @@ wait_admin() {
 }
 
 step "Painel: ligado com o perfil admin"
-admin_compose up -d --build admin
+# O app e o worker não podem reiniciar por causa do painel: mesmo contêiner, com a mesma hora de início, até o fim.
+# Por isso a imagem é construída à parte: `up --build admin` refaz também a do app, que o migrate usa.
+running_app() { docker compose ps -q app worker | xargs docker inspect -f '{{.Id}} {{.State.StartedAt}}' | LC_ALL=C sort; }
+app_before="$(running_app)"
+[ "$(grep -c . <<<"$app_before")" = 2 ] || fail "app e worker deveriam estar no ar"
+admin_compose build admin
+admin_compose up -d admin
 wait_admin
 admin_cid="$(admin_compose ps -q admin)"
 [ "$(connect_list finah_admin_login)" = finah_central ] \
@@ -140,6 +146,7 @@ docker compose up -d
 [ -z "$(docker compose --profile admin ps -a -q admin)" ] || fail "o painel voltou no up sem o perfil"
 [ "$(psql_super "select count(*) from pg_authid where rolname = 'finah_admin_login' and (rolcanlogin or rolpassword is not null)")" = 0 ] \
   || fail "sem a senha no .env, o login do painel deveria perder a entrada"
+[ "$(running_app)" = "$app_before" ] || fail "ligar ou desligar o painel reiniciou o app ou o worker"
 curl -fsS "$BASE/api/health" >/dev/null || fail "o app deveria seguir no ar depois de desligar o painel"
 rm -f "$ADMIN_ENV"
-echo "✓ contêiner e login removidos; app no ar"
+echo "✓ contêiner e login removidos; app e worker não reiniciaram"

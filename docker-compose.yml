@@ -2,7 +2,7 @@
 #   cp .env.example .env   (preencha)
 #   docker compose up -d --build                  # app, db, worker, backup (+ migrate one-shot)
 #   docker compose --profile vps up -d --build    # + caddy com HTTPS (VPS com domínio)
-#   docker compose --profile admin up -d --build  # + painel (EDU-97). Desligado; condições em docs/GUIA.md, "Painel administrativo"
+#   painel (EDU-97): perfil `admin`, desligado. Condições e comandos em docs/GUIA.md, "Painel administrativo"
 #   seed (só dev, fica fora da imagem): bash scripts/seed-dev.sh <projeto>   (ver docs/GUIA.md)
 name: finah
 

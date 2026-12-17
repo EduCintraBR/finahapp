@@ -29,7 +29,7 @@ Leia antes de qualquer tarefa de domínio: `docs/SPEC.md` (regras e decisões) e
 - `pnpm db:generate` (drizzle-kit generate) · `pnpm db:generate:central` (migrações do banco central em `drizzle-central/`, EDU-80) · `pnpm db:migrate` · `pnpm db:seed` · `pnpm worker` (lêem o `.env`)
 - `pnpm check:migrations [base]` (compara `drizzle/` e `drizzle-central/` com o ponto em que a branch saiu da base (`git merge-base`), padrão `origin/dev`: migração existente editada/apagada ou migração nova destrutiva sem `-- destrutiva-aprovada: EDU-NN` falha; roda no CI em todo PR)
 - `docker compose up -d --build` (db, migrate one-shot, app, worker, backup; caddy com `--profile vps`)
-- `bash scripts/check-admin-env.sh [.env]` e `docker compose --profile admin up -d --build admin` (confere as variáveis e liga o painel; desligado por padrão, condições em docs/GUIA.md, "Painel administrativo")
+- `bash scripts/check-admin-env.sh [.env]` e `docker compose --profile admin build admin && docker compose --profile admin up -d admin` (confere as variáveis e liga o painel; desligado por padrão, condições em docs/GUIA.md, "Painel administrativo")
 - `docker compose exec backup backup.sh` · `docker compose exec backup restore.sh latest`
 - `bash scripts/compose-smoke.sh` (stack do zero → seed → 2 logins → PWA → worker → backup/restore → painel; roda no CI)
 - `pnpm tsx scripts/generate-icons.tsx` (regera os PNGs do PWA em `public/icons/`)
