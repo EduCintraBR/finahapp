@@ -14,6 +14,7 @@ import { getCentralDb } from '@/db/central-client';
 import { getHouseholdDb, HouseholdUnavailableError } from '@/db/household-db';
 import { bankAccounts } from '@/db/schema';
 import { householdNeedsMaintenance } from '@/db/schema-version';
+import { today } from '@/domain/dates';
 import { recoveryCodesSummary } from '@/server/auth/mfa';
 import { currentUser } from '@/server/session';
 import {
@@ -101,7 +102,11 @@ export default async function SettingsPage() {
 
       {account && (
         <Section id="saldo-inicial" title="Conta principal" description={account.name}>
-          <OpeningBalanceForm amountCents={account.openingBalanceCents} date={account.openingBalanceDate} />
+          <OpeningBalanceForm
+            amountCents={account.openingBalanceCents}
+            date={account.openingBalanceDate}
+            today={today()}
+          />
         </Section>
       )}
 

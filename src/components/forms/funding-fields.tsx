@@ -1,6 +1,7 @@
 'use client';
 
 import { type FormEvent, useCallback, useState } from 'react';
+import Link from 'next/link';
 import { Field, MoneyInput } from '@/components/forms/fields';
 import { Amount } from '@/components/money/amount';
 import { Input } from '@/components/ui/input';
@@ -25,12 +26,15 @@ export function FundingFields({
   idPrefix,
   stale = false,
   announce = false,
+  openingUnknown = false,
 }: {
   shortCents: number;
   idPrefix: string;
   stale?: boolean;
   /** o formulário não mostra o `<FormError>` da mesma falta: o título do bloco é o alerta lido pelo leitor de tela */
   announce?: boolean;
+  /** Família nova que ainda não informou o saldo inicial (EDU-106): aporte não é saldo inicial */
+  openingUnknown?: boolean;
 }) {
   return (
     <fieldset
@@ -44,6 +48,18 @@ export function FundingFields({
       <p role={announce ? 'alert' : undefined} className="text-sm font-medium">
         Saldo insuficiente: faltam <Amount cents={shortCents} /> na conta.
       </p>
+      {openingUnknown && (
+        <p role="alert" className="text-sm">
+          O saldo inicial ainda não foi informado. Informe em{' '}
+          <Link
+            href="/ajustes#saldo-inicial"
+            className="font-semibold underline decoration-rule-strong underline-offset-4"
+          >
+            Ajustes, em Conta principal
+          </Link>
+          .
+        </p>
+      )}
       <p className="text-xs text-muted-foreground">
         Registre de onde veio o dinheiro que cobre a diferença. Ele entra no saldo como um aporte (fora das
         receitas do mês), com a sua observação.
