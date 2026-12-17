@@ -11,6 +11,7 @@ import {
   RecentRow,
   Sheet,
 } from '@/components/dashboard/home-panels';
+import { FirstStep } from '@/components/dashboard/first-step';
 import { HOME_AREA as AREA, HOME_GRID as GRID } from '@/components/dashboard/home-grid';
 import { MonthRuler } from '@/components/dashboard/month-ruler';
 import { HomeSummary } from '@/components/dashboard/overview';
@@ -25,6 +26,7 @@ import { getPrimaryAccount } from '@/db/queries/accounts';
 import { getAccountBalance } from '@/db/queries/balance';
 import { benefitCreditsTotal, listBenefitCards, payableWallets } from '@/db/queries/benefits';
 import { budgetMonthView } from '@/db/queries/budgets';
+import { isHouseholdEmpty } from '@/db/queries/first-step';
 import { listLoans } from '@/db/queries/loans';
 import { listReminderItems } from '@/db/queries/reminders';
 import { listCardMonthViews } from '@/db/queries/cards';
@@ -102,6 +104,7 @@ export default async function HomePage({ searchParams }: PageProps<'/'>) {
     budgetView,
     reminderItems,
     people,
+    householdEmpty,
   ] = await Promise.all([
     getAccountBalance(db, account.id, hoje),
     cashSummary(db, month, hoje),
@@ -121,6 +124,7 @@ export default async function HomePage({ searchParams }: PageProps<'/'>) {
     // Lembretes (EDU-61) só no mês atual: atrasadas, vencem hoje e faturas em até 3 dias
     isCurrentMonth ? listReminderItems(db, hoje) : [],
     getPeople(ctx),
+    isHouseholdEmpty(db),
   ]);
   if (!summary) return null;
 
@@ -193,6 +197,7 @@ export default async function HomePage({ searchParams }: PageProps<'/'>) {
     <div className={GRID}>
       {/* D-UI-1: sem "Olá" nem mês repetido; o título fica para leitor de tela */}
       <h1 className="sr-only">Início</h1>
+      {householdEmpty && <FirstStep />}
 
       <div className={cn('flex min-w-0 flex-col gap-3 lg:gap-2', AREA.top)}>
         <HomeSummary
