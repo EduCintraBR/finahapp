@@ -1,5 +1,5 @@
 import { LogOut, Wrench } from 'lucide-react';
-import { signOut } from '@/auth';
+import { maintenanceLogoutAction } from '@/app/sair/actions';
 import { Button } from '@/components/ui/button';
 
 /**
@@ -7,11 +7,6 @@ import { Button } from '@/components/ui/button';
  * nem nome do banco. Mesmo ritmo do NotFoundState.
  */
 export function MaintenanceNotice() {
-  async function logout() {
-    'use server';
-    await signOut({ redirectTo: '/login' });
-  }
-
   return (
     <section
       aria-labelledby="maintenance-title"
@@ -32,7 +27,7 @@ export function MaintenanceNotice() {
           Estamos atualizando os dados da sua Família. Tente de novo em alguns minutos.
         </p>
       </div>
-      <form action={logout} className="w-full sm:w-auto">
+      <form action={maintenanceLogoutAction} className="w-full sm:w-auto">
         <Button type="submit" variant="outline" size="lg" className="w-full sm:w-auto">
           <LogOut aria-hidden /> Sair
         </Button>

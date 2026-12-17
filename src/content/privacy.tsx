@@ -117,9 +117,7 @@ export const PRIVACY_SECTIONS: { id: string; title: string; body: ReactNode }[] 
           <li>
             <strong>Primeiros passos:</strong> só existe para quem acabou de criar a Família, se você tocar em
             &quot;Agora não&quot; ou &quot;Dispensar&quot; no Início. Lembra essa escolha neste navegador por
-            até 1 ano, mesmo depois que você sai da conta. Guarda a escolha e um número interno que identifica
-            a sua Família, e nenhum valor. Para apagar antes, limpe os cookies deste site no navegador; os
-            primeiros passos podem voltar a aparecer.
+            até 30 dias, ou até você sair da conta. Guarda só a escolha, e nenhum valor.
           </li>
         </ul>
         <p>A proteção do formulário e o endereço de retorno podem ser gravados mesmo antes de você entrar.</p>

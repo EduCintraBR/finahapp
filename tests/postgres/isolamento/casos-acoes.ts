@@ -16,8 +16,8 @@ export const ACOES: CasoAcao[] = [
 
 /** Ação sem caso → motivo. */
 export const ACOES_DISPENSADAS: Record<string, string> = {
-  'src/app/(app)/ajustes/page.tsx#inline1':
+  'src/app/(app)/ajustes/security-actions.ts#logoutAction':
     'botão "Sair": não recebe nada e não abre banco de Família nenhuma',
-  'src/components/layout/maintenance-screen.tsx#inline1':
+  'src/app/sair/actions.ts#maintenanceLogoutAction':
     'o mesmo botão "Sair", na tela "Em manutenção": não recebe nada e não abre banco de Família nenhuma',
 };

@@ -107,6 +107,21 @@ test('"Agora não" avisa no saldo e "Dispensar" tira só os passos', async ({ pa
   await page.getByRole('link', { name: 'Informar', exact: true }).click();
   await expect(page).toHaveURL(/\/ajustes#saldo-inicial$/);
   await expect(page.getByLabel('Saldo inicial')).toBeInViewport();
+
+  // o cookie guarda só a escolha, por 30 dias, e "Sair" o apaga
+  const choice = async () => (await page.context().cookies()).find((c) => c.name === 'finah-first-step');
+  const saved = await choice();
+  expect(saved?.value).toBe('dismissed');
+  expect(saved!.expires * 1000 - Date.now()).toBeLessThanOrEqual(30 * 86_400_000);
+  await page.getByRole('button', { name: 'Sair', exact: true }).click();
+  await expect(page).toHaveURL(/\/login/);
+  expect(await choice()).toBeUndefined();
+
+  // o formato antigo, com a Família, não vale: "Vamos começar" volta
+  await page
+    .context()
+    .addCookies([{ name: 'finah-first-step', value: `${crypto.randomUUID()}:later`, url: e2eEnv.baseURL }]);
+  await enter(page);
 });
 
 test('sem saldo informado, o aporte diz onde informar, e Ajustes aceita saldo negativo pela caixa', async ({
@@ -128,7 +143,7 @@ test('sem saldo informado, o aporte diz onde informar, e Ajustes aceita saldo ne
   const fields = page.getByTestId('funding-fields');
   await expect(fields).toContainText('Saldo insuficiente: faltam R$ 10,00 na conta.');
   await expect(fields).toContainText(
-    'O saldo inicial ainda não foi informado. Informe em Ajustes, em Conta principal.',
+    'O saldo inicial ainda não foi informado. Informe em Ajustes, em Conta principal. Ao sair desta tela, o que você digitou não fica salvo.',
   );
   await noSideScroll(page);
 
