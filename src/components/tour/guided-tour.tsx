@@ -33,6 +33,10 @@ const NOTICE_MS = 5_000;
 const FRAME_OUT = 6;
 /** Folgas da parada 1 em tela baixa: 12px da moldura ao cartão e 4px do cartão à barra. */
 const CARD_GAP = 12;
+/** Altura da seta: o radix soma a seta ao `sideOffset`, então o vão até a moldura é CARD_GAP. */
+const ARROW_H = 10;
+/** Parada 1: a seta fica a 40px da borda do cartão (a moldura é larga e o radix esconderia a seta). */
+const SALDO_ARROW_AT = 40;
 const BAR_GAP = 4;
 
 // ───────────── estado compartilhado: "Ver o tour de novo" e quem se esconde durante o tour ─────────────
@@ -134,7 +138,13 @@ export function GuidedTour({
   const [tick, setTick] = useState(0);
   const mark = useRef(false);
   const seen = useRef<'no' | 'saving' | 'ok'>('no');
-  const cardRef = useRef<HTMLDivElement>(null);
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  // o cartão monta um commit depois (Portal): em estado, para o ResizeObserver nascer com ele; ref estável
+  const [cardEl, setCardEl] = useState<HTMLDivElement | null>(null);
+  const setCard = useCallback((el: HTMLDivElement | null) => {
+    cardRef.current = el;
+    setCardEl(el);
+  }, []);
   const bodyRef = useRef<HTMLDivElement>(null);
   const primaryRef = useRef<HTMLButtonElement>(null);
   const titleId = useId();
@@ -234,12 +244,12 @@ export function GuidedTour({
   // o cartão apareceu ou mudou de altura: refaz a conta da parada 1 com a altura real dele
   const cardShown = tour !== null && frame !== null;
   useEffect(() => {
-    const card = cardRef.current;
+    const card = cardEl;
     if (!cardShown || !card) return;
     const ro = new ResizeObserver(() => setTick((t) => t + 1));
     ro.observe(card);
     return () => ro.disconnect();
-  }, [cardShown]);
+  }, [cardShown, cardEl]);
 
   // foco: se o botão focado sumiu (Voltar ao chegar na 1ª), vai para Próximo
   useEffect(() => {
@@ -296,14 +306,24 @@ export function GuidedTour({
             <>
               {/* recebe todo toque e não faz nada: tocar fora do cartão não pula o tour */}
               <div aria-hidden className="fixed inset-0 z-50" data-testid="tour-blocker" />
+              {/* moldura de verdade (borda), não só sombra: a sombra do véu some no alto contraste, a borda não */}
+              <div
+                aria-hidden
+                data-testid="tour-frame"
+                data-compact={compact ? '' : undefined}
+                style={frame}
+                className="pointer-events-none fixed z-50 animate-in rounded-lg border-2 border-card shadow-[0_0_0_200vmax_rgb(0_0_0/0.5)] transition-[top,left,width,height] duration-200 ease-concreto fade-in-0 dark:border-foreground"
+              />
+              {/* âncora invisível do cartão: a moldura toda, ou na parada 1 só a ponta esquerda (seta a 40px da borda) */}
               <PopoverPrimitive.Anchor asChild>
-                {/* moldura de verdade (borda), não só sombra: a sombra do véu some no alto contraste, a borda não */}
                 <div
                   aria-hidden
-                  data-testid="tour-frame"
-                  data-compact={compact ? '' : undefined}
-                  style={frame}
-                  className="pointer-events-none fixed z-50 animate-in rounded-lg border-2 border-card shadow-[0_0_0_200vmax_rgb(0_0_0/0.5)] transition-[top,left,width,height] duration-200 ease-concreto fade-in-0 dark:border-foreground"
+                  style={
+                    tour.stop === 'saldo'
+                      ? { ...frame, width: Math.min(frame.width, SALDO_ARROW_AT * 2) }
+                      : frame
+                  }
+                  className="pointer-events-none fixed transition-[top,left,width,height] duration-200 ease-concreto"
                 />
               </PopoverPrimitive.Anchor>
             </>,
@@ -311,13 +331,13 @@ export function GuidedTour({
           )}
         <PopoverPrimitive.Portal>
           <PopoverPrimitive.Content
-            ref={cardRef}
+            ref={setCard}
             aria-labelledby={titleId}
             aria-describedby={textId}
             data-testid="tour-card"
             side={side}
             align={tour?.stop === 'saldo' ? 'start' : 'center'}
-            sideOffset={CARD_GAP}
+            sideOffset={CARD_GAP - ARROW_H}
             collisionPadding={16}
             updatePositionStrategy="always"
             onOpenAutoFocus={(e) => {
@@ -370,7 +390,7 @@ export function GuidedTour({
                     ref={bodyRef}
                     id={textId}
                     key={tour?.stop}
-                    className="min-h-0 animate-in overflow-y-auto text-sm duration-120 fade-in-0"
+                    className="min-h-0 animate-in space-y-1.5 overflow-y-auto text-sm duration-120 fade-in-0"
                   >
                     {content.lines.map((line) => (
                       <p key={line}>{line}</p>
@@ -397,7 +417,7 @@ export function GuidedTour({
               </>
             )}
             <PopoverPrimitive.Arrow asChild>
-              <svg width={20} height={10} viewBox="0 0 20 10" className="-translate-y-px" aria-hidden>
+              <svg width={20} height={ARROW_H} viewBox="0 0 20 10" className="-translate-y-px" aria-hidden>
                 <path d="M0 0 L10 10 L20 0" className="fill-card stroke-border dark:stroke-rule-strong" />
               </svg>
             </PopoverPrimitive.Arrow>
