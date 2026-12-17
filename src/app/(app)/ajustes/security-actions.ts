@@ -2,7 +2,6 @@
 
 import { revalidatePath } from 'next/cache';
 import QRCode from 'qrcode';
-import { signOut } from '@/auth';
 import { getCentralDb } from '@/db/central-client';
 import { type ActionResult, fail, ok } from '@/lib/action-result';
 import {
@@ -16,6 +15,7 @@ import {
 import { appKeys } from '@/server/auth/secret-box';
 import { runAction } from '@/server/context';
 import { requireCurrentUser } from '@/server/session';
+import { signOutAndForget } from '@/server/sign-out';
 import { firstIssue } from '@/server/zod-issues';
 
 const deps = () => ({ ...appKeys(), nowMs: Date.now() });
@@ -32,7 +32,7 @@ export async function changePasswordAction(
     await changePassword(getCentralDb(), user.id, parsed.data);
   });
   if (!r.ok) return r;
-  await signOut({ redirectTo: '/login' }); // a sessão atual também caiu: entra de novo com a senha nova
+  await signOutAndForget(); // a sessão atual também caiu: entra de novo com a senha nova
   return ok(null);
 }
 
@@ -42,8 +42,13 @@ export async function logoutEverywhereAction(): Promise<ActionResult<null>> {
     await logoutEverywhere(getCentralDb(), user.id);
   });
   if (!r.ok) return r;
-  await signOut({ redirectTo: '/login' });
+  await signOutAndForget();
   return ok(null);
+}
+
+/** "Sair" dos Ajustes. */
+export async function logoutAction(): Promise<void> {
+  await signOutAndForget();
 }
 
 export async function regenerateRecoveryCodesAction(

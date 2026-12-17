@@ -4,12 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { cookies } from 'next/headers';
 import { z } from 'zod';
 import { FIRST_BALANCE_FAILED, type FirstBalanceState } from '@/lib/first-balance';
-import {
-  FIRST_STEP_COOKIE,
-  FIRST_STEP_MAX_AGE,
-  firstStepCookieValue,
-  isFirstStepChoice,
-} from '@/lib/first-step-cookie';
+import { FIRST_STEP_COOKIE, FIRST_STEP_MAX_AGE, isFirstStepChoice } from '@/lib/first-step-cookie';
 import type { FirstStepChoice } from '@/domain/first-step';
 import { updateOpeningBalance } from '@/server/account-settings';
 import { UserError } from '@/server/context';
@@ -42,8 +37,8 @@ export async function saveFirstBalanceAction(
 /** "Agora não" e "Dispensar" (EDU-106): a escolha fica só neste aparelho. O Next refaz a tela ao gravar o cookie. */
 export async function chooseFirstStepAction(choice: FirstStepChoice): Promise<void> {
   if (!isFirstStepChoice(choice)) return;
-  const { householdId } = await requireCurrentUser();
-  (await cookies()).set(FIRST_STEP_COOKIE, firstStepCookieValue(householdId, choice), {
+  await requireCurrentUser();
+  (await cookies()).set(FIRST_STEP_COOKIE, choice, {
     path: '/',
     maxAge: FIRST_STEP_MAX_AGE,
     sameSite: 'lax',

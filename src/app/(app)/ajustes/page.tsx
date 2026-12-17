@@ -2,7 +2,6 @@ import type { Metadata } from 'next';
 import { Fragment } from 'react';
 import { LogOut } from 'lucide-react';
 import { eq } from 'drizzle-orm';
-import { signOut } from '@/auth';
 import { Button } from '@/components/ui/button';
 import { HideValuesSetting } from '@/components/settings/hide-values-setting';
 import { OpeningBalanceForm } from '@/components/settings/opening-balance-form';
@@ -22,6 +21,7 @@ import {
   RecoveryCodesForm,
 } from '@/components/settings/security-forms';
 import { cn } from '@/lib/utils';
+import { logoutAction } from './security-actions';
 import { securitySummary } from './security-summary';
 
 export const metadata: Metadata = { title: 'Ajustes' };
@@ -40,18 +40,13 @@ export default async function SettingsPage() {
   const [account] = db ? await db.select().from(bankAccounts).where(eq(bankAccounts.isPrimary, true)) : [];
   const mfa = user ? await recoveryCodesSummary(getCentralDb(), user.id) : null;
 
-  async function logout() {
-    'use server';
-    await signOut({ redirectTo: '/login' });
-  }
-
   const codes = mfa?.count ?? 0;
   return (
     <div className="mx-auto max-w-3xl space-y-5">
       <PageHeader title="Ajustes" />
 
       <Section title={user?.name ?? 'Você'} description={user?.email ?? undefined}>
-        <form action={logout}>
+        <form action={logoutAction}>
           <Button type="submit" variant="outline" className="h-11 w-full sm:w-auto">
             <LogOut aria-hidden /> Sair
           </Button>
