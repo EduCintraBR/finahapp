@@ -50,24 +50,19 @@ export async function requireFunding(
   const balance = await getAccountBalance(tx, accountId, date);
   const needed = fundingNeeded(balance, amountCents);
   if (needed === 0) return null;
+  const note = input.fundingNote?.trim() ?? '';
+  const problem = !input.fundingAmount
+    ? `Saldo insuficiente na conta: faltam ${formatBRL(needed)}. Informe de onde veio o dinheiro para cobrir (aporte).`
+    : input.fundingAmount < needed
+      ? `O aporte precisa cobrir pelo menos ${formatBRL(needed)}.`
+      : note.length < MIN_NOTE
+        ? 'Explique de onde veio o aporte (ex.: "poupança", "empréstimo da mãe").'
+        : null;
+  if (!problem) return { amountCents: input.fundingAmount!, note };
   // Família nova que ainda não informou o saldo: a falta pode ser só isso, e a tela diz onde informar (EDU-106)
   const openingUnknown =
     ctx.householdId !== FOUNDING_HOUSEHOLD_ID && !(await firstStepFacts(tx)).balanceConfirmed;
-  const details = { fundingShortCents: needed, ...(openingUnknown && { openingUnknown: 1 }) };
-  if (!input.fundingAmount) {
-    throw new UserError(
-      `Saldo insuficiente na conta: faltam ${formatBRL(needed)}. Informe de onde veio o dinheiro para cobrir (aporte).`,
-      details,
-    );
-  }
-  if (input.fundingAmount < needed) {
-    throw new UserError(`O aporte precisa cobrir pelo menos ${formatBRL(needed)}.`, details);
-  }
-  const note = input.fundingNote?.trim() ?? '';
-  if (note.length < MIN_NOTE) {
-    throw new UserError('Explique de onde veio o aporte (ex.: "poupança", "empréstimo da mãe").', details);
-  }
-  return { amountCents: input.fundingAmount, note };
+  throw new UserError(problem, { fundingShortCents: needed, ...(openingUnknown && { openingUnknown: 1 }) });
 }
 
 /** Grava o aporte, ligado ao pagamento que ele cobriu. Chamar DEPOIS que a transação paga existir. */

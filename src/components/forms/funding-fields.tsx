@@ -45,21 +45,24 @@ export function FundingFields({
       data-testid="funding-fields"
       className="min-w-0 space-y-3 rounded-lg border border-warning bg-warning/10 p-3 focus-within:border-foreground"
     >
-      <p role={announce ? 'alert' : undefined} className="text-sm font-medium">
-        Saldo insuficiente: faltam <Amount cents={shortCents} /> na conta.
-      </p>
-      {openingUnknown && (
-        <p role="alert" className="text-sm">
-          O saldo inicial ainda não foi informado. Informe em{' '}
-          <Link
-            href="/ajustes#saldo-inicial"
-            className="font-semibold underline decoration-rule-strong underline-offset-4"
-          >
-            Ajustes, em Conta principal
-          </Link>
-          .
+      {/* um alerta só: o aviso do saldo inicial vai junto da falta */}
+      <div role={announce ? 'alert' : undefined} className="space-y-3">
+        <p className="text-sm font-medium">
+          Saldo insuficiente: faltam <Amount cents={shortCents} /> na conta.
         </p>
-      )}
+        {openingUnknown && (
+          <p className="text-sm">
+            O saldo inicial ainda não foi informado. Informe em{' '}
+            <Link
+              href="/ajustes#saldo-inicial"
+              className="font-semibold underline decoration-foreground underline-offset-4"
+            >
+              Ajustes, em Conta principal
+            </Link>
+            .
+          </p>
+        )}
+      </div>
       <p className="text-xs text-muted-foreground">
         Registre de onde veio o dinheiro que cobre a diferença. Ele entra no saldo como um aporte (fora das
         receitas do mês), com a sua observação.
