@@ -54,6 +54,7 @@ import {
   toMonthParam,
 } from '@/domain/dates';
 import { firstStepView } from '@/domain/first-step';
+import { HOME_TITLE_ID } from '@/lib/first-balance';
 import { pendingPayableCents } from '@/domain/pending-total';
 import { reminderGroups } from '@/domain/reminders';
 import { FIRST_STEP_COOKIE, readFirstStepChoice } from '@/lib/first-step-cookie';
@@ -208,7 +209,9 @@ export default async function HomePage({ searchParams }: PageProps<'/'>) {
   return (
     <div className={GRID}>
       {/* D-UI-1: sem "Olá" nem mês repetido; o título fica para leitor de tela */}
-      <h1 className="sr-only">Início</h1>
+      <h1 id={HOME_TITLE_ID} tabIndex={-1} className="sr-only">
+        Início
+      </h1>
 
       <div className={cn('flex min-w-0 flex-col gap-3 lg:gap-2', AREA.top)}>
         <HomeSummary

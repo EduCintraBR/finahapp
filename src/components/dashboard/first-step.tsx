@@ -46,7 +46,15 @@ export function BalanceNotice() {
   );
 }
 
-type Step = { title: string; done: boolean; href: string; action: string; hint?: ReactNode };
+type Step = {
+  title: string;
+  done: boolean;
+  href: string;
+  action: string;
+  /** nome do botão para leitor de tela, quando o título não começa pelo texto do botão */
+  label?: string;
+  hint?: ReactNode;
+};
 
 /**
  * "Primeiros passos" (EDU-106): no espaço dos lembretes do Início, até o primeiro lançamento ou "Dispensar". Só o
@@ -59,6 +67,7 @@ export function FirstSteps({ facts }: { facts: FirstStepFacts }) {
       done: facts.balanceConfirmed,
       href: '/ajustes#saldo-inicial',
       action: 'Informar',
+      label: 'Informar o saldo da conta',
     },
     {
       title: 'Cadastrar um cartão',
@@ -131,7 +140,7 @@ export function FirstSteps({ facts }: { facts: FirstStepFacts }) {
                   variant={i === next ? 'default' : 'outline'}
                   className="h-11 w-fit shrink-0 sm:w-28"
                 >
-                  <Link href={s.href} aria-label={`${s.action}: ${s.title}`}>
+                  <Link href={s.href} aria-label={s.label ?? s.title}>
                     {s.action}
                   </Link>
                 </Button>

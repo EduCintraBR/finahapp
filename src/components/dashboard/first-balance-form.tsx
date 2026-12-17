@@ -1,26 +1,18 @@
 'use client';
 
-import { type FormEvent, startTransition, useActionState, useState } from 'react';
+import { type FormEvent, startTransition, useActionState, useEffect, useState } from 'react';
 import { chooseFirstStepAction, saveFirstBalanceAction } from '@/app/(app)/(inicio)/actions';
-import { Field, FormError, MoneyInput } from '@/components/forms/fields';
+import { Field, FormError, MoneyInput, NegativeBalance } from '@/components/forms/fields';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { compareDates, formatDateBR, isISODate, type ISODate } from '@/domain/dates';
-import { FIRST_BALANCE_FAILED, type FirstBalanceState } from '@/lib/first-balance';
+import type { ISODate } from '@/domain/dates';
+import {
+  balanceDateHint,
+  FIRST_BALANCE_FAILED,
+  HOME_TITLE_ID,
+  type FirstBalanceState,
+} from '@/lib/first-balance';
 import { useHydrated } from '@/lib/use-hydrated';
-
-const TODAY_HINT =
-  'Use o valor que o app do banco mostra agora. O que já saiu ou entrou hoje está nesse valor: não lance de novo.';
-
-/** "01/12"; com o ano quando não é o de hoje. */
-const dayLabel = (date: ISODate, today: ISODate) =>
-  formatDateBR(date).slice(0, date.slice(0, 4) === today.slice(0, 4) ? 5 : undefined);
-
-export function balanceDateHint(date: string, today: ISODate): string {
-  return isISODate(date) && compareDates(date, today) < 0
-    ? `Use o saldo no começo do dia ${dayLabel(date, today)}, antes de qualquer movimento desse dia. Ele está no extrato do banco.`
-    : TODAY_HINT;
-}
 
 /** Sem internet a action nem chega ao servidor: a falha também vira a faixa acima do botão, e não a tela de erro. */
 async function save(prev: FirstBalanceState, fd: FormData): Promise<FirstBalanceState> {
@@ -37,6 +29,13 @@ export function FirstBalanceForm({ today }: { today: ISODate }) {
   const [date, setDate] = useState<string>(today);
   // o envio é pelo onSubmit: o React não limpa o formulário quando dá erro, e antes de ele assumir o botão não envia
   const hydrated = useHydrated();
+  // a tela troca sem mudar de endereço: o foco, que se perderia, vai para o título do Início
+  useEffect(
+    () => () => {
+      if (document.activeElement === document.body) document.getElementById(HOME_TITLE_ID)?.focus();
+    },
+    [],
+  );
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
@@ -53,14 +52,7 @@ export function FirstBalanceForm({ today }: { today: ISODate }) {
             aria-invalid={state?.amount ? true : undefined}
           />
         </Field>
-        <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm">
-          <input
-            type="checkbox"
-            name="negative"
-            className="size-5 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2"
-          />
-          O saldo está negativo
-        </label>
+        <NegativeBalance />
         <div className="space-y-1.5">
           <Field
             label="A partir de"

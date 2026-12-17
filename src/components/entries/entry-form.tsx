@@ -567,6 +567,7 @@ export function EntryForm({
           idPrefix="entry"
           stale={entryStale}
           announce={shortageError}
+          openingUnknown={!!state && !state.ok && !!state.details?.openingUnknown}
         />
       )}
 

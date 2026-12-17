@@ -5,8 +5,10 @@
  * entrou no saldo, não renda do mês.
  */
 import { and, eq } from 'drizzle-orm';
+import { FOUNDING_HOUSEHOLD_ID } from '@/db/founding-household';
 import { categories, transactions } from '@/db/schema';
 import { getAccountBalance } from '@/db/queries/balance';
+import { firstStepFacts } from '@/db/queries/first-step';
 import { fundingNeeded } from '@/domain/account/rules';
 import type { ISODate } from '@/domain/dates';
 import { formatBRL } from '@/domain/money';
@@ -39,6 +41,7 @@ async function fundingCategoryId(tx: Tx): Promise<string> {
  */
 export async function requireFunding(
   tx: Tx,
+  ctx: ServiceCtx,
   accountId: string,
   amountCents: number,
   date: ISODate,
@@ -47,7 +50,10 @@ export async function requireFunding(
   const balance = await getAccountBalance(tx, accountId, date);
   const needed = fundingNeeded(balance, amountCents);
   if (needed === 0) return null;
-  const details = { fundingShortCents: needed };
+  // Família nova que ainda não informou o saldo: a falta pode ser só isso, e a tela diz onde informar (EDU-106)
+  const openingUnknown =
+    ctx.householdId !== FOUNDING_HOUSEHOLD_ID && !(await firstStepFacts(tx)).balanceConfirmed;
+  const details = { fundingShortCents: needed, ...(openingUnknown && { openingUnknown: 1 }) };
   if (!input.fundingAmount) {
     throw new UserError(
       `Saldo insuficiente na conta: faltam ${formatBRL(needed)}. Informe de onde veio o dinheiro para cobrir (aporte).`,
