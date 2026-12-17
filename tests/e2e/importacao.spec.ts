@@ -120,3 +120,60 @@ test('importar a fatura por CSV: escolher o mês, revisar até o fim e não acei
   await send();
   await expect(page.getByRole('alert').filter({ hasText: 'já foi importado' })).toBeVisible();
 });
+
+test('importação: linha ou lote que não existe mostra o erro e não muda nada', async ({ page }) => {
+  await login(page, e2eEnv.users.eduardo);
+
+  await page.goto('/cartoes/novo');
+  await page.getByLabel('Nome').fill('Cartão Aviso');
+  await page.getByLabel('Dia do vencimento').fill('16');
+  await expect(page.getByLabel('Dia do fechamento')).toHaveValue('9');
+  await page.getByLabel('Limite').fill('4.300,00');
+  await page.getByRole('button', { name: 'Cadastrar cartão' }).click();
+  await expect(page.getByText('Cartão Aviso').first()).toBeVisible();
+  await page.getByRole('link', { name: 'Importar fatura (OFX)' }).click();
+
+  const date = today();
+  const month = Number(date.slice(8)) < 9 ? monthStart(date) : addMonths(monthStart(date), 1);
+  await page.getByLabel('Arquivo da fatura (OFX ou CSV)').setInputFiles({
+    name: 'aviso.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(
+      [
+        'date,category,title,amount',
+        `${date},compras,Loja Aviso 1,10.00`,
+        `${date},compras,Loja Aviso 2,20.00`,
+      ].join('\n'),
+    ),
+  });
+  await page.getByLabel('Mês da fatura (só para CSV)').selectOption(month.slice(0, 7));
+  await page.getByRole('button', { name: 'Importar e revisar' }).click();
+  await expect(page.getByText('2 linhas, 2 a revisar')).toBeVisible();
+
+  // a tela só manda ids que existem: trocar o valor imita uma página velha
+  const missing = '00000000-0000-4000-8000-000000000000';
+  const swap = (el: HTMLElement | SVGElement, value: string) => void ((el as HTMLInputElement).value = value);
+  const first = page.getByRole('checkbox', { name: 'Marcar esta linha' }).first();
+  await first.check();
+  await first.evaluate(swap, missing);
+  await page.getByRole('button', { name: 'Ignorar as marcadas' }).click();
+  const lineError = page.getByRole('alert').filter({ hasText: 'não faz parte desta importação' });
+  await expect(lineError).toBeVisible();
+  await expect(lineError).toContainText('Nada foi ignorado.');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+  await page.reload();
+  await expect(page.getByText('2 linhas, 2 a revisar')).toBeVisible();
+
+  const createAll = page.getByRole('button', { name: 'Criar as 2 novas' });
+  await page
+    .locator('form')
+    .filter({ has: createAll })
+    .locator('input[name=batchId]')
+    .evaluate(swap, missing);
+  await createAll.click();
+  await expect(page.getByRole('alert').filter({ hasText: 'Importação não encontrada.' })).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByText('2 linhas, 2 a revisar')).toBeVisible();
+});

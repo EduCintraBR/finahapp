@@ -11,6 +11,8 @@ import { getBatchCandidates } from '@/db/queries/imports';
 import { seed, seedConfigFromEnv } from '@/db/seed';
 import {
   acceptAccountMatch,
+  acceptAllAccountSuggestions,
+  createAllNewAccountLines,
   importAccountStatement,
   refreshAccountSuggestions,
 } from '@/server/account-imports';
@@ -18,7 +20,13 @@ import { createCardPurchase } from '@/server/card-purchases';
 import { createCard } from '@/server/cards';
 import type { ServiceCtx } from '@/server/context';
 import { createEntry } from '@/server/entries';
-import { ignoreLines, importCardStatement, createFromLine } from '@/server/imports';
+import {
+  acceptAllSuggestions,
+  createAllNew,
+  createFromLine,
+  ignoreLines,
+  importCardStatement,
+} from '@/server/imports';
 import { payInvoice } from '@/server/invoice-ops';
 import { freshDb, TEST_HOUSEHOLD_ID } from './helpers';
 
@@ -37,6 +45,15 @@ const line = async (suffix: string) =>
   (await q<{ id: string }>(`select id from import_lines where dedup_key like $1`, [`%${suffix}`]))[0]!.id;
 const statusOf = async (id: string) =>
   (await q<{ status: string }>(`select status from import_lines where id = $1`, [id]))[0]!.status;
+
+const MISSING = '00000000-0000-4000-8000-000000000000';
+/** Tudo que uma ação da revisão poderia mudar. */
+const snapshot = async () => ({
+  lines: await q(`select * from import_lines order by id`),
+  batches: await q(`select * from import_batches order by id`),
+  transactions: await q(`select * from transactions order by id`),
+  audit: await q(`select * from audit_log order by id`),
+});
 
 beforeEach(async () => {
   ({ pg, db } = await freshDb());
@@ -94,19 +111,62 @@ describe('ignorar em lote', () => {
     ).toHaveLength(2);
   });
 
-  it('erros em pt-BR: nada marcado, ou nada a ignorar; ids de outro lote são ignorados', async () => {
+  it('erros em pt-BR: nada marcado, ou só linhas já revisadas', async () => {
     await expect(ignoreLines(ctx, batchId, { mode: 'SELECTED', lineIds: [] })).rejects.toThrow(
       'Marque as linhas',
     );
-    await expect(
-      ignoreLines(ctx, batchId, { mode: 'SELECTED', lineIds: ['00000000-0000-4000-8000-000000000000'] }),
-    ).rejects.toThrow('Nenhuma linha pendente');
-    expect(await q(`select 1 from import_lines where status = 'IGNORED'`)).toHaveLength(0);
+    const reviewed = await line('01');
+    await ignoreLines(ctx, batchId, { mode: 'SELECTED', lineIds: [reviewed] });
+    await expect(ignoreLines(ctx, batchId, { mode: 'SELECTED', lineIds: [reviewed] })).rejects.toThrow(
+      'Nenhuma linha pendente',
+    );
+    expect(await q(`select 1 from import_lines where status = 'IGNORED'`)).toHaveLength(1);
+  });
+
+  it('linha que não é do lote: recusa o pedido inteiro, nos dois modos, e nada muda', async () => {
+    const card = await importCardStatement(ctx, { cardId: nubank, fileName: 'card.ofx', bytes: CARD });
+    const ofCard = (
+      await q<{ id: string }>(`select id from import_lines where batch_id = $1 limit 1`, [card.batchId])
+    )[0]!.id;
+    const before = await snapshot();
+    for (const mode of ['SELECTED', 'EXCEPT'] as const) {
+      for (const stranger of [ofCard, MISSING]) {
+        await expect(
+          ignoreLines(ctx, batchId, { mode, lineIds: [await line('01'), stranger] }),
+        ).rejects.toThrow('Uma das linhas marcadas não faz parte desta importação. Nada foi ignorado.');
+      }
+    }
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it('linha do lote já revisada por outra pessoa não atrapalha "todas menos as marcadas"', async () => {
+    const [done, keep] = [await line('01'), await line('02')];
+    await ignoreLines(ctx, batchId, { mode: 'SELECTED', lineIds: [done] });
+    expect(await ignoreLines(ctx, batchId, { mode: 'EXCEPT', lineIds: [done, keep] })).toBe(10);
+    expect(await statusOf(keep)).toBe('PENDING_REVIEW');
   });
 
   it('ignorar todas encerra o lote', async () => {
     expect(await ignoreLines(ctx, batchId, { mode: 'EXCEPT', lineIds: [] })).toBe(12);
     expect((await q<{ status: string }>(`select status from import_batches`))[0]!.status).toBe('COMPLETED');
+  });
+});
+
+describe('aceitar todas e criar todas', () => {
+  it('lote que não existe, ou do outro tipo: "Importação não encontrada." e nada muda', async () => {
+    const card = await importCardStatement(ctx, { cardId: nubank, fileName: 'card.ofx', bytes: CARD });
+    const before = await snapshot();
+    for (const [action, otherKind] of [
+      [acceptAllSuggestions, batchId],
+      [createAllNew, batchId],
+      [acceptAllAccountSuggestions, card.batchId],
+      [createAllNewAccountLines, card.batchId],
+    ] as const) {
+      for (const wrong of [MISSING, otherKind]) {
+        await expect(action(ctx, wrong)).rejects.toThrow('Importação não encontrada.');
+      }
+    }
+    expect(await snapshot()).toEqual(before);
   });
 });
 

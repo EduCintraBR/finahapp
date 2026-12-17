@@ -27,7 +27,7 @@ import { type ServiceCtx, type Tx, UserError } from './context';
 import { updateOpeningBalance } from './account-settings';
 import { invalidateDailyGeneration } from './daily-generation';
 import { confirmPayment, createEntry, getPrimaryAccount } from './entries';
-import { closeIfDone } from './imports';
+import { assertBatch, closeIfDone } from './imports';
 import { payInvoice } from './invoice-ops';
 
 export type AccountLinePayload = AccountLine & {
@@ -452,6 +452,7 @@ export async function refreshAccountSuggestions(ctx: ServiceCtx, batchId: string
 }
 
 export async function acceptAllAccountSuggestions(ctx: ServiceCtx, batchId: string): Promise<number> {
+  await assertBatch(ctx.db, batchId, 'BANK_STATEMENT');
   const pending = await ctx.db
     .select({ id: importLines.id })
     .from(importLines)
@@ -476,6 +477,7 @@ export async function createAllNewAccountLines(
   ctx: ServiceCtx,
   batchId: string,
 ): Promise<AccountBatchResult> {
+  await assertBatch(ctx.db, batchId, 'BANK_STATEMENT');
   const fallbacks = await ctx.db
     .select({ id: categories.id, name: categories.name, kind: categories.kind })
     .from(categories)

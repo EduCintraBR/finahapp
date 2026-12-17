@@ -22,14 +22,7 @@ import {
 } from './isolamento/arnes';
 import { ACOES } from './isolamento/casos-acoes';
 import { paginaDoCartao } from './isolamento/casos-cartoes';
-import {
-  ENVIOS,
-  linhaDeForaNaoConta,
-  LINHAS_DE_FORA,
-  mesmoArquivoNasDuas,
-  NADA_A_FAZER,
-  sugestoesSoDeA,
-} from './isolamento/casos-importacao';
+import { ENVIOS, mesmoArquivoNasDuas, sugestoesSoDeA } from './isolamento/casos-importacao';
 import { PAGINAS } from './isolamento/casos-paginas';
 import { ROTAS, TOKEN_DE_SAUDE } from './isolamento/casos-rotas';
 import {
@@ -94,27 +87,9 @@ describe('isolamento entre duas Famílias (EDU-90)', () => {
       expect(await recusasDaPagina(mundo, caso)).toEqual([]);
     });
     const comId = acoes.filter(([, caso]) => !caso.semId);
-    it.each(comId.filter(([, { acao }]) => !(acao in NADA_A_FAZER)))('%s', async (_nome, caso) => {
+    it.each(comId)('%s', async (_nome, caso) => {
       expect(await recusasDaAcao(mundo, caso)).toEqual([]);
     });
-    it('só estas quatro ações respondem "nada a fazer": outra pede nova decisão', () => {
-      expect(Object.keys(NADA_A_FAZER).sort()).toEqual(
-        ['acceptAllAccountAction', 'acceptAllAction', 'createAllAccountAction', 'createAllAction'].map(
-          (funcao) => `src/app/(app)/importacoes/actions.ts#${funcao}`,
-        ),
-      );
-    });
-    it.each(comId.filter(([, { acao }]) => acao in NADA_A_FAZER))(
-      '%s: nada a fazer, e nada muda',
-      async (_nome, caso) => {
-        const resposta = { tipo: 'respondeu', valor: { ok: true, data: NADA_A_FAZER[caso.acao] } };
-        const falhas = await recusasDaAcao(mundo, caso);
-        // Uma falha só, e exatamente esta: banco alterado, marcador de B ou resposta diferente reprovam.
-        expect(falhas.map((f) => f.replace(/^\[batchId \w+\] /, ''))).toEqual([
-          `id de B aceito: ${JSON.stringify(resposta)}`,
-        ]);
-      },
-    );
   });
 
   describe('controles: o mesmo caso com os ids de A funciona', () => {
@@ -131,12 +106,6 @@ describe('isolamento entre duas Famílias (EDU-90)', () => {
       'o mesmo arquivo entra nas duas Famílias, e a repetição é recusada só em quem já tem: %s',
       async (_nome, caso) => {
         expect(await mesmoArquivoNasDuas(mundo, caso)).toEqual([]);
-      },
-    );
-    it.each(LINHAS_DE_FORA.map((caso) => [caso.nome, caso] as const))(
-      'ignorar as marcadas, linha de fora não conta: %s',
-      async (_nome, caso) => {
-        expect(await linhaDeForaNaoConta(mundo, caso)).toEqual([]);
       },
     );
     it('as sugestões de A só apontam para A', async () => {

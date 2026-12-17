@@ -36,7 +36,7 @@ import {
   paginaDoCartao,
   paginaDoCartaoRepetido,
 } from './isolamento/casos-cartoes';
-import { enviarFatura, mesmoArquivoNasDuas, NADA_A_FAZER } from './isolamento/casos-importacao';
+import { ACOES_DO_LOTE, enviarFatura, mesmoArquivoNasDuas } from './isolamento/casos-importacao';
 import { PAGINAS } from './isolamento/casos-paginas';
 import { acoesAoMesmoTempo, nomeDoPar, PARES, telasAoMesmoTempo } from './isolamento/concorrencia';
 import {
@@ -70,11 +70,11 @@ vi.mock('@/server/session', async (o) =>
   (await import('./isolamento/defeitos')).simularSessaoQueConfiaNoPedido(o),
 );
 
-/** As ações que respondem "nada a fazer" em vez de recusar. */
-const semRecusa = ACOES.filter(({ acao }) => acao in NADA_A_FAZER).map((caso) => [caso.acao, caso] as const);
+const doLote = ACOES_DO_LOTE.map((caso) => [caso.acao, caso] as const);
 
-async function acusaSemRecusa(mundo: Mundo, caso: CasoAcao): Promise<void> {
+async function acusaLoteDeB(mundo: Mundo, caso: CasoAcao): Promise<void> {
   const falhas = await recusasDaAcao(mundo, caso);
+  expect(falhas).toContainEqual(expect.stringContaining('id de B aceito'));
   expect(falhas).toContainEqual(expect.stringContaining('id de B responde diferente de id inexistente'));
   // B pode mudar mais que A: "criar todas" abre lá também as faturas que faltam.
   const emB = falhas
@@ -148,10 +148,10 @@ describe('mutações da prova de isolamento (EDU-90)', () => {
       expect(recusas).toContain(`banco de B alterado: ${caso.muda.join()}`);
     });
 
-    it.each(semRecusa)('%s: "nada a fazer" não esconde o defeito', async (_nome, caso) => {
+    it.each(doLote)('%s: acusa o lote de B aceito', async (_nome, caso) => {
       await ligarBancoDeB(mundo);
       await porPessoaDeAEmB(mundo);
-      await acusaSemRecusa(mundo, caso);
+      await acusaLoteDeB(mundo, caso);
     });
 
     it('mesmo arquivo nas duas: acusa que A não consegue importar', async () => {
@@ -182,9 +182,9 @@ describe('mutações da prova de isolamento (EDU-90)', () => {
       expect(recusas).toContain(`banco de B alterado: ${arquivarCartao.muda.join()}`);
     });
 
-    it.each(semRecusa)('%s: "nada a fazer" não esconde o defeito', async (_nome, caso) => {
+    it.each(doLote)('%s: acusa o lote de B aceito', async (_nome, caso) => {
       await porPessoaDeAEmB(mundo);
-      await acusaSemRecusa(mundo, caso);
+      await acusaLoteDeB(mundo, caso);
     });
 
     // Sem id nenhum no formulário: só a comparação dos bancos vê que a gravação caiu em B.
