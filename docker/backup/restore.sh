@@ -19,6 +19,7 @@
 #   --dump <nome>                         nome do dump que chega por "-" (ex.: finah-20261213-030000.dump)
 #   --sha256 <soma>                       soma SHA-256 do dump aberto
 #   --sem-retrato                         segue sem comparar com o .retrato, com aviso (dump antigo)
+#   --conferir-familia                    recusa o dump se as pessoas dele não forem da Família de --alvo (familia-restaurar.sh)
 #
 # Para promover o restore a banco principal, veja "Restaurar" no docs/GUIA.md.
 set -eu
@@ -43,10 +44,12 @@ alvo=""
 dump_nome=""
 soma_dump=""
 sem_retrato=0
+conferir_familia=0
 posicao=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --sem-retrato) sem_retrato=1 ;;
+    --conferir-familia) conferir_familia=1 ;;
     --alvo | --dump | --sha256)
       [ $# -ge 2 ] && [ -n "$2" ] || uso
       case "$1" in
@@ -101,6 +104,10 @@ case "$alvo" in
     sub="households/$alvo"
     ;;
 esac
+if [ "$conferir_familia" = 1 ]; then
+  uuid_valido "$alvo" || fail "--conferir-familia precisa de --alvo <household_id>"
+  . "$BIN_DIR/familia.sh"
+fi
 
 if [ -n "${AGE_IDENTITY:-}" ] && [ "$AGE_IDENTITY" != /dev/stdin ]; then
   fail "a chave privada não pode vir de um arquivo: use AGE_IDENTITY=/dev/stdin e mande a chave pela entrada padrão"
@@ -298,16 +305,31 @@ finish() {
   code=$?
   trap - EXIT
   trap '' INT TERM HUP PIPE
-  [ -z "$soma_pid" ] || kill "$soma_pid" 2>/dev/null || true
+  # Interrompida antes de anotar o processo da soma: o último processo criado que não é a vigia é ele.
+  if [ -z "$soma_pid" ] && [ -n "$WORK" ] && [ "${!-}" != "$vigia_pid" ]; then soma_pid="${!-}"; fi
+  # -9: logo depois de criado, o processo ainda perde um TERM e ficaria parado no fluxo já apagado.
+  if [ -n "$soma_pid" ]; then
+    kill -9 "$soma_pid" 2>/dev/null || true
+    wait "$soma_pid" 2>/dev/null || true
+  fi
   [ -z "$WORK" ] || rm -rf "$WORK"
-  if [ "$code" -ne 0 ] && [ "$criado" = 1 ]; then
+  # Um sinal durante a criação chega antes do criado=1: aí quem prova que o banco é desta execução é o dono dele.
+  if [ "$code" -ne 0 ] && { [ "$criado" = 1 ] || banco_do_papel "$target" "$papel"; }; then
     if apagar_banco "$target" "$papel"; then
       say "o banco \"$target\", criado nesta execução, foi apagado"
     else
       say "ERRO: não consegui apagar o banco \"$target\", criado nesta execução: apague à mão"
     fi
   fi
-  descartar_papel || say "ERRO: não consegui apagar o papel temporário: a próxima restauração apaga"
+  _f_papel="$papel" # descartar_papel esvazia a variável
+  if ! descartar_papel; then
+    # O servidor ainda terminava de criar o banco: agora ele existe, e o dono prova que é desta execução.
+    papel="$_f_papel"
+    if [ "$code" -ne 0 ] && banco_do_papel "$target" "$papel" && apagar_banco "$target" "$papel"; then
+      say "o banco \"$target\", criado nesta execução, foi apagado"
+    fi
+    descartar_papel || say "ERRO: não consegui apagar o papel temporário: a próxima restauração apaga"
+  fi
   exit "$code"
 }
 trap finish EXIT
@@ -327,7 +349,11 @@ restaurou=0
 case "$src" in
   - | *.age)
     WORK="$(mktemp -d)" && mkfifo "$WORK/fluxo" || fail "não consegui criar a pasta temporária"
-    sha256sum < "$WORK/fluxo" > "$WORK/soma" &
+    # Até o fluxo abrir, a soma fica parada: não pode segurar a saída, a entrada, a vigia nem a trava de quem chamou.
+    (
+      exec > "$WORK/soma" 2>/dev/null 3<&- 8>&- 9>&-
+      exec sha256sum < "$WORK/fluxo"
+    ) &
     soma_pid=$!
     set -o pipefail
     if [ "$src" = - ]; then
@@ -341,11 +367,17 @@ case "$src" in
       soma_pid=""
       soma_lida="$(cut -d' ' -f1 "$WORK/soma")"
       [ -z "$soma_dump" ] || [ "$soma_lida" = "$soma_dump" ] || fail "falhou: a soma SHA-256 do dump aberto não confere"
+      rm -rf "$WORK"
+      WORK=""
     fi
     ;;
   *) restaurar_dump "$target" "$src" || restaurou=1 ;;
 esac
 [ "$restaurou" = 0 ] || fail "falhou: o dump não restaurou (arquivo cortado ou corrompido, ou chave errada)"
+
+if [ "$conferir_familia" = 1 ]; then
+  conferir_dump_da_familia "$target" "$alvo" "$nome" || fail "falhou: este dump não serve para esta Família"
+fi
 
 if [ "$sem_retrato" = 0 ]; then
   code_retrato=0

@@ -295,6 +295,45 @@ unset CHAVE
 - **Só se o caminho acima não for possível** (por exemplo, sem o `age` no seu computador): copie o `.dump.age`, ainda cifrado, para `/opt/finah/backups/` e mande só a chave, também pela conexão: `printf '%s\n' "$CHAVE" | ssh deploy@<ip-da-vps> 'cd /opt/finah && docker compose exec -T -e AGE_IDENTITY=/dev/stdin backup restore.sh --alvo <household_id> /backups/<arquivo>.dump.age finah_drive'`. Assim a chave passa pela memória da VPS. Não use este caminho se houver suspeita de acesso indevido à VPS; se precisar usar mesmo assim, trate a chave como exposta e troque-a.
 - Nunca passe a chave como argumento, como valor de variável do contêiner ou em arquivo: `AGE_IDENTITY` só aceita `/dev/stdin`.
 
+#### Restaurar uma Família sozinha
+
+O `familia-restaurar.sh` volta os dados de uma Família para um backup sem tocar nas outras nem no banco central. O banco em uso nunca é sobrescrito: a cópia vai para um banco novo (`hh_<id>_r`) e, na troca, a Família passa a usar esse banco. O antigo fica guardado e fechado.
+
+> **Ainda incompleto, não use em produção:** o `trocar` recusa sempre, até a conferência da estrutura do banco restaurado ficar pronta, e o `preparar` recusa enquanto não existir a lista de Famílias excluídas (`exclusoes.txt`), que ainda não é gerada. O roteiro abaixo já está escrito para quando as duas partes chegarem. Antes da primeira restauração em produção também faltam o vencimento dos backups locais feitos com o nome antigo do banco e o aviso da monitoria quando o banco antigo passa de 7 dias.
+
+1. **Prepare.** O app continua funcionando, e a Família nem percebe:
+
+   ```bash
+   docker compose exec backup familia-restaurar.sh preparar <household_id> latest
+   ```
+
+   Se o comando for interrompido (código 130) ou a conexão cair, confira se o banco novo existe e se o dono é o `finah_provisioner`, sem se guiar só pelo código de saída: `docker compose exec backup psql -d postgres -c '\l hh_*'`. Se for, ele ficou pronto. Se não existir, ou se o dono for um papel `finah_restauracao_…`, rode o `preparar` de novo.
+
+   No lugar de `latest` pode ir o caminho de um `.dump`. Para uma cópia do Drive, siga [Restaurar uma cópia do Drive](#restaurar-uma-cópia-do-drive) e troque o comando do fim por `familia-restaurar.sh preparar --dump <arquivo>.dump <household_id> -` (aceita também `--sha256` e `--sem-retrato`).
+
+2. **Leia o relatório.** Ele traz o nome do banco novo, a data da cópia e a diferença entre as pessoas do backup e as que têm acesso hoje. Com qualquer diferença, a troca recusa: acerte antes. Nome, e-mail e valor nunca aparecem, só ids e contagens.
+3. **Avise as duas pessoas da Família, fora do app,** antes de trocar: o dia e a hora da cópia, que o que foi lançado depois disso some da tela, que elas devem anotar esses lançamentos e não lançar nada até você avisar, e que o Finah fica alguns minutos sem acesso para elas. Senha e login não mudam.
+4. **Troque.** O comando pede o nome do banco novo para confirmar, bloqueia a Família, faz um backup, troca e desbloqueia. Família que já estava bloqueada continua bloqueada:
+
+   ```bash
+   docker compose exec backup familia-restaurar.sh trocar <household_id> <banco novo>
+   ```
+
+5. **Confira** e avise as duas pessoas de que podem voltar a usar. O comando abaixo compara as pessoas do banco com as que têm acesso e não grava nada:
+
+   ```bash
+   docker compose exec backup familia-conferir.sh <household_id>
+   ```
+
+Se algo não bater, ou se a troca parar no meio, `familia-restaurar.sh voltar <household_id>` retorna ao banco de antes. O que foi lançado depois da troca some da tela. Se a troca parou no meio, rodar o mesmo `trocar` de novo também termina o que faltou. Na volta, uma falha do backup só gera um aviso, porque o banco que sai fica guardado.
+
+O banco antigo fica guardado por 7 dias. Depois, `familia-restaurar.sh descartar <household_id> <banco>` apaga, com confirmação. O mesmo comando apaga um banco preparado que você não vai usar.
+
+Quando o comando recusa, a mensagem traz o motivo entre parênteses, por exemplo `recusado (pedido_de_exclusao)`. Nada muda nesse caso.
+
+- **Família principal (`finah`):** não passa por aqui. Siga [Restaurar](#restaurar).
+- **O banco atual de outra Família não existe mais** (`banco_atual_ausente`): ainda não há roteiro. Pare e chame o responsável técnico. Não use os comandos de [Restaurar](#restaurar): eles trocam o banco principal.
+
 ## Estrutura
 
 Veja a seção "Estrutura" do [CLAUDE.md](../CLAUDE.md). Pontos de entrada fora do Next (`src/worker`, `src/db/migrate.ts`) são empacotados com esbuild em `dist/*.mjs` e rodam na mesma imagem do app (`src/db/seed.ts` fica fora da imagem de produção e é usado só em desenvolvimento e testes).

@@ -289,6 +289,14 @@ oid_antes="$(oid_restore)"
 saida="$(docker compose exec -T backup restore.sh latest finah_restore_check 2>&1)" && fail "o restore aceitou um destino que já existe"
 grep -q 'já existe e não foi alterado' <<<"$saida" || fail "com destino existente, o restore falhou por outro motivo: $saida"
 [ -n "$oid_antes" ] && [ "$(oid_restore)" = "$oid_antes" ] || fail "o banco que já existia foi trocado pelo restore"
+# Os comandos de uma Família só, dentro da imagem: carregam todos os arquivos, e o "trocar" segue recusado.
+familia() { docker compose exec -T backup "$@" 2>&1 || true; }
+for comando in familia-restaurar.sh familia-conferir.sh; do
+  saida="$(familia "$comando")"
+  grep -q "uso: $comando" <<<"$saida" || fail "$comando não mostrou como usar: $saida"
+done
+saida="$(familia familia-restaurar.sh trocar "$hh1_id" hh_smoke_r)"
+grep -qF 'recusado (catalogo)' <<<"$saida" || fail "o trocar não foi recusado como esperado: $saida"
 docker compose exec -T backup psql -d postgres -qc 'drop database finah_restore_check' -qc 'drop database finah_uuid_restore_check' -qc 'drop database finah_central_restore_check'
 echo "✓ backup da Família 1 e do finah_central em pastas separadas (0700/0600), legado intacto, restaurados e fechados para PUBLIC e finah_admin"
 
@@ -466,8 +474,8 @@ docker compose exec -T backup sh -c 'cat > /tmp/controle' <<<"$key"
 [ "$(no_disco "$key")" = /tmp/controle ] || fail "a busca no disco do contêiner não achou o arquivo de controle"
 docker compose exec -T backup rm -f /tmp/controle
 [ -z "$(no_disco "$chave")" ] || fail "a chave privada ficou no disco do contêiner"
-# /tmp/ensaio.lock é a trava vazia do ensaio.sh, que fica lá de propósito.
-sobras="$(docker compose exec -T backup sh -c 'find /tmp -type f ! -path "/tmp/offsite-smoke/*" ! -path /tmp/ensaio.lock')"
+# As travas do ensaio.sh e do familia-restaurar.sh são arquivos vazios que ficam lá de propósito.
+sobras="$(docker compose exec -T backup sh -c 'find /tmp -type f ! -path "/tmp/offsite-smoke/*" ! \( -size 0 \( -path /tmp/ensaio.lock -o -path /tmp/familia-restaurar.lock \) \)')"
 [ -z "$sobras" ] || fail "o restore deixou arquivo em /tmp: $sobras"
 echo "✓ cópias cifradas da Família 1 e do finah_central restauradas iguais ao retrato, pela chave e pela entrada padrão; chave errada, arquivo cortado e falta de prova falham sem deixar banco; nada em disco"
 
