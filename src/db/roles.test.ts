@@ -27,6 +27,19 @@ describe('rolesConfigFromEnv', () => {
     });
   });
 
+  it('a senha do login do painel é opcional: vazia vale como ausente', () => {
+    const adminPass = randomBytes(12).toString('hex');
+    expect(rolesConfigFromEnv({ ...validEnv, FINAH_ADMIN_DB_PASSWORD: '' })).not.toHaveProperty(
+      'adminLoginPassword',
+    );
+    expect(rolesConfigFromEnv({ ...validEnv, FINAH_ADMIN_DB_PASSWORD: adminPass }).adminLoginPassword).toBe(
+      adminPass,
+    );
+    expect(() => rolesConfigFromEnv({ ...validEnv, FINAH_ADMIN_DB_PASSWORD: '  ' })).toThrow(
+      'FINAH_ADMIN_DB_PASSWORD',
+    );
+  });
+
   it.each(['DATABASE_URL', 'FINAH_APP_DB_PASSWORD', 'FINAH_PROVISIONER_DB_PASSWORD'] as const)(
     'falha quando %s falta ou está vazia, sem vazar valores',
     (key) => {

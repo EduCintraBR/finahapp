@@ -103,7 +103,7 @@ Testes de navegador (Playwright, tela de celular): `docker compose up -d db` e d
 
 O seed (`pnpm db:seed`) é só para desenvolvimento e testes: ele fica fora da imagem de produção e só roda com `NODE_ENV=development` ou `NODE_ENV=test` (qualquer outro valor, inclusive vazio, é recusado). O `pnpm db:seed` usa `development` por padrão (`scripts/seed-dev.env`); um `NODE_ENV` do ambiente ou do `.env` vence esse padrão.
 
-O serviço `migrate` garante os papéis do banco (`dist/roles.mjs` com o superusuário), aplica as migrações como `finah_provisioner` e reaplica as permissões a cada `up`, antes de `app` e `worker` subirem. Depois prepara o banco central `finah_central` (`dist/central.mjs`, EDU-80): tira o CONNECT de PUBLIC nos bancos `postgres` e `template1`, cria o central se faltar, aplica `drizzle-central/` como `finah_provisioner` e reaplica as permissões dele. Nenhum serviço usa o central ainda; se esse passo falhar, o `migrate` falha e `app` e `worker` não sobem. `app` e `worker` conectam como `finah_app` (sem superusuário nem `FINAH_PROVISIONER_DB_PASSWORD` no ambiente); o superusuário fica restrito a `db`, `migrate` e `backup`. O workflow `deploy.yml` (travas em `scripts/deploy-guard.sh`) para antes do backup e de qualquer alteração se: o ramo não gera o `dist/roles.mjs`; faltar `POSTGRES_PASSWORD`, `FINAH_APP_DB_PASSWORD` ou `FINAH_PROVISIONER_DB_PASSWORD` no `.env` da VPS; `FINAH_APP_DB_PASSWORD` ou `FINAH_PROVISIONER_DB_PASSWORD` não forem só letras e números com pelo menos 32 caracteres; ou as 3 senhas não forem diferentes entre si. O log do Actions é público: ele diz só passou ou falhou e o nome da variável, nunca o valor nem o tamanho.
+O serviço `migrate` garante os papéis do banco (`dist/roles.mjs` com o superusuário), aplica as migrações como `finah_provisioner` e reaplica as permissões a cada `up`, antes de `app` e `worker` subirem. Depois prepara o banco central `finah_central` (`dist/central.mjs`, EDU-80): tira o CONNECT de PUBLIC nos bancos `postgres` e `template1`, cria o central se faltar, aplica `drizzle-central/` como `finah_provisioner` e reaplica as permissões dele. Só o painel administrativo, que fica desligado, usa o central ("Painel administrativo", abaixo); se esse passo falhar, o `migrate` falha e `app` e `worker` não sobem. `app` e `worker` conectam como `finah_app` (sem superusuário nem `FINAH_PROVISIONER_DB_PASSWORD` no ambiente); o superusuário fica restrito a `db`, `migrate` e `backup`. O workflow `deploy.yml` (travas em `scripts/deploy-guard.sh`) para antes do backup e de qualquer alteração se: o ramo não gera o `dist/roles.mjs`; faltar `POSTGRES_PASSWORD`, `FINAH_APP_DB_PASSWORD` ou `FINAH_PROVISIONER_DB_PASSWORD` no `.env` da VPS; `FINAH_APP_DB_PASSWORD` ou `FINAH_PROVISIONER_DB_PASSWORD` não forem só letras e números com pelo menos 32 caracteres; ou as 3 senhas não forem diferentes entre si. O log do Actions é público: ele diz só passou ou falhou e o nome da variável, nunca o valor nem o tamanho.
 
 **Volta automática completa.** Antes de enviar o código, o deploy guarda, no próprio servidor, uma cópia fiel do `docker-compose.yml` que está no ar, com o hash conferido, numa **pasta de estado fora de `/opt/finah`** (o `rsync --delete` não alcança) e só do usuário de deploy (modo 700). Se o deploy falhar depois do envio, a volta devolve **a imagem anterior e o Compose guardado juntos**, ou não muda nada (cópia ausente, hash diferente ou imagem anterior ausente = falha fechada). Depois do primeiro deploy bom da fase 0 o deploy grava ali a **marca da fase 0**; com a marca, a volta **recusa** (e deixa tudo como está) qualquer Compose guardado em que `app` e `worker` não entrem como `finah_app`: o superusuário nunca volta para eles. Só na 1ª publicação da fase 0 (sem marca) a volta pode devolver o Compose antigo; ela **trava os próximos deploys antes de mexer** (a trava vale mesmo se a subida falhar), termina **vermelha** e registra o fato, até o Eduardo conferir o servidor e liberar (nova tentativa só com ele presente). Nenhuma automação apaga a marca nem a trava. A conferência do Compose usa `python3` no servidor.
 
@@ -176,6 +176,31 @@ Para usar a imagem publicada pelo workflow `Imagem` (amd64 + arm64): `FINAH_IMAG
 - **O que protege o app**: CSP com nonce (nenhum script de fora roda), cabeçalhos de segurança, HSTS, limite de tentativas de login (no nginx e no app, por email e por IP), sessões que caem quando a senha muda, nada de dado sensível em log.
 - **VPS**: SSH só com chave (login por senha desligado; root só com a chave), fail2ban (bane IP que erra o SSH; reincidente fica 1 semana), atualizações de segurança automáticas (`unattended-upgrades`; reinicie quando `/var/run/reboot-required` existir), ufw só com 22/80/443, banco e app só em `127.0.0.1`, nginx sem versão no cabeçalho e quem acessa pelo IP é recusado. Ver banidos: `fail2ban-client status sshd`.
 - **Chaves que só você tem**: a chave SSH do seu PC (`~/.ssh/id_ed25519`), a **chave privada dos backups** (age) e os códigos de recuperação. Guarde as três no gerenciador de senhas e numa cópia offline.
+
+## Painel administrativo (desligado)
+
+O painel é um app Next separado (`admin/`), com imagem e contêiner próprios, atrás do perfil `admin` do Compose. O `up` normal não o cria. Hoje ele só mostra uma página de aviso: o login e as telas chegam nas próximas entregas.
+
+**Só ligue com as três condições:** login do painel publicado e revisado, endereço na rede privada pronto e liberação do CEO.
+
+Como ele fica separado:
+
+- **Banco:** entra como `finah_admin_login`, um login sem permissão nenhuma em tabela, que já começa a conexão no papel `finah_admin`. Só alcança o `finah_central`, com no máximo 2 conexões. O papel `finah_admin` continua sem login. A cada partida o painel confere isso e, se algo estiver diferente, nem abre a porta.
+- **Rede:** `admin_db` (só o painel e o banco) e `admin_edge` (só o painel, para publicar a porta; sem saída para a internet). O painel não entra na rede do app nem na do Caddy, e o nginx não deve ter nenhuma rota para ele.
+- **Porta:** publicada só em `127.0.0.1` (`ADMIN_PORT`, padrão 3300). Essa é a garantia; quem chega de fora passa pelo `tailscale serve`. Como camada a mais, o painel responde 403 a qualquer endereço diferente do `ADMIN_HOST`.
+- **Cabeçalho `Tailscale-User-Login`:** nunca substitui o login. Hoje o painel não lê esse cabeçalho.
+
+Para ligar:
+
+1. No `.env`, preencha `FINAH_ADMIN_DB_PASSWORD` (`openssl rand -hex 32`), `ADMIN_AUTH_SECRET` (`openssl rand -base64 33`) e `ADMIN_HOST` (o endereço exato, com a porta se não for a 443). Nenhum valor pode repetir outro do `.env`.
+2. Confira: `bash scripts/check-admin-env.sh`. Ele mostra só o nome do que está errado, nunca o valor.
+3. Suba: `docker compose --profile admin up -d --build admin`. O `migrate` roda antes e cria o login no banco.
+
+Para desligar: apague o valor de `FINAH_ADMIN_DB_PASSWORD` no `.env`, rode `docker compose --profile admin rm -sf admin` e depois `docker compose up -d`. O `migrate` tira a senha e a entrada do login.
+
+Se o painel não subir, `docker compose --profile admin logs admin` mostra o motivo em uma linha (`[painel] partida recusada: …`). Permissão dada por engano ao login em geral some no próximo `up`; participação em outro papel para o `migrate` até alguém conferir. Se a faixa `172.31.97.0/24` já estiver em uso no servidor, troque `ADMIN_EDGE_SUBNET`.
+
+Na primeira publicação com esta mudança o Compose recria o contêiner do banco uma vez, porque ele passa a ter a rede `admin_db`. Os dados ficam no volume.
 
 ## Backup
 

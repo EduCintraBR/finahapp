@@ -2,10 +2,11 @@
 #   cp .env.example .env   (preencha)
 #   docker compose up -d --build                  # app, db, worker, backup (+ migrate one-shot)
 #   docker compose --profile vps up -d --build    # + caddy com HTTPS (VPS com domínio)
+#   docker compose --profile admin up -d --build  # + painel (EDU-97). Desligado; condições em docs/GUIA.md, "Painel administrativo"
 #   seed (só dev, fica fora da imagem): bash scripts/seed-dev.sh <projeto>   (ver docs/GUIA.md)
 name: finah
 
-# Rotação dos logs de TODOS os serviços (db, migrate, app, worker, backup, caddy): sem isso o json-file do Docker
+# Rotação dos logs de TODOS os serviços (db, migrate, app, worker, backup, admin, caddy): sem isso o json-file do Docker
 # cresce sem limite e pode encher o disco. Até 5 arquivos de 10 MB por container (~50 MB).
 x-logging: &logging
   driver: json-file
@@ -40,6 +41,8 @@ services:
       TZ: America/Sao_Paulo
     volumes:
       - pgdata:/var/lib/postgresql/data
+    # `admin_db`: rede só do painel com o banco. O painel não entra na rede do app nem na do proxy.
+    networks: [default, admin_db]
     # Só localhost: para `pnpm dev` / `pnpm db:migrate` na própria máquina.
     ports:
       - 127.0.0.1:${DB_PORT:-5432}:5432
@@ -52,7 +55,7 @@ services:
   # Garante os papéis (como superusuário, se dist/roles.mjs existir na imagem), aplica drizzle/ como finah_provisioner
   # e reaplica roles.mjs após as migrações para travar tabelas novas (ex.: audit_log em banco limpo).
   # Depois prepara o banco central finah_central (dist/central.mjs, EDU-80): prepare e grants como superusuário,
-  # migrate de drizzle-central/ como finah_provisioner. Nenhum serviço usa o central ainda.
+  # migrate de drizzle-central/ como finah_provisioner. Só o painel (perfil admin) usa o central por enquanto.
   # Os checks `-f dist/roles.mjs` e `-f dist/central.mjs` preservam o rollback rápido só de imagem (`finah:previous`).
   migrate:
     <<: *app
@@ -62,6 +65,8 @@ services:
       PROVISIONER_DATABASE_URL: postgres://finah_provisioner:${FINAH_PROVISIONER_DB_PASSWORD}@db:5432/${POSTGRES_DB:-finah}
       FINAH_APP_DB_PASSWORD: ${FINAH_APP_DB_PASSWORD:?}
       FINAH_PROVISIONER_DB_PASSWORD: ${FINAH_PROVISIONER_DB_PASSWORD:?}
+      # Login do painel (EDU-97). Vazia = o roles.mjs não cria o login e, se ele já existir, tira a senha e o LOGIN.
+      FINAH_ADMIN_DB_PASSWORD: ${FINAH_ADMIN_DB_PASSWORD:-}
       TZ: America/Sao_Paulo
     command:
       - sh
@@ -72,14 +77,14 @@ services:
         else
           echo "[migrate] dist/roles.mjs ausente (imagem anterior): pulando papéis."
         fi
-        (unset ADMIN_DATABASE_URL FINAH_APP_DB_PASSWORD FINAH_PROVISIONER_DB_PASSWORD; export DATABASE_URL="$$PROVISIONER_DATABASE_URL"; exec node dist/migrate.mjs)
+        (unset ADMIN_DATABASE_URL FINAH_APP_DB_PASSWORD FINAH_PROVISIONER_DB_PASSWORD FINAH_ADMIN_DB_PASSWORD; export DATABASE_URL="$$PROVISIONER_DATABASE_URL"; exec node dist/migrate.mjs)
         if [ -f dist/roles.mjs ]; then
           (unset PROVISIONER_DATABASE_URL; export DATABASE_URL="$$ADMIN_DATABASE_URL"; exec node dist/roles.mjs)
         fi
         if [ -f dist/central.mjs ]; then
-          (unset PROVISIONER_DATABASE_URL FINAH_APP_DB_PASSWORD FINAH_PROVISIONER_DB_PASSWORD; export DATABASE_URL="$$ADMIN_DATABASE_URL"; exec node dist/central.mjs prepare)
-          (unset ADMIN_DATABASE_URL FINAH_APP_DB_PASSWORD FINAH_PROVISIONER_DB_PASSWORD; export DATABASE_URL="$$PROVISIONER_DATABASE_URL"; exec node dist/central.mjs migrate)
-          (unset PROVISIONER_DATABASE_URL FINAH_APP_DB_PASSWORD FINAH_PROVISIONER_DB_PASSWORD; export DATABASE_URL="$$ADMIN_DATABASE_URL"; exec node dist/central.mjs grants)
+          (unset PROVISIONER_DATABASE_URL FINAH_APP_DB_PASSWORD FINAH_PROVISIONER_DB_PASSWORD FINAH_ADMIN_DB_PASSWORD; export DATABASE_URL="$$ADMIN_DATABASE_URL"; exec node dist/central.mjs prepare)
+          (unset ADMIN_DATABASE_URL FINAH_APP_DB_PASSWORD FINAH_PROVISIONER_DB_PASSWORD FINAH_ADMIN_DB_PASSWORD; export DATABASE_URL="$$PROVISIONER_DATABASE_URL"; exec node dist/central.mjs migrate)
+          (unset PROVISIONER_DATABASE_URL FINAH_APP_DB_PASSWORD FINAH_PROVISIONER_DB_PASSWORD FINAH_ADMIN_DB_PASSWORD; export DATABASE_URL="$$ADMIN_DATABASE_URL"; exec node dist/central.mjs grants)
         else
           echo "[migrate] dist/central.mjs ausente (imagem anterior): pulando o banco central."
         fi
@@ -174,6 +179,39 @@ services:
       db:
         condition: service_healthy
 
+  # Painel administrativo (EDU-97). Fica fora do `up` normal até ter login próprio e a liberação do CEO (docs/GUIA.md,
+  # "Painel administrativo"). Imagem própria, sem código nem segredo do app. Sem ADMIN_HOST, segredo ou senha, o processo sai com erro
+  # e a porta não abre. Os padrões vazios existem para o `up` sem o perfil não reclamar de variável.
+  admin:
+    image: ${FINAH_ADMIN_IMAGE:-finah-admin:local}
+    build:
+      context: .
+      target: admin
+    profiles: [admin]
+    restart: unless-stopped
+    logging: *logging
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    # Lista fechada: nunca a senha do superusuário, do app ou do provisioner, nem o AUTH_SECRET.
+    environment:
+      FINAH_ADMIN_DB_PASSWORD: ${FINAH_ADMIN_DB_PASSWORD:-}
+      ADMIN_DB_HOST: db
+      ADMIN_DB_PORT: 5432
+      ADMIN_DB_NAME: finah_central
+      ADMIN_AUTH_SECRET: ${ADMIN_AUTH_SECRET:-}
+      ADMIN_HOST: ${ADMIN_HOST:-}
+      ADMIN_EDGE_SUBNET: ${ADMIN_EDGE_SUBNET:-172.31.97.0/24}
+      TZ: America/Sao_Paulo
+    networks: [admin_db, admin_edge]
+    # Sempre 127.0.0.1, sem variável para trocar: quem chega de fora passa pelo `tailscale serve` (EDU-102).
+    ports:
+      - 127.0.0.1:${ADMIN_PORT:-3300}:3000
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
   caddy:
     image: caddy:2-alpine
     profiles: [vps]
@@ -196,6 +234,17 @@ services:
 
 networks:
   monitor:
+  # Painel com o banco, sem saída para fora.
+  admin_db:
+    internal: true
+  # Só para publicar a porta do painel (o Docker não publica porta de quem só está em rede interna). Sem NAT: a porta
+  # recebe, mas o painel não sai para a internet. Sub-rede fixa porque o painel confere de onde vem a conexão.
+  admin_edge:
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: 'false'
+    ipam:
+      config:
+        - subnet: ${ADMIN_EDGE_SUBNET:-172.31.97.0/24}
 
 volumes:
   pgdata:

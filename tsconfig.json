@@ -41,5 +41,13 @@
     ".next-shots/types/**/*.ts",
     ".next-shots/dev/types/**/*.ts"
   ],
-  "exclude": ["node_modules", ".next", ".next-e2e", ".next-shots", "dist"]
+  "exclude": [
+    "node_modules",
+    ".next",
+    ".next-e2e",
+    ".next-shots",
+    "dist",
+    "admin/.next",
+    "admin/next-env.d.ts"
+  ]
 }
