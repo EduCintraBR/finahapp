@@ -3,14 +3,16 @@
 import { revalidatePath } from 'next/cache';
 import { cookies } from 'next/headers';
 import { z } from 'zod';
+import type { ActionResult } from '@/lib/action-result';
 import { FIRST_BALANCE_FAILED, type FirstBalanceState } from '@/lib/first-balance';
 import { FIRST_STEP_COOKIE, FIRST_STEP_MAX_AGE, isFirstStepChoice } from '@/lib/first-step-cookie';
 import type { FirstStepChoice } from '@/domain/first-step';
 import { updateOpeningBalance } from '@/server/account-settings';
-import { UserError } from '@/server/context';
+import { runAction, UserError } from '@/server/context';
 import { errorCode } from '@/server/error-code';
 import { firstBalanceInput } from '@/server/schemas';
 import { getServiceCtx, requireCurrentUser } from '@/server/session';
+import { markTourSeen } from '@/server/tour';
 
 /** "Vamos começar" (EDU-106): grava o saldo inicial da conta principal. Cada erro volta no seu campo. */
 export async function saveFirstBalanceAction(
@@ -44,5 +46,17 @@ export async function chooseFirstStepAction(choice: FirstStepChoice): Promise<vo
     sameSite: 'lax',
     httpOnly: true,
     secure: (process.env.AUTH_URL ?? '').startsWith('https://'),
+  });
+}
+
+/**
+ * Tour guiado (EDU-162): marca "visto" para a pessoa da sessão, quando a parada 1 aparece. Sem argumento: a pessoa
+ * vem só da sessão. Repetir não muda nada. Nunca lança: com falha, o tour segue e pode voltar na próxima visita.
+ * Não refaz a tela. "Ver o tour de novo" não chama esta ação.
+ */
+export async function markTourSeenAction(): Promise<ActionResult<null>> {
+  return runAction(async () => {
+    await markTourSeen(await getServiceCtx());
+    return null;
   });
 }

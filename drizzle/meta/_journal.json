@@ -99,6 +99,13 @@
       "when": 1797344431906,
       "tag": "0013_tirar_bot_do_banco",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1797549521603,
+      "tag": "provisorio_tour_visto_em",
+      "breakpoints": true
     }
   ]
 }
