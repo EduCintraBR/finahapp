@@ -648,7 +648,9 @@ async function bloqueadaParaB() {
   for (const forma of FORMAS) {
     const resposta = await pedir(ajustes.B.url, { cookie, forma });
     if (resposta.desfecho !== 'normal') reprovar(`B bloqueada · Ajustes · ${forma}`, resposta.desfecho);
-    for (const texto of ['segurança', 'sair de todos os aparelhos']) {
+    // O texto do botão de sair de todos fica no componente do navegador: em RSC ele não vem, só os do servidor.
+    const botao = forma === 'RSC' ? 'trocar senha' : 'sair de todos os aparelhos';
+    for (const texto of ['segurança', botao]) {
       if (!resposta.texto.includes(texto))
         reprovar(`B bloqueada · Ajustes · ${forma}`, `não mostra "${texto}"`);
     }
