@@ -55,12 +55,14 @@ describe('rolesConfigFromEnv', () => {
     );
   });
 
-  it.each(['?dbname=outro', '?user=outro', '?password=outra', '?options=-c%20role%3Doutro'])(
-    'recusa %s na DATABASE_URL, sem vazar a senha (EDU-139)',
-    (qs) => {
-      const env = { ...validEnv, DATABASE_URL: `${validEnv.DATABASE_URL}${qs}` };
+  it.each(['dbname', 'user', 'password', 'options'])(
+    'recusa o parâmetro %s na DATABASE_URL, sem vazar a senha (EDU-139)',
+    (param) => {
+      const DATABASE_URL = `${validEnv.DATABASE_URL}?${param}=${randomBytes(6).toString('hex')}`;
       // Mensagem exata: não traz a URL nem a senha.
-      expect(() => rolesConfigFromEnv(env)).toThrow(/^Parâmetro de conexão não permitido na URL do banco\.$/);
+      expect(() => rolesConfigFromEnv({ ...validEnv, DATABASE_URL })).toThrow(
+        /^Parâmetro de conexão não permitido na URL do banco\.$/,
+      );
     },
   );
 
