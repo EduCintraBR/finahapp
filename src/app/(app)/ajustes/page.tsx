@@ -96,7 +96,7 @@ export default async function SettingsPage() {
       </Section>
 
       {account && (
-        <Section title="Conta principal" description={account.name}>
+        <Section id="saldo-inicial" title="Conta principal" description={account.name}>
           <OpeningBalanceForm amountCents={account.openingBalanceCents} date={account.openingBalanceDate} />
         </Section>
       )}
@@ -146,12 +146,15 @@ const SHORTCUTS: [string[], string][] = [
  * `emphasis` põe a descrição em tinta 1 quando ela é um aviso.
  */
 function Section({
+  id,
   title,
   description,
   emphasis = false,
   className,
   children,
 }: {
+  /** âncora (ex.: /ajustes#saldo-inicial) */
+  id?: string;
   title: string;
   description?: string;
   emphasis?: boolean;
@@ -159,7 +162,11 @@ function Section({
   children: React.ReactNode;
 }) {
   return (
-    <section aria-label={title} className={cn('space-y-4 rounded-lg border bg-card p-4 sm:p-5', className)}>
+    <section
+      id={id}
+      aria-label={title}
+      className={cn('scroll-mt-20 space-y-4 rounded-lg border bg-card p-4 sm:p-5', className)}
+    >
       <div className="space-y-1">
         <h2 className="text-[1.1875rem] font-semibold tracking-[-0.01em] break-words">{title}</h2>
         {description && (

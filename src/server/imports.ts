@@ -16,6 +16,7 @@ import {
   invoices,
   transactions,
 } from '@/db/schema';
+import { CHANGE_OPENING_HINT } from '@/domain/account/rules';
 import { cardRule, ruleInvoice } from '@/domain/card/invoices';
 import {
   addDays,
@@ -462,7 +463,7 @@ export function withBackfillHint(err: unknown): unknown {
     err.message.startsWith('A data não pode ser anterior ao início do controle')
   ) {
     return new UserError(
-      `${err.message} Para lançar este período, importe antes o extrato da conta dele (o app recua o início do controle sozinho) ou ajuste o saldo inicial em Ajustes.`,
+      `${err.message.replace(` ${CHANGE_OPENING_HINT}`, '')} Para lançar este período, importe antes o extrato da conta dele (o app recua o início do controle sozinho) ou ajuste o saldo inicial em Ajustes.`,
     );
   }
   return err;

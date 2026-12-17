@@ -4,8 +4,9 @@
  */
 import { and, eq, isNull, lt, sql } from 'drizzle-orm';
 import { bankAccounts, transactions } from '@/db/schema';
+import { FUTURE_OPENING_DATE } from '@/domain/account/rules';
 import type { ISODate } from '@/domain/dates';
-import { formatDateBR } from '@/domain/dates';
+import { compareDates, formatDateBR } from '@/domain/dates';
 import type { Cents } from '@/domain/money';
 import { audit } from './audit';
 import { type ServiceCtx, UserError } from './context';
@@ -16,6 +17,7 @@ export async function updateOpeningBalance(
   ctx: ServiceCtx,
   input: { amount: Cents; date: ISODate; reason?: string },
 ) {
+  if (compareDates(input.date, ctx.today) > 0) throw new UserError(FUTURE_OPENING_DATE);
   await ctx.db.transaction(async (tx) => {
     const account = await getPrimaryAccount(tx);
     const [before] = await tx

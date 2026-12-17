@@ -3,7 +3,8 @@
  * Valores monetários chegam como texto ("1.234,56") e saem em centavos.
  */
 import { z } from 'zod';
-import { isISODate, monthStart, parseMonthParam } from '@/domain/dates';
+import { FUTURE_OPENING_DATE } from '@/domain/account/rules';
+import { compareDates, isISODate, monthStart, parseMonthParam, type ISODate } from '@/domain/dates';
 import { MAX_BENEFIT_WALLETS } from '@/domain/benefits/credits';
 import { checkStoreCreditTerms } from '@/domain/card/store-credit';
 import { MAX_LOAN_INSTALLMENTS } from '@/domain/loans/loans';
@@ -106,6 +107,22 @@ export const openingBalanceInput = z.object({
   date: isoDate,
 });
 export type OpeningBalanceInput = z.output<typeof openingBalanceInput>;
+
+/**
+ * "Vamos começar" (EDU-106): o saldo que a pessoa informa na Família nova. O teclado numérico do celular não tem a
+ * tecla de menos, então a caixa "O saldo está negativo" troca o sinal aqui.
+ */
+export const firstBalanceInput = (today: ISODate) =>
+  z
+    .object({
+      amount: money({ positive: false, label: 'o saldo. Se a conta está zerada, digite 0,00' }),
+      negative: z.preprocess((v) => v === 'on', z.boolean()),
+      date: isoDate.refine((d) => compareDates(d, today) <= 0, { error: FUTURE_OPENING_DATE }),
+    })
+    .transform(({ amount, negative, date }) => ({
+      amount: negative && amount > 0 ? -amount : amount,
+      date,
+    }));
 
 export const createLineInput = z.object({
   description: z.string().trim().min(1, { error: 'Informe uma descrição.' }).max(180),

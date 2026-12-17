@@ -1,5 +1,11 @@
 import { compareDates, diffDays, formatDateBR, monthEnd, monthStart, type ISODate } from '../dates';
 
+/** Onde a pessoa resolve a data anterior ao início (EDU-106). */
+export const CHANGE_OPENING_HINT = 'Para mudar o início, vá em Ajustes, em Conta principal.';
+
+/** O saldo inicial é um fato: o início do controle não pode ficar no futuro (EDU-106). */
+export const FUTURE_OPENING_DATE = 'Escolha hoje ou um dia que já passou.';
+
 /**
  * D18: nada na conta pode ter data anterior ao saldo inicial — o saldo inicial já
  * reflete tudo o que aconteceu antes, então contaria duas vezes.
@@ -7,7 +13,7 @@ import { compareDates, diffDays, formatDateBR, monthEnd, monthStart, type ISODat
  */
 export function checkNotBeforeOpening(date: ISODate, openingBalanceDate: ISODate): string | null {
   return compareDates(date, openingBalanceDate) < 0
-    ? `A data não pode ser anterior ao início do controle (${formatDateBR(openingBalanceDate)}).`
+    ? `A data não pode ser anterior ao início do controle (${formatDateBR(openingBalanceDate)}). ${CHANGE_OPENING_HINT}`
     : null;
 }
 

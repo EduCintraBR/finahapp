@@ -32,6 +32,7 @@ export function HomeSummary({
   overdueCount,
   overdueReceiveCount = 0,
   suffix = '',
+  balanceNote,
   reminders,
 }: {
   month: ISODate;
@@ -44,6 +45,8 @@ export function HomeSummary({
   /** receitas a receber já vencidas (a nota sob "A receber"; a régua conta à parte) */
   overdueReceiveCount?: number;
   suffix?: string;
+  /** aviso logo abaixo do valor (EDU-106: saldo inicial não informado) */
+  balanceNote?: React.ReactNode;
   /** Lembretes (EDU-61): logo abaixo do previsto e acima dos 4 números (DESIGN.md §6) */
   reminders?: React.ReactNode;
 }) {
@@ -93,6 +96,7 @@ export function HomeSummary({
             </>
           )}
         </p>
+        {balanceNote}
         {/* D94: abre o previsto dia a dia (como chegamos nesse número, menor saldo, cartão) */}
         <Link
           href={previsto}
