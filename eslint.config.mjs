@@ -287,9 +287,14 @@ export const STOCK_FILES = [
 
 // Módulos financeiros. Módulo financeiro novo entra aqui.
 export const FINANCE_FILES = [
-  ...['money.ts', 'pending-total.ts', 'categories.ts', 'category-icons.ts', 'reminders.ts'].map(
-    (f) => `src/domain/${f}`,
-  ),
+  ...[
+    'money.ts',
+    'pending-total.ts',
+    'categories.ts',
+    'category-icons.ts',
+    'first-step.ts',
+    'reminders.ts',
+  ].map((f) => `src/domain/${f}`),
   ...['account', 'benefits', 'budgets', 'card', 'loans', 'reconciliation', 'recurring', 'reports'].map(
     (d) => `src/domain/${d}`,
   ),
@@ -303,6 +308,7 @@ export const FINANCE_FILES = [
     'category-detail',
     'category-label',
     'entries',
+    'first-step',
     'imports',
     'loans',
     'lookups',
