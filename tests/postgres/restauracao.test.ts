@@ -20,6 +20,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
+import { PgBoss } from 'pg-boss';
 import postgres from 'postgres';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { runCentralStep } from '@/db/central-setup';
@@ -74,6 +75,33 @@ const SENHAS = {
   provisionerPassword: randomBytes(16).toString('hex'),
 };
 const PAPEL = /^finah_restauracao_[0-9a-f]{16}$/;
+const FAMILIA_ID = '11111111-1111-4111-8111-111111111111';
+
+/** Uma função do dump usada em cada lugar fora de gatilho. O nome dela nunca pode aparecer na saída. */
+const FUNCAO =
+  'CREATE FUNCTION public.vinda_do_dump(int) RETURNS int LANGUAGE sql IMMUTABLE AS $f$ SELECT $1 $f$;';
+const USOS: [string, string][] = [
+  ['índice', 'CREATE INDEX ON public.t (public.vinda_do_dump(x));'],
+  ['índice parcial', 'CREATE INDEX ON public.t (x) WHERE public.vinda_do_dump(x) > 0;'],
+  ['estatística', 'CREATE STATISTICS public.s ON (public.vinda_do_dump(x)), x FROM public.t;'],
+  [
+    'coluna gerada',
+    'ALTER TABLE public.t ADD COLUMN g int GENERATED ALWAYS AS (public.vinda_do_dump(x)) STORED;',
+  ],
+  ['CHECK', 'ALTER TABLE public.t ADD CHECK (public.vinda_do_dump(x) > 0);'],
+  ['valor padrão', 'ALTER TABLE public.t ALTER COLUMN x SET DEFAULT public.vinda_do_dump(1);'],
+  ['domínio', 'CREATE DOMAIN public.d AS int CHECK (public.vinda_do_dump(VALUE) > 0);'],
+  ['política', 'CREATE POLICY p ON public.t USING (public.vinda_do_dump(x) > 0);'],
+  ['view', 'CREATE VIEW public.v AS SELECT public.vinda_do_dump(x) AS x FROM public.t;'],
+  ['operador', 'CREATE OPERATOR public.@@@ (FUNCTION = public.vinda_do_dump, RIGHTARG = int);'],
+  [
+    'tipo faixa',
+    `CREATE FUNCTION public.distancia(int, int) RETURNS float8 LANGUAGE sql IMMUTABLE AS $f$ SELECT ($1 - $2)::float8 $f$;
+     CREATE TYPE public.faixa AS RANGE (subtype = int, subtype_diff = public.distancia);`,
+  ],
+];
+const SO_GATILHO = `CREATE FUNCTION public.vinda_do_dump() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RETURN NEW; END $f$;
+  CREATE TRIGGER g BEFORE UPDATE ON public.t FOR EACH ROW EXECUTE FUNCTION public.vinda_do_dump();`;
 
 const base = new URL(BASE_URL);
 const urlDe = (banco: string, usuario = base.username, senha = base.password) => {
@@ -445,16 +473,19 @@ describe.skipIf(!PG_BIN)('restauração com papel temporário, em Postgres real 
       END $f$;
       CREATE VIEW public.benefit_wallets AS SELECT public.f() AS id;
     `);
-    const r = rodar('restore.sh', [gravarBackup(FONTE, 'view', 'familia'), DESTINO]);
-    expect(r.out).toContain('igual ao retrato do backup');
-    expect(r.code).toBe(0);
-    const quem = await em(
-      DESTINO,
-      (sql) => sql<{ papel: string; super: string }[]>`SELECT DISTINCT * FROM public.quem`,
+    // O banco com função não é entregue: lê quem rodou a função logo antes, com a comparação já feita.
+    const lido = path.join(raiz, 'quem');
+    const pasta = psqlFalso(
+      `"$PSQL" -XqtA -d ${DESTINO} -c 'select distinct papel, super from public.quem' > "${lido}"`,
     );
-    expect(quem).toHaveLength(1);
-    expect(quem[0]!.papel).toMatch(PAPEL);
-    expect(quem[0]!.super).toBe('off');
+    const r = rodar('restore.sh', [gravarBackup(FONTE, 'view', 'familia'), DESTINO], {
+      PATH: `${pasta}:${env.PATH}`,
+      TRECHO: 'reassign owned by',
+    });
+    expect(r.out).toContain('saldos: 1 conferidos, passou');
+    expect(r.out).toContain('recusado (funcao_no_dump)');
+    expect(readFileSync(lido, 'utf8')).toMatch(/^finah_restauracao_[0-9a-f]{16}\|off\n$/);
+    rmSync(lido);
   });
 
   it('banco marcado como modelo no meio do dump: a falha limpa tudo e o ensaio seguinte passa', async () => {
@@ -468,16 +499,23 @@ describe.skipIf(!PG_BIN)('restauração com papel temporário, em Postgres real 
   });
 
   it('entrega o banco com as opções de um banco novo e com permissão só para o dono', async () => {
-    const dump = await dumpQueRoda(
-      'opcoes',
-      VIRA_MODELO,
-      noBanco('ALTER DATABASE %I CONNECTION LIMIT 1'),
-      noBanco("ALTER DATABASE %I SET work_mem = ''1MB''"),
-      noBanco('GRANT ALL ON DATABASE %I TO finah_app WITH GRANT OPTION'),
-      noBanco('GRANT CONNECT ON DATABASE %I TO PUBLIC'),
-      noBanco('REVOKE ALL ON DATABASE %I FROM CURRENT_USER'),
+    const mudancas = path.join(raiz, 'opcoes.sql');
+    writeFileSync(
+      mudancas,
+      `ALTER DATABASE ${DESTINO} IS_TEMPLATE true;
+ALTER DATABASE ${DESTINO} CONNECTION LIMIT 1;
+ALTER DATABASE ${DESTINO} SET work_mem = '1MB';
+GRANT ALL ON DATABASE ${DESTINO} TO finah_app WITH GRANT OPTION;
+GRANT CONNECT ON DATABASE ${DESTINO} TO PUBLIC;
+SELECT format('REVOKE ALL ON DATABASE ${DESTINO} FROM %I', pg_get_userbyid(datdba)) FROM pg_database WHERE datname = '${DESTINO}' \\gexec
+`,
     );
-    const r = rodar('restore.sh', [dump, DESTINO]);
+    // Logo antes da entrega, o banco está com tudo diferente.
+    const pasta = psqlFalso(`"$PSQL" -Xq -v ON_ERROR_STOP=1 -d postgres -f "${mudancas}" || exit 1`);
+    const r = rodar('restore.sh', [dumpFamilia, DESTINO], {
+      PATH: `${pasta}:${env.PATH}`,
+      TRECHO: `alter database "${DESTINO}" reset all`,
+    });
     expect(r.out).toContain('igual ao retrato do backup');
     expect(r.code).toBe(0);
     const [banco] = await admin`
@@ -495,6 +533,143 @@ describe.skipIf(!PG_BIN)('restauração com papel temporário, em Postgres real 
       com_permissao: ['finah_provisioner'],
       dono: true,
     });
+  });
+
+  const dumpComFuncao = async (sql: string) => {
+    await recriarFonte(`CREATE TABLE public.t (x int); INSERT INTO public.t VALUES (1); ${sql}`);
+    return gravarBackup(FONTE, 'funcao', 'central');
+  };
+  const funcoesCriadas = (banco: string) =>
+    em(banco, async (sql) => {
+      const [l] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM pg_proc WHERE oid >= 16384`;
+      return l!.n;
+    });
+  const recusadoPelaFuncao = async (r: { code: number | null; out: string }) => {
+    expect(r.out).toContain('recusado (funcao_no_dump)');
+    expect(r.out).toContain(`"${DESTINO}", criado nesta execução, foi apagado`);
+    expect(r.out).not.toMatch(/vinda_do_dump|distancia/);
+    expect(r.code).toBe(1);
+    expect(await existe(DESTINO)).toBe(false);
+    expect(await papeis()).toEqual([]);
+  };
+
+  it.each(USOS)('função do dump usada em %s: recusa a entrega, com qualquer alvo', async (_uso, sql) => {
+    const dump = await dumpComFuncao(FUNCAO + sql);
+    for (const alvo of [['--alvo', FAMILIA_ID], ['--alvo', 'central'], ['--alvo', 'legado'], []])
+      await recusadoPelaFuncao(rodar('restore.sh', [...alvo, dump, DESTINO]));
+    await recusadoPelaFuncao(rodar('restore.sh', ['--sem-retrato', dump, DESTINO]));
+  });
+
+  it('função do dump usada só em gatilho: recusa na Família e passa nos outros', async () => {
+    const dump = await dumpComFuncao(SO_GATILHO);
+    for (const opcao of [[], ['--sem-retrato']])
+      await recusadoPelaFuncao(rodar('restore.sh', [...opcao, '--alvo', FAMILIA_ID, dump, DESTINO]));
+    // Sem --alvo, a pasta do arquivo já diz que é de uma Família.
+    const pasta = path.join(raiz, 'households', FAMILIA_ID, 'daily');
+    mkdirSync(pasta, { recursive: true });
+    const naPasta = path.join(pasta, path.basename(dump));
+    for (const de of [dump, dump.replace('.dump', '.retrato')])
+      writeFileSync(path.join(pasta, path.basename(de)), readFileSync(de));
+    await recusadoPelaFuncao(rodar('restore.sh', [naPasta, DESTINO]));
+    rmSync(path.join(raiz, 'households'), { recursive: true });
+
+    for (const alvo of [['--alvo', 'central'], ['--alvo', 'legado'], []]) {
+      const r = rodar('restore.sh', [...alvo, dump, DESTINO]);
+      expect(r.out).toContain('igual ao retrato do backup');
+      expect(r.code).toBe(0);
+      await apagarBanco(DESTINO);
+    }
+  });
+
+  it.each(['sem_funcoes', 'so_gatilhos'])(
+    'a recusa acontece antes de a entrega valer (%s): tudo continua com o papel temporário',
+    async (regra) => {
+      const dump = await dumpComFuncao(FUNCAO + USOS[0]![1]);
+      const arquivo = path.join(raiz, 'entrega.sh');
+      writeFileSync(
+        arquivo,
+        `set -eu
+BIN_DIR='${raiz}'
+say() { echo "$*"; }
+. "$BIN_DIR/banco-novo.sh"
+. "$BIN_DIR/restauracao.sh"
+abrir_papel
+criar_banco_fechado ${DESTINO} "$papel"
+restaurar_dump ${DESTINO} '${dump}'
+! entregar_banco ${DESTINO} ${regra} || echo entregou
+echo "papel $papel"
+psql_admin ${DESTINO} -c "select 'dono ' || pg_get_userbyid(datdba) from pg_database where datname = '${DESTINO}'" \\
+  -c "select 'dono ' || pg_get_userbyid(relowner) from pg_class where oid = 'public.t'::regclass"
+apagar_banco ${DESTINO} "$papel"
+descartar_papel
+`,
+      );
+      const r = spawnSync('bash', [arquivo], { env, encoding: 'utf8' });
+      const papel = /^papel (.+)$/m.exec(r.stdout)?.[1];
+      expect(papel).toMatch(PAPEL);
+      expect(r.stdout.match(/^dono .+$/gm)).toEqual([`dono ${papel}`, `dono ${papel}`]);
+      expect(r.stdout).not.toContain('entregou');
+      expect(r.status).toBe(0);
+    },
+  );
+
+  it('sem conseguir conferir as funções, não entrega', async () => {
+    const arquivo = path.join(raiz, 'restauracao.sh');
+    const original = readFileSync(arquivo, 'utf8');
+    expect(original.split('pg_catalog.pg_proc p')).toHaveLength(2);
+    writeFileSync(arquivo, original.replace('pg_catalog.pg_proc p', 'pg_catalog.pg_proc_que_nao_existe p'));
+    try {
+      for (const alvo of [['--alvo', FAMILIA_ID], []]) {
+        const r = rodar('restore.sh', [...alvo, dumpFamilia, DESTINO]);
+        expect(r.out).toContain('não consegui passar o banco');
+        expect(r.out).not.toContain('funcao_no_dump');
+        expect(r.code).toBe(1);
+        expect(await existe(DESTINO)).toBe(false);
+        expect(await papeis()).toEqual([]);
+      }
+    } finally {
+      writeFileSync(arquivo, original);
+    }
+  });
+
+  /** Uma cópia de `banco` com a fila do worker. */
+  const copiaComFila = async (banco: string) => {
+    await apagarBanco(FONTE);
+    await admin.unsafe(`CREATE DATABASE ${FONTE} TEMPLATE ${banco}`);
+    const boss = new PgBoss({ connectionString: urlDe(FONTE), schema: 'pgboss' });
+    boss.on('error', () => {});
+    await boss.start();
+    await boss.stop({ graceful: false });
+  };
+
+  it('o esquema de uma Família não tem função: uma migração que criar uma impede restaurar o backup', async () => {
+    await apagarBanco(FONTE);
+    await admin.unsafe(`CREATE DATABASE ${FONTE} TEMPLATE template0`);
+    await prepararFamilia(FONTE);
+    expect(await funcoesCriadas(FONTE)).toBe(0);
+  });
+
+  it('central com a fila do worker: as funções só servem a gatilhos, e o banco é entregue', async () => {
+    await copiaComFila(CENTRAL);
+    expect(await funcoesCriadas(FONTE)).toBeGreaterThan(await funcoesCriadas(CENTRAL));
+    const r = rodar('restore.sh', ['--alvo', 'central', gravarBackup(FONTE, 'fila', 'central'), DESTINO]);
+    expect(r.out).toContain('igual ao retrato do backup');
+    expect(r.code).toBe(0);
+  });
+
+  it('banco principal com a fila do worker: é entregue também quando já é o de uma Família', async () => {
+    await copiaComFila(FAMILIA);
+    expect(await funcoesCriadas(FONTE)).toBeGreaterThan(0);
+    const principal = gravarBackup(FONTE, FAMILIA, 'familia');
+    for (const alvo of [FAMILIA_ID, 'legado']) {
+      const r = rodar('restore.sh', ['--alvo', alvo, principal, DESTINO]);
+      expect(r.out).toContain('igual ao retrato do backup');
+      expect(r.code).toBe(0);
+      await apagarBanco(DESTINO);
+    }
+    // O mesmo conteúdo com o nome do banco de outra Família não passa.
+    const outra = gravarBackup(FONTE, `${FAMILIA}_2`, 'familia');
+    await recusadoPelaFuncao(rodar('restore.sh', ['--alvo', FAMILIA_ID, outra, DESTINO]));
   });
 
   it('o login do papel só vale durante o comando, com prazo, e as conexões do superusuário ignoram os ajustes do servidor', async () => {
@@ -687,19 +862,25 @@ abrir_papel
     },
   );
 
-  it.each(SHELLS)(
-    'restore interrompido com o banco ainda em criação no servidor (%s): não sobra nada',
-    async (shell) => {
+  it.each(
+    SHELLS.flatMap((shell) => [
+      { shell, script: 'restore.sh', banco: DESTINO },
+      { shell, script: 'ensaio.sh', banco: ENSAIO },
+    ]),
+  )(
+    '$script interrompido com o banco ainda em criação no servidor ($shell): não sobra nada',
+    async ({ shell, script, banco }) => {
       // O banco só aparece quando o papel já está sendo apagado, e por isso esse drop falha.
       const criou = path.join(raiz, 'criou');
       const pasta = psqlFalso(`case "$*" in
   *"create database"*) kill -TERM $PPID; exit 1 ;;
   *"drop role if exists"*) [ -e "${criou}" ] || {
     : > "${criou}"
-    "$PSQL" -Xq -d postgres -c "create database ${DESTINO} owner \\"$(printf '%s' "$*" | grep -o 'finah_restauracao_[0-9a-f]*' | head -n 1)\\""
+    "$PSQL" -Xq -d postgres -c "create database ${banco} owner \\"$(printf '%s' "$*" | grep -o 'finah_restauracao_[0-9a-f]*' | head -n 1)\\""
   } ;;
 esac`);
-      const [comando, ...resto] = [...shell.split(' '), ...argumentos('restore.sh', [dumpFamilia, DESTINO])];
+      const args = script === 'ensaio.sh' ? [dumpFamilia] : [dumpFamilia, DESTINO];
+      const [comando, ...resto] = [...shell.split(' '), ...argumentos(script, args)];
       const r = spawnSync(comando!, resto, {
         env: { ...env, PATH: `${pasta}:${env.PATH}`, TRECHO: '' },
         encoding: 'utf8',
@@ -707,9 +888,11 @@ esac`);
       const tentou = existsSync(criou);
       rmSync(criou, { force: true });
       expect(tentou).toBe(true);
-      expect(r.stdout).toContain(`"${DESTINO}", criado nesta execução, foi apagado`);
+      // No ensaio, o sinal chega com a saída da criação do banco descartada.
+      if (script === 'restore.sh')
+        expect(r.stdout).toContain(`"${banco}", criado nesta execução, foi apagado`);
       expect(r.status).toBe(130);
-      expect(await existe(DESTINO)).toBe(false);
+      expect(await existe(banco)).toBe(false);
       expect(await papeis()).toEqual([]);
     },
   );

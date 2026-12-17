@@ -321,15 +321,8 @@ finish() {
       say "ERRO: não consegui apagar o banco \"$target\", criado nesta execução: apague à mão"
     fi
   fi
-  _f_papel="$papel" # descartar_papel esvazia a variável
-  if ! descartar_papel; then
-    # O servidor ainda terminava de criar o banco: agora ele existe, e o dono prova que é desta execução.
-    papel="$_f_papel"
-    if [ "$code" -ne 0 ] && banco_do_papel "$target" "$papel" && apagar_banco "$target" "$papel"; then
-      say "o banco \"$target\", criado nesta execução, foi apagado"
-    fi
-    descartar_papel || say "ERRO: não consegui apagar o papel temporário: a próxima restauração apaga"
-  fi
+  descartar_papel_e_banco "$target" ||
+    say "ERRO: não consegui apagar o papel temporário: a próxima restauração apaga"
   exit "$code"
 }
 trap finish EXIT
@@ -389,7 +382,14 @@ if [ "$sem_retrato" = 0 ]; then
   esac
 fi
 
-entregar_banco "$target" || fail "falhou: não consegui passar o banco \"$target\" para o finah_provisioner"
+# O banco principal pode ter a fila do worker, que traz funções, mesmo quando já é o de uma Família. O familia-restaurar.sh
+# não atende a Família principal: ali a regra é sempre a da Família.
+funcoes=so_gatilhos
+case "$conferir_familia $sub" in
+  1*) funcoes=sem_funcoes ;;
+  *" households/"*) [ "${nome%-????????-??????.dump}" = "${PGDATABASE:-finah}" ] || funcoes=sem_funcoes ;;
+esac
+entregar_banco "$target" "$funcoes" || fail "falhou: não consegui passar o banco \"$target\" para o finah_provisioner"
 banco_fechado "$target" || fail "falhou: o banco \"$target\" ficou aberto para PUBLIC ou finah_admin"
 criado=0 # entregue e conferido: se só a mensagem final falhar, o banco fica
 

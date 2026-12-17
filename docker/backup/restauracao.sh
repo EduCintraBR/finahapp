@@ -117,13 +117,26 @@ soltar_vigia() {
 # Fim com sucesso: banco e objetos passam para o finah_provisioner e o papel some, tudo ou nada. O banco sai com as opções
 # de um banco recém-criado e com permissão só para o dono: quem libera o app é o migrate.
 # O reset vem antes, em outra conexão: os ajustes do banco valem para quem conecta nele.
-entregar_banco() { # entregar_banco <banco>
+# Na mesma transação, confere as funções criadas no banco (oid >= 16384; as que nascem com o Postgres têm número menor). O
+# schema de uma Família não tem nenhuma. Nos outros bancos, só gatilhos podem usar as que existem. Sem opção para pular.
+entregar_banco() { # entregar_banco <banco> <sem_funcoes|so_gatilhos>
+  case "$2" in
+    sem_funcoes) _eb_uso="" ;;
+    so_gatilhos) _eb_uso="and exists (select 1 from pg_catalog.pg_depend d where d.refclassid = 'pg_catalog.pg_proc'::pg_catalog.regclass and d.refobjid = p.oid and d.classid <> 'pg_catalog.pg_trigger'::pg_catalog.regclass)" ;;
+    *) return 1 ;;
+  esac
   bloquear_papel "$papel" || return 1
   psql_admin postgres -c "alter database \"$1\" reset all" >/dev/null 2>&1 || return 1
-  psql_admin "$1" -c "begin" -c "reassign owned by \"$papel\" to finah_provisioner" -c "drop owned by \"$papel\"" \
+  # VERBOSITY=sqlstate: do erro só sai o código, nunca um nome que veio do dump.
+  _eb_erro="$(psql_admin "$1" -v VERBOSITY=sqlstate \
+    -c "begin" -c "reassign owned by \"$papel\" to finah_provisioner" -c "drop owned by \"$papel\"" \
+    -c "do \$\$ begin if exists (select 1 from pg_catalog.pg_proc p where p.oid >= 16384 $_eb_uso) then raise exception using errcode = 'FN156'; end if; end \$\$" \
     -c "alter database \"$1\" with is_template false allow_connections true connection limit -1" \
     -c "do \$\$ declare quem text; begin for quem in select distinct case a.grantee when 0 then 'public' else quote_ident(pg_get_userbyid(a.grantee)) end from pg_database d, aclexplode(d.datacl) a where d.datname = '$1' and a.grantee <> d.datdba loop execute 'revoke all on database \"$1\" from ' || quem || ' cascade'; end loop; end \$\$" \
-    -c "grant all on database \"$1\" to finah_provisioner" -c "drop role \"$papel\"" -c "commit" >/dev/null 2>&1 || return 1
+    -c "grant all on database \"$1\" to finah_provisioner" -c "drop role \"$papel\"" -c "commit" 2>&1 >/dev/null)" || {
+    case "$_eb_erro" in *FN156*) say "recusado (funcao_no_dump): o backup traz função que o banco deste tipo não tem" ;; esac
+    return 1
+  }
   soltar_vigia
 }
 
@@ -135,6 +148,18 @@ descartar_papel() {
     -c "drop role if exists \"$papel\"" >/dev/null 2>&1 || _dp_code=1
   soltar_vigia
   return "$_dp_code"
+}
+
+# Apaga o papel desta execução. Se ele não sai, o servidor ainda terminava de criar o banco: agora o banco existe, e o dono
+# prova que é desta execução.
+descartar_papel_e_banco() { # descartar_papel_e_banco <banco>
+  _dpb_papel="$papel" # descartar_papel esvazia a variável
+  descartar_papel && return 0
+  papel="$_dpb_papel"
+  if banco_do_papel "$1" "$papel" && apagar_banco "$1" "$papel"; then
+    say "o banco \"$1\", criado nesta execução, foi apagado"
+  fi
+  descartar_papel
 }
 
 # Papéis de execuções que morreram: apaga o banco que ficou com o papel (nunca terminou de ser conferido) e o papel.

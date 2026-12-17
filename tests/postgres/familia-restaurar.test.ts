@@ -504,6 +504,34 @@ exit "\${CODIGO_BACKUP:-0}"
       expect(await restaurados()).toEqual([]);
     });
 
+    it('função no dump: recusa, mesmo sem retrato e mesmo usada só em gatilho', async () => {
+      const funcoes = [
+        `CREATE FUNCTION public.vinda_do_dump(uuid) RETURNS uuid LANGUAGE sql IMMUTABLE AS $f$ SELECT $1 $f$;
+         CREATE INDEX ON public.users (public.vinda_do_dump(id));`,
+        `CREATE FUNCTION public.vinda_do_dump() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RETURN NEW; END $f$;
+         CREATE TRIGGER g BEFORE UPDATE ON public.users FOR EACH ROW EXECUTE FUNCTION public.vinda_do_dump();`,
+      ];
+      for (const [i, sql] of funcoes.entries()) {
+        const dump = await dumpAlterado(sql, `2026120${4 + i}-030000`);
+        for (const r of [
+          rodar(entregue, ['preparar', A, dump]),
+          rodar(entregue, ['preparar', '--sem-retrato', A, dump]),
+          // Com a conferência da Família, nem o nome do banco principal no dump muda a regra.
+          rodar(entregue, ['--conferir-familia', '--alvo', A, dump, NOVO], {
+            script: 'restore.sh',
+            PGDATABASE: BANCO_A,
+          }),
+        ]) {
+          recusado(r, 'funcao_no_dump');
+          expect(r.out).toContain('foi apagado');
+          expect(r.out).not.toContain('vinda_do_dump');
+          expect(await restaurados()).toEqual([]);
+          expect(await admin`SELECT 1 FROM pg_roles WHERE rolname ~ '^finah_restauracao_'`).toHaveLength(0);
+        }
+        for (const f of [dump, dump.replace('.dump', '.retrato')]) rmSync(f);
+      }
+    });
+
     it.each<[string, () => Promise<unknown>, (ids: string[]) => string]>([
       [
         'falta alguém no banco',

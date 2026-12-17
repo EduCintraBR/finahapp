@@ -44,7 +44,7 @@ drop_db() {
 
 # O banco sai primeiro: enquanto ele existir, o papel é dono de objetos e não pode ser apagado.
 limpar_ensaio() {
-  drop_db && descartar_papel
+  drop_db && descartar_papel_e_banco "$TMPDB"
 }
 
 write_status() { # write_status <ok|error>
