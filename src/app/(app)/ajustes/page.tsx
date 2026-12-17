@@ -5,6 +5,7 @@ import { eq } from 'drizzle-orm';
 import { Button } from '@/components/ui/button';
 import { HideValuesSetting } from '@/components/settings/hide-values-setting';
 import { OpeningBalanceForm } from '@/components/settings/opening-balance-form';
+import { TourReplayButton } from '@/components/settings/tour-replay-button';
 import { ThemeSwitch } from '@/components/theme/theme-controls';
 import { PageHeader } from '@/components/layout/page-header';
 import { SheetAction } from '@/components/ui/sheet-action';
@@ -100,6 +101,10 @@ export default async function SettingsPage() {
           />
         </Section>
       )}
+
+      <Section title="Tour do Finah" description="Mostra onde fica cada coisa. Não muda nada nos seus dados.">
+        <TourReplayButton />
+      </Section>
 
       {/* atalhos do teclado (DESIGN.md §10): só fazem sentido com teclado físico, então somem no celular */}
       <Section
