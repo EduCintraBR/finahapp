@@ -91,10 +91,7 @@ export default async function HomePage({ searchParams }: PageProps<'/'>) {
 
   const firstStepShown =
     firstStep &&
-    firstStepView(
-      firstStep,
-      readFirstStepChoice((await cookies()).get(FIRST_STEP_COOKIE)?.value, ctx.householdId),
-    );
+    firstStepView(firstStep, readFirstStepChoice((await cookies()).get(FIRST_STEP_COOKIE)?.value));
   if (firstStepShown?.welcome) return <Welcome today={hoje} />;
 
   const current = monthStart(hoje);

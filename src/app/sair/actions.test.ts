@@ -1,8 +1,12 @@
 import { expect, it, vi } from 'vitest';
 import { signOutAction } from './actions';
 
-const { set, endSession } = vi.hoisted(() => ({ set: vi.fn(), endSession: vi.fn() }));
-vi.mock('next/headers', () => ({ cookies: async () => ({ set }) }));
+const { set, remove, endSession } = vi.hoisted(() => ({
+  set: vi.fn(),
+  remove: vi.fn(),
+  endSession: vi.fn(),
+}));
+vi.mock('next/headers', () => ({ cookies: async () => ({ set, delete: remove }) }));
 vi.mock('next-auth', () => ({
   default: () => ({ signOut: endSession }),
   CredentialsSignin: class extends Error {},
@@ -24,6 +28,7 @@ it('a saída voluntária limpa os dois caminhos antes de encerrar a sessão', as
       sameSite: 'strict',
     });
   }
+  expect(remove).toHaveBeenCalledExactlyOnceWith('finah-first-step');
   expect(endSession).toHaveBeenCalledExactlyOnceWith({ redirectTo: '/login' });
   expect(set.mock.invocationCallOrder[1]).toBeLessThan(endSession.mock.invocationCallOrder[0]!);
 });
