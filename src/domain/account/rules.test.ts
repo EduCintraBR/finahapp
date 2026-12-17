@@ -13,7 +13,7 @@ import {
 describe('checkNotBeforeOpening (D18)', () => {
   it('bloqueia data anterior ao saldo inicial', () => {
     expect(checkNotBeforeOpening('2026-09-30', '2026-10-01')).toBe(
-      'A data não pode ser anterior ao início do controle (01/10/2026).',
+      'A data não pode ser anterior ao início do controle (01/10/2026). Para mudar o início, vá em Ajustes, em Conta principal.',
     );
   });
   it('aceita o próprio dia e depois', () => {
