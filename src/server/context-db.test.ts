@@ -25,7 +25,7 @@ const FAKE_ID = '00000000-0000-4000-8000-000000000003';
 describe('D2 · sem reserva silenciosa no getDb() quando ctx.db falta', () => {
   it('ensureOccurrences e ensureOccurrencesOn rejeitam sem db e nunca chamam getDb', async () => {
     await expect(ensureOccurrences(ctxWithoutDb)).rejects.toThrow();
-    await expect(ensureOccurrencesOn(undefined as never, '2026-04-15')).rejects.toThrow();
+    await expect(ensureOccurrencesOn(undefined as never, '2026-04-15', FAKE_ID)).rejects.toThrow();
     expect(getDbSpy).not.toHaveBeenCalled();
   });
 

@@ -14,7 +14,7 @@ import postgres from 'postgres';
 import type { ValidSession } from '@/server/auth/session-check';
 import { UserError } from '@/server/context';
 import { errorCode } from '@/server/error-code';
-import { assertDatabaseName, CENTRAL_DB, sanitizeDatabaseUrl } from './central';
+import { isHouseholdDatabaseName, sanitizeDatabaseUrl } from './central';
 import { CENTRAL_POOL_MAX } from './central-client';
 import type { AnyDB } from './client';
 import * as schema from './schema';
@@ -37,17 +37,6 @@ export class HouseholdUnavailableError extends UserError {
   override name = 'HouseholdUnavailableError';
   constructor() {
     super('Família indisponível.');
-  }
-}
-
-/** Banco aceito para uma Família: formato do central, sem banco do sistema nem o próprio central (C3). */
-function isHouseholdDatabaseName(name: unknown): name is string {
-  if (typeof name !== 'string' || name === CENTRAL_DB) return false;
-  try {
-    assertDatabaseName(name);
-    return true;
-  } catch {
-    return false;
   }
 }
 

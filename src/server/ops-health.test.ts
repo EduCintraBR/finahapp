@@ -13,7 +13,7 @@ import {
   opsHealthConfig,
   OpsHealthRateLimiter,
 } from './ops-health';
-import { runGenerationJob } from '@/worker/jobs-status';
+import { generateHousehold, type HouseholdGenerators, runGenerationJob } from '@/worker/jobs-status';
 
 const VALID_TOKEN = 'a'.repeat(MIN_OPS_HEALTH_TOKEN_LENGTH); // 32 chars exatos
 const SHORT_TOKEN = 'a'.repeat(MIN_OPS_HEALTH_TOKEN_LENGTH - 1); // 31 chars (inválido)
@@ -410,6 +410,10 @@ describe('última geração de fixos e benefícios em GET /api/health/ops (EDU-3
   const nowMs = Date.parse('2026-12-02T18:00:00.000Z');
   const nowSec = Math.floor(nowMs / 1000);
   const silent = { log: () => {}, error: () => {} };
+  /** Uma Família só, como era antes da EDU-85. */
+  const oneHousehold = (g: HouseholdGenerators) => async () => [
+    { ok: true as const, value: await generateHousehold('00000000-0000-4000-8000-00000000000a', g, silent) },
+  ];
   // Texto de erro com nome e valor fictícios: não pode aparecer nem no arquivo nem na resposta.
   const leaky = () => Promise.reject(new Error('Fixo Aluguel Fictício R$ 1.234,56 falhou'));
 
@@ -473,8 +477,10 @@ describe('última geração de fixos e benefícios em GET /api/health/ops (EDU-3
   it('responde 503 após uma execução com falha e volta a 200 após uma execução boa', async () => {
     const jobsFile = join(dir, 'worker-jobs.json');
     await runGenerationJob({
-      recurring: async () => ({ created: 2, failed: 1 }),
-      benefits: async () => ({ created: 3, failed: 0 }),
+      runAll: oneHousehold({
+        recurring: async () => ({ created: 2, failed: 1 }),
+        benefits: async () => ({ created: 3, failed: 0 }),
+      }),
       statusFile: jobsFile,
       now: () => nowMs - 30_000,
       ...silent,
@@ -495,8 +501,10 @@ describe('última geração de fixos e benefícios em GET /api/health/ops (EDU-3
     });
 
     await runGenerationJob({
-      recurring: async () => ({ created: 1, failed: 0 }),
-      benefits: async () => ({ created: 0, failed: 0 }),
+      runAll: oneHousehold({
+        recurring: async () => ({ created: 1, failed: 0 }),
+        benefits: async () => ({ created: 0, failed: 0 }),
+      }),
       statusFile: jobsFile,
       now: () => nowMs,
       ...silent,
@@ -509,8 +517,7 @@ describe('última geração de fixos e benefícios em GET /api/health/ops (EDU-3
   it('a resposta e o arquivo não têm nome, valor nem texto de erro', async () => {
     const jobsFile = join(dir, 'worker-jobs.json');
     await runGenerationJob({
-      recurring: leaky,
-      benefits: leaky,
+      runAll: oneHousehold({ recurring: leaky, benefits: leaky }),
       statusFile: jobsFile,
       now: () => nowMs,
       ...silent,
