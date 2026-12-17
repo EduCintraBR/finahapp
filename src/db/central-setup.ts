@@ -92,7 +92,7 @@ export async function runCentralStep(
   options: CentralStepOptions = {},
 ): Promise<void> {
   const dbName = options.dbName ?? CENTRAL_DB;
-  const open = (url: string) => postgres(url, { max: 1, onnotice: () => {} });
+  const open = (url: string) => postgres(sanitizeDatabaseUrl(url), { max: 1, onnotice: () => {} });
 
   if (step === 'prepare') {
     const cluster = open(databaseUrl);

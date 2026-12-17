@@ -17,7 +17,10 @@ export function assertDatabaseName(name: string): string {
 
 /** Parâmetros de query aceitos numa URL de conexão Postgres (transporte apenas). */
 const ALLOWED_DB_QUERY_PARAMS = new Set(['sslmode', 'connect_timeout']);
-/** Parâmetros de query que podem sobrescrever banco, credencial, destino ou sessão no driver (postgres.js). */
+/**
+ * Parâmetros de query recusados com erro: os que podem sobrescrever banco, credencial, destino ou sessão no driver
+ * (postgres.js) e as opções de TLS fora da lista aceita (usar `sslmode`).
+ */
 const FORBIDDEN_DB_QUERY_PARAMS = new Set([
   'database',
   'dbname',
@@ -32,13 +35,19 @@ const FORBIDDEN_DB_QUERY_PARAMS = new Set([
   'options',
   'role',
   'search_path',
+  'ssl',
+  'sslrootcert',
+  'sslcert',
+  'sslkey',
+  'sslnegotiation',
 ]);
 
 /**
  * Monta e valida uma URL de conexão Postgres:
  * - aceita só `postgres:` / `postgresql:`;
  * - recusa query params que podem sobrescrever path, credencial, host ou opções de sessão (`?dbname`, `?user`,
- *   `?password`, `?options`, etc. — postgres 4.3.0 #1389);
+ *   `?password`, `?options`, etc. — postgres 4.3.0 #1389) e opções de TLS fora da lista segura (`?ssl`,
+ *   `?sslrootcert`, `?sslcert`, `?sslkey`, `?sslnegotiation`);
  * - remove qualquer outro parâmetro fora da lista segura (`sslmode`, `connect_timeout`) e o `#hash`;
  * - quando `dbName` é informado, troca só o caminho (`url.pathname = '/' + dbName`).
  */

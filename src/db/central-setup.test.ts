@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { centralDatabaseUrl, isCentralStep } from './central-setup';
+import { centralDatabaseUrl, isCentralStep, runCentralStep } from './central-setup';
 
 describe('central-setup', () => {
   it('troca só o nome do banco na URL', () => {
@@ -24,5 +24,12 @@ describe('central-setup', () => {
     for (const step of [undefined, '', 'all', 'PREPARE']) {
       expect(isCentralStep(step)).toBe(false);
     }
+  });
+
+  it('recusa parâmetro não aceito na URL antes de conectar', async () => {
+    // Porta 1: se tentasse conectar, o erro seria o da conexão.
+    await expect(runCentralStep('prepare', 'postgres://u@127.0.0.1:1/finah?dbname=outro')).rejects.toThrow(
+      'Parâmetro de conexão não permitido na URL do banco.',
+    );
   });
 });
