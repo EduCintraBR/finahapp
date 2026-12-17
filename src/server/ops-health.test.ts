@@ -1,10 +1,11 @@
 import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { isPublicPath } from '@/auth.config';
 import {
   checkDrillStatus,
+  checkOldDatabasesStatus,
   DEFAULT_BACKUP_STATUS_FILE,
   DEFAULT_JOBS_MAX_AGE_SECONDS,
   handleOpsHealthRequest,
@@ -203,6 +204,7 @@ describe('avaliação de arquivos em GET /api/health/ops', () => {
         benefits: null,
       },
       restore: { ok: true, status: 'missing', ageSeconds: null, maxAgeSeconds: 3024000 },
+      oldDatabases: { ok: true, status: 'missing', count: null, ageSeconds: null, maxAgeSeconds: 93600 },
     });
     const raw = JSON.stringify(body);
     expect(raw).not.toContain(dir);
@@ -684,6 +686,91 @@ describe('ensaio mensal de restauração em GET /api/health/ops (EDU-38)', () =>
       status: 'failed',
       ageSeconds: 60,
       maxAgeSeconds: 35 * day,
+    });
+  });
+});
+
+describe('bancos antigos guardados além do prazo em GET /api/health/ops (EDU-155)', () => {
+  const nowMs = Date.parse('2026-12-17T18:00:00.000Z');
+  const nowSec = Math.floor(nowMs / 1000);
+  const limite = 26 * 60 * 60;
+  let file = '';
+
+  beforeEach(async () => {
+    file = join(await mkdtemp(join(tmpdir(), 'finah-ops-old-')), 'old-databases.json');
+  });
+  afterEach(() => rm(dirname(file), { recursive: true, force: true }));
+
+  const json = (dados: object, ageSeconds = 60) =>
+    JSON.stringify({ timestamp: nowSec - ageSeconds, ...dados });
+  const check = async (content: string) => {
+    await writeFile(file, content, 'utf8');
+    return checkOldDatabasesStatus(file, nowMs);
+  };
+
+  it('antes da primeira conferência, arquivo ausente não é falha', async () => {
+    expect(await checkOldDatabasesStatus(file, nowMs)).toMatchObject({ ok: true, status: 'missing' });
+    expect(opsHealthConfig({}).oldDatabasesStatusFile).toBe('/ops-status/backup/old-databases.json');
+  });
+
+  it('nenhum banco vencido vale por 26 h; vencido, falha ou conferência parada não passam', async () => {
+    const ok = { status: 'ok', count: 0 };
+    expect(await check(json(ok, limite))).toMatchObject({ ok: true, status: 'ok', count: 0 });
+    expect(await check(json(ok, limite + 1))).toMatchObject({ ok: false, status: 'stale' });
+    expect(await check(json({ status: 'ok', count: 2 }))).toMatchObject({ status: 'overdue', count: 2 });
+    expect(await check(json({ status: 'error' }))).toMatchObject({ status: 'failed', count: null });
+  });
+
+  it('arquivo ilegível ou sem a quantidade não passa por "nenhum"', async () => {
+    for (const content of [
+      '',
+      'null',
+      '{"status":"ok","count":0}',
+      json({ status: 'talvez', count: 0 }),
+      json({ status: 'ok' }),
+      json({ status: 'ok', count: -1 }),
+      json({ status: 'ok', count: '0' }),
+    ]) {
+      expect(await check(content)).toMatchObject({ ok: false, status: 'invalid' });
+    }
+    await rm(file);
+    await mkdir(file);
+    expect(await checkOldDatabasesStatus(file, nowMs)).toMatchObject({ ok: false, status: 'invalid' });
+  });
+
+  it('com o resto em dia, um banco vencido derruba a rota para 503', async () => {
+    const dir = dirname(file);
+    await writeFile(join(dir, 'heartbeat'), '', 'utf8');
+    await utimes(join(dir, 'heartbeat'), nowSec, nowSec);
+    await writeFile(
+      join(dir, 'backup.json'),
+      JSON.stringify({ status: 'ok', timestamp: nowSec, offsite: 'ok', last_ok: nowSec }),
+      'utf8',
+    );
+    const ask = async (count: number) => {
+      await writeFile(file, json({ status: 'ok', count }), 'utf8');
+      return handleOpsHealthRequest(makeReq(`Bearer ${VALID_TOKEN}`), {
+        env: {
+          OPS_HEALTH_TOKEN: VALID_TOKEN,
+          WORKER_HEARTBEAT_FILE: join(dir, 'heartbeat'),
+          BACKUP_STATUS_FILE: join(dir, 'backup.json'),
+          WORKER_JOBS_STATUS_FILE: join(dir, 'jobs.json'),
+          DRILL_STATUS_FILE: join(dir, 'drill.json'),
+          OLD_DATABASES_STATUS_FILE: file,
+        },
+        nowMs,
+        limiter: freshLimiter(),
+      });
+    };
+    expect((await ask(0)).status).toBe(200);
+    const res = await ask(1);
+    expect(res.status).toBe(503);
+    expect((await res.json()).oldDatabases).toEqual({
+      ok: false,
+      status: 'overdue',
+      count: 1,
+      ageSeconds: 60,
+      maxAgeSeconds: limite,
     });
   });
 });

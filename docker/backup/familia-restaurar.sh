@@ -28,7 +28,6 @@ BIN_DIR="$(cd "$(dirname "$0")" && pwd)"
 ESPERA_CONEXOES=60   # o app e o worker fecham sozinhos as conexões paradas
 LIMITE_CONEXOES=300  # depois disso, a troca é desfeita
 ESPERA_CACHE=30      # tempo que o app guarda na memória o nome do banco da Família
-PRAZO_ANTIGO=604800  # 7 dias
 PEDIDO_ABERTO="from public.deletion_requests d where d.household_id = h.id and d.kind = 'household' and d.status in ('pending', 'approved', 'waiting_exports')"
 
 # Terminal fechado não pode parar a troca nem a limpeza no meio.
@@ -139,14 +138,12 @@ preparar() { # preparar <latest|arquivo|->
 }
 
 # ── Registro das trocas ─────────────────────────────────────────────────────
-# Um arquivo por Família em /backups/restauracoes, uma linha por troca: hora, fase, ação, status anterior, banco de saída,
-# banco de entrada e as versões dos dois. A última linha "iniciada" permite terminar ou desfazer uma troca que parou no meio.
-REGISTROS=/backups/restauracoes
+# O formato está no familia.sh. A última linha "iniciada" permite terminar ou desfazer uma troca que parou no meio.
 
 ler_registro() { # define reg_* com a última linha (vazios se não há registro)
   reg_fase="" reg_acao="" reg_status="" reg_de="" reg_para="" reg_versao_de="" reg_versao_para=""
   [ -e "$registro" ] || return 0
-  [ "$(LC_ALL=C grep -Evc '^[0-9]+ (iniciada|concluida) (trocar|voltar) (active|blocked) [a-z0-9_]+ [a-z0-9_]+ [A-Za-z0-9_.-]+ [A-Za-z0-9_.-]+$' "$registro")" = 0 ] ||
+  registro_valido "$registro" ||
     fail "o registro de trocas desta Família é inválido: $registro"
   IFS=' ' read -r _ reg_fase reg_acao reg_status reg_de reg_para reg_versao_de reg_versao_para <<FIM
 $(tail -n 1 "$registro")

@@ -1241,6 +1241,159 @@ exit "\${CODIGO_BACKUP:-0}"
     });
   });
 
+  describe('aviso do banco antigo guardado há mais de 7 dias (EDU-155)', () => {
+    const arquivo = () => path.join(raiz, 'ops/old-databases.json');
+    const conferir = (extra: Record<string, string> = {}) =>
+      rodar(entregue, [], { script: 'banco-antigo.sh', OLD_DATABASES_STATUS_FILE: arquivo(), ...extra });
+    const estado = () => {
+      const texto = readFileSync(arquivo(), 'utf8');
+      // Só resultado, horário e quantidade: nenhum id nem nome de banco.
+      expect(texto).toMatch(/^\{"timestamp":\d+,"status":("ok","count":\d+|"error")\}\n$/);
+      const { status, count } = JSON.parse(texto);
+      return status === 'ok' ? count : status;
+    };
+    /** Grava o registro de uma Família. Cada linha: dias atrás, fase, ação, banco de saída e banco de entrada. */
+    const gravar = (linhas: [number, string, string, string, string][], id = A) => {
+      mkdirSync(path.dirname(registro()), { recursive: true });
+      writeFileSync(
+        path.join(path.dirname(registro()), id),
+        linhas
+          .map(([dias, fase, acao, de, para]) => {
+            const hora = Math.floor(Date.now() / 1000 - dias * 86_400);
+            return `${hora} ${fase} ${acao} active ${de} ${para} - -\n`;
+          })
+          .join(''),
+      );
+    };
+    const quantos = (extra?: Record<string, string>) => {
+      const r = conferir(extra);
+      expect(r.out).not.toContain('ERRO');
+      expect(r.code).toBe(0);
+      return estado();
+    };
+    beforeEach(() => rmSync(path.join(raiz, 'ops'), { recursive: true, force: true }));
+
+    it('sem nenhuma troca: nada a avisar', () => {
+      expect(quantos()).toBe(0);
+    });
+
+    it('avisa depois de 7 dias, não apaga nada, e o aviso some depois do "descartar"', async () => {
+      await prontoParaTrocar();
+      expect(rodar(comTroca, ['trocar', A, NOVO], { input: `${NOVO}\n` }).code).toBe(0);
+      expect(quantos()).toBe(0);
+      const envelhecer = (dias: number) => gravar([[dias, 'concluida', 'trocar', BANCO_A, NOVO]]);
+      envelhecer(6.99);
+      expect(quantos()).toBe(0);
+      envelhecer(7.01);
+      const antes = { familia: await familia(), registro: readFileSync(registro(), 'utf8') };
+      expect(quantos()).toBe(1);
+      expect(await existe(BANCO_A)).toBe(true);
+      expect({ familia: await familia(), registro: readFileSync(registro(), 'utf8') }).toEqual(antes);
+
+      // O banco de saída aqui é o novo: o BANCO_A é usado pelos outros testes.
+      await central`UPDATE households SET db_name = ${BANCO_A} WHERE id = ${A}`;
+      gravar([
+        [20, 'concluida', 'trocar', BANCO_A, NOVO],
+        [8, 'concluida', 'voltar', NOVO, BANCO_A],
+      ]);
+      expect(quantos()).toBe(1);
+      expect(rodar(comTroca, ['descartar', A, NOVO], { input: `${NOVO}\n` }).code).toBe(0);
+      expect(quantos()).toBe(0);
+    });
+
+    it('depois de uma volta, conta o banco que saiu nela, a partir dela', async () => {
+      await prontoParaTrocar();
+      const volta = (dias: number) =>
+        gravar([
+          [30, 'concluida', 'trocar', BANCO_A, NOVO],
+          [dias, 'concluida', 'voltar', NOVO, BANCO_A],
+        ]);
+      volta(6);
+      expect(quantos()).toBe(0);
+      volta(8);
+      const r = conferir();
+      expect(r.out).toContain(`1 banco(s) antigo(s) guardado(s) há mais de 7 dias: ${NOVO}.`);
+      expect(estado()).toBe(1);
+    });
+
+    it('vale a última saída de um banco que entrou e saiu duas vezes', async () => {
+      await prontoParaTrocar();
+      await central`UPDATE households SET db_name = ${NOVO} WHERE id = ${A}`;
+      const linhas = (dias: number): Parameters<typeof gravar>[0] => [
+        [40, 'concluida', 'trocar', BANCO_A, NOVO],
+        [30, 'concluida', 'voltar', NOVO, BANCO_A],
+        [dias, 'concluida', 'trocar', BANCO_A, NOVO],
+      ];
+      gravar(linhas(2));
+      expect(quantos()).toBe(0);
+      gravar(linhas(9));
+      expect(quantos()).toBe(1);
+    });
+
+    it('soma as Famílias; troca não terminada, banco apagado e sobra de gravação não contam', async () => {
+      await prontoParaTrocar();
+      await copiarBanco(BANCO_A, `${BANCO_B}_r`);
+      gravar([[9, 'iniciada', 'trocar', NOVO, BANCO_A]]);
+      expect(quantos()).toBe(0);
+      gravar([
+        [12, 'concluida', 'trocar', `${NOVO}7`, NOVO],
+        [9, 'concluida', 'voltar', NOVO, BANCO_A],
+      ]);
+      gravar([[9, 'concluida', 'trocar', `${BANCO_B}_r`, BANCO_B]], B);
+      writeFileSync(`${registro()}.tmp`, 'pela metade');
+      expect(quantos()).toBe(2);
+    });
+
+    it.each<[string, () => void, Record<string, string>]>([
+      ['linha cortada', () => writeFileSync(registro(), '1 concluida trocar active\n'), {}],
+      ['hora no futuro', () => gravar([[-2, 'concluida', 'trocar', NOVO, BANCO_A]]), {}],
+      ['pasta no lugar do arquivo', () => (rmSync(registro()), mkdirSync(registro())), {}],
+      ['arquivo que não é de uma Família', () => writeFileSync(`${registro()}x`, ''), {}],
+      [
+        'arquivo no lugar da pasta',
+        () => {
+          rmSync(path.dirname(registro()), { recursive: true });
+          writeFileSync(path.dirname(registro()), '');
+        },
+        {},
+      ],
+      // Com o root (nunca é o caso no CI) a pasta segue legível: o arquivo fora do lugar cobre a falha.
+      [
+        'pasta sem permissão de leitura',
+        () => {
+          if (process.getuid?.() === 0) writeFileSync(`${registro()}x`, '');
+          chmodSync(path.dirname(registro()), 0o300);
+        },
+        {},
+      ],
+      [
+        'lista de bancos que não abre',
+        () => {
+          const falso = path.join(raiz, 'bin-sem-lista');
+          mkdirSync(falso, { recursive: true });
+          writeFileSync(
+            path.join(falso, 'psql'),
+            `#!/bin/sh\ncase " $* " in *" -d postgres "*) exit 2 ;; esac\nexec "${PG_BIN}/psql" "$@"\n`,
+          );
+          chmodSync(path.join(falso, 'psql'), 0o755);
+        },
+        { PATH: 'bin-sem-lista' },
+      ],
+      ['servidor fora do ar', () => {}, { PGPORT: '1' }],
+      ['central que não abre', () => {}, { CENTRAL_DB: 'restaurar_nao_existe_test' }],
+    ])('o que não deu para ler é falha, nunca zero: %s', async (_nome, estragar, extra) => {
+      await prontoParaTrocar();
+      gravar([[9, 'concluida', 'voltar', NOVO, BANCO_A]]);
+      estragar();
+      const r = conferir(extra.PATH ? { PATH: `${path.join(raiz, extra.PATH)}:${env.PATH}` } : extra);
+      if (existsSync(path.dirname(registro()))) chmodSync(path.dirname(registro()), 0o700);
+      expect(r.out).toContain('[banco-antigo] ERRO: ');
+      expect(r.code).toBe(1);
+      expect(estado()).toBe('error');
+      expect(readdirSync(path.dirname(arquivo()))).toEqual(['old-databases.json']);
+    });
+  });
+
   it('ciclo completo, com o backup.sh de verdade', async () => {
     const comBackup = instalar(APROVA);
     const semDrive = { RCLONE_REMOTE: '' };
