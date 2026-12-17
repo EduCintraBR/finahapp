@@ -7,7 +7,7 @@ import type { ISODate } from '@/domain/dates';
 
 export const PRIVACY_CONTACT = 'contato@finahapp.com';
 
-export const PRIVACY_UPDATED_AT: ISODate = '2026-12-09';
+export const PRIVACY_UPDATED_AT: ISODate = '2026-12-17';
 
 export const PRIVACY_INTRO =
   'O Finah é um app de controle financeiro de uso privado, feito para um casal. Não tem cadastro aberto: só entra quem recebeu uma conta. Esta página explica, sem enrolação, quais dados o Finah guarda, onde ficam e quem pode ver. Quando falamos do "responsável", é a pessoa que cuida do Finah e do servidor onde ele roda.';
@@ -94,7 +94,8 @@ export const PRIVACY_SECTIONS: { id: string; title: string; body: ReactNode }[] 
     body: (
       <>
         <p>
-          Usamos cookies só para você entrar, continuar logado e, se você quiser, esconder os valores na tela:
+          Usamos cookies só para você entrar, continuar logado e, se você quiser, esconder os valores na tela
+          ou pular os primeiros passos:
         </p>
         <ul>
           <li>
@@ -112,6 +113,11 @@ export const PRIVACY_SECTIONS: { id: string; title: string; body: ReactNode }[] 
             escolha neste navegador por até 1 ano desde a última vez que você abriu ou recarregou o app, mesmo
             depois que você sai da conta, e é apagado quando você volta a mostrar os valores. Não guarda
             nenhum valor.
+          </li>
+          <li>
+            <strong>Primeiros passos:</strong> só existe em conta nova, se você tocar em &quot;Agora não&quot;
+            ou &quot;Dispensar&quot; no Início. Lembra essa escolha neste navegador por até 1 ano, mesmo
+            depois que você sai da conta. Guarda a escolha e o código da sua Família no Finah, e nenhum valor.
           </li>
         </ul>
         <p>A proteção do formulário e o endereço de retorno podem ser gravados mesmo antes de você entrar.</p>

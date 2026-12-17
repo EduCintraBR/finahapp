@@ -413,12 +413,12 @@ test('aba escondida não consulta o preparo; a volta da aba consulta de novo', a
   await back;
 });
 
+// Família nova (EDU-106): o Início abre em "Vamos começar", que só aparece com a conta principal da Família lida.
 async function expectNewHome(page: Page) {
   await expect(page).toHaveURL('/');
-  await expect(page.getByRole('heading', { name: 'Início', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Vamos começar', exact: true })).toBeVisible();
   await expect(page.getByText('Conta principal não configurada')).toHaveCount(0);
-  await expect(page.getByText('Saldo atual, Conta principal')).toBeVisible();
-  await expect(page.getByTestId('balance-main')).toHaveText(/^R\$\s0,00$/);
+  await expect(page.getByLabel('Saldo na conta')).toHaveValue('');
 }
 
 async function sessionVersion(id: string) {
