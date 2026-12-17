@@ -26,6 +26,17 @@ export function assertDatabaseName(name: string): string {
   return name;
 }
 
+/** Banco aceito para uma Família: formato do central, sem banco do sistema nem o próprio central (C3). */
+export function isHouseholdDatabaseName(name: unknown): name is string {
+  if (typeof name !== 'string' || name === CENTRAL_DB) return false;
+  try {
+    assertDatabaseName(name);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Parâmetros de query aceitos numa URL de conexão Postgres (transporte apenas). */
 const ALLOWED_DB_QUERY_PARAMS = new Set(['sslmode', 'connect_timeout']);
 /** Parâmetros de query que podem sobrescrever banco, credencial, destino ou sessão no driver (postgres.js). */
@@ -301,6 +312,25 @@ export async function applyCentralGrants(
     await tx.unsafe(
       `ALTER DEFAULT PRIVILEGES FOR ROLE ${provIdent} REVOKE ALL ON FUNCTIONS FROM ${everyone}`,
     );
+
+    // Fila do worker (pg-boss, EDU-85): schema `pgboss` com `finah_app` como dono, criado aqui porque o app não tem
+    // CREATE no banco (o PgBoss sobe com `createSchema: false`). Painel e PUBLIC ficam de fora, inclusive do que o
+    // pg-boss criar depois.
+    const others = `PUBLIC, ${adminIdent}`;
+    await tx.unsafe(`CREATE SCHEMA IF NOT EXISTS "pgboss" AUTHORIZATION ${appIdent}`);
+    await tx.unsafe(`ALTER SCHEMA "pgboss" OWNER TO ${appIdent}`);
+    await transferSchemaObjectsOwner(tx, 'pgboss', ROLES.app);
+    await tx.unsafe(`REVOKE ALL ON SCHEMA "pgboss" FROM ${others}`);
+    await tx.unsafe(`REVOKE ALL ON ALL TABLES IN SCHEMA "pgboss" FROM ${others}`);
+    await tx.unsafe(`REVOKE ALL ON ALL SEQUENCES IN SCHEMA "pgboss" FROM ${others}`);
+    await tx.unsafe(`REVOKE ALL ON ALL FUNCTIONS IN SCHEMA "pgboss" FROM ${others}`);
+    await tx.unsafe(
+      `ALTER DEFAULT PRIVILEGES FOR ROLE ${appIdent} IN SCHEMA "pgboss" REVOKE ALL ON TABLES FROM ${others}`,
+    );
+    await tx.unsafe(
+      `ALTER DEFAULT PRIVILEGES FOR ROLE ${appIdent} IN SCHEMA "pgboss" REVOKE ALL ON SEQUENCES FROM ${others}`,
+    );
+    await tx.unsafe(`ALTER DEFAULT PRIVILEGES FOR ROLE ${appIdent} REVOKE ALL ON FUNCTIONS FROM ${others}`);
 
     // A 1ª passada roda antes das migrações: tabela ou coluna que a release nova cria ainda não existe. Ela concede
     // só o que já existe (nunca mais que a lista); a 2ª, depois das migrações, exige tudo.
