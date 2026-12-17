@@ -305,7 +305,7 @@ export const SHARED_FILES = [
     'sign-out.ts',
     'zod-issues.ts',
   ].map((f) => `src/server/${f}`),
-  ...['auth', 'coming-soon.tsx', 'dates', 'errors', 'forms', 'layout', 'pwa', 'theme', 'ui'].map(
+  ...['auth', 'coming-soon.tsx', 'dates', 'errors', 'forms', 'layout', 'pwa', 'theme', 'tour', 'ui'].map(
     (d) => `src/components/${d}`,
   ),
   'src/app/(app)/mais',
