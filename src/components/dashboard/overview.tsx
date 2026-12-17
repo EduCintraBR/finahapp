@@ -58,8 +58,9 @@ export function HomeSummary({
   const delta = summary.endOfMonthCents - balanceCents;
   const previsto = `/resumo/previsto${suffix}`;
   return (
-    <section aria-label="Saldo" className="flex flex-col gap-4">
-      <div className="flex flex-col gap-1">
+    // data-tour: alvo da parada 1 do tour (EDU-163); em tela baixa ele destaca só o topo (saldo e previsto)
+    <section aria-label="Saldo" data-tour="saldo" className="flex flex-col gap-4">
+      <div data-tour="saldo-topo" className="flex flex-col gap-1">
         <div className="flex items-center justify-between gap-3">
           <p className="min-w-0 text-sm text-muted-foreground">
             {isCurrentMonth ? 'Saldo atual' : `Saldo no fim de ${formatMonthLabel(month)}`}, {accountName}
