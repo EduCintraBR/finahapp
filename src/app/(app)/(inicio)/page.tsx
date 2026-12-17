@@ -1,3 +1,4 @@
+import { cookies } from 'next/headers';
 import Link from 'next/link';
 import { ChevronRight } from 'lucide-react';
 import { auth } from '@/auth';
@@ -11,6 +12,7 @@ import {
   RecentRow,
   Sheet,
 } from '@/components/dashboard/home-panels';
+import { BalanceNotice, FirstSteps, Welcome } from '@/components/dashboard/first-step';
 import { HOME_AREA as AREA, HOME_GRID as GRID } from '@/components/dashboard/home-grid';
 import { MonthRuler } from '@/components/dashboard/month-ruler';
 import { HomeSummary } from '@/components/dashboard/overview';
@@ -25,6 +27,8 @@ import { getPrimaryAccount } from '@/db/queries/accounts';
 import { getAccountBalance } from '@/db/queries/balance';
 import { benefitCreditsTotal, listBenefitCards, payableWallets } from '@/db/queries/benefits';
 import { budgetMonthView } from '@/db/queries/budgets';
+import { firstStepFacts } from '@/db/queries/first-step';
+import { FOUNDING_HOUSEHOLD_ID } from '@/db/founding-household';
 import { listLoans } from '@/db/queries/loans';
 import { listReminderItems } from '@/db/queries/reminders';
 import { listCardMonthViews } from '@/db/queries/cards';
@@ -49,8 +53,10 @@ import {
   monthStart,
   toMonthParam,
 } from '@/domain/dates';
+import { firstStepView } from '@/domain/first-step';
 import { pendingPayableCents } from '@/domain/pending-total';
 import { reminderGroups } from '@/domain/reminders';
+import { FIRST_STEP_COOKIE, readFirstStepChoice } from '@/lib/first-step-cookie';
 import { resolveMonth } from '@/lib/month';
 import { cn } from '@/lib/utils';
 import { ensureOccurrences } from '@/server/ensure-occurrences';
@@ -60,10 +66,12 @@ export default async function HomePage({ searchParams }: PageProps<'/'>) {
   const ctx = await getServiceCtx();
   await ensureOccurrences(ctx);
   const { db, today: hoje } = ctx;
-  const [session, month, account] = await Promise.all([
+  const [session, month, account, firstStep] = await Promise.all([
     auth(),
     resolveMonth(searchParams),
     getPrimaryAccount(db),
+    // Família nova (EDU-106): a Família 1 já usava o app e nunca vê o primeiro passo
+    ctx.householdId === FOUNDING_HOUSEHOLD_ID ? null : firstStepFacts(db),
   ]);
 
   if (!account) {
@@ -79,6 +87,14 @@ export default async function HomePage({ searchParams }: PageProps<'/'>) {
       </Card>
     );
   }
+
+  const firstStepShown =
+    firstStep &&
+    firstStepView(
+      firstStep,
+      readFirstStepChoice((await cookies()).get(FIRST_STEP_COOKIE)?.value, ctx.householdId),
+    );
+  if (firstStepShown?.welcome) return <Welcome today={hoje} />;
 
   const current = monthStart(hoje);
   const isCurrentMonth = month === current;
@@ -204,7 +220,13 @@ export default async function HomePage({ searchParams }: PageProps<'/'>) {
           overdueCount={overdueCount}
           overdueReceiveCount={overdueReceiveCount}
           suffix={suffix}
-          reminders={<Reminders groups={reminderGroups(reminderItems, hoje)} today={hoje} />}
+          balanceNote={firstStepShown?.balanceNotice && <BalanceNotice />}
+          reminders={
+            <>
+              <Reminders groups={reminderGroups(reminderItems, hoje)} today={hoje} />
+              {firstStep && firstStepShown?.steps && <FirstSteps facts={firstStep} />}
+            </>
+          }
         />
         <MonthRuler
           month={month}

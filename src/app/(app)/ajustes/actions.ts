@@ -1,18 +1,12 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { z } from 'zod';
 import { type ActionResult, fail, ok } from '@/lib/action-result';
 import { updateOpeningBalance } from '@/server/account-settings';
 import { runAction } from '@/server/context';
-import { isoDate, money } from '@/server/schemas';
+import { openingBalanceInput } from '@/server/schemas';
 import { firstIssue } from '@/server/zod-issues';
 import { getServiceCtx } from '@/server/session';
-
-const openingBalanceInput = z.object({
-  amount: money({ positive: false, label: 'o saldo inicial' }),
-  date: isoDate,
-});
 
 /** D44: corrige o saldo inicial da conta principal (fica no audit_log). */
 export async function updateOpeningBalanceAction(

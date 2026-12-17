@@ -29,13 +29,13 @@ import { pathToFileURL } from 'node:url';
 import postgres from 'postgres';
 import { assertDatabaseName, CENTRAL_DB } from './central';
 import { centralDatabaseUrl } from './central-setup';
+import { FOUNDING_HOUSEHOLD_ID } from './founding-household';
 import { ROLES, sanitizeErrorMessage } from './roles';
 
 /** Chave gravada em `central_meta` pela migração da EDU-82 para fechar definitivamente a cópia. */
 export const BACKFILL_CLOSED_KEY = 'backfill_closed';
 
-/** UUID fixo da Família 1 no banco central (permite `ON CONFLICT (id) DO NOTHING` idempotente e releitura exata). */
-export const FOUNDING_HOUSEHOLD_ID = '00000000-0000-4000-8000-000000000001';
+export { FOUNDING_HOUSEHOLD_ID };
 
 /** Campos de login copiados e conferidos (mesmo nome em `users` e `accounts`). */
 export const LOGIN_COLUMNS = [
