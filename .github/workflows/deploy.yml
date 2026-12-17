@@ -113,9 +113,11 @@ jobs:
             --exclude '/backups/' --exclude '/docker/backup/rclone/' \
             ./ vps:$APP_DIR/
 
-      - name: Build e restart (as migrações rodam antes do app)
+      - name: Build, migrações e só então a troca de app e worker
+        # scripts/publicar.sh: build, migrate com a versão anterior no ar e, só com sucesso, troca os serviços.
+        # Se o migrate falhar, app e worker seguem os mesmos e o passo de volta repõe o Compose e a imagem.
         id: publica
-        run: ssh vps "cd $APP_DIR && docker compose up -d --build --remove-orphans"
+        run: ssh vps "cd $APP_DIR && STATE_DIR='$STATE_DIR' bash -s" < scripts/publicar.sh
 
       - name: Espera o app responder
         run: |
@@ -159,7 +161,7 @@ jobs:
           echo "::error::Deploy falhou: voltando imagem e Compose anteriores."
           # Só estado e código de saída: o log do Actions é público (repo público). Logs: SSH na VPS.
           ssh vps "cd $APP_DIR && docker compose ps -a --format '{{.Service}} {{.State}} {{.Health}} exit={{.ExitCode}}' || true"
-          echo "Para ver os logs: na VPS, cd $APP_DIR && docker compose logs --tail=100 app migrate worker"
+          echo "Para ver os logs: na VPS, cd $APP_DIR && docker compose logs --tail=100 app worker; migrate em ~/finah-migrate.log"
           ssh vps "bash -s -- rollback '$APP_DIR' '$STATE_DIR'" < scripts/deploy-guard.sh
           echo "::warning::As migrações do banco só andam para frente: se a nova versão tinha uma, o banco já está nela."
 

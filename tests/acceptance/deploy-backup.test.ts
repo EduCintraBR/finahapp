@@ -61,8 +61,11 @@ case "$*" in
   "compose exec -T backup backup.sh") exec sh "$T/backup.sh" ;;
   "image inspect finah:"*) [ -f "$T/images/\${3#finah:}" ] ;;
   "tag finah:"*) [ -z "\${TAG_FAILS:-}" ] && cp "$T/images/\${2#finah:}" "$T/images/\${3#finah:}" ;;
-  "compose up -d --build"*) [ -z "\${BUILD_FAILS:-}" ] && echo nova > "$T/images/local" && echo nova > "$T/running" ;;
-  "compose up -d --no-build") cp "$T/images/local" "$T/running" ;;
+  "compose build") [ -z "\${BUILD_FAILS:-}" ] && echo nova > "$T/images/local" ;;
+  "compose up -d --no-build --no-recreate --no-deps --wait --wait-timeout 180 db") ;;
+  "compose run --rm --no-deps -T migrate") echo saida-do-migrate; [ -z "\${MIGRATE_FAILS:-}" ] ;;
+  "compose config --services") printf '%s\\n' db migrate app worker backup ;;
+  "compose up -d --no-build --no-deps --remove-orphans db app worker backup") cp "$T/images/local" "$T/running" ;;
   "compose ps"*) echo "app running healthy" ;;
   *) echo "docker: não esperado: $*" >&2; exit 98 ;;
 esac`,
@@ -245,6 +248,17 @@ describe('deploy de produção e backup', () => {
     expect(deploy({ BUILD_FAILS: '1' })).toMatchObject({ ok: false, rolledBack: true, running: 'atual' });
   });
 
+  it('migrate falha: a versão nova não entra e nenhum serviço é recriado, nem na volta', () => {
+    const r = deploy({ MIGRATE_FAILS: '1' });
+    expect(r).toMatchObject({ ok: false, rolledBack: true, running: 'atual', previous: 'atual' });
+    expect(read('calls')).not.toContain('remove-orphans');
+    expect(read('state/troca-iniciada')).toBeNull();
+    expect(r.log).toContain('banco não atualizado');
+    // a saída do migrate fica no servidor, nunca no log público
+    expect(r.log).not.toContain('saida-do-migrate');
+    expect(read('finah-migrate.log')).toBe('saida-do-migrate');
+  });
+
   it('falha ao guardar a imagem atual: para sem recriar os containers', () => {
     const r = deploy({ TAG_FAILS: '1' });
     expect(r).toMatchObject({ ok: false, rolledBack: false, running: 'atual', sentCode: false });
@@ -256,7 +270,7 @@ describe('deploy de produção e backup', () => {
     const r = deploy({ RSYNC_EXIT: '12' });
     expect(r).toMatchObject({ ok: false, rolledBack: true, running: 'atual', sentCode: true });
     expect(r.compose).toBe(COMPOSE_FASE0.trim());
-    expect(read('calls')).not.toContain('compose up -d --build');
+    expect(read('calls')).not.toContain('compose up');
   });
 
   it('sem imagem atual para guardar, uma falha não traz de volta uma imagem antiga', () => {
