@@ -244,6 +244,7 @@ Seletor de mês no topo, com o padrão no mês atual.
 - `worker`: pg-boss, mesma imagem do app com outro entrypoint.
 - `backup`: `pg_dump` diário, retenção de 14 diários + 8 semanais, com cópia off-site opcional via rclone.
 - `caddy`: perfil `vps`, HTTPS automático com domínio próprio.
+- `admin`: perfil `admin`, desligado. Painel administrativo com imagem própria; só fala com o banco central (D100, EDU-97).
 
 **Configuração e acesso**
 

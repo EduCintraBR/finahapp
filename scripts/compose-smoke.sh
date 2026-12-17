@@ -2,7 +2,8 @@
 # Smoke test da stack Docker do zero, cobrindo os critérios de pronto da Fase 1:
 #   sobe tudo → seed → os dois logins funcionam → manifest/ícones do PWA → worker no ar
 #   → backup → restore num banco limpo com as mesmas contagens (do dump local e da cópia cifrada)
-#   → ensaio mensal de restauração (docker/backup/ensaio.sh), passando e falhando.
+#   → ensaio mensal de restauração (docker/backup/ensaio.sh), passando e falhando
+#   → painel administrativo (scripts/smoke/painel.sh): ligado, isolado e desligado de novo.
 #
 # Uso: scripts/compose-smoke.sh            (precisa de um .env; o CI gera um de teste)
 #      KEEP=1 scripts/compose-smoke.sh     (não derruba a stack no final)
@@ -29,7 +30,7 @@ OPS_HEALTH_TOKEN="$(envget OPS_HEALTH_TOKEN)"
 [ "${#OPS_HEALTH_TOKEN}" -ge 32 ] || { echo "✗ defina OPS_HEALTH_TOKEN com 32+ caracteres no .env de teste (ex.: openssl rand -hex 32)" >&2; exit 1; }
 BASE="${BASE_URL:-http://127.0.0.1:${APP_PORT:-3000}}"
 JAR="$(mktemp)"
-trap 'rm -f "$JAR"; docker rmi -f finah-seed-smoke:local >/dev/null 2>&1 || true; [ "${KEEP:-0}" = 1 ] || docker compose down -v --remove-orphans >/dev/null 2>&1 || true' EXIT
+trap 'rm -f "$JAR"; docker rmi -f finah-seed-smoke:local >/dev/null 2>&1 || true; rm -f "${ADMIN_ENV:-}"; [ "${KEEP:-0}" = 1 ] || docker compose --profile admin down -v --remove-orphans >/dev/null 2>&1 || true' EXIT
 
 step() { printf '\n▶ %s\n' "$*"; }
 fail() { printf '✗ %s\n' "$*" >&2; docker compose logs --tail=80 >&2 || true; exit 1; }
@@ -342,5 +343,7 @@ r="$(ops_health "$OPS_HEALTH_TOKEN")"
 [ "${r%% *}" = 503 ] || fail "com o envio falhando, a monitoria deveria ver 503: $r"
 echo "$r" | grep -q '"offsite":"error"' || fail "a monitoria deveria ver offsite:error: $r"
 echo "✓ envio certo = 0; falha só no envio = 75, com offsite:error na monitoria"
+
+. scripts/smoke/painel.sh
 
 printf '\n✓ Smoke test completo\n'

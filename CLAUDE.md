@@ -21,15 +21,17 @@ Leia antes de qualquer tarefa de domínio: `docs/SPEC.md` (regras e decisões) e
 (manter esta lista atualizada)
 
 - `pnpm dev` · `pnpm build` (Next standalone + os scripts de `dist/` que rodam fora do Next: worker, migrate, papéis e banco central) · `pnpm lint` · `pnpm typecheck` (`next typegen && tsc`)
+- `pnpm build:admin` (painel administrativo, EDU-97: app Next próprio em `admin/`, imagem do estágio `admin` do Dockerfile)
 - `pnpm format` / `pnpm format:check` (Prettier; o CI checa)
-- `pnpm test` (unit + domínio, `src/**/*.test.ts`) · `pnpm test:acceptance` (PGlite + migrações, `tests/acceptance/`)
+- `pnpm test` (unit + domínio, `src/**/*.test.ts`, `scripts/**/*.test.ts` e `admin/**/*.test.ts`) · `pnpm test:acceptance` (PGlite + migrações, `tests/acceptance/`)
 - `pnpm test:e2e` (Playwright/Chromium em 375px contra `next dev :3100` com `NEXT_DIST_DIR=.next-e2e`, que roda ao lado do `pnpm dev` do dia a dia, e o banco **separado** `finah_e2e`; precisa de `docker compose up -d db`)
 - `pnpm ui:shots [nome] [filtro]` (capturas de todas as telas no celular (375, 390, 430), no iPad (820×1180, 1180×820) e no desktop (1280, 1440) em `tmp/ui-shots/<nome>/<tamanho>/`; `UI_SHOTS_SIZES=375,820,1180,1440` limita os tamanhos; contra o banco **separado** `finah_shots` com dados fictícios e `next dev :3200`; o filtro também vale para os painéis abertos; `UI_SHOTS_THEME=light` captura no tema claro; `UI_SHOTS_HIDE=1` captura com os valores ocultos; precisa de `docker compose up -d db`)
 - `pnpm db:generate` (drizzle-kit generate) · `pnpm db:generate:central` (migrações do banco central em `drizzle-central/`, EDU-80) · `pnpm db:migrate` · `pnpm db:seed` · `pnpm worker` (lêem o `.env`)
 - `pnpm check:migrations [base]` (compara `drizzle/` e `drizzle-central/` com o ponto em que a branch saiu da base (`git merge-base`), padrão `origin/dev`: migração existente editada/apagada ou migração nova destrutiva sem `-- destrutiva-aprovada: EDU-NN` falha; roda no CI em todo PR)
 - `docker compose up -d --build` (db, migrate one-shot, app, worker, backup; caddy com `--profile vps`)
+- `bash scripts/check-admin-env.sh [.env]` e `docker compose --profile admin build admin && docker compose --profile admin up -d admin` (confere as variáveis e liga o painel; desligado por padrão, condições em docs/GUIA.md, "Painel administrativo")
 - `docker compose exec backup backup.sh` · `docker compose exec backup restore.sh latest`
-- `bash scripts/compose-smoke.sh` (stack do zero → seed → 2 logins → PWA → worker → backup/restore; roda no CI)
+- `bash scripts/compose-smoke.sh` (stack do zero → seed → 2 logins → PWA → worker → backup/restore → painel; roda no CI)
 - `pnpm tsx scripts/generate-icons.tsx` (regera os PNGs do PWA em `public/icons/`)
 - `VPS=root@<ip> bash scripts/sync-db-to-vps.sh` (copia o banco local para a VPS; ver docs/GUIA.md, só para a carga inicial)
 
@@ -52,6 +54,7 @@ src/
   db/                  schema.ts, client.ts, seed.ts, seed-data.ts, queries/ (fórmulas canônicas em SQL)
   importers/           ofx.ts, csv/nubank-card.ts, csv/nubank-account.ts, ...
   worker/              entrypoint do container worker (pg-boss: heartbeat, geração de fixos e benefícios)
+admin/                 painel administrativo (EDU-97): app Next separado, só fala com o banco central; do app só importa src/db/{roles,admin-login} e os cabeçalhos de src/lib/csp
 tests/acceptance/      cenários de ponta a ponta contra Postgres real (PGlite)
 ```
 

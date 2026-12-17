@@ -9,7 +9,8 @@
  * fechada até entrar em `CENTRAL_GRANTS`, com revisão.
  */
 import type postgres from 'postgres';
-import { quoteIdent, ROLES, transferSchemaObjectsOwner, type SqlExecutor } from './roles';
+import { ADMIN_LOGIN_SETTINGS, adminLoginProblems } from './admin-login';
+import { adminLoginExists, quoteIdent, ROLES, transferSchemaObjectsOwner, type SqlExecutor } from './roles';
 
 export const CENTRAL_DB = 'finah_central';
 
@@ -199,14 +200,25 @@ export async function applyCentralGrants(
     const appIdent = quoteIdent(ROLES.app);
     const provIdent = quoteIdent(ROLES.provisioner);
     const adminIdent = quoteIdent(ROLES.admin);
-    const everyone = `PUBLIC, ${appIdent}, ${adminIdent}`;
+    const loginIdent = quoteIdent(ROLES.adminLogin);
+    const hasAdminLogin = await adminLoginExists(tx);
+    const everyone = `PUBLIC, ${appIdent}, ${adminIdent}${hasAdminLogin ? `, ${loginIdent}` : ''}`;
 
     // CONNECT: app, provisioner e painel. PUBLIC nunca.
-    await tx.unsafe(
-      `REVOKE ALL ON DATABASE ${dbIdent} FROM PUBLIC, ${appIdent}, ${provIdent}, ${adminIdent}`,
-    );
+    await tx.unsafe(`REVOKE ALL ON DATABASE ${dbIdent} FROM ${everyone}, ${provIdent}`);
     await tx.unsafe(`GRANT CONNECT ON DATABASE ${dbIdent} TO ${appIdent}, ${adminIdent}`);
     await tx.unsafe(`GRANT CONNECT, CREATE ON DATABASE ${dbIdent} TO ${provIdent}`);
+
+    // Login do painel (EDU-97): o CONNECT é direto, porque ele não herda o de finah_admin. A conexão já nasce como
+    // finah_admin. É a única coisa que ele recebe: nada de permissão em tabela.
+    if (hasAdminLogin) {
+      await tx.unsafe(`GRANT CONNECT ON DATABASE ${dbIdent} TO ${loginIdent}`);
+      await tx.unsafe(`ALTER ROLE ${loginIdent} RESET ALL`);
+      await tx.unsafe(`ALTER ROLE ${loginIdent} IN DATABASE ${dbIdent} RESET ALL`);
+      for (const [name, value] of Object.entries(ADMIN_LOGIN_SETTINGS)) {
+        await tx.unsafe(`ALTER ROLE ${loginIdent} IN DATABASE ${dbIdent} SET ${name} = '${value}'`);
+      }
+    }
 
     // Donos: `finah_provisioner` em public e drizzle (só ele faz DDL).
     await tx.unsafe(`CREATE SCHEMA IF NOT EXISTS "drizzle" AUTHORIZATION ${provIdent}`);
@@ -273,6 +285,14 @@ export async function applyCentralGrants(
       const present = grant.columns.filter((c) => cols.has(c));
       if (present.length > 0) {
         await tx.unsafe(grantStatement({ ...grant, columns: present }));
+      }
+    }
+
+    // Última passada do deploy: o que sobrou de diferente no login do painel (dado à mão, por exemplo) para aqui.
+    if (options.requireAllTables && hasAdminLogin) {
+      const problems = await adminLoginProblems(tx);
+      if (problems.length > 0) {
+        throw new Error(`${ROLES.adminLogin} fora do esperado: ${problems.join('; ')}.`);
       }
     }
   });

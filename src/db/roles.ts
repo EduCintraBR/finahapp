@@ -1,10 +1,11 @@
 /**
- * Cria e atualiza de forma idempotente os papéis do Postgres (`finah_app`, `finah_provisioner`, `finah_admin`),
- * os donos de objetos e os privilégios mínimos do banco atual (EDU-76).
+ * Cria e atualiza de forma idempotente os papéis do Postgres (`finah_app`, `finah_provisioner`, `finah_admin` e o
+ * login opcional do painel, `finah_admin_login`), os donos de objetos e os privilégios mínimos do banco atual (EDU-76).
  *
  * Dev: `pnpm db:roles`. Docker: `node dist/roles.mjs` (conexão de superusuário em `DATABASE_URL`).
- * As senhas vêm só do ambiente (`FINAH_APP_DB_PASSWORD`, `FINAH_PROVISIONER_DB_PASSWORD`), nunca são impressas
- * e não vão em texto puro no SQL: entram já como verificador SCRAM-SHA-256, com `log_statement = 'none'` na transação.
+ * As senhas vêm só do ambiente (`FINAH_APP_DB_PASSWORD`, `FINAH_PROVISIONER_DB_PASSWORD` e, com o painel ligado,
+ * `FINAH_ADMIN_DB_PASSWORD`), nunca são impressas e não vão em texto puro no SQL: entram já como verificador
+ * SCRAM-SHA-256, com `log_statement = 'none'` na transação.
  */
 import { createHash, createHmac, pbkdf2Sync, randomBytes, timingSafeEqual } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
@@ -14,17 +15,22 @@ export const ROLES = {
   app: 'finah_app',
   provisioner: 'finah_provisioner',
   admin: 'finah_admin',
+  /** Por onde o painel entra no central (EDU-97). Sem permissão própria: só troca para `finah_admin`. */
+  adminLogin: 'finah_admin_login',
 } as const;
 
 export interface RolesConfig {
   databaseUrl: string;
   appPassword: string;
   provisionerPassword: string;
+  adminLoginPassword?: string;
 }
 
 export interface RolePasswords {
   appPassword: string;
   provisionerPassword: string;
+  /** Sem ela, o login do painel não é criado; se já existe, perde o LOGIN e a senha. */
+  adminLoginPassword?: string;
 }
 
 const SCRAM_DEFAULT_ITERATIONS = 4096;
@@ -49,6 +55,10 @@ export function rolesConfigFromEnv(env: Record<string, string | undefined> = pro
     databaseUrl: requireEnv(env, 'DATABASE_URL'),
     appPassword: requireEnv(env, 'FINAH_APP_DB_PASSWORD'),
     provisionerPassword: requireEnv(env, 'FINAH_PROVISIONER_DB_PASSWORD'),
+    // Opcional: o Compose passa vazio enquanto o painel está desligado.
+    ...(env.FINAH_ADMIN_DB_PASSWORD
+      ? { adminLoginPassword: requireEnv(env, 'FINAH_ADMIN_DB_PASSWORD') }
+      : {}),
   };
 }
 
@@ -159,6 +169,26 @@ async function ensureRole(tx: SqlExecutor, spec: RoleSpec): Promise<void> {
     const verifier = assertValidScramVerifier(buildScramSha256Verifier(spec.password));
     await tx.unsafe(`ALTER ROLE ${ident} WITH ${spec.attrs} PASSWORD '${verifier}'`);
   }
+}
+
+export async function adminLoginExists(tx: SqlExecutor): Promise<boolean> {
+  const rows = await tx.unsafe('SELECT 1 FROM pg_roles WHERE rolname = $1', [ROLES.adminLogin]);
+  return rows.length > 0;
+}
+
+/** Login do painel: só existe com a senha definida. Tirar a senha do ambiente corta a entrada no próximo deploy. */
+async function ensureAdminLogin(tx: SqlExecutor, password: string | undefined): Promise<boolean> {
+  if (password === undefined && !(await adminLoginExists(tx))) return false;
+  await ensureRole(tx, {
+    name: ROLES.adminLogin,
+    attrs: `${password === undefined ? 'NOLOGIN' : 'LOGIN'} NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION CONNECTION LIMIT 3`,
+    password: password ?? null,
+  });
+  // As opções explícitas também corrigem uma participação que já exista com outros valores.
+  await tx.unsafe(
+    `GRANT ${quoteIdent(ROLES.admin)} TO ${quoteIdent(ROLES.adminLogin)} WITH INHERIT FALSE, SET TRUE, ADMIN FALSE`,
+  );
+  return true;
 }
 
 export async function transferSchemaObjectsOwner(
@@ -283,6 +313,12 @@ export async function applyRoles(sql: postgres.Sql, passwords: RolePasswords): P
   ) {
     throw new Error('FINAH_PROVISIONER_DB_PASSWORD inválida.');
   }
+  if (
+    passwords.adminLoginPassword !== undefined &&
+    (passwords.adminLoginPassword.trim().length === 0 || passwords.adminLoginPassword.includes('\0'))
+  ) {
+    throw new Error('FINAH_ADMIN_DB_PASSWORD inválida.');
+  }
 
   await sql.begin(async (tx) => {
     const [ctx] = await tx.unsafe<{ is_superuser: boolean; db_name: string }[]>(
@@ -311,15 +347,16 @@ export async function applyRoles(sql: postgres.Sql, passwords: RolePasswords): P
       attrs: 'NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION',
       password: null,
     });
+    const hasAdminLogin = await ensureAdminLogin(tx, passwords.adminLoginPassword);
 
     const dbIdent = quoteIdent(ctx.db_name);
     const appIdent = quoteIdent(ROLES.app);
     const provIdent = quoteIdent(ROLES.provisioner);
     const adminIdent = quoteIdent(ROLES.admin);
 
-    // CONNECT só para app e provisioner (PUBLIC e finah_admin sem CONNECT).
+    // CONNECT só para app e provisioner (PUBLIC, finah_admin e o login do painel sem CONNECT).
     await tx.unsafe(
-      `REVOKE ALL ON DATABASE ${dbIdent} FROM PUBLIC, ${appIdent}, ${provIdent}, ${adminIdent}`,
+      `REVOKE ALL ON DATABASE ${dbIdent} FROM PUBLIC, ${appIdent}, ${provIdent}, ${adminIdent}${hasAdminLogin ? `, ${quoteIdent(ROLES.adminLogin)}` : ''}`,
     );
     await tx.unsafe(`GRANT CONNECT ON DATABASE ${dbIdent} TO ${appIdent}`);
     await tx.unsafe(`GRANT CONNECT, CREATE ON DATABASE ${dbIdent} TO ${provIdent}`);
@@ -403,11 +440,12 @@ if (isMain) {
     await applyRoles(client, {
       appPassword: config.appPassword,
       provisionerPassword: config.provisionerPassword,
+      adminLoginPassword: config.adminLoginPassword,
     });
     console.log('[roles] papéis e privilégios aplicados.');
   } catch (err) {
     console.error(
-      `[roles] falhou: ${sanitizeErrorMessage(err, [config.appPassword, config.provisionerPassword])}`,
+      `[roles] falhou: ${sanitizeErrorMessage(err, [config.appPassword, config.provisionerPassword, config.adminLoginPassword ?? ''])}`,
     );
     process.exitCode = 1;
   } finally {

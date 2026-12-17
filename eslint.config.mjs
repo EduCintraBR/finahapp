@@ -283,6 +283,8 @@ export default defineConfig([
     'build/**',
     'dist/**',
     'next-env.d.ts',
+    'admin/.next/**',
+    'admin/next-env.d.ts',
     'drizzle/**',
     'drizzle-central/**',
   ]),
