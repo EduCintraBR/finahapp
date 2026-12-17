@@ -3,6 +3,7 @@ import { createElement as h } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { FundingFields } from '@/components/forms/funding-fields';
+import { HideValuesProvider } from '@/components/money/hide-values';
 import { OpeningBalanceForm } from './opening-balance-form';
 
 vi.mock('@/app/(app)/ajustes/actions', () => ({ updateOpeningBalanceAction: vi.fn() }));
@@ -26,12 +27,35 @@ describe('Ajustes: saldo inicial', () => {
     for (const cents of [12_000, 0]) expect(box(form(cents, '2026-12-01'))).not.toContain('checked');
   });
 
-  it('a ajuda da data é a de "Vamos começar", com o aviso de que recalcula o histórico', () => {
+  it('a ajuda da data pede o começo do dia, com o aviso de que recalcula o histórico', () => {
     expect(text(form(0, '2026-12-01'))).toContain(
       'Use o saldo no começo do dia 01/12, antes de qualquer movimento desse dia. Ele está no extrato do banco. Mudar aqui recalcula o saldo de todo o histórico e fica registrado.',
     );
-    expect(text(form(0, TODAY))).toContain('Use o valor que o app do banco mostra agora.');
-    expect(text(form(0, TODAY))).not.toContain('começo do dia, antes de qualquer lançamento');
+    expect(text(form(0, '2026-12-01'))).not.toContain('começo do dia, antes de qualquer lançamento');
+  });
+
+  it('hoje também pede o começo do dia: o que já foi lançado hoje entra no saldo e contaria duas vezes', () => {
+    const html = text(form(0, TODAY));
+    expect(html).toContain('Use o saldo no começo do dia 17/12, antes de qualquer movimento desse dia.');
+    expect(html).not.toContain('mostra agora');
+  });
+
+  it('data futura não se escolhe no campo', () => {
+    expect(form(0, TODAY)).toMatch(/<input[^>]*type="date"[^>]*max="2026-12-17"/);
+  });
+
+  it('com os valores ocultos, a caixa some da tela mas continua no formulário, marcada', () => {
+    const html = renderToStaticMarkup(
+      h(HideValuesProvider, {
+        initialHidden: true,
+        children: h(OpeningBalanceForm, { amountCents: -12_000, date: '2026-12-01', today: TODAY }),
+      }),
+    );
+    expect(box(html)).toContain('checked');
+    expect(/<label class="([^"]*)"[^>]*>(?:(?!<\/label>).)*name="negative"/.exec(html)![1]).toMatch(
+      /(^| )hidden( |$)/,
+    );
+    expect(box(form(-12_000, '2026-12-01'))).toContain('checked');
   });
 });
 
@@ -45,6 +69,17 @@ describe('aporte com o saldo inicial nunca informado', () => {
       'O saldo inicial ainda não foi informado. Informe em Ajustes, em Conta principal .',
     );
     expect(html).toContain('href="/ajustes#saldo-inicial"');
+    expect(html.match(/role="alert"/g)).toBeNull();
+  });
+
+  it('um alerta só, com a falta e o aviso juntos', () => {
+    const html = renderToStaticMarkup(
+      h(FundingFields, { shortCents: 1_000, idPrefix: 't', openingUnknown: true, announce: true }),
+    );
+    expect(html.match(/role="alert"/g)).toHaveLength(1);
+    expect(text(/role="alert"[^>]*>(.*)<\/div>/.exec(html)![1]!)).toContain(
+      'O saldo inicial ainda não foi informado.',
+    );
   });
 
   it('sem o sinal, o bloco segue como antes', () => {

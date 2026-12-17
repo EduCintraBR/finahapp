@@ -15,9 +15,16 @@ const TODAY_HINT =
 const dayLabel = (date: ISODate, today: ISODate) =>
   formatDateBR(date).slice(0, date.slice(0, 4) === today.slice(0, 4) ? 5 : undefined);
 
-/** Qual saldo informar para a data escolhida. A mesma regra em "Vamos começar" e em Ajustes. */
+const startOfDayHint = (date: string, today: ISODate) =>
+  `Use o saldo no começo do dia${isISODate(date) ? ` ${dayLabel(date, today)}` : ''}, antes de qualquer movimento desse dia. Ele está no extrato do banco.`;
+
+/** "Vamos começar": nada foi lançado ainda, então o saldo de agora vale para hoje. */
 export function balanceDateHint(date: string, today: ISODate): string {
-  return isISODate(date) && compareDates(date, today) < 0
-    ? `Use o saldo no começo do dia ${dayLabel(date, today)}, antes de qualquer movimento desse dia. Ele está no extrato do banco.`
-    : TODAY_HINT;
+  return isISODate(date) && compareDates(date, today) < 0 ? startOfDayHint(date, today) : TODAY_HINT;
 }
+
+/**
+ * Ajustes: o que já foi lançado no dia entra no saldo (D18). Com o saldo de agora, o lançado hoje contaria duas vezes,
+ * então vale sempre o começo do dia, também para hoje.
+ */
+export const openingDateHint = startOfDayHint;

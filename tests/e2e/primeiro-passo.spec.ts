@@ -136,7 +136,7 @@ test('sem saldo informado, o aporte diz onde informar, e Ajustes aceita saldo ne
   await expect(page).toHaveURL(/\/ajustes#saldo-inicial$/);
   const field = page.getByLabel('Saldo inicial');
   await waitHydrated(field);
-  await expect(page.getByText(/^Use o valor que o app do banco mostra agora\./)).toBeVisible();
+  await expect(page.getByText(/^Use o saldo no começo do dia \d{2}\/\d{2}, antes/)).toBeVisible();
   await field.fill('');
   await field.pressSequentially('12000');
   await page.getByLabel('O saldo está negativo').check();
