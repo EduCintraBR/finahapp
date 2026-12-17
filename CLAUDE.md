@@ -30,7 +30,7 @@ Leia antes de qualquer tarefa de domínio: `docs/SPEC.md` (regras e decisões) e
 - `pnpm check:migrations [base]` (compara `drizzle/` e `drizzle-central/` com o ponto em que a branch saiu da base (`git merge-base`), padrão `origin/dev`: migração existente editada/apagada ou migração nova destrutiva sem `-- destrutiva-aprovada: EDU-NN` falha; roda no CI em todo PR)
 - `docker compose up -d --build` (db, migrate one-shot, app, worker, backup; caddy com `--profile vps`)
 - `docker compose exec backup backup.sh` · `docker compose exec backup restore.sh latest`
-- `bash scripts/compose-smoke.sh` (stack do zero → seed → 2 logins → PWA → worker → backup/restore; roda no CI)
+- `bash scripts/compose-smoke.sh` (stack do zero → seed → 2 logins → PWA → worker → backup/restore → provas com duas Famílias fictícias; roda no CI)
 - `pnpm tsx scripts/generate-icons.tsx` (regera os PNGs do PWA em `public/icons/`)
 - `VPS=root@<ip> bash scripts/sync-db-to-vps.sh` (copia o banco local para a VPS; ver docs/GUIA.md, só para a carga inicial)
 

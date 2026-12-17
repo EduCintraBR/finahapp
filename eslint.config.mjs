@@ -44,6 +44,9 @@ export const DIRECT_DB_DRIVER_FILES = [
   'src/db/roles.ts',
   'src/db/central-setup.ts',
   'src/worker/household-dbs.ts',
+  // Só o smoke do Compose (EDU-91), contra a stack de teste.
+  'scripts/smoke/semear-duas.ts',
+  'scripts/smoke/duas-familias.mjs',
 ];
 
 const DIRECT_DB_CLIENT_SET = new Set(DIRECT_DB_CLIENT_FILES);
