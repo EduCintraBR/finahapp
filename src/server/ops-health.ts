@@ -10,6 +10,9 @@
  * - `DRILL_STATUS_FILE` (`/ops-status/backup/restore-drill.json`, ensaio mensal de restauração: só resultado e
  *   horário). Arquivo ausente não é falha (antes do primeiro ensaio); falha, arquivo ilegível ou ensaio mais velho que
  *   `OPS_DRILL_MAX_AGE_SECONDS` (padrão 35 dias) responde 503.
+ * - `OLD_DATABASES_STATUS_FILE` (`/ops-status/backup/old-databases.json`, conferência diária dos bancos que saíram de uso
+ *   na restauração de uma Família: só resultado, horário e quantidade). Arquivo ausente não é falha (antes da primeira
+ *   conferência); banco guardado além do prazo, falha, arquivo ilegível ou conferência com mais de 26 h responde 503.
  *
  * Hardening:
  * - Rate limit em memória por IP (janela deslizante com teto de entradas e limpeza automática).
@@ -33,6 +36,8 @@ export const DEFAULT_BACKUP_MAX_AGE_SECONDS = 26 * 60 * 60; // 26 h (janela diá
 export const DEFAULT_JOBS_MAX_AGE_SECONDS = 26 * 60 * 60; // 26 h (geração diária às 00:05 + folga)
 export const DEFAULT_DRILL_STATUS_FILE = '/ops-status/backup/restore-drill.json';
 export const DEFAULT_DRILL_MAX_AGE_SECONDS = 35 * 24 * 60 * 60; // 35 dias (ensaio no dia 1 + folga)
+export const DEFAULT_OLD_DATABASES_STATUS_FILE = '/ops-status/backup/old-databases.json';
+export const OLD_DATABASES_MAX_AGE_SECONDS = 26 * 60 * 60; // 26 h (conferência diária às 12:00 + folga)
 export const MIN_OPS_HEALTH_TOKEN_LENGTH = 32;
 
 export type OpsHealthRateLimitOptions = {
@@ -121,6 +126,7 @@ export type OpsHealthConfig = {
   backupStatusFile: string;
   workerJobsStatusFile: string;
   drillStatusFile: string;
+  oldDatabasesStatusFile: string;
   workerMaxAgeSeconds: number;
   backupMaxAgeSeconds: number;
   jobsMaxAgeSeconds: number;
@@ -163,12 +169,22 @@ export type DrillHealth = {
   maxAgeSeconds: number;
 };
 
+export type OldDatabasesHealth = {
+  ok: boolean;
+  /** `missing`: a primeira conferência ainda não rodou (não é falha). `overdue`: há banco guardado além do prazo. */
+  status: 'ok' | 'overdue' | 'failed' | 'stale' | 'missing' | 'invalid';
+  count: number | null;
+  ageSeconds: number | null;
+  maxAgeSeconds: number;
+};
+
 export type OpsHealthPayload = {
   ok: boolean;
   worker: WorkerHealth;
   backup: BackupHealth;
   jobs: JobsHealth;
   restore: DrillHealth;
+  oldDatabases: OldDatabasesHealth;
 };
 
 function parsePositiveSeconds(raw: string | undefined, fallback: number): number {
@@ -191,6 +207,7 @@ export function opsHealthConfig(
     workerJobsStatusFile: resolveWorkerJobsStatusFile(env, dirExists),
     backupStatusFile: env.BACKUP_STATUS_FILE?.trim() || DEFAULT_BACKUP_STATUS_FILE,
     drillStatusFile: env.DRILL_STATUS_FILE?.trim() || DEFAULT_DRILL_STATUS_FILE,
+    oldDatabasesStatusFile: env.OLD_DATABASES_STATUS_FILE?.trim() || DEFAULT_OLD_DATABASES_STATUS_FILE,
     workerMaxAgeSeconds: parsePositiveSeconds(env.OPS_WORKER_MAX_AGE_SECONDS, DEFAULT_WORKER_MAX_AGE_SECONDS),
     backupMaxAgeSeconds: parsePositiveSeconds(env.OPS_BACKUP_MAX_AGE_SECONDS, DEFAULT_BACKUP_MAX_AGE_SECONDS),
     jobsMaxAgeSeconds: parsePositiveSeconds(env.OPS_JOBS_MAX_AGE_SECONDS, DEFAULT_JOBS_MAX_AGE_SECONDS),
@@ -399,6 +416,38 @@ export async function checkDrillStatus(
   return { ok: status === 'ok', status, ageSeconds, maxAgeSeconds };
 }
 
+/** Mesma leitura do ensaio, com a quantidade. Ordem: `invalid` > `failed` > `overdue` > `stale` > `ok`. */
+export async function checkOldDatabasesStatus(
+  filePath: string,
+  nowMs: number = Date.now(),
+): Promise<OldDatabasesHealth> {
+  const maxAgeSeconds = OLD_DATABASES_MAX_AGE_SECONDS;
+  const invalid: OldDatabasesHealth = {
+    ok: false,
+    status: 'invalid',
+    count: null,
+    ageSeconds: null,
+    maxAgeSeconds,
+  };
+  let data: { status?: unknown; timestamp?: unknown; count?: unknown } | null;
+  try {
+    data = JSON.parse(await readFile(filePath, 'utf8'));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { ...invalid, ok: true, status: 'missing' };
+    return invalid;
+  }
+  const ts = data?.timestamp;
+  if (typeof ts !== 'number' || !Number.isFinite(ts) || ts <= 0) return invalid;
+  const ageSeconds = Math.max(0, Math.floor(nowMs / 1000 - ts));
+  if (data?.status === 'error') return { ...invalid, status: 'failed', ageSeconds };
+  const count = data?.count;
+  if (data?.status !== 'ok' || typeof count !== 'number' || !Number.isInteger(count) || count < 0) {
+    return invalid;
+  }
+  const status = count > 0 ? 'overdue' : ageSeconds > maxAgeSeconds ? 'stale' : 'ok';
+  return { ok: status === 'ok', status, count, ageSeconds, maxAgeSeconds };
+}
+
 export async function evaluateOpsHealth(
   cfg: Pick<
     OpsHealthConfig,
@@ -406,6 +455,7 @@ export async function evaluateOpsHealth(
     | 'backupStatusFile'
     | 'workerJobsStatusFile'
     | 'drillStatusFile'
+    | 'oldDatabasesStatusFile'
     | 'workerMaxAgeSeconds'
     | 'backupMaxAgeSeconds'
     | 'jobsMaxAgeSeconds'
@@ -413,13 +463,15 @@ export async function evaluateOpsHealth(
   >,
   nowMs: number = Date.now(),
 ): Promise<OpsHealthPayload> {
-  const [worker, backup, jobs, restore] = await Promise.all([
+  const [worker, backup, jobs, restore, oldDatabases] = await Promise.all([
     checkWorkerHeartbeat(cfg.workerHeartbeatFile, cfg.workerMaxAgeSeconds, nowMs),
     checkBackupStatus(cfg.backupStatusFile, cfg.backupMaxAgeSeconds, nowMs),
     checkJobsStatus(cfg.workerJobsStatusFile, cfg.jobsMaxAgeSeconds, nowMs),
     checkDrillStatus(cfg.drillStatusFile, cfg.drillMaxAgeSeconds, nowMs),
+    checkOldDatabasesStatus(cfg.oldDatabasesStatusFile, nowMs),
   ]);
-  return { ok: worker.ok && backup.ok && jobs.ok && restore.ok, worker, backup, jobs, restore };
+  const ok = worker.ok && backup.ok && jobs.ok && restore.ok && oldDatabases.ok;
+  return { ok, worker, backup, jobs, restore, oldDatabases };
 }
 
 const OPS_RESPONSE_HEADERS = {

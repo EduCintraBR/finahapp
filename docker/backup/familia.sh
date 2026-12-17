@@ -1,5 +1,6 @@
-# Partes comuns do familia-restaurar.sh, do familia-conferir.sh e do "restore.sh --conferir-familia": a Família no banco
-# central e as pessoas do banco dela. Só leitura. Mostra ids e contagens, nunca nome, e-mail ou valor.
+# Partes comuns do familia-restaurar.sh, do familia-conferir.sh, do banco-antigo.sh e do "restore.sh --conferir-familia": a
+# Família no banco central, o registro das trocas e as pessoas do banco dela. Só leitura. Mostra ids e contagens, nunca
+# nome, e-mail ou valor.
 # Carregado com ".", depois do banco-novo.sh e do restauracao.sh e com BIN_DIR e say() definidos.
 fam_status=""
 fam_banco=""
@@ -16,6 +17,15 @@ carregar_familia() { # carregar_familia <household_id>: define fam_*; 1 = não d
   fam_versao="${_cf#* }"
   case "$fam_versao" in '' | *[!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-]*) return 3 ;; esac
   nome_de_banco_valido "$fam_banco" && ! banco_reservado "$fam_banco" && [ "$fam_banco" != "$CENTRAL_DB" ] || return 3
+}
+
+# Registro das trocas: um arquivo por Família, uma linha por troca, com hora, fase, ação, status anterior, banco de saída,
+# banco de entrada e as versões dos dois.
+REGISTROS=/backups/restauracoes
+PRAZO_ANTIGO=604800 # 7 dias: depois disso o banco que saiu de uso pode ser apagado
+
+registro_valido() { # registro_valido <arquivo>
+  [ "$(LC_ALL=C grep -Evc '^[0-9]+ (iniciada|concluida) (trocar|voltar) (active|blocked) [a-z0-9_]+ [a-z0-9_]+ [A-Za-z0-9_.-]+ [A-Za-z0-9_.-]+$' "$1")" = 0 ]
 }
 
 # Lê os ids de public.users. Antes da entrega do banco, quem lê é o papel temporário: "ler_pessoas como_papel psql … -d <banco>".

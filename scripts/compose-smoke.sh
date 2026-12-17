@@ -394,6 +394,25 @@ grep -q 'ready to accept connections' <<<"$log_db" || fail "não consegui ler o 
 grep -q 98765432 <<<"$log_db" && fail "o log do Postgres mostrou saldo"
 echo "✓ ensaio: bom passa; corrompido, tabela a menos, saldo diferente e disco cheio falham; banco temporário apagado"
 
+step "Aviso de banco antigo: nenhum passa; um com mais de 7 dias avisa, sem apagar"
+docker compose exec -T backup grep -q 'banco-antigo.sh' /etc/crontabs/root || fail "o aviso de banco antigo não está agendado"
+banco_antigo() { # banco_antigo <código HTTP> <trecho esperado na monitoria>
+  docker compose exec -T backup banco-antigo.sh || fail "a conferência de banco antigo falhou"
+  r="$(ops_health "$OPS_HEALTH_TOKEN")"
+  [ "${r%% *}" = "$1" ] && grep -q "\"oldDatabases\":$2" <<<"$r" || fail "a monitoria deveria responder $1 com $2: $r"
+}
+banco_antigo 200 '{"ok":true,"status":"ok","count":0'
+sql 'create database hh_smoke_r'
+docker compose exec -T backup sh -ec 'mkdir -p /backups/restauracoes && echo "1 concluida trocar active hh_smoke_r hh_smoke - -" > "/backups/restauracoes/$1"' _ "$hh1_id"
+banco_antigo 503 '{"ok":false,"status":"overdue","count":1'
+[ "$(sql "select count(*) from pg_database where datname = 'hh_smoke_r'")" = 1 ] || fail "o aviso apagou o banco"
+status="$(docker compose exec -T app cat /ops-status/backup/old-databases.json)" || fail "app não lê old-databases.json"
+grep -Eq '^\{"timestamp":[0-9]+,"status":"ok","count":1\}$' <<<"$status" || fail "old-databases.json deveria ter só resultado, horário e quantidade: $status"
+sql 'drop database hh_smoke_r'
+banco_antigo 200 '{"ok":true,"status":"ok","count":0'
+docker compose exec -T backup rm -r /backups/restauracoes
+echo "✓ banco antigo: agendado, avisa pela monitoria e não apaga nada"
+
 step "Cópia off-site: envio certo e envio que falha (age e rclone de verdade, sem sair do container)"
 for svc in app worker; do
   docker compose exec -T "$svc" sh -c 'command -v rclone >/dev/null 2>&1 || test -e /config/rclone' \
