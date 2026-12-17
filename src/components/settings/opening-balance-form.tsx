@@ -7,7 +7,7 @@ import { useMoney } from '@/components/money/hide-values';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import type { ISODate } from '@/domain/dates';
-import { balanceDateHint } from '@/lib/first-balance';
+import { openingDateHint } from '@/lib/first-balance';
 import { cn } from '@/lib/utils';
 
 type Saved = { amountCents: number; date: ISODate; today: ISODate };
@@ -39,6 +39,11 @@ function OpeningBalanceFields({ amountCents, date, today }: Saved) {
   // com os valores ocultos, a caixa marcada diria o sinal do saldo: só aparece quando a pessoa abre o campo
   const { hidden } = useMoney();
   const [opened, setOpened] = useState(false);
+  const [wasHidden, setWasHidden] = useState(hidden);
+  if (wasHidden !== hidden) {
+    setWasHidden(hidden);
+    if (hidden) setOpened(false); // ocultar de novo (olho ou outra aba) esconde a caixa junto com o valor
+  }
   return (
     <>
       <Field label="Saldo inicial" htmlFor="ob-amount">
@@ -56,6 +61,7 @@ function OpeningBalanceFields({ amountCents, date, today }: Saved) {
           name="date"
           type="date"
           required
+          max={today}
           defaultValue={day}
           onChange={(e) => setDay(e.target.value)}
           aria-describedby="ob-hint"
@@ -67,7 +73,7 @@ function OpeningBalanceFields({ amountCents, date, today }: Saved) {
         onChange={(e) => setNegative(e.target.checked)}
       />
       <p id="ob-hint" className="col-span-2 text-meta text-muted-foreground">
-        {balanceDateHint(day, today)} Mudar aqui recalcula o saldo de todo o histórico e fica registrado.
+        {openingDateHint(day, today)} Mudar aqui recalcula o saldo de todo o histórico e fica registrado.
       </p>
     </>
   );
