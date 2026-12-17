@@ -2,7 +2,7 @@ import { createElement as h } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { FirstStepFacts } from '@/domain/first-step';
-import { balanceDateHint } from './first-balance-form';
+import { balanceDateHint } from '@/lib/first-balance';
 import { BalanceNotice, FirstSteps, Welcome } from './first-step';
 
 vi.mock('@/app/(app)/(inicio)/actions', () => ({
@@ -61,6 +61,16 @@ describe('Primeiros passos', () => {
     ]);
     expect(s.done).toEqual([]);
     expect(text(s.html)).not.toMatch(/convi/i);
+  });
+
+  it('o leitor de tela lê o nome do passo, sem repetir o botão', () => {
+    const labels = [...steps({}).html.matchAll(/<a[^>]*aria-label="([^"]+)"/g)].map((m) => m[1]);
+    expect(labels).toEqual([
+      'Informar o saldo da conta',
+      'Cadastrar um cartão',
+      'Cadastrar o que se repete',
+      'Lançar a primeira despesa ou receita',
+    ]);
   });
 
   it('só o primeiro passo em aberto tem botão cheio', () => {

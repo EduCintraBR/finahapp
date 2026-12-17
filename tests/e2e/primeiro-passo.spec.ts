@@ -61,6 +61,7 @@ test('erros ficam no campo, o que foi digitado continua, e salvar leva ao Iníci
 
   await saveButton(page).click();
   await expect(heading(page, 'Início')).toBeVisible();
+  await expect(heading(page, 'Início')).toBeFocused(); // a tela trocou: o foco vai para o título novo
   expect(await openingBalance()).toEqual({ cents: -12_000, date: monthStart(today()) });
   await expect(notice(page)).toBeHidden();
   await expect(steps(page).getByRole('listitem').first()).toContainText('Feito');
@@ -74,7 +75,7 @@ test('0,00 vale como saldo informado; o primeiro lançamento encerra os passos',
   await expect(steps(page)).toBeVisible();
   await expect(notice(page)).toBeHidden();
 
-  await steps(page).getByRole('link', { name: 'Lançar: Lançar a primeira despesa ou receita' }).click();
+  await steps(page).getByRole('link', { name: 'Lançar a primeira despesa ou receita' }).click();
   await page.getByRole('radio', { name: 'Receita' }).click();
   await waitHydrated(page.locator('#amount'));
   await page.locator('#amount').pressSequentially('1000');
@@ -106,6 +107,63 @@ test('"Agora não" avisa no saldo e "Dispensar" tira só os passos', async ({ pa
   await page.getByRole('link', { name: 'Informar', exact: true }).click();
   await expect(page).toHaveURL(/\/ajustes#saldo-inicial$/);
   await expect(page.getByLabel('Saldo inicial')).toBeInViewport();
+
+  // o cookie guarda só a escolha, por 30 dias, e "Sair" o apaga
+  const choice = async () => (await page.context().cookies()).find((c) => c.name === 'finah-first-step');
+  const saved = await choice();
+  expect(saved?.value).toBe('dismissed');
+  expect(saved!.expires * 1000 - Date.now()).toBeLessThanOrEqual(30 * 86_400_000);
+  await page.getByRole('button', { name: 'Sair', exact: true }).click();
+  await expect(page).toHaveURL(/\/login/);
+  expect(await choice()).toBeUndefined();
+
+  // o formato antigo, com a Família, não vale: "Vamos começar" volta
+  await page
+    .context()
+    .addCookies([{ name: 'finah-first-step', value: `${crypto.randomUUID()}:later`, url: e2eEnv.baseURL }]);
+  await enter(page);
+});
+
+test('sem saldo informado, o aporte diz onde informar, e Ajustes aceita saldo negativo pela caixa', async ({
+  page,
+}) => {
+  await enter(page);
+  await page.getByRole('button', { name: 'Agora não' }).click();
+  await expect(heading(page, 'Início')).toBeVisible();
+
+  // despesa já paga com a conta em 0,00: o aporte continua, com o aviso do saldo inicial
+  await page.goto('/lancamentos/novo');
+  const value = page.getByLabel('Valor', { exact: true });
+  await waitHydrated(value);
+  await value.pressSequentially('1000');
+  await page.getByLabel('Descrição').fill('Conta sem saldo');
+  await pickCategory(page, 'Mercado');
+  await page.getByLabel('Já paguei').check();
+  await page.getByRole('button', { name: 'Lançar' }).click();
+  const fields = page.getByTestId('funding-fields');
+  await expect(fields).toContainText('Saldo insuficiente: faltam R$ 10,00 na conta.');
+  await expect(fields).toContainText(
+    'O saldo inicial ainda não foi informado. Informe em Ajustes, em Conta principal. Ao sair desta tela, o que você digitou não fica salvo.',
+  );
+  await noSideScroll(page);
+
+  await fields.getByRole('link', { name: 'Ajustes, em Conta principal' }).click();
+  await expect(page).toHaveURL(/\/ajustes#saldo-inicial$/);
+  const field = page.getByLabel('Saldo inicial');
+  await waitHydrated(field);
+  await expect(page.getByText(/^Use o saldo no começo do dia \d{2}\/\d{2}, antes/)).toBeVisible();
+  await field.fill('');
+  await field.pressSequentially('12000');
+  await page.getByLabel('O saldo está negativo').check();
+  await page.getByRole('button', { name: 'Salvar saldo inicial' }).click();
+  await expect(page.getByText('Saldo inicial atualizado.')).toBeVisible();
+  expect(await openingBalance()).toEqual({ cents: -12_000, date: today() });
+  await noSideScroll(page);
+
+  await page.reload();
+  await waitHydrated(field);
+  await expect(field).toHaveValue('120,00');
+  await expect(page.getByLabel('O saldo está negativo')).toBeChecked();
 });
 
 test('quem já usava o app não vê nada disso', async ({ page }) => {
