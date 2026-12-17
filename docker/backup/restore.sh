@@ -307,7 +307,11 @@ finish() {
   trap '' INT TERM HUP PIPE
   # Interrompida antes de anotar o processo da soma: o último processo criado que não é a vigia é ele.
   if [ -z "$soma_pid" ] && [ -n "$WORK" ] && [ "${!-}" != "$vigia_pid" ]; then soma_pid="${!-}"; fi
-  [ -z "$soma_pid" ] || kill "$soma_pid" 2>/dev/null || true
+  # -9: logo depois de criado, o processo ainda perde um TERM e ficaria parado no fluxo já apagado.
+  if [ -n "$soma_pid" ]; then
+    kill -9 "$soma_pid" 2>/dev/null || true
+    wait "$soma_pid" 2>/dev/null || true
+  fi
   [ -z "$WORK" ] || rm -rf "$WORK"
   # Um sinal durante a criação chega antes do criado=1: aí quem prova que o banco é desta execução é o dono dele.
   if [ "$code" -ne 0 ] && { [ "$criado" = 1 ] || banco_do_papel "$target" "$papel"; }; then

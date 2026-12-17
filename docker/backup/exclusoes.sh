@@ -108,7 +108,9 @@ familia_excluida() { # familia_excluida <household_id>: verdadeiro se está na l
   return 1
 }
 
+# Aqui a lista pode ser inválida, então maiúsculas e minúsculas valem o mesmo. Se a busca falhar, conta como vista.
 familia_vista() { # familia_vista <household_id>: verdadeiro se aparece em alguma cópia que respondeu, mesmo que a leitura tenha falhado
-  case "$exclusoes_lidas" in *"$1"*) return 0 ;; esac
-  return 1
+  _fv=0
+  printf '%s\n' "$exclusoes_lidas" | grep -qiF -e "$1" || _fv=$?
+  [ "$_fv" != 1 ]
 }

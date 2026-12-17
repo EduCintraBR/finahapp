@@ -714,6 +714,30 @@ esac`);
     },
   );
 
+  it.each(SHELLS)(
+    'a limpeza tenta o papel de novo (%s), mas nunca apaga o banco que outra pessoa criou',
+    async (shell) => {
+      const falhou = path.join(raiz, 'falhou');
+      const pasta = psqlFalso(`case "$*" in
+  *"create database"*) "$PSQL" -Xq -d postgres -c 'create database ${DESTINO}' ;;
+  *"drop role if exists"*) [ -e "${falhou}" ] || { : > "${falhou}"; exit 1; } ;;
+esac`);
+      const [comando, ...resto] = [...shell.split(' '), ...argumentos('restore.sh', [dumpFamilia, DESTINO])];
+      const r = spawnSync(comando!, resto, {
+        env: { ...env, PATH: `${pasta}:${env.PATH}`, TRECHO: '' },
+        encoding: 'utf8',
+      });
+      const tentou = existsSync(falhou);
+      rmSync(falhou, { force: true });
+      expect(tentou).toBe(true);
+      expect(r.stdout).toContain(`não consegui criar o banco "${DESTINO}"`);
+      expect(r.stdout).not.toContain('foi apagado');
+      expect(r.status).toBe(1);
+      expect(await existe(DESTINO)).toBe(true);
+      expect(await papeis()).toEqual([]);
+    },
+  );
+
   it.each(SHELLS.flatMap((shell) => ['TERM', 'KILL'].map((sinal) => ({ shell, sinal }))))(
     'restore interrompido ($sinal, $shell) enquanto cria o processo da soma: a sobra não segura nada',
     async ({ shell, sinal }) => {

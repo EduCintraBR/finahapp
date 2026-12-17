@@ -87,6 +87,14 @@ recusas_da_familia() { # status, pedido de exclusão e lista de exclusões
   ! familia_excluida "$id" || recusar familia_excluida "esta Família está na lista de exclusões"
 }
 
+recusas_do_fim() { # o que ainda impede terminar ou repetir uma troca que já valeu: a Família apagada ou sendo apagada
+  case "$fam_status" in
+    active | blocked) ;;
+    deleted) recusar familia_excluida "o banco central diz que esta Família foi excluída" ;;
+    *) recusar status "a Família está \"$fam_status\"" ;;
+  esac
+}
+
 ler_lista() {
   _rl="$(central -c "select id from public.households where status = 'deleted'")" || fail "não consegui ler o banco central"
   ler_exclusoes "$_rl"
@@ -195,10 +203,11 @@ fazer_backup() { # o backup.sh inteiro. 75 = só o envio para fora falhou: segue
 }
 
 devolver_status() { # só devolve o que esta troca bloqueou, e nunca com um pedido de exclusão aberto
-  [ "$anterior" != blocked ] || return 0
-  _ds="$(central -c "update public.households h set status = '$anterior', updated_at = now() where h.id = '$id' and h.status = 'blocked' and not exists (select 1 $PEDIDO_ABERTO)" \
-    -c "select status from public.households where id = '$id'")" || return 1
-  [ "$_ds" = "$anterior" ] || say "AVISO: o status da Família não voltou para \"$anterior\": ele mudou durante a troca ou há um pedido de exclusão. Confira no painel"
+  if [ "$anterior" != blocked ]; then
+    central -c "update public.households h set status = '$anterior', updated_at = now() where h.id = '$id' and h.status = 'blocked' and not exists (select 1 $PEDIDO_ABERTO)" || return 1
+  fi
+  _ds="$(central -c "select status from public.households where id = '$id'")" || return 1
+  [ "$_ds" = "$anterior" ] || say "AVISO: o status da Família não voltou para \"$anterior\", está \"$_ds\": ele mudou durante a troca ou há um pedido de exclusão. Confira no painel"
 }
 
 desfazer() { # o central ainda aponta para o banco de saída: reabre, devolve o status e fecha a anotação
@@ -299,6 +308,7 @@ backup_final() {
 }
 
 terminar() { # a troca do registro já valeu: só falta o fim. Sem a lista, segue com aviso, para o Drive fora do ar não prender a Família
+  recusas_do_fim
   ler_lista || say "AVISO: a lista de exclusões não está confiável ($exclusoes_erro): confira depois se esta Família não está nela"
   ! familia_vista "$id" || recusar familia_excluida "esta Família está na lista de exclusões: a troca não será terminada"
   de="$reg_de"
@@ -336,6 +346,7 @@ trocar() { # trocar <banco novo>
     fi
     retomando=1
   elif [ "$reg_acao $reg_para $fam_banco" = "trocar $para $para" ]; then
+    recusas_do_fim
     de="$reg_de"
     backup_final
     return 0
@@ -400,6 +411,7 @@ voltar() {
       ;;
     "concluida voltar")
       [ "$fam_banco" = "$reg_para" ] || recusar dado_invalido "o central aponta para outro banco"
+      recusas_do_fim
       de="$reg_de"
       para="$reg_para"
       backup_final

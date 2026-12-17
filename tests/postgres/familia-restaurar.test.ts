@@ -881,6 +881,89 @@ exit "\${CODIGO_BACKUP:-0}"
       expect(await familia()).toEqual({ ...original, status: 'blocked' });
     });
 
+    const mudarStatus = (status: string) => central`UPDATE households SET status = ${status} WHERE id = ${A}`;
+
+    it.each([
+      ['deleted', 'familia_excluida'],
+      ['deleting', 'status'],
+      ['provisioning', 'status'],
+    ])('com a Família "%s", nem terminar nem repetir uma troca que já valeu (%s)', async (status, motivo) => {
+      const recusa = async (acao: typeof trocar, depois: object) => {
+        const antes = { registro: linhasDoRegistro(), backups: backupsFeitos() };
+        await mudarStatus(status);
+        recusado(acao(), motivo);
+        expect(await familia()).toEqual({ ...depois, status });
+        expect({ registro: linhasDoRegistro(), backups: backupsFeitos() }).toEqual(antes);
+      };
+
+      expect(trocar(queda('# passo 6:')).sinal).toBe('SIGKILL');
+      await recusa(trocar, trocada);
+      await mudarStatus('blocked');
+      expect(trocar().code).toBe(0);
+      await recusa(trocar, trocada);
+
+      await mudarStatus(anterior);
+      expect(voltar(queda('# passo 6:')).sinal).toBe('SIGKILL');
+      await recusa(voltar, original);
+      await mudarStatus('blocked');
+      expect(voltar().code).toBe(0);
+      await recusa(voltar, original);
+    });
+
+    it.each(['active', 'blocked', 'deleting', 'deleted', 'provisioning'].filter((s) => s !== anterior))(
+      'o status vira "%s" no fim da troca: avisa e não mexe nele',
+      async (status) => {
+        // Com a Família "blocked" e um status anterior "active", quem segura é o pedido de exclusão.
+        const sql =
+          status === 'blocked'
+            ? `insert into public.deletion_requests (kind, household_id, execute_after) values ('household', '$id', now() + interval '7 days')`
+            : `update public.households set status = '${status}' where id = '$id'`;
+        const dir = instalar({
+          ...COM_TROCA,
+          'familia-restaurar.sh': (t) =>
+            t.replace('  # passo 7:', () => `  central -c "${sql}"\n  # passo 7:`),
+        });
+        const r = trocar(dir);
+        expect(r.out).toContain(`AVISO: o status da Família não voltou para "${anterior}", está "${status}"`);
+        expect(r.code).toBe(0);
+        expect(await familia()).toEqual({ ...trocada, status });
+      },
+    );
+
+    it('troca pela metade com o central em outro banco da Família: trocar e voltar recusam', async () => {
+      const outro = `${BANCO_A}_r9`;
+      const recusa = async (acao: typeof trocar) => {
+        await central`UPDATE households SET db_name = ${outro} WHERE id = ${A}`;
+        const antes = { familia: await familia(), registro: linhasDoRegistro() };
+        recusado(acao(), 'dado_invalido');
+        expect({ familia: await familia(), registro: linhasDoRegistro() }).toEqual(antes);
+      };
+      expect(trocar(queda('# passo 5:')).sinal).toBe('SIGKILL');
+      await recusa(trocar);
+      await recusa(voltar);
+
+      await central`UPDATE households SET db_name = ${BANCO_A} WHERE id = ${A}`;
+      expect(trocar().code).toBe(0);
+      expect(voltar(queda('# passo 5:')).sinal).toBe('SIGKILL');
+      await recusa(voltar);
+    });
+
+    it('sinal ao terminar uma troca que já valeu: termina', async () => {
+      const comSinal = instalar({
+        ...COM_TROCA,
+        'familia-restaurar.sh': (t) => t.replace('  # passo 7:', '  kill -TERM $$$$; kill -INT $$$$\n$&'),
+      });
+      expect(trocar(queda('# passo 6:')).sinal).toBe('SIGKILL');
+      expect(trocar(comSinal).code).toBe(0);
+      expect(await familia()).toEqual(trocada);
+      expect(linhasDoRegistro()).toEqual([TROCA]);
+
+      expect(voltar(queda('# passo 6:')).sinal).toBe('SIGKILL');
+      expect(voltar(comSinal).code).toBe(0);
+      expect(await familia()).toEqual(original);
+      expect(linhasDoRegistro()).toEqual([TROCA, VOLTA]);
+    });
+
     it('sinal logo depois da troca no central: termina', async () => {
       const dir = instalar({
         ...COM_TROCA,

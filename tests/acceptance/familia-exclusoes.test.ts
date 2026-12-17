@@ -202,6 +202,15 @@ describe.each(SHELLS.map((s) => [s.join(' '), s] as const))('lista de exclusões
     expect(soDrive.ler(shell, '', { VISTA: A })).toBe('erro=lista_local_indisponivel\n');
   });
 
+  it('nessa procura, maiúsculas e minúsculas são iguais, e uma busca que falha conta como vista', () => {
+    const id = 'abcdefab-cdef-4abc-8def-abcdefabcdef';
+    const s = sandbox({ local: `${linha(id.toUpperCase())}\n`, drive: `${linha(B)}\n` });
+    expect(s.ler(shell, '', { VISTA: id })).toBe('erro=lista_invalida\nvista\n');
+    expect(s.ler(shell, '', { VISTA: A })).toBe('erro=lista_invalida\n');
+    const semBusca = { FALSO: 'grep() { return 137; }' };
+    expect(s.ler(shell, '', { VISTA: A, ...semBusca })).toBe('erro=lista_invalida\nvista\n');
+  });
+
   it('dois arquivos com o mesmo nome no Drive: recusa', () => {
     const s = sandbox({ local: `${linha(A)}\n`, drive: `${linha(A)}\n` });
     expect(s.ler(shell, '', { DOBRADO: '1' })).toBe('erro=lista_invalida\n');
