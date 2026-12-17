@@ -9,6 +9,7 @@
 import { createHash, createHmac, pbkdf2Sync, randomBytes, timingSafeEqual } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import postgres from 'postgres';
+import { sanitizeDatabaseUrl } from './database-url';
 
 export const ROLES = {
   app: 'finah_app',
@@ -46,7 +47,7 @@ function requireEnv(env: Record<string, string | undefined>, name: string): stri
 
 export function rolesConfigFromEnv(env: Record<string, string | undefined> = process.env): RolesConfig {
   return {
-    databaseUrl: requireEnv(env, 'DATABASE_URL'),
+    databaseUrl: sanitizeDatabaseUrl(requireEnv(env, 'DATABASE_URL')),
     appPassword: requireEnv(env, 'FINAH_APP_DB_PASSWORD'),
     provisionerPassword: requireEnv(env, 'FINAH_PROVISIONER_DB_PASSWORD'),
   };

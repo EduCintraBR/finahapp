@@ -48,6 +48,22 @@ describe('rolesConfigFromEnv', () => {
     },
   );
 
+  it('limpa a DATABASE_URL: tira parâmetro desconhecido e mantém sslmode (EDU-139)', () => {
+    const DATABASE_URL = `${validEnv.DATABASE_URL}?sslmode=require&foo=bar#x`;
+    expect(rolesConfigFromEnv({ ...validEnv, DATABASE_URL }).databaseUrl).toBe(
+      `${validEnv.DATABASE_URL}?sslmode=require`,
+    );
+  });
+
+  it.each(['?dbname=outro', '?user=outro', '?password=outra', '?options=-c%20role%3Doutro'])(
+    'recusa %s na DATABASE_URL, sem vazar a senha (EDU-139)',
+    (qs) => {
+      const env = { ...validEnv, DATABASE_URL: `${validEnv.DATABASE_URL}${qs}` };
+      // Mensagem exata: não traz a URL nem a senha.
+      expect(() => rolesConfigFromEnv(env)).toThrow(/^Parâmetro de conexão não permitido na URL do banco\.$/);
+    },
+  );
+
   it('recusa caractere NUL em senha', () => {
     expect(() => rolesConfigFromEnv({ ...validEnv, FINAH_APP_DB_PASSWORD: 'abc\0def' })).toThrow(
       /FINAH_APP_DB_PASSWORD/,

@@ -1,6 +1,7 @@
 import { drizzle, type PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
 import postgres from 'postgres';
+import { sanitizeDatabaseUrl } from './database-url';
 import * as schema from './schema';
 
 export type Schema = typeof schema;
@@ -9,7 +10,7 @@ export type DB = PostgresJsDatabase<Schema>;
 export type AnyDB = PgDatabase<PgQueryResultHKT, Schema>;
 
 export function createDb(url: string, options: postgres.Options<Record<string, never>> = {}) {
-  const client = postgres(url, { max: 10, onnotice: () => {}, ...options });
+  const client = postgres(sanitizeDatabaseUrl(url), { max: 10, onnotice: () => {}, ...options });
   return { db: drizzle(client, { schema }), client };
 }
 
