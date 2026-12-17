@@ -182,11 +182,18 @@ export async function seed(db: AnyDB, config: SeedConfig, central?: SeedCentralO
       const [existing] = await tx.select({ id: users.id }).from(users).where(eq(users.email, u.email));
       let id: string;
       if (existing) {
-        await tx.update(users).set(values).where(eq(users.id, existing.id));
+        // EDU-162: o seed deixa o tour como visto (senão ele abriria por cima de todos os e2e); mantém a data que já houver
+        await tx
+          .update(users)
+          .set({ ...values, tourVistoEm: sql`coalesce(${users.tourVistoEm}, now())` })
+          .where(eq(users.id, existing.id));
         id = existing.id;
         report.usersUpdated++;
       } else {
-        const [created] = await tx.insert(users).values(values).returning({ id: users.id });
+        const [created] = await tx
+          .insert(users)
+          .values({ ...values, tourVistoEm: new Date() })
+          .returning({ id: users.id });
         id = created!.id;
         await tx.insert(auditLog).values({
           entity: 'users',
