@@ -310,6 +310,15 @@ export async function refreshSuggestions(ctx: ServiceCtx, batchId: string) {
   });
 }
 
+/** Ação em lote com lote inexistente, ou do outro tipo, é erro: "nada a fazer" pareceria que deu certo. */
+export async function assertBatch(db: AnyDB, batchId: string, kind: 'CARD_STATEMENT' | 'BANK_STATEMENT') {
+  const [b] = await db
+    .select({ kind: importBatches.kind })
+    .from(importBatches)
+    .where(eq(importBatches.id, batchId));
+  if (b?.kind !== kind) throw new UserError('Importação não encontrada.');
+}
+
 export async function closeIfDone(tx: Tx, batchId: string) {
   const [left] = await tx
     .select({ n: sql<number>`count(*)::int` })
@@ -403,6 +412,8 @@ export async function ignoreLine(ctx: ServiceCtx, lineId: string) {
 /**
  * Ignora várias linhas de uma vez (qualquer tipo de lote). SELECTED: as marcadas. EXCEPT: todas as pendentes
  * menos as marcadas (cartão adicional: a fatura é do titular e quase tudo nela não é do casal).
+ * Com uma linha marcada que não é do lote, não ignora nada: no EXCEPT, ela deixaria ignorar a que a pessoa quis manter.
+ * Linha do lote que já foi revisada (aba antiga) não é erro.
  */
 export async function ignoreLines(
   ctx: ServiceCtx,
@@ -415,11 +426,18 @@ export async function ignoreLines(
     const chosen = new Set(input.lineIds);
     if (input.mode === 'SELECTED' && chosen.size === 0)
       throw new UserError('Marque as linhas que quer ignorar.');
-    const pending = await tx
-      .select({ id: importLines.id })
+    const lines = await tx
+      .select({ id: importLines.id, status: importLines.status })
       .from(importLines)
-      .where(and(eq(importLines.batchId, batchId), eq(importLines.status, 'PENDING_REVIEW')));
-    const targets = pending.filter((l) => (input.mode === 'SELECTED' ? chosen.has(l.id) : !chosen.has(l.id)));
+      .where(eq(importLines.batchId, batchId));
+    const ofBatch = new Set(lines.map((l) => l.id));
+    if (input.lineIds.some((lineId) => !ofBatch.has(lineId)))
+      throw new UserError(
+        'Uma das linhas marcadas não faz parte desta importação. Nada foi ignorado. Recarregue a página e marque de novo.',
+      );
+    const targets = lines.filter(
+      (l) => l.status === 'PENDING_REVIEW' && chosen.has(l.id) === (input.mode === 'SELECTED'),
+    );
     if (targets.length === 0) throw new UserError('Nenhuma linha pendente para ignorar.');
     await tx
       .update(importLines)
@@ -688,6 +706,7 @@ function otherInvoiceMessage(
 
 /** Aceita todas as sugestões pendentes do lote. */
 export async function acceptAllSuggestions(ctx: ServiceCtx, batchId: string): Promise<number> {
+  await assertBatch(ctx.db, batchId, 'CARD_STATEMENT');
   const pending = await ctx.db
     .select({ id: importLines.id })
     .from(importLines)
@@ -712,6 +731,7 @@ export type BatchCreateResult = {
  * Pula a "Parcela 1/N" (precisa do total confirmado, D36) e os créditos.
  */
 export async function createAllNew(ctx: ServiceCtx, batchId: string): Promise<BatchCreateResult> {
+  await assertBatch(ctx.db, batchId, 'CARD_STATEMENT');
   const [fallback] = await ctx.db
     .select({ id: categories.id })
     .from(categories)
