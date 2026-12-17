@@ -44,11 +44,11 @@ export async function fillPassword(page: Page, user: { email: string; password: 
   await page.getByRole('button', { name: 'Continuar' }).click();
 }
 
-/** Entra com senha + 2º fator e espera a home. */
+/** Entra com senha + 2º fator e espera a home (`heading`: a Família nova cai em "Vamos começar"). */
 export async function login(
   page: Page,
   user: { email: string; password: string },
-  opts: { goto?: boolean } = {},
+  opts: { goto?: boolean; heading?: string } = {},
 ) {
   if (opts.goto !== false) await page.goto('/login');
   await fillPassword(page, user);
@@ -64,5 +64,5 @@ export async function login(
     await code.fill(nextRecoveryCode());
     await page.getByRole('button', { name: 'Entrar' }).click();
   }
-  await expect(page.getByRole('heading', { name: 'Início', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: opts.heading ?? 'Início', exact: true })).toBeVisible();
 }
