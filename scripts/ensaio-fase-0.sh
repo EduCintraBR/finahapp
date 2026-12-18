@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Ensaio da fase 0 (EDU-79 / F0-E) numa cópia do último dump em projeto Compose separado.
+# Ensaio da fase 0 (EDU-79 / F0-E) numa cópia do dump indicado em --dump, em projeto Compose separado.
 # Roda na VPS como root (acesso dos agentes é lista fechada). Nunca toca na produção nem no Drive.
 #
 # Partidas aceitas, descobertas pelo estado real do banco e dos contêineres depois do passo 1 (nunca por opção):
@@ -9,7 +9,7 @@
 #
 # Etapas:
 #   0. Trava contra produção (para antes de qualquer escrita se apontar para o projeto real)
-#   1. Sobe versão atual com cópia do último dump e mede contagens + hash dos totais
+#   1. Sobe versão atual com cópia do dump indicado e mede contagens + hash dos totais
 #   2. Aplica fase 0, confere igualdade e coleta as provas da Cibersecurity (seção 5)
 #   3. Login com 2FA, DML de lançamento/importação como finah_app, geração diária, backup local e ensaio
 #   4. Volta só a imagem anterior com Compose novo: migrate exit 0, marca da guarda, mede tempo e roda smoke
@@ -52,12 +52,12 @@ WAIT_SLEEP="${WAIT_SLEEP:-2}"
 
 usage() {
   cat <<'EOF'
-Uso: sudo bash scripts/ensaio-fase-0.sh --new-dir <pasta-fase-0> [opções]
+Uso: sudo bash scripts/ensaio-fase-0.sh --new-dir <pasta-fase-0> --dump <arquivo> [opções]
 
 Opções:
   --prod-dir <dir>       Pasta da produção, somente leitura (padrão: /opt/finah)
   --new-dir <dir>        Pasta com o código/Compose da fase 0 (obrigatório)
-  --dump <arquivo>       Dump de origem, somente leitura (padrão: último .dump em <prod-dir>/backups/daily)
+  --dump <arquivo>       Dump de origem, somente leitura (obrigatório: o script nunca escolhe sozinho)
   --old-image <img:tag>  Imagem da versão atual (padrão: finah:local)
   --new-image <img:tag>  Imagem da fase 0 (se vazia, constrói de --new-dir como <project>-app:new)
   --project <nome>       Projeto Compose isolado (padrão: finah-ensaio-f0)
@@ -265,10 +265,9 @@ guard_not_production() {
     block "porta colide com DB_PORT da produção"
   fi
 
-  if [ -z "$DUMP_FILE" ]; then
-    DUMP_FILE="$(ls -1t "$PROD_DIR/backups/daily"/finah-*.dump 2>/dev/null | head -n 1 || true)"
-  fi
-  [ -n "$DUMP_FILE" ] && [ -f "$DUMP_FILE" ] && [ -r "$DUMP_FILE" ] \
+  # Sem padrão: a pasta das cópias muda com a versão, e escolher sozinho usaria uma cópia antiga sem avisar.
+  [ -n "$DUMP_FILE" ] || block "informe --dump <arquivo> com a cópia a ensaiar; o script não escolhe sozinho"
+  [ -f "$DUMP_FILE" ] && [ -r "$DUMP_FILE" ] \
     || block "dump de origem não encontrado ou ilegível"
 
   if [ "$SKIP_BUILD" = 1 ] && [ -z "$NEW_IMAGE" ]; then
