@@ -504,12 +504,14 @@ exit "\${CODIGO_BACKUP:-0}"
       expect(await restaurados()).toEqual([]);
     });
 
-    it('função no dump: recusa, mesmo sem retrato e mesmo usada só em gatilho', async () => {
+    it('função no dump: recusa, mesmo sem retrato, usada só em gatilho ou sem uso na fila', async () => {
       const funcoes = [
         `CREATE FUNCTION public.vinda_do_dump(uuid) RETURNS uuid LANGUAGE sql IMMUTABLE AS $f$ SELECT $1 $f$;
          CREATE INDEX ON public.users (public.vinda_do_dump(id));`,
         `CREATE FUNCTION public.vinda_do_dump() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RETURN NEW; END $f$;
          CREATE TRIGGER g BEFORE UPDATE ON public.users FOR EACH ROW EXECUTE FUNCTION public.vinda_do_dump();`,
+        // Passaria na regra do banco principal.
+        `CREATE FUNCTION pgboss.vinda_do_dump() RETURNS int LANGUAGE sql AS $f$ SELECT 1 $f$;`,
       ];
       for (const [i, sql] of funcoes.entries()) {
         const dump = await dumpAlterado(sql, `2026120${4 + i}-030000`);

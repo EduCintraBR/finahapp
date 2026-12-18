@@ -7,6 +7,7 @@ import { type ChildProcess, execFileSync, spawn, spawnSync } from 'node:child_pr
 import { createHash, randomBytes } from 'node:crypto';
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -77,31 +78,49 @@ const SENHAS = {
 const PAPEL = /^finah_restauracao_[0-9a-f]{16}$/;
 const FAMILIA_ID = '11111111-1111-4111-8111-111111111111';
 
-/** Uma função do dump usada em cada lugar fora de gatilho. O nome dela nunca pode aparecer na saída. */
+/**
+ * Uma função do dump usada em cada lugar fora de gatilho. Fica no schema da fila, para só o uso dela ser o motivo da
+ * recusa. O nome dela nunca pode aparecer na saída.
+ */
 const FUNCAO =
-  'CREATE FUNCTION public.vinda_do_dump(int) RETURNS int LANGUAGE sql IMMUTABLE AS $f$ SELECT $1 $f$;';
+  'CREATE SCHEMA pgboss; CREATE FUNCTION pgboss.vinda_do_dump(int) RETURNS int LANGUAGE sql IMMUTABLE AS $f$ SELECT $1 $f$;';
 const USOS: [string, string][] = [
-  ['índice', 'CREATE INDEX ON public.t (public.vinda_do_dump(x));'],
-  ['índice parcial', 'CREATE INDEX ON public.t (x) WHERE public.vinda_do_dump(x) > 0;'],
-  ['estatística', 'CREATE STATISTICS public.s ON (public.vinda_do_dump(x)), x FROM public.t;'],
+  ['índice', 'CREATE INDEX ON public.t (pgboss.vinda_do_dump(x));'],
+  ['índice parcial', 'CREATE INDEX ON public.t (x) WHERE pgboss.vinda_do_dump(x) > 0;'],
+  ['estatística', 'CREATE STATISTICS public.s ON (pgboss.vinda_do_dump(x)), x FROM public.t;'],
   [
     'coluna gerada',
-    'ALTER TABLE public.t ADD COLUMN g int GENERATED ALWAYS AS (public.vinda_do_dump(x)) STORED;',
+    'ALTER TABLE public.t ADD COLUMN g int GENERATED ALWAYS AS (pgboss.vinda_do_dump(x)) STORED;',
   ],
-  ['CHECK', 'ALTER TABLE public.t ADD CHECK (public.vinda_do_dump(x) > 0);'],
-  ['valor padrão', 'ALTER TABLE public.t ALTER COLUMN x SET DEFAULT public.vinda_do_dump(1);'],
-  ['domínio', 'CREATE DOMAIN public.d AS int CHECK (public.vinda_do_dump(VALUE) > 0);'],
-  ['política', 'CREATE POLICY p ON public.t USING (public.vinda_do_dump(x) > 0);'],
-  ['view', 'CREATE VIEW public.v AS SELECT public.vinda_do_dump(x) AS x FROM public.t;'],
-  ['operador', 'CREATE OPERATOR public.@@@ (FUNCTION = public.vinda_do_dump, RIGHTARG = int);'],
+  ['CHECK', 'ALTER TABLE public.t ADD CHECK (pgboss.vinda_do_dump(x) > 0);'],
+  ['valor padrão', 'ALTER TABLE public.t ALTER COLUMN x SET DEFAULT pgboss.vinda_do_dump(1);'],
+  ['domínio', 'CREATE DOMAIN public.d AS int CHECK (pgboss.vinda_do_dump(VALUE) > 0);'],
+  ['política', 'CREATE POLICY p ON public.t USING (pgboss.vinda_do_dump(x) > 0);'],
+  ['view', 'CREATE VIEW public.v AS SELECT pgboss.vinda_do_dump(x) AS x FROM public.t;'],
+  ['operador', 'CREATE OPERATOR public.@@@ (FUNCTION = pgboss.vinda_do_dump, RIGHTARG = int);'],
   [
     'tipo faixa',
-    `CREATE FUNCTION public.distancia(int, int) RETURNS float8 LANGUAGE sql IMMUTABLE AS $f$ SELECT ($1 - $2)::float8 $f$;
-     CREATE TYPE public.faixa AS RANGE (subtype = int, subtype_diff = public.distancia);`,
+    `CREATE FUNCTION pgboss.distancia(int, int) RETURNS float8 LANGUAGE sql IMMUTABLE AS $f$ SELECT ($1 - $2)::float8 $f$;
+     CREATE TYPE public.faixa AS RANGE (subtype = int, subtype_diff = pgboss.distancia);`,
   ],
 ];
-const SO_GATILHO = `CREATE FUNCTION public.vinda_do_dump() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RETURN NEW; END $f$;
-  CREATE TRIGGER g BEFORE UPDATE ON public.t FOR EACH ROW EXECUTE FUNCTION public.vinda_do_dump();`;
+
+const GATILHO = (schema: string, opcao = '') =>
+  `CREATE SCHEMA IF NOT EXISTS ${schema};
+   CREATE FUNCTION ${schema}.vinda_do_dump() RETURNS trigger LANGUAGE plpgsql ${opcao} AS $f$ BEGIN RETURN NEW; END $f$;
+   CREATE TRIGGER g BEFORE UPDATE ON public.t FOR EACH ROW EXECUTE FUNCTION ${schema}.vinda_do_dump();`;
+const SOLTA = (schema: string, opcao = '') =>
+  `CREATE SCHEMA IF NOT EXISTS ${schema};
+   CREATE FUNCTION ${schema}.vinda_do_dump(int) RETURNS int LANGUAGE sql ${opcao} AS $f$ SELECT $1 $f$;`;
+/** [caso, o que o dump traz, passa no banco principal, passa no central]. Na Família, nenhum passa. */
+const REGRAS: [string, string, boolean, boolean][] = [
+  ['função sem uso na fila', SOLTA('pgboss'), true, true],
+  ['função SECURITY DEFINER sem uso na fila', SOLTA('pgboss', 'SECURITY DEFINER'), false, false],
+  ['função sem uso em public', SOLTA('public'), false, false],
+  ['gatilho com função de public', GATILHO('public'), false, true],
+  ['gatilho com função da fila', GATILHO('pgboss'), false, true],
+  ['gatilho com função SECURITY DEFINER', GATILHO('public', 'SECURITY DEFINER'), false, false],
+];
 
 const base = new URL(BASE_URL);
 const urlDe = (banco: string, usuario = base.username, senha = base.password) => {
@@ -560,28 +579,49 @@ SELECT format('REVOKE ALL ON DATABASE ${DESTINO} FROM %I', pg_get_userbyid(datdb
     await recusadoPelaFuncao(rodar('restore.sh', ['--sem-retrato', dump, DESTINO]));
   });
 
-  it('função do dump usada só em gatilho: recusa na Família e passa nos outros', async () => {
-    const dump = await dumpComFuncao(SO_GATILHO);
-    for (const opcao of [[], ['--sem-retrato']])
-      await recusadoPelaFuncao(rodar('restore.sh', [...opcao, '--alvo', FAMILIA_ID, dump, DESTINO]));
-    // Sem --alvo, a pasta do arquivo já diz que é de uma Família.
-    const pasta = path.join(raiz, 'households', FAMILIA_ID, 'daily');
-    mkdirSync(pasta, { recursive: true });
-    const naPasta = path.join(pasta, path.basename(dump));
-    for (const de of [dump, dump.replace('.dump', '.retrato')])
-      writeFileSync(path.join(pasta, path.basename(de)), readFileSync(de));
-    await recusadoPelaFuncao(rodar('restore.sh', [naPasta, DESTINO]));
-    rmSync(path.join(raiz, 'households'), { recursive: true });
-
-    for (const alvo of [['--alvo', 'central'], ['--alvo', 'legado'], []]) {
-      const r = rodar('restore.sh', [...alvo, dump, DESTINO]);
-      expect(r.out).toContain('igual ao retrato do backup');
+  it.each(REGRAS)('%s: cada tipo de banco segue a sua regra', async (_caso, sql, principal, central) => {
+    const dump = await dumpComFuncao(sql);
+    // O mesmo dump com o nome do banco principal.
+    const doPrincipal = path.join(raiz, `${FAMILIA}-20261213-030000.dump`);
+    for (const ext of ['.dump', '.retrato'])
+      copyFileSync(dump.replace('.dump', ext), doPrincipal.replace('.dump', ext));
+    const casos: [string[], boolean][] = [
+      [['--alvo', FAMILIA_ID, dump], false],
+      [['--sem-retrato', '--alvo', FAMILIA_ID, dump], false],
+      [['--alvo', FAMILIA_ID, doPrincipal], principal],
+      [['--alvo', 'legado', doPrincipal], principal],
+      [['--alvo', 'legado', dump], principal],
+      [['--sem-retrato', '--alvo', 'legado', dump], principal],
+      [['--alvo', 'central', dump], central],
+      [[dump], central],
+    ];
+    for (const [args, passa] of casos) {
+      const r = rodar('restore.sh', [...args, DESTINO]);
+      if (!passa) {
+        await recusadoPelaFuncao(r);
+        continue;
+      }
+      expect(r.out).toContain('ok: banco');
       expect(r.code).toBe(0);
       await apagarBanco(DESTINO);
     }
   });
 
-  it.each(['sem_funcoes', 'so_gatilhos'])(
+  it.each([
+    ['de uma Família', path.join('households', FAMILIA_ID, 'daily'), SOLTA('pgboss')],
+    ['do banco principal', 'daily', GATILHO('public')],
+  ])('sem --alvo, a pasta do arquivo já diz que o dump é %s', async (_tipo, subpasta, sql) => {
+    const dump = await dumpComFuncao(sql);
+    const pasta = path.join(raiz, subpasta);
+    mkdirSync(pasta, { recursive: true });
+    const naPasta = path.join(pasta, path.basename(dump));
+    for (const ext of ['.dump', '.retrato'])
+      copyFileSync(dump.replace('.dump', ext), naPasta.replace('.dump', ext));
+    await recusadoPelaFuncao(rodar('restore.sh', [naPasta, DESTINO]));
+    rmSync(path.join(raiz, subpasta.split(path.sep)[0]!), { recursive: true });
+  });
+
+  it.each(['sem_funcoes', 'so_fila', 'so_gatilhos'])(
     'a recusa acontece antes de a entrega valer (%s): tudo continua com o papel temporário',
     async (regra) => {
       const dump = await dumpComFuncao(FUNCAO + USOS[0]![1]);
@@ -619,7 +659,7 @@ descartar_papel
     expect(original.split('pg_catalog.pg_proc p')).toHaveLength(2);
     writeFileSync(arquivo, original.replace('pg_catalog.pg_proc p', 'pg_catalog.pg_proc_que_nao_existe p'));
     try {
-      for (const alvo of [['--alvo', FAMILIA_ID], []]) {
+      for (const alvo of [['--alvo', FAMILIA_ID], ['--alvo', 'legado'], []]) {
         const r = rodar('restore.sh', [...alvo, dumpFamilia, DESTINO]);
         expect(r.out).toContain('não consegui passar o banco');
         expect(r.out).not.toContain('funcao_no_dump');
