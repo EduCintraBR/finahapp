@@ -27,6 +27,7 @@ import {
 import * as centralSchema from '@/db/central-schema';
 import { runCentralStep } from '@/db/central-setup';
 import * as familySchema from '@/db/schema';
+import { EXPECTED_SCHEMA_VERSION } from '@/db/schema-version';
 import { applyRoles, ROLES } from '@/db/roles';
 import { seed, seedConfigFromEnv, seedHousehold } from '@/db/seed';
 import { changePassword, logoutEverywhere, regenerateRecoveryCodes } from '@/server/auth/account-security';
@@ -1015,9 +1016,12 @@ describe('banco central e permissões C1 (EDU-80)', () => {
       const logs: string[] = [];
       try {
         await central`
-          INSERT INTO households (id, db_name, status) VALUES (${missingId}, 'hh_edu85_nao_existe', 'active')
+          INSERT INTO households (id, db_name, status, schema_version)
+          VALUES (${missingId}, 'hh_edu85_nao_existe', 'active', ${EXPECTED_SCHEMA_VERSION})
         `;
-        await central`UPDATE households SET status = 'blocked' WHERE id = ${householdId}`;
+        await central`
+          UPDATE households SET status = 'blocked', schema_version = ${EXPECTED_SCHEMA_VERSION}
+           WHERE id = ${householdId}`;
         const runs = await forEachHousehold({
           households: [{ householdId: missingId }, { householdId }],
           reload: (id) => readWorkerHousehold(centralAsApp, id),
@@ -1039,7 +1043,7 @@ describe('banco central e permissões C1 (EDU-80)', () => {
         expect(logs[0]).not.toContain(APP_PASS);
       } finally {
         await central`DELETE FROM households WHERE id = ${missingId}`;
-        await central`UPDATE households SET status = 'active' WHERE id = ${householdId}`;
+        await central`UPDATE households SET status = 'active', schema_version = NULL WHERE id = ${householdId}`;
       }
     });
   });

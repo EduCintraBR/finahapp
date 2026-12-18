@@ -1,7 +1,11 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { AnyDB } from '@/db/client';
 import postgres from 'postgres';
 import { HOUSEHOLD_IDLE_TIMEOUT_S } from '@/db/household-db';
+import { EXPECTED_SCHEMA_VERSION } from '@/db/schema-version';
 import {
   forEachHousehold as forEachHouseholdRaw,
   type ForEachHouseholdOptions,
@@ -10,6 +14,7 @@ import {
   type WorkerHousehold,
   type WorkerPool,
 } from './household-dbs';
+import { runGenerationJob } from './jobs-status';
 
 const A = '00000000-0000-4000-8000-00000000000a';
 const B = '00000000-0000-4000-8000-00000000000b';
@@ -34,11 +39,12 @@ function fakeOpen(opts: { currentDb?: (dbName: string) => string } = {}) {
   return { open, opened, ended };
 }
 
-const hh = (householdId: string, dbName: string, status = 'active'): WorkerHousehold => ({
-  householdId,
-  dbName,
-  status,
-});
+const hh = (
+  householdId: string,
+  dbName: string,
+  status = 'active',
+  schemaVersion: string | null = EXPECTED_SCHEMA_VERSION,
+): WorkerHousehold => ({ householdId, dbName, status, schemaVersion });
 
 /** `reload` padrão: o central devolve a mesma linha da lista. */
 const forEachHousehold = <T>(
@@ -216,6 +222,77 @@ describe('forEachHousehold (EDU-85, H3/H4)', () => {
       `[worker] Família ${A} pulada: status deleting`,
       `[worker] Família ${B} pulada: não existe mais`,
     ]);
+  });
+
+  it.each([
+    ['sem versão', 'active', null],
+    ['atrás', 'active', '0000_versao_antiga'],
+    ['à frente', 'active', '9999_versao_futura'],
+    ['bloqueada e atrás', 'blocked', '0000_versao_antiga'],
+  ])(
+    'em manutenção (%s): não abre o banco, conta como falha e a seguinte gera',
+    async (_name, status, version) => {
+      const fake = fakeOpen();
+      const lines: string[] = [];
+      const results = await forEachHousehold({
+        households: [hh(A, 'hh_aaaaaaaaaaaa', status, version), hh(B, 'hh_bbbbbbbbbbbb', 'blocked')],
+        baseUrl: BASE,
+        open: fake.open,
+        log: (l) => lines.push(l),
+        run: async (db) => String(db),
+      });
+      expect(results).toEqual([
+        { householdId: A, ok: false },
+        { householdId: B, ok: true, value: 'hh_bbbbbbbbbbbb' },
+      ]);
+      expect(fake.opened.map((u) => new URL(u).pathname)).toEqual(['/hh_bbbbbbbbbbbb']);
+      // Sem versão nem nome do banco no log.
+      expect(lines).toEqual([`[worker] Família ${A} em manutenção: pulada`]);
+    },
+  );
+
+  it('em dia na lista e atrás na releitura: vale a releitura, não abre', async () => {
+    const fake = fakeOpen();
+    const results = await forEachHousehold({
+      households: [hh(A, 'hh_aaaaaaaaaaaa')],
+      reload: async (id) => hh(id, 'hh_aaaaaaaaaaaa', 'active', '0000_versao_antiga'),
+      baseUrl: BASE,
+      open: fake.open,
+      log: () => {},
+      run: async () => 'rodou',
+    });
+    expect(results).toEqual([{ householdId: A, ok: false }]);
+    expect(fake.opened).toEqual([]);
+  });
+
+  it('no status da geração, Família em manutenção é 1 erro em cada gerador e a outra é contada', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'finah-household-dbs-'));
+    try {
+      const status = await runGenerationJob({
+        runAll: () =>
+          forEachHousehold({
+            households: [hh(A, 'hh_aaaaaaaaaaaa', 'active', null), hh(B, 'hh_bbbbbbbbbbbb')],
+            baseUrl: BASE,
+            open: fakeOpen().open,
+            log: () => {},
+            run: async () => ({
+              recurring: { ok: true, created: 3, failed: 0 },
+              benefits: { ok: true, created: 1, failed: 0 },
+            }),
+          }),
+        statusFile: join(dir, 'worker-jobs.json'),
+        now: () => 1_765_000_000_000,
+        log: () => {},
+        error: () => {},
+      });
+      expect(status).toEqual({
+        timestamp: 1_765_000_000,
+        recurring: { ok: false, created: 3, failed: 1 },
+        benefits: { ok: false, created: 1, failed: 1 },
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it('releitura que falha ou pool que não fecha não param a Família seguinte', async () => {

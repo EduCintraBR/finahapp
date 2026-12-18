@@ -8,6 +8,8 @@
  * - Uma Família por vez, pool de 1 conexão, sempre com o usuário da URL base (`finah_app`); a URL troca só o caminho.
  * - A linha da Família é relida no central logo antes de abrir: a que saiu de `active`/`blocked` no meio da rodada não
  *   abre.
+ * - Versão do esquema conferida na linha relida, antes de abrir: Família em manutenção (versão nula, atrás ou à
+ *   frente da que esta imagem espera) é pulada e conta como falha, para a geração do dia não sumir calada.
  * - Antes de rodar: nome do banco validado (C3) e `current_database()` conferido. O pool fecha no `finally`.
  * - Erro numa Família não para as outras; o log leva só o id da Família e o código do erro.
  */
@@ -19,6 +21,7 @@ import type { AnyCentralDB } from '@/db/central-client';
 import { households } from '@/db/central-schema';
 import type { AnyDB } from '@/db/client';
 import * as schema from '@/db/schema';
+import { householdNeedsMaintenance } from '@/db/schema-version';
 import { errorCode } from '@/server/error-code';
 
 export const WORKER_HOUSEHOLD_STATUSES = ['active', 'blocked'] as const;
@@ -37,12 +40,18 @@ export const WORKER_POOL_OPTIONS = {
   connection: { statement_timeout: 60_000 },
 } as const;
 
-export type WorkerHousehold = { householdId: string; dbName: string; status: string };
+export type WorkerHousehold = {
+  householdId: string;
+  dbName: string;
+  status: string;
+  schemaVersion: string | null;
+};
 
 const HOUSEHOLD_COLUMNS = {
   householdId: households.id,
   dbName: households.dbName,
   status: households.status,
+  schemaVersion: households.schemaVersion,
 };
 
 /** Famílias em que o worker roda, em ordem fixa. Leitura no central como `finah_app`. */
@@ -123,6 +132,11 @@ export async function forEachHousehold<T>(options: ForEachHouseholdOptions<T>): 
       if (!h || !ALLOWED.has(h.status)) {
         const status = h && /^[a-z_]{1,20}$/.test(h.status) ? h.status : 'inválido';
         log(`[worker] Família ${householdId} pulada: ${h ? `status ${status}` : 'não existe mais'}`);
+        continue;
+      }
+      if (householdNeedsMaintenance(h)) {
+        log(`[worker] Família ${householdId} em manutenção: pulada`);
+        results.push({ householdId, ok: false });
         continue;
       }
       if (!isHouseholdDatabaseName(h.dbName)) {
