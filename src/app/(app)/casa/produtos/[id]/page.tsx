@@ -234,7 +234,7 @@ export default async function ProductPage({ params }: PageProps<'/casa/produtos/
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-meta text-muted-foreground">
                         <Link
                           href={`/casa/lotes/${l.id}`}
-                          className="font-mono text-base font-semibold text-foreground underline decoration-rule-strong underline-offset-4 hover:decoration-foreground"
+                          className="font-mono text-base font-semibold text-foreground underline underline-offset-4 hover:decoration-2"
                         >
                           {l.code}
                         </Link>

@@ -239,7 +239,7 @@ export default async function InvoicePage({ params }: PageProps<'/cartoes/fatura
                   : 'Mudar o fechamento realoca as compras afetadas.'
               }
               variant="ghost"
-              className="-ml-2 w-auto text-muted-foreground underline decoration-rule-strong underline-offset-4"
+              className="-ml-2 w-auto text-muted-foreground underline underline-offset-4"
             >
               <InvoiceDatesForm
                 invoiceId={invoiceId}

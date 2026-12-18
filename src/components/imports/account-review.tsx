@@ -90,7 +90,7 @@ export function AccountReview({
         {pending.length > 0 && <RefreshSuggestionsButton batchId={r.batch.id} kind="BANK_STATEMENT" />}
         <Link
           href="/lancamentos"
-          className="inline-flex min-h-11 items-center text-sm font-medium text-foreground underline decoration-rule-strong underline-offset-4 hover:decoration-foreground"
+          className="inline-flex min-h-11 items-center text-sm font-medium text-foreground underline underline-offset-4 hover:decoration-2"
         >
           Ver os lançamentos
         </Link>
@@ -152,7 +152,7 @@ export function AccountReview({
                   {l.result && (
                     <Link
                       href={l.result.href}
-                      className="-my-2.5 inline-flex min-h-11 max-w-full items-center text-foreground underline decoration-rule-strong underline-offset-4 hover:decoration-foreground"
+                      className="-my-2.5 inline-flex min-h-11 max-w-full items-center text-foreground underline underline-offset-4 hover:decoration-2"
                     >
                       <span className="truncate">{l.result.label}</span>
                     </Link>

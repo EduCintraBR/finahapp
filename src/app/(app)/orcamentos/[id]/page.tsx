@@ -69,7 +69,7 @@ export default async function BudgetPage({ params, searchParams }: PageProps<'/o
 
         <Link
           href={spendHref}
-          className="-ml-2 inline-flex min-h-11 items-center rounded-md px-2 text-sm font-semibold underline decoration-rule-strong underline-offset-4 transition-[background-color] duration-120 ease-concreto hover:bg-accent"
+          className="-ml-2 inline-flex min-h-11 items-center rounded-md px-2 text-sm font-semibold underline underline-offset-4 transition-[background-color] duration-120 ease-concreto hover:bg-accent"
         >
           Ver os gastos do mês
         </Link>

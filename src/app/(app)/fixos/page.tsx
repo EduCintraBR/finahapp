@@ -53,7 +53,7 @@ export default async function TemplatesPage() {
       />
       <p className="max-w-[65ch] text-sm text-muted-foreground">
         Todo mês o app cria cada conta como a pagar no dia do vencimento. Você dá baixa quando pagar.{' '}
-        <Link href="/emprestimos" className="font-medium underline decoration-rule-strong underline-offset-4">
+        <Link href="/emprestimos" className="font-medium underline underline-offset-4">
           Empréstimos parcelados ficam em Empréstimos.
         </Link>
       </p>
