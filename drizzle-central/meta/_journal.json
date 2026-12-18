@@ -29,6 +29,13 @@
       "when": 1797218755583,
       "tag": "0003_account_audit_and_close_backfill",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797610794383,
+      "tag": "0004_convites_e_criacao_familia",
+      "breakpoints": true
     }
   ]
 }
