@@ -74,8 +74,13 @@ esac`,
   pg_dump:
     '[ -z "${DUMP_FAILS:-}" ] || exit 1\nfor a; do case "$a" in --file=*) echo dump > "${a#--file=}";; esac; done',
   pg_restore: '[ -z "${VALIDATION_FAILS:-}" ]',
-  // o retrato do ensaio (EDU-38) usa psql: aqui ele falha, e o backup tem que sair igual
-  psql: 'echo "psql $*" >> "$T/calls"; exit 2',
+  // o retrato do ensaio (EDU-38) usa psql: aqui ele falha, e o backup tem que sair igual;
+  // a conferência do catálogo de bancos (EDU-88) responde 0 (sem banco central neste cenário).
+  psql: `echo "psql $*" >> "$T/calls"
+case "$*" in
+  *"pg_database where datname"*) echo 0; exit 0 ;;
+  *) exit 2 ;;
+esac`,
   age: '[ -z "${AGE_FAILS:-}" ] || exit 1\nwhile [ "$1" != --output ]; do shift; done; echo cifrado > "$2"',
   rclone: 'echo rclone >> "$T/calls"; exit "${RCLONE_EXIT:-0}"',
 };
@@ -113,6 +118,7 @@ beforeEach(() => {
   const script = readFileSync('docker/backup/backup.sh', 'utf8');
   expect(script).toContain('\nDIR=/backups\n');
   writeFileSync(join(T, 'backup.sh'), script.replace('\nDIR=/backups\n', `\nDIR=${T}/backups\n`));
+  writeFileSync(join(T, 'banco-novo.sh'), readFileSync('docker/backup/banco-novo.sh', 'utf8'));
   // produção roda a "atual"; finah:previous ainda é a de um deploy mais antigo
   writeFileSync(join(T, 'images/local'), 'atual\n');
   writeFileSync(join(T, 'running'), 'atual\n');
