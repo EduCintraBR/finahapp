@@ -3,6 +3,7 @@ dist
 node_modules
 pnpm-lock.yaml
 drizzle
+drizzle-central
 # Arquivos entregues no handoff mantêm a formatação original
 src/db/schema.ts
 src/db/seed-data.ts

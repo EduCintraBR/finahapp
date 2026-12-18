@@ -104,7 +104,7 @@ Testes de navegador (Playwright, tela de celular): `docker compose up -d db` e d
 
 O seed (`pnpm db:seed`) é só para desenvolvimento e testes: ele fica fora da imagem de produção e só roda com `NODE_ENV=development` ou `NODE_ENV=test` (qualquer outro valor, inclusive vazio, é recusado). O `pnpm db:seed` usa `development` por padrão (`scripts/seed-dev.env`); um `NODE_ENV` do ambiente ou do `.env` vence esse padrão.
 
-O serviço `migrate` garante os papéis do banco (`dist/roles.mjs` com o superusuário), aplica as migrações como `finah_provisioner` e reaplica as permissões.
+O serviço `migrate` garante os papéis do banco (`dist/roles.mjs` com o superusuário), aplica as migrações como `finah_provisioner` e reaplica as permissões. Depois prepara o banco central `finah_central` (`dist/central.mjs`, EDU-80): tira o CONNECT de PUBLIC nos bancos `postgres` e `template1`, cria o central se faltar, aplica `drizzle-central/` como `finah_provisioner` e reaplica as permissões dele. Nenhum serviço usa o central ainda; se esse passo falhar, o `migrate` falha e a versão nova não entra.
 
 **Ordem da publicação** (`scripts/publicar.sh`): build, banco no ar, `migrate` com a versão anterior ainda atendendo e, só se ele sair com `0`, a troca de `app` e `worker`. Se o banco não for atualizado, a versão nova não entra. Num servidor que já está no ar, **nunca** publique com `docker compose up -d --build` puro: ele recria `app` e `worker` antes de esperar o `migrate`. A saída do `migrate` fica só no servidor, em `~/finah-migrate.log`.
 
