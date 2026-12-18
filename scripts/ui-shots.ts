@@ -20,6 +20,7 @@ import { accounts, households, memberships } from '../src/db/central-schema';
 import { createDb, type AnyDB } from '../src/db/client';
 import { benefitWallets, categories, invoices, stockCategories, transactions, users } from '../src/db/schema';
 import { seed, seedConfigFromEnv } from '../src/db/seed';
+import { EXPECTED_SCHEMA_VERSION } from '../src/db/schema-version';
 import {
   addDays,
   addMonths,
@@ -764,9 +765,12 @@ async function resetDatabase(hoje: ISODate) {
     await migrate(centralDb, { migrationsFolder: 'drizzle-central' });
     await populate(db, hoje);
     const seededUsers = await db.select().from(users).orderBy(asc(users.createdAt), asc(users.id));
-    await centralDb
-      .insert(households)
-      .values({ id: FOUNDING_HOUSEHOLD_ID, dbName: DB_NAME, status: 'active' });
+    await centralDb.insert(households).values({
+      id: FOUNDING_HOUSEHOLD_ID,
+      dbName: DB_NAME,
+      status: 'active',
+      schemaVersion: EXPECTED_SCHEMA_VERSION,
+    });
     for (const [idx, u] of seededUsers.entries()) {
       await centralDb.insert(accounts).values({
         id: u.id,

@@ -138,9 +138,16 @@ export async function seedHousehold(
   if (validName === CENTRAL_DB) {
     throw new Error('O banco da Família não pode ser o banco central.');
   }
+  // Import tardio: o módulo importa um JSON, que o carregador do Playwright (o E2E usa `seed` daqui) não aceita.
+  const { EXPECTED_SCHEMA_VERSION } = await import('./schema-version');
   const inserted = await centralDb
     .insert(households)
-    .values({ id: FOUNDING_HOUSEHOLD_ID, dbName: validName, status: 'active' })
+    .values({
+      id: FOUNDING_HOUSEHOLD_ID,
+      dbName: validName,
+      status: 'active',
+      schemaVersion: EXPECTED_SCHEMA_VERSION,
+    })
     .onConflictDoNothing({ target: households.id })
     .returning({ id: households.id });
   const [row] = await centralDb
