@@ -2,15 +2,22 @@
 # Ensaio da fase 0 (EDU-79 / F0-E) numa cópia do último dump em projeto Compose separado.
 # Roda na VPS como root (acesso dos agentes é lista fechada). Nunca toca na produção nem no Drive.
 #
+# Partidas aceitas, descobertas pelo estado real do banco e dos contêineres depois do passo 1 (nunca por opção):
+#   antes-da-fase-0  banco sem os papéis, app e worker com o superusuário
+#   fase-0           banco com os 3 papéis, app e worker com finah_app (com ou sem a migração 0013 já aplicada)
+#   Qualquer outra combinação é estado misto ou desconhecido: o ensaio reprova.
+#
 # Etapas:
 #   0. Trava contra produção (para antes de qualquer escrita se apontar para o projeto real)
 #   1. Sobe versão atual com cópia do último dump e mede contagens + hash dos totais
 #   2. Aplica fase 0, confere igualdade e coleta as provas da Cibersecurity (seção 5)
 #   3. Login com 2FA, DML de lançamento/importação como finah_app, geração diária, backup local e ensaio
 #   4. Volta só a imagem anterior com Compose novo: migrate exit 0, marca da guarda, mede tempo e roda smoke
-#   4b. Publicação que falha, com o scripts/publicar.sh do deploy (roda logo depois do passo 1, banco ainda sem papéis):
+#   4b. Publicação que falha, com o scripts/publicar.sh do deploy (roda logo depois do passo 1):
 #       falha do roles.mjs e do migrate.mjs não podem trocar app/worker, e a volta real do deploy-guard.sh não os toca;
 #       falha depois da troca volta por completo, sem rodar o migrate de novo
+#   Partindo da fase 0: os passos 4b e 5 comparam papéis e permissões do banco com o retrato do passo 1, e o passo 2
+#   faz a volta de verdade para a versão atual (onde, antes da fase 0, a guarda recusa) e publica outra vez.
 #
 # Os passos 2, 4b e 6 publicam como o deploy.yml: uma pasta "ao vivo", a etiqueta da imagem no ar, publicar.sh e,
 # na falha, deploy-guard.sh. A imagem de produção (finah:local) nunca muda de etiqueta.
@@ -22,6 +29,10 @@
 # Nenhum valor financeiro, nome real, e-mail real, senha, chave nem endereço interno vai para stdout/stderr.
 set -euo pipefail
 umask 077
+
+# Marca de texto: quem confere se esta cópia do script aceita partir da fase 0 procura exatamente este texto
+# (grep -F). Só evita usar um script velho; a prova é a CI partindo da fase 0. Não mudar sem avisar o DevOps.
+MARCA_PARTIDAS='ensaio-fase-0: partidas aceitas = antes-da-fase-0, fase-0; conhece a migracao 0013'
 
 # ─────────────────────────── parâmetros e padrões ───────────────────────────
 PROD_DIR="${PROD_DIR:-/opt/finah}"
@@ -614,6 +625,149 @@ roles_count() {
     | tr -d '[:space:]'
 }
 
+# ─── partida e acesso ao banco ───
+# Com que usuário o contêiner entra no banco, pelo ambiente real dele: finah_app (e nenhuma credencial privilegiada),
+# superusuario, ou outro.
+usuario_do_conteiner() {
+  local url_user
+  url_user="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$1" 2>/dev/null \
+    | sed -nE 's#^DATABASE_URL=postgres(ql)?://([^:@/]+)[:@].*#\2#p')"
+  if [ "$url_user" = finah_app ] && ! container_has_privileged_env "$1"; then
+    echo finah_app
+  elif [ "$url_user" = "$ENS_PG_USER" ]; then
+    echo superusuario
+  else
+    echo outro
+  fi
+}
+
+# Quem está de fato conectado ao banco do app: finah_app, superusuario, misto ou nenhum.
+usuario_das_conexoes() {
+  curl -fsS "$BASE/api/health" >/dev/null 2>&1 || true
+  dc "$1" exec -T backup psql -X -q -tA -d postgres -v ON_ERROR_STOP=1 -c "
+    select usename || '|' || count(*) from pg_stat_activity where datname = '${ENS_PG_DB}' group by usename
+  " 2>/dev/null | awk -F'|' -v u="$ENS_PG_USER" '
+    $1 == u { s = 1; next }
+    $1 == "finah_app" { a = 1; next }
+    $1 != "" { o = 1 }
+    END { if (o || (s && a)) print "misto"; else if (a) print "finah_app"; else if (s) print "superusuario"; else print "nenhum" }'
+}
+
+# Define PARTIDA pelo estado real. Os três sinais têm de concordar; sem opção para escolher nem para pular.
+detecta_partida() {
+  local papeis app worker conexoes svc cid
+  papeis="$(roles_count compose-old)"
+  for svc in app worker; do
+    cid="$(dc compose-old ps -q "$svc" 2>/dev/null | head -n 1 || true)"
+    [ -n "$cid" ] || fail "partida: contêiner $svc não encontrado"
+    printf -v "$svc" '%s' "$(usuario_do_conteiner "$cid")"
+  done
+  conexoes="$(usuario_das_conexoes compose-old)"
+  case "$papeis $app $worker $conexoes" in
+    '0 superusuario superusuario superusuario') PARTIDA=antes-da-fase-0 ;;
+    '3 finah_app finah_app finah_app') PARTIDA=fase-0 ;;
+    *) fail "partida: estado misto ou desconhecido (papeis=${papeis:-?} app=${app} worker=${worker} conexoes=${conexoes})" ;;
+  esac
+  say "partida: ${PARTIDA} (papeis=${papeis} app=${app} worker=${worker} conexoes=${conexoes})"
+}
+
+# Retrato de quem existe e do que cada um pode no banco do app: atributos e membros dos papéis, donos e permissões de
+# banco, schemas, tabelas, colunas, sequências, rotinas, tipos e permissões padrão. Só nomes; nada vai para a saída.
+# acldefault: permissão nunca alterada (nula) e a mesma permissão escrita por extenso são a mesma coisa.
+# pgboss entra sem o nome do objeto: o worker cria tabelas lá sozinho, todas com o mesmo dono e as mesmas permissões.
+retrato_acesso() {
+  dc "$1" exec -T backup psql -X -q -tA -v ON_ERROR_STOP=1 2>/dev/null <<'SQL' | LC_ALL=C sort -u > "$2"
+with esquemas as (
+  select oid, nspname, nspowner, nspacl from pg_namespace
+  where nspname !~ '^pg_' and nspname <> 'information_schema'
+), itens as (
+  select 'banco ' || datname as item, datdba as dono, coalesce(datacl, acldefault('d', datdba)) as acl
+  from pg_database where datname = current_database()
+  union all
+  select 'schema ' || nspname, nspowner, coalesce(nspacl, acldefault('n', nspowner)) from esquemas
+  union all
+  select 'relacao ' || n.nspname || '.' || case when n.nspname = 'pgboss' then '*' else c.relname end || ' ' || c.relkind::text,
+    c.relowner, coalesce(c.relacl, acldefault(case when c.relkind = 'S' then 's' else 'r' end::"char", c.relowner))
+  from pg_class c join esquemas n on n.oid = c.relnamespace
+  where c.relkind in ('r', 'p', 'v', 'm', 'f', 'S')
+  union all
+  select 'coluna ' || n.nspname || '.' || c.relname || '.' || a.attname, c.relowner, a.attacl
+  from pg_attribute a join pg_class c on c.oid = a.attrelid join esquemas n on n.oid = c.relnamespace
+  where a.attacl is not null and not a.attisdropped
+  union all
+  select 'rotina ' || n.nspname || '.' || case when n.nspname = 'pgboss' then '*' else p.oid::regprocedure::text end,
+    p.proowner, coalesce(p.proacl, acldefault('f', p.proowner))
+  from pg_proc p join esquemas n on n.oid = p.pronamespace
+  union all
+  select 'tipo ' || n.nspname || '.' || t.typname, t.typowner, coalesce(t.typacl, acldefault('T', t.typowner))
+  from pg_type t join esquemas n on n.oid = t.typnamespace
+  where t.typtype in ('e', 'd') and n.nspname <> 'pgboss'
+)
+select 'papel ' || rolname || ' login=' || rolcanlogin || ' super=' || rolsuper || ' createdb=' || rolcreatedb
+  || ' createrole=' || rolcreaterole || ' bypassrls=' || rolbypassrls || ' repl=' || rolreplication
+  || ' inherit=' || rolinherit || ' conn=' || rolconnlimit || ' validade=' || coalesce(rolvaliduntil::text, '-')
+from pg_roles where rolname !~ '^pg_'
+union all
+select 'membro ' || m.member::regrole || ' de ' || m.roleid::regrole || ' admin=' || m.admin_option from pg_auth_members m
+union all
+select 'ajuste ' || coalesce(nullif(s.setrole, 0)::regrole::text, '*') || ' '
+  || coalesce((select datname from pg_database where oid = s.setdatabase), '*') || ' ' || array_to_string(s.setconfig, ',')
+from pg_db_role_setting s
+union all
+select 'dono ' || item || ' ' || dono::regrole from itens
+union all
+select 'permissao ' || i.item || ' ' || case when x.grantee = 0 then 'PUBLIC' else x.grantee::regrole::text end
+  || ' ' || x.privilege_type || ' repassa=' || x.is_grantable
+from itens i cross join lateral aclexplode(i.acl) x
+union all
+select 'padrao ' || d.defaclrole::regrole || ' ' || coalesce((select nspname from pg_namespace where oid = d.defaclnamespace), '*')
+  || ' ' || d.defaclobjtype::text || ' ' || case when x.grantee = 0 then 'PUBLIC' else x.grantee::regrole::text end
+  || ' ' || x.privilege_type || ' repassa=' || x.is_grantable
+from pg_default_acl d cross join lateral aclexplode(d.defaclacl) x;
+SQL
+  # Retrato vazio ou sem os papéis não compara nada: falha fechada.
+  grep -q '^papel finah_app ' "$2" && grep -q '^permissao relacao public\.' "$2" \
+    || fail "não foi possível tirar o retrato de papéis e permissões"
+}
+
+# confere_acesso <passo> <compose> [migrado]: papéis e permissões iguais aos do passo 1. Com `migrado` (a publicação
+# chegou a aplicar as migrações) só saem da conta os itens que a 0013 apaga, por nome, e eles têm de ter sumido.
+confere_acesso() {
+  local passo="$1" antes="$ACESSO_ANTES" agora="$WORK_DIR/acesso_agora"
+  retrato_acesso "$2" "$agora"
+  if [ "${3:-}" = migrado ] && tem_0013; then
+    antes="$WORK_DIR/acesso_esperado"
+    grep -v -E ' public\.(bot_messages|bot_message_type|bot_message_status)[ .]' "$ACESSO_ANTES" > "$antes" || true
+  fi
+  if ! cmp -s "$antes" "$agora"; then
+    say "  papeis_e_permissoes: diferente (sumiram=$(LC_ALL=C comm -23 "$antes" "$agora" | wc -l) surgiram=$(LC_ALL=C comm -13 "$antes" "$agora" | wc -l))"
+    fail "$passo: papéis ou permissões do banco mudaram em relação à versão atual"
+  fi
+  say "  papeis_e_permissoes ($passo): igual ($(wc -l < "$agora" | tr -d '[:space:]') itens)"
+}
+
+# Imagem real de app e worker (uma por linha): diz qual versão está no ar, sem depender da etiqueta.
+app_worker_imagens() {
+  local svc cid
+  for svc in app worker; do
+    cid="$(dc "$1" ps -q "$svc" 2>/dev/null | head -n 1 || true)"
+    printf '%s %s\n' "$svc" "$( [ -n "$cid" ] && docker inspect -f '{{.Image}}' "$cid" 2>/dev/null || echo ausente )"
+  done
+}
+
+# Só partindo da fase 0: a versão atual está no ar de novo, inteira, com o mesmo acesso ao banco de antes.
+confere_versao_atual_no_ar() {
+  local passo="$1" svc cid
+  [ "$(app_worker_imagens compose-old)" = "$IMAGENS_ANTES" ] || fail "$passo: app/worker não voltaram à imagem da versão atual"
+  for svc in app worker; do
+    cid="$(dc compose-old ps -q "$svc" 2>/dev/null | head -n 1 || true)"
+    container_running "$cid" || fail "$passo: $svc não está rodando depois da volta"
+    [ "$(usuario_do_conteiner "$cid")" = finah_app ] || fail "$passo: $svc não voltou com o acesso de finah_app"
+  done
+  [ "$(usuario_das_conexoes compose-old)" = finah_app ] || fail "$passo: conexões ao banco não são só de finah_app depois da volta"
+  confere_acesso "$passo" compose-old migrado
+}
+
 # Contagens sem audit_log: o login com código de recuperação grava em audit_log, o resto não pode mudar.
 counts_sem_audit() {
   grep -v '^public\.audit_log ' "$1" > "$2" || true
@@ -636,6 +790,7 @@ journal_entradas() {
   [ -f "$j" ] || fail "diário de migrações não encontrado em --new-dir (drizzle/meta/_journal.json)"
   grep -c '"idx"' "$j" || true
 }
+tem_0013() { grep -q '"tag": *"0013_' "$NEW_DIR/drizzle/meta/_journal.json"; }
 # Lista fechada: só public.bot_messages pode sumir, e só pela migração 0013. Com a 0013 no diário da fase 0 ela tem de
 # estar AUSENTE depois (mesmo que tivesse linhas antes: a cópia real pode ter; só o número é mostrado). Sem a 0013 no
 # diário, a tabela tem de continuar lá com a mesma contagem. As linhas dela, antes e depois, saem no relatório antes de
@@ -655,7 +810,7 @@ confere_mudancas_esperadas() {
     || fail "migrações aplicadas (${mig_depois}) diferem das entradas do diário da fase 0 (${n_diario})"
   [ -z "$mig_antes" ] || [ "$mig_depois" -ge "$mig_antes" ] \
     || fail "migrações aplicadas diminuíram (antes=${mig_antes} depois=${mig_depois})"
-  if grep -q '"tag": *"0013_' "$NEW_DIR/drizzle/meta/_journal.json"; then
+  if tem_0013; then
     [ -z "$bm_depois" ] || fail "public.bot_messages deveria ter sido apagada pela migração 0013 (depois=${bm_depois})"
   elif [ -n "$bm_antes" ] && [ -z "$bm_depois" ]; then
     fail "public.bot_messages sumiu sem a migração 0013 no diário (linhas_antes=${bm_antes})"
@@ -794,6 +949,10 @@ antes_de_publicar() {
   rm -rf "$STATE"
   mkdir "$STATE"
   chmod 700 "$STATE"
+  if [ "$PARTIDA" = fase-0 ]; then
+    # O servidor já tem a marca da fase 0: com ela, a guarda recusa qualquer volta ao superusuário.
+    guarda mark && [ -f "$STATE/fase0-aplicada" ] || fail "o Compose no ar não é o da fase 0 (marca da guarda não gravada)"
+  fi
   guarda prepare-state || fail "deploy-guard prepare-state falhou no ensaio"
   docker tag "$APP_TAG" "$PREV_TAG"
   guarda start-publish || fail "deploy-guard start-publish falhou no ensaio"
@@ -833,6 +992,7 @@ extract_compose_ports compose-old > "$COMPOSE_PORTS_OLD"
 extract_compose_ports compose-new > "$COMPOSE_PORTS_NEW"
 
 # ─────────────────────────── PASSO 1: versão atual ───────────────────────────
+say "$MARCA_PARTIDAS"
 say "passo 1: subindo versão atual com cópia do dump"
 ACTIVE_COMPOSE_SUBDIR="compose-old"
 docker tag "$OLD_IMAGE" "$APP_TAG"
@@ -860,11 +1020,23 @@ NUM_TABELAS_ANTES="$(wc -l < "$COUNTS_ANTES" | tr -d '[:space:]')"
 [ "${NUM_TABELAS_ANTES:-0}" -ge 1 ] || fail "nenhuma tabela medida na versão atual"
 say "passo 1 (versao atual): pass (tabelas=${NUM_TABELAS_ANTES})"
 
+detecta_partida
+if [ "$PARTIDA" = fase-0 ]; then
+  ACESSO_ANTES="$WORK_DIR/acesso_antes"
+  retrato_acesso compose-old "$ACESSO_ANTES"
+  IMAGENS_ANTES="$(app_worker_imagens compose-old)"
+fi
+
 # ─────────────────────────── PASSO 4b: publicação que falha e volta, com o script do deploy ───────────────────────────
-# Roda aqui (e não depois do passo 4) porque precisa do banco ainda SEM os papéis. Critério: se o banco não for
-# atualizado, a versão nova não entra e app/worker antigos continuam os mesmos contêineres, rodando e respondendo.
-say "passo 4b: publicação que falha e volta automática (executado depois do passo 1; banco ainda sem papéis)"
-[ "$(roles_count compose-old)" = 0 ] || fail "passo 4b: o banco já tem papéis antes da hora"
+# Roda aqui (e não depois do passo 4) porque precisa do banco como a versão atual o deixou: sem os papéis (partida antes
+# da fase 0) ou com os papéis da versão atual (partida da fase 0). Critério: se o banco não for atualizado, a versão nova
+# não entra e app/worker antigos continuam os mesmos contêineres, rodando e respondendo.
+if [ "$PARTIDA" = fase-0 ]; then
+  say "passo 4b: publicação que falha e volta automática (executado depois do passo 1; banco com os papéis da versão atual)"
+else
+  say "passo 4b: publicação que falha e volta automática (executado depois do passo 1; banco ainda sem papéis)"
+  [ "$(roles_count compose-old)" = 0 ] || fail "passo 4b: o banco já tem papéis antes da hora"
+fi
 IDS_4B_ANTES="$(app_worker_ids compose-old)"
 if grep -Fq 'ausente' <<<"$IDS_4B_ANTES"; then fail "passo 4b: app ou worker não encontrado antes do teste"; fi
 SHA_COMPOSE_OLD="$(file_sha256_or_absent "$WORK_DIR/compose-old/docker-compose.yml")"
@@ -918,39 +1090,57 @@ migrate_started_at() {
   [ -z "$cid" ] || docker inspect -f '{{.State.StartedAt}}' "$cid" 2>/dev/null || true
 }
 
-# A volta real do deploy. Saída 3 é a esperada aqui: o Compose anterior à fase 0 ainda usa o superusuário.
-volta_pela_guarda() {
+# A volta real do deploy. Antes da fase 0, saída 3 é a esperada: o Compose anterior ainda usa o superusuário.
+# Partindo da fase 0 a volta tem de ser completa e sem ressalva: só 0.
+roda_volta() {
   VOLTA_CODE=0
   guarda rollback || VOLTA_CODE=$?
-  case "$VOLTA_CODE" in
-    0|3) ;;
+  case "$PARTIDA $VOLTA_CODE" in
+    'fase-0 0' | 'antes-da-fase-0 0' | 'antes-da-fase-0 3') ;;
     *) fail "$1: a volta do deploy-guard falhou (saida=$VOLTA_CODE)" ;;
   esac
+}
+volta_pela_guarda() {
+  roda_volta "$1"
   [ "$(file_sha256_or_absent "$LIVE/docker-compose.yml")" = "$SHA_COMPOSE_OLD" ] \
     || fail "$1: o Compose anterior não voltou"
   confere_intactos "$1"
   wait_stack_ready compose-old
 }
 
-# 4b.1: o primeiro roles.mjs falha. Os papéis continuam ausentes e app/worker nem são tocados.
+# 4b.1: o primeiro roles.mjs falha. Os papéis continuam ausentes (ou, partindo da fase 0, idênticos aos de antes) e
+# app/worker nem são tocados.
 ACTIVE_COMPOSE_SUBDIR="compose-new"
 write_rehearsal_env "$APP_TAG" "$NEW_BACKUP_IMAGE"
 LOGS_4B1="$WORK_DIR/logs_4b1_migrate"
 publica_com_falha "passo 4b.1" ../compose.falha-roles.yml roles.mjs "$LOGS_4B1"
-[ "$(roles_count compose-new)" = 0 ] || fail "passo 4b.1: papéis apareceram apesar da falha do roles.mjs"
-say "  4b.1_falha_roles_falha_fechada: pass (migrate_exit=${EXIT_FALHA} papeis=0 app_worker=intactos)"
+if [ "$PARTIDA" = fase-0 ]; then
+  confere_acesso "passo 4b.1" compose-new
+  PAPEIS_4B1=iguais
+else
+  [ "$(roles_count compose-new)" = 0 ] || fail "passo 4b.1: papéis apareceram apesar da falha do roles.mjs"
+  PAPEIS_4B1=0
+fi
+say "  4b.1_falha_roles_falha_fechada: pass (migrate_exit=${EXIT_FALHA} papeis=${PAPEIS_4B1} app_worker=intactos)"
 
 # 4b.2: a volta automática repõe Compose e imagem anteriores sem recriar app/worker.
 T0="$(date +%s)"
 volta_pela_guarda "passo 4b.2"
-TEMPO_VOLTA_SEM_PAPEIS="$(( $(date +%s) - T0 ))"
-[ "$(roles_count compose-old)" = 0 ] || fail "passo 4b.2: papéis apareceram durante a volta"
-say "  4b.2_volta_real_pela_guarda: pass (saida_guarda=${VOLTA_CODE} app_worker=intactos) tempo_volta_completa_sem_papeis_s=${TEMPO_VOLTA_SEM_PAPEIS}"
+TEMPO_VOLTA_4B2="$(( $(date +%s) - T0 ))"
+if [ "$PARTIDA" = fase-0 ]; then
+  confere_acesso "passo 4b.2" compose-old
+  TEMPO_VOLTA_4B2="tempo_volta_sem_troca_s=${TEMPO_VOLTA_4B2}"
+else
+  [ "$(roles_count compose-old)" = 0 ] || fail "passo 4b.2: papéis apareceram durante a volta"
+  TEMPO_VOLTA_4B2="tempo_volta_completa_sem_papeis_s=${TEMPO_VOLTA_4B2}"
+fi
+say "  4b.2_volta_real_pela_guarda: pass (saida_guarda=${VOLTA_CODE} app_worker=intactos) ${TEMPO_VOLTA_4B2}"
 
 # 4b.3: o roles.mjs passa e o migrate.mjs falha. Mesmo critério, e a volta outra vez.
 LOGS_4B3="$WORK_DIR/logs_4b3_migrate"
 publica_com_falha "passo 4b.3" ../compose.falha-migrate.yml migrate.mjs "$LOGS_4B3"
 volta_pela_guarda "passo 4b.3"
+[ "$PARTIDA" != fase-0 ] || confere_acesso "passo 4b.3" compose-old
 say "  4b.3_falha_migrate_e_volta: pass (migrate_exit=${EXIT_FALHA} saida_guarda=${VOLTA_CODE} app_worker=intactos)"
 
 # 4b.4: o migrate passa, os serviços são trocados e a versão nova não responde. A volta sobe a anterior.
@@ -969,17 +1159,13 @@ IDS_4B4_NOVOS="$(app_worker_ids compose-new)"
 [ "$(health_code)" != 200 ] || fail "passo 4b.4: a versão quebrada respondeu 200"
 MIGRATE_ANTES_DA_VOLTA="$(migrate_started_at)"
 T0="$(date +%s)"
-VOLTA_CODE=0
-guarda rollback || VOLTA_CODE=$?
-case "$VOLTA_CODE" in
-  0|3) ;;
-  *) fail "passo 4b.4: a volta do deploy-guard falhou (saida=$VOLTA_CODE)" ;;
-esac
+roda_volta "passo 4b.4"
 [ "$(file_sha256_or_absent "$LIVE/docker-compose.yml")" = "$SHA_COMPOSE_OLD" ] \
   || fail "passo 4b.4: o Compose anterior não voltou"
 [ "$(app_worker_ids compose-old)" != "$IDS_4B4_NOVOS" ] || fail "passo 4b.4: a volta não recriou app/worker"
 [ "$(migrate_started_at)" = "$MIGRATE_ANTES_DA_VOLTA" ] || fail "passo 4b.4: a volta rodou o migrate"
 wait_stack_ready compose-old
+[ "$PARTIDA" != fase-0 ] || confere_versao_atual_no_ar "passo 4b.4"
 say "  4b.4_falha_depois_da_troca_e_volta: pass (saida_guarda=${VOLTA_CODE}) tempo_volta_apos_troca_s=$(( $(date +%s) - T0 ))"
 ACTIVE_COMPOSE_SUBDIR="compose-old"
 say "passo 4b (publicacao que falha e volta): pass"
@@ -997,14 +1183,44 @@ cp "$MIGRATE_LOG_FILE" "$LOGS_P2"
 chmod 600 "$LOGS_P2"
 say "migrate_exit: pass (exit=0)"
 
-# Com a fase 0 publicada, a guarda grava a marca e recusa a volta que devolveria o superusuário.
 guarda mark || fail "passo 2: deploy-guard mark falhou"
 IDS_P2="$(app_worker_ids compose-new)"
-VOLTA_CODE=0
-guarda rollback || VOLTA_CODE=$?
-[ "$VOLTA_CODE" = 2 ] || fail "passo 2: a guarda deveria recusar a volta ao superusuário (saida=$VOLTA_CODE)"
-[ "$(app_worker_ids compose-new)" = "$IDS_P2" ] || fail "passo 2: app/worker mudaram na volta recusada"
-say "  volta_ao_superusuario_recusada: pass"
+if [ "$PARTIDA" = fase-0 ]; then
+  # A versão atual já usa finah_app: a volta não é recusada, então tem de acontecer de verdade. Depois publica outra vez,
+  # e os passos seguintes continuam sobre essa segunda publicação.
+  [ "$(app_worker_imagens compose-new)" != "$IMAGENS_ANTES" ] || fail "passo 2: app/worker não estão na imagem nova"
+  MIGRATE_ANTES_DA_VOLTA="$(migrate_started_at)"
+  T0="$(date +%s)"
+  roda_volta "passo 2"
+  ACTIVE_COMPOSE_SUBDIR="compose-old"
+  [ "$(file_sha256_or_absent "$LIVE/docker-compose.yml")" = "$SHA_COMPOSE_OLD" ] || fail "passo 2: o Compose anterior não voltou"
+  IDS_P2_VOLTA="$(app_worker_ids compose-old)"
+  while read -r svc cid; do
+    ! grep -Fqx "$svc $cid" <<<"$IDS_P2" || fail "passo 2: a volta não recriou $svc"
+  done <<<"$IDS_P2_VOLTA"
+  [ "$(migrate_started_at)" = "$MIGRATE_ANTES_DA_VOLTA" ] || fail "passo 2: a volta rodou o migrate"
+  wait_stack_ready compose-old
+  confere_versao_atual_no_ar "passo 2"
+  say "  volta_para_a_versao_atual: pass (saida_guarda=${VOLTA_CODE}) tempo_volta_versao_atual_s=$(( $(date +%s) - T0 ))"
+
+  ACTIVE_COMPOSE_SUBDIR="compose-new"
+  antes_de_publicar
+  publica compose-new "$NEW_IMAGE" || fail "passo 2: a publicação refeita falhou (exit=$(publica_migrate_exit))"
+  cat "$MIGRATE_LOG_FILE" >> "$LOGS_P2"
+  wait_stack_ready compose-new
+  [ "$(publica_migrate_exit)" = 0 ] || fail "passo 2: migrate da publicação refeita não terminou com exit=0"
+  [ "$(app_worker_imagens compose-new)" != "$IMAGENS_ANTES" ] || fail "passo 2: a publicação refeita não pôs a imagem nova"
+  guarda mark || fail "passo 2: deploy-guard mark falhou na publicação refeita"
+  confere_acesso "passo 2, publicação refeita" compose-new migrado
+  say "  publicacao_refeita: pass (migrate_exit=0)"
+else
+  # Com a fase 0 publicada, a guarda grava a marca e recusa a volta que devolveria o superusuário.
+  VOLTA_CODE=0
+  guarda rollback || VOLTA_CODE=$?
+  [ "$VOLTA_CODE" = 2 ] || fail "passo 2: a guarda deveria recusar a volta ao superusuário (saida=$VOLTA_CODE)"
+  [ "$(app_worker_ids compose-new)" = "$IDS_P2" ] || fail "passo 2: app/worker mudaram na volta recusada"
+  say "  volta_ao_superusuario_recusada: pass"
+fi
 
 COUNTS_DEPOIS="$WORK_DIR/counts_depois"
 measure_counts compose-new "$COUNTS_DEPOIS"
@@ -1383,6 +1599,7 @@ write_rehearsal_env "$OLD_IMAGE" "$OLD_BACKUP_IMAGE"
 dc compose-old up -d --no-build --remove-orphans >/dev/null
 wait_stack_ready compose-old
 TEMPO_VOLTA_COMPLETA="$(( $(date +%s) - T0 ))"
+[ "$PARTIDA" != fase-0 ] || confere_versao_atual_no_ar "passo 5"
 smoke_login "$RC3"
 say "  imagem_antiga_com_esquema_migrado_compose_antigo: pass (login, papéis presentes)"
 say "passo 5 (volta imagem e compose): pass tempo_volta_completa_s=${TEMPO_VOLTA_COMPLETA}"

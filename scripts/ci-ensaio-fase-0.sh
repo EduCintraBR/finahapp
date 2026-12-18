@@ -12,12 +12,16 @@ die() {
 [ "${GITHUB_ACTIONS:-}" = true ] || die "só roda no GitHub Actions; nunca em servidor."
 [ ! -e /opt/finah ] && [ ! -e /opt/finah-dev ] || die "máquina com instalação do Finah: recusado."
 
-PROD_SHA=131b2236bfa2d2d59738e4627f2a36878f9729a6  # main
+PROD_SHA=131b2236bfa2d2d59738e4627f2a36878f9729a6  # main antes da fase 0
 ANTES_SHA=bcce7557503f124aadd7091043adf5231f058c55 # release/fase-0 antes da EDU-151
+# Partida da fase 0: a main que está no ar. Mudou a main (ex.: quando ela receber a migração 0013)? Troque só esta
+# linha e rode de novo antes do ensaio no servidor.
+FASE0_SHA=0a20b17b0c86d05f687578c1534bc0c3b6326ee8 # main com a fase 0
 NEW_DIR="$PWD"
 ROOT="$(mktemp -d)"
 git worktree add -q --detach "$ROOT/prod" "$PROD_SHA"
 git worktree add -q --detach "$ROOT/antes" "$ANTES_SHA"
+git worktree add -q --detach "$ROOT/fase0" "$FASE0_SHA"
 
 secret() { openssl rand -hex 24; }
 PG_PASS="$(secret)"
@@ -43,6 +47,7 @@ SEED_USER2_PASSWORD=$(secret)
 SEED_OPENING_BALANCE=1.234,56
 SEED_OPENING_BALANCE_DATE=2026-10-01
 EOF
+install -m 600 "$ROOT/prod/.env" "$ROOT/fase0/.env"
 
 # quieto <o que é> <comando...>: a saída não vai para o log público.
 quieto() {
@@ -130,8 +135,21 @@ r="$(cat "$ROOT/cena-depois.estado/resultado")"
 echo "ci-ensaio: publicação corrigida, serviços $r"
 [ "$r" = mantidos ] || die "a publicação corrigida não manteve os serviços."
 
-# ── ensaio inteiro, como será rodado no servidor ──
-echo "ci-ensaio: ensaio da fase 0"
-sudo bash "$NEW_DIR/scripts/ensaio-fase-0.sh" --prod-dir "$ROOT/prod" --new-dir "$NEW_DIR" \
-  --dump "$DUMP" --new-image finah-ci-nova:fase0
+# ── ensaio inteiro, como será rodado no servidor, uma vez de cada partida ──
+# ensaio_de <partida> <pasta da versão atual> <imagem da versão atual>
+# A partida é descoberta pelo próprio ensaio; aqui só se confere que foi a esperada, senão a rodada não provou nada.
+ensaio_de() {
+  local partida="$1" atual="$2" image="$3" log="$ROOT/ensaio-$1.log"
+  echo "ci-ensaio: ensaio da fase 0 partindo de $partida"
+  # O ensaio usa finah-backup:local como imagem de backup da versão atual.
+  quieto "imagem do backup ($partida)" docker build -t finah-backup:local "$atual/docker/backup"
+  sudo bash "$NEW_DIR/scripts/ensaio-fase-0.sh" --prod-dir "$atual" --new-dir "$NEW_DIR" \
+    --dump "$DUMP" --old-image "$image" --new-image finah-ci-nova:fase0 | tee "$log"
+  grep -Fq "] partida: $partida (" "$log" || die "o ensaio não partiu de $partida; a rodada não prova nada."
+  grep -Fq '] RESULTADO: PASS' "$log" || die "ensaio partindo de $partida sem RESULTADO: PASS"
+}
+
+ensaio_de antes-da-fase-0 "$ROOT/prod" finah:local
+quieto "imagem da main com a fase 0" docker build -t finah-ci-fase0:local "$ROOT/fase0"
+ensaio_de fase-0 "$ROOT/fase0" finah-ci-fase0:local
 echo "ci-ensaio: pass"
