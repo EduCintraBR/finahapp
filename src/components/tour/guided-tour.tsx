@@ -410,12 +410,16 @@ export function GuidedTour({
             )}
           >
             {content && counter && buttons && (
-              // texto a 200% ou tela muito baixa: o cartão inteiro rola (título, texto e botões, que quebram linha);
-              // nada se sobrepõe. O espaçamento fica aqui dentro para não cortar o anel de foco.
-              <div ref={scrollRef} className="flex min-h-0 flex-col gap-3 overflow-y-auto p-4">
+              // texto a 200% ou tela muito baixa: os botões (que quebram linha) ficam sempre à vista e o título com o
+              // texto rola acima deles. Os botões ficam fora da rolagem para não cortar o anel de foco.
+              <>
                 {/* título e texto numa região viva: ao trocar de parada, o leitor de tela lê a nova */}
-                <div aria-live="polite" className="flex shrink-0 flex-col gap-2">
-                  <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                <div
+                  ref={scrollRef}
+                  aria-live="polite"
+                  className="flex min-h-0 flex-col gap-2 overflow-y-auto px-4 pt-4"
+                >
+                  <div className="flex shrink-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                     <h2 id={titleId} className="min-w-0 text-lg font-semibold break-words">
                       {content.title}
                     </h2>
@@ -431,14 +435,14 @@ export function GuidedTour({
                   <div
                     id={textId}
                     key={tour?.stop}
-                    className="animate-in space-y-1.5 text-sm duration-120 fade-in-0"
+                    className="shrink-0 animate-in space-y-1.5 text-sm duration-120 fade-in-0"
                   >
                     {content.lines.map((line) => (
                       <p key={line}>{line}</p>
                     ))}
                   </div>
                 </div>
-                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                <div className="flex shrink-0 flex-wrap items-center gap-2 p-4 pt-3">
                   {buttons.skip && (
                     <Button variant="ghost" className="-ml-3 px-3" onClick={skip}>
                       Pular tour
@@ -455,7 +459,7 @@ export function GuidedTour({
                     </Button>
                   </div>
                 </div>
-              </div>
+              </>
             )}
             <PopoverPrimitive.Arrow asChild>
               <svg width={20} height={ARROW_H} viewBox="0 0 20 10" className="-translate-y-px" aria-hidden>
