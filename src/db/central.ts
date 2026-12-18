@@ -236,6 +236,8 @@ export function buildCentralCatalogSpec(
     schemaOwners: {
       public: ROLES.provisioner,
       drizzle: ROLES.provisioner,
+      // Fila do worker (EDU-85): aceita quando existe, nunca exigida nem criada aqui. Só o dono tem acesso.
+      pgboss: ROLES.app,
     },
     largeObjectOwner: ROLES.provisioner,
     databaseGrants: {
@@ -249,11 +251,13 @@ export function buildCentralCatalogSpec(
         [ROLES.admin]: ['USAGE'],
       },
       drizzle: {},
+      pgboss: {},
     },
     expectedTableAndColumnGrants,
     sequenceGrantsBySchema: {
       public: {},
       drizzle: {},
+      pgboss: {},
     },
     securityDefinerFunctions: options.securityDefinerFunctions ?? CENTRAL_SECURITY_DEFINER_FUNCTIONS,
     allowedExtensions: options.allowedExtensions ?? DEFAULT_ALLOWED_EXTENSIONS,
