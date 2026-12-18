@@ -40,6 +40,17 @@ const SALDO_ARROW_AT = 40;
 const BAR_GAP = 4;
 /** Parada 1 sem espaço nem para o topo (texto grande): o cartão sobe por cima da moldura, deixando à vista esta altura dela. */
 const FRAME_PEEK = 48;
+/**
+ * Tela baixa e estreita para o tamanho do texto (em rem; ex.: 375x560 a 200%): os três botões, um por linha, tomariam
+ * o lugar do texto. Nesse caso só o principal fica fixo; `Pular tour` e `Voltar` rolam depois do texto.
+ */
+const TIGHT_MAX_H = 22;
+const TIGHT_MAX_W = 30;
+
+function isTight(): boolean {
+  const rem = parseInt(getComputedStyle(document.documentElement).fontSize, 10);
+  return window.innerHeight < TIGHT_MAX_H * rem && window.innerWidth < TIGHT_MAX_W * rem;
+}
 
 // ───────────── estado compartilhado: "Ver o tour de novo" e quem se esconde durante o tour ─────────────
 
@@ -154,6 +165,9 @@ export function GuidedTour({
   const [compact, setCompact] = useState(false);
   /** Parada 1: altura da âncora do cartão quando ele precisa subir por cima da moldura (null = a moldura toda). */
   const [anchorH, setAnchorH] = useState<number | null>(null);
+  const [tight, setTight] = useState(false);
+  /** O texto não cabe inteiro: a rolagem entra no Tab, para as setas e PageDown funcionarem nela. */
+  const [scrolls, setScrolls] = useState(false);
   const [tick, setTick] = useState(0);
   const mark = useRef(false);
   const seen = useRef<'no' | 'saving' | 'ok'>('no');
@@ -165,6 +179,8 @@ export function GuidedTour({
     setCardEl(el);
   }, []);
   const scrollRef = useRef<HTMLDivElement>(null);
+  /** O bloco de texto é outro a cada parada (`key`): em estado, para o ResizeObserver acompanhar. */
+  const [textEl, setTextEl] = useState<HTMLDivElement | null>(null);
   const primaryRef = useRef<HTMLButtonElement>(null);
   const titleId = useId();
   const textId = useId();
@@ -242,6 +258,7 @@ export function GuidedTour({
       setTour(stop ? { stop, form } : null);
       return;
     }
+    setTight(isTight());
     const el = visibleAnchor(tour.stop);
     if (!el) {
       const av = form ? stopsNow(form) : [];
@@ -282,17 +299,32 @@ export function GuidedTour({
   useEffect(() => {
     const card = cardEl;
     if (!cardShown || !card) return;
-    const ro = new ResizeObserver(() => setTick((t) => t + 1));
+    const ro = new ResizeObserver(() => {
+      const body = scrollRef.current;
+      setScrolls(body !== null && body.scrollHeight > body.clientHeight + 1);
+      setTick((t) => t + 1);
+    });
     ro.observe(card);
+    // o texto e a faixa dele mudam de altura sem o cartão mudar (outra parada, botões que saem da linha fixa)
+    if (scrollRef.current) ro.observe(scrollRef.current);
+    if (textEl) ro.observe(textEl);
     return () => ro.disconnect();
-  }, [cardShown, cardEl]);
+  }, [cardShown, cardEl, textEl]);
 
-  // foco: se o botão focado sumiu (Voltar ao chegar na 1ª), vai para Próximo
+  // parada nova começa do alto do texto, mesmo se a anterior foi rolada
+  useEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [tour]);
+
+  // foco: se o botão focado sumiu (Voltar ao chegar na 1ª) ou rola com o texto, vai para Próximo
   useEffect(() => {
     if (!tour) return;
     const card = cardRef.current;
-    if (card && !card.contains(document.activeElement)) primaryRef.current?.focus();
-  }, [tour]);
+    const at = document.activeElement;
+    if (!card) return;
+    const inText = at !== scrollRef.current && scrollRef.current?.contains(at);
+    if (!card.contains(at) || inText) primaryRef.current?.focus();
+  }, [tour, tight, scrolls]);
 
   // aviso de 5s
   useEffect(() => {
@@ -321,6 +353,16 @@ export function GuidedTour({
   const content = tour && stopContent(tour.stop, tour.form);
   const counter = tour && stopCounter(tour.stop, available);
   const buttons = tour && stopButtons(tour.stop, available);
+  const skipButton = buttons?.skip && (
+    <Button variant="ghost" className="-ml-3 px-3" onClick={skip}>
+      Pular tour
+    </Button>
+  );
+  const backButton = buttons?.back && (
+    <Button variant="outline" onClick={() => go(-1)}>
+      Voltar
+    </Button>
+  );
   const side = tour?.stop === 'saldo' ? 'bottom' : tour?.form === 'bar' ? 'top' : 'right';
 
   return (
@@ -411,49 +453,60 @@ export function GuidedTour({
           >
             {content && counter && buttons && (
               // texto a 200% ou tela muito baixa: os botões (que quebram linha) ficam sempre à vista e o título com o
-              // texto rola acima deles. Os botões ficam fora da rolagem para não cortar o anel de foco.
+              // texto rola acima deles; se nem assim sobra lugar para o texto (`tight`), só o principal fica fixo. Os
+              // botões fixos ficam fora da rolagem para não cortar o anel de foco.
               <>
-                {/* título e texto numa região viva: ao trocar de parada, o leitor de tela lê a nova */}
                 <div
                   ref={scrollRef}
-                  aria-live="polite"
-                  className="flex min-h-0 flex-col gap-2 overflow-y-auto px-4 pt-4"
-                >
-                  <div className="flex shrink-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-                    <h2 id={titleId} className="min-w-0 text-lg font-semibold break-words">
-                      {content.title}
-                    </h2>
-                    <span className="shrink-0 text-meta text-muted-foreground tabular-nums">
-                      <span aria-hidden>
-                        {counter.index} de {counter.total}
-                      </span>
-                      <span className="sr-only">
-                        Passo {counter.index} de {counter.total}
-                      </span>
-                    </span>
-                  </div>
-                  <div
-                    id={textId}
-                    key={tour?.stop}
-                    className="shrink-0 animate-in space-y-1.5 text-sm duration-120 fade-in-0"
-                  >
-                    {content.lines.map((line) => (
-                      <p key={line}>{line}</p>
-                    ))}
-                  </div>
-                </div>
-                <div className="flex shrink-0 flex-wrap items-center gap-2 p-4 pt-3">
-                  {buttons.skip && (
-                    <Button variant="ghost" className="-ml-3 px-3" onClick={skip}>
-                      Pular tour
-                    </Button>
+                  data-testid="tour-text"
+                  {...(scrolls && { role: 'region', 'aria-labelledby': titleId, tabIndex: 0 })}
+                  className={cn(
+                    'flex min-h-0 flex-col gap-2 overflow-y-auto rounded-t-lg px-4 focus-visible:-outline-offset-2',
+                    tight ? 'pt-2' : 'pt-4',
                   )}
+                >
+                  {/* título e texto numa região viva: ao trocar de parada, o leitor de tela lê a nova */}
+                  <div aria-live="polite" className="flex shrink-0 flex-col gap-2">
+                    <div className="flex shrink-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                      <h2 id={titleId} className="min-w-0 text-lg font-semibold break-words">
+                        {content.title}
+                      </h2>
+                      <span className="shrink-0 text-meta text-muted-foreground tabular-nums">
+                        <span aria-hidden>
+                          {counter.index} de {counter.total}
+                        </span>
+                        <span className="sr-only">
+                          Passo {counter.index} de {counter.total}
+                        </span>
+                      </span>
+                    </div>
+                    <div
+                      ref={setTextEl}
+                      id={textId}
+                      key={tour?.stop}
+                      className="shrink-0 animate-in space-y-1.5 text-sm duration-120 fade-in-0"
+                    >
+                      {content.lines.map((line) => (
+                        <p key={line}>{line}</p>
+                      ))}
+                    </div>
+                  </div>
+                  {tight && (skipButton || backButton) && (
+                    <div className="flex shrink-0 flex-wrap items-center gap-2 pt-1 pb-2">
+                      {skipButton}
+                      {backButton}
+                    </div>
+                  )}
+                </div>
+                <div
+                  className={cn(
+                    'flex shrink-0 flex-wrap items-center gap-2 px-4',
+                    tight ? 'border-t py-2' : 'pt-3 pb-4',
+                  )}
+                >
+                  {!tight && skipButton}
                   <div className="ml-auto flex flex-wrap justify-end gap-2">
-                    {buttons.back && (
-                      <Button variant="outline" onClick={() => go(-1)}>
-                        Voltar
-                      </Button>
-                    )}
+                    {!tight && backButton}
                     <Button ref={primaryRef} onClick={() => go(1)}>
                       {buttons.finish ? 'Concluir' : 'Próximo'}
                     </Button>
