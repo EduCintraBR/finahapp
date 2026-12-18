@@ -2,41 +2,27 @@ import Link from 'next/link';
 import { Repeat } from 'lucide-react';
 import { CategoryIcon } from '@/components/categories/category-icon';
 import { dayLabel } from '@/components/dates/day-label';
-import { DueTag } from '@/components/entries/pending-list';
+import { StatusTag } from '@/components/entries/pending-list';
 import { dayTotal } from './day-total';
+import { entryCategory, entryStatus, splitCarried } from './entry-view';
 import { Amount, directionOf } from '@/components/money/amount';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/states';
-import { Tag } from '@/components/ui/tag';
 import type { EntryRow } from '@/db/queries/entries';
-import { isScheduled } from '@/domain/account/rules';
-import { compareDates, formatDateBR, parseISODate, type ISODate } from '@/domain/dates';
+import { formatDateBR, parseISODate, type ISODate } from '@/domain/dates';
 import { beneficiaryLabel, hasCouple, type People, personName } from '@/domain/people';
-import { KIND_LABEL, PAYMENT_METHOD_LABEL } from '@/lib/labels';
+import { PAYMENT_METHOD_LABEL } from '@/lib/labels';
 import { cn } from '@/lib/utils';
 
-/** Situação só quando foge do normal: pago na data é o caso comum e não ganha selo (UX §6.2, UX-8). */
+/** Situação da linha (`entry-view.ts`, a mesma do arquivo CSV). */
 function StatusTags({ e, today }: { e: EntryRow; today: ISODate }) {
-  const scheduled = isScheduled(e, today);
-  const income = directionOf(e.kind) === 'in';
-  if (e.status === 'PENDING') {
-    const due = e.dueDate ? <DueTag dueDate={e.dueDate} today={today} income={income} /> : null;
-    const isOverdueOrToday = e.dueDate !== null && compareDates(e.dueDate, today) <= 0;
-    return (
-      <span className="inline-flex flex-wrap items-center gap-1.5 text-meta text-muted-foreground">
-        {!isOverdueOrToday && <Tag tone="open">{income ? 'A receber' : 'A pagar'}</Tag>}
-        {due}
-      </span>
-    );
-  }
-  if (scheduled) {
-    return <Tag tone="open">Agendado para {formatDateBR(e.postedDate!).slice(0, 5)}</Tag>;
-  }
-  if (e.status === 'CANCELLED') return <Tag tone="neutral">Cancelado</Tag>;
-  // a data do pagamento só vem no detalhe ("Substituída pelo pagamento de dd/mm"); a lista não consulta a outra linha
-  if (e.status === 'ANTICIPATED') return <Tag tone="neutral">Substituída pelo pagamento</Tag>;
-  if (e.anticipatesId) return <Tag tone="paid">Paga antes do vencimento</Tag>;
-  return null;
+  const tags = entryStatus(e, today).map((part) => <StatusTag key={part.text} {...part} />);
+  // só o pendente junta selo e vencimento na mesma linha
+  return e.status === 'PENDING' ? (
+    <span className="inline-flex flex-wrap items-center gap-1.5 text-meta text-muted-foreground">{tags}</span>
+  ) : (
+    tags
+  );
 }
 
 /**
@@ -133,7 +119,7 @@ export function EntryRowItem({
   const column = hasCouple(people);
   // sem pessoa não escreve "de …" na linha; com 1 pessoa, só o nome de quem saiu
   const of = e.beneficiaryId ? beneficiaryLabel(people, e.beneficiaryId, e.beneficiaryName) : null;
-  const category = e.categoryName ?? KIND_LABEL[e.kind];
+  const category = entryCategory(e);
   const method = PAYMENT_METHOD_LABEL[e.paymentMethod];
   const mobileFacts = [showDate && formatDateBR(e.date), category, method, of && `de ${of}`].filter(Boolean);
   const status = <StatusTags e={e} today={today} />;
@@ -294,17 +280,9 @@ export function EntryList({
   }
 
   const groups = new Map<string, EntryRow[]>();
-  const carried = month ? entries.filter((e) => compareDates(e.date, month) < 0) : [];
-  if (carried.length > 0) {
-    groups.set(
-      CARRIED,
-      [...carried].sort((a, b) => compareDates(a.date, b.date)),
-    );
-  }
-  for (const e of entries) {
-    if (month && compareDates(e.date, month) < 0) continue;
-    groups.set(e.date, [...(groups.get(e.date) ?? []), e]);
-  }
+  const { carried, inMonth } = month ? splitCarried(entries, month) : { carried: [], inMonth: entries };
+  if (carried.length > 0) groups.set(CARRIED, carried);
+  for (const e of inMonth) groups.set(e.date, [...(groups.get(e.date) ?? []), e]);
 
   const currentYear = parseISODate(today).year;
   const label = (key: string) =>

@@ -4,10 +4,15 @@ import { ListRow } from '@/components/ui/list-row';
 import { ShowMoreList } from '@/components/ui/show-more-list';
 import { Tag } from '@/components/ui/tag';
 import type { EntryRow } from '@/db/queries/entries';
-import { dueHighlight } from '@/domain/account/rules';
-import { formatDateBR, type ISODate } from '@/domain/dates';
+import type { ISODate } from '@/domain/dates';
 import { ConfirmPaymentDialog } from './confirm-payment-dialog';
+import { dueStatus, type StatusPart } from './entry-view';
 import type { WalletOption } from './wallet-options';
+
+/** Uma parte da situação: selo, ou texto corrido quando não tem tom. */
+export function StatusTag({ text, tone }: StatusPart) {
+  return tone ? <Tag tone={tone}>{text}</Tag> : <span className="whitespace-nowrap">{text}</span>;
+}
 
 /**
  * Situação do vencimento na linha do pendente (DESIGN.md §8): atrasada em `Tag` vermelha cheia, "Vence hoje" em `Tag`
@@ -23,16 +28,7 @@ export function DueTag({
   /** receita vencida é "Atrasado" (o salário); conta e fatura, "Atrasada" */
   income?: boolean;
 }) {
-  const h = dueHighlight(dueDate, today);
-  const day = formatDateBR(dueDate).slice(0, 5);
-  if (h === 'OVERDUE')
-    return (
-      <Tag tone="late">
-        {income ? 'Atrasado' : 'Atrasada'} desde {day}
-      </Tag>
-    );
-  if (h === 'TODAY') return <Tag tone="today">Vence hoje</Tag>;
-  return <span className="whitespace-nowrap">Vence {day}</span>;
+  return <StatusTag {...dueStatus(dueDate, today, income)} />;
 }
 
 /**
