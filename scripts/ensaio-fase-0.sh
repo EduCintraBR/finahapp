@@ -636,7 +636,9 @@ journal_entradas() {
   [ -f "$j" ] || fail "diário de migrações não encontrado em --new-dir (drizzle/meta/_journal.json)"
   grep -c '"idx"' "$j" || true
 }
-# bot_messages: some (0013) ou fica igual (código sem a 0013). Outra tabela que some continua reprovando na comparação.
+# Lista fechada: só public.bot_messages pode sumir, e só pela migração 0013. Com a 0013 no diário da fase 0 ela tem de
+# estar AUSENTE depois (mesmo que tivesse linhas antes: a cópia real pode ter; só o número é mostrado). Sem a 0013 no
+# diário, a tabela tem de ficar com a mesma contagem. Outra tabela que some continua reprovando na comparação.
 # Controle do migrator: depois tem de ter UMA linha por entrada do diário da fase 0 (nem a menos, nem a mais: o migrator
 # do Drizzle pula sem erro uma migração com data menor que a última aplicada) e nunca menos do que tinha antes.
 confere_mudancas_esperadas() {
@@ -651,10 +653,12 @@ confere_mudancas_esperadas() {
     || fail "migrações aplicadas diminuíram (antes=${mig_antes} depois=${mig_depois})"
   bm_antes="$(count_de "$antes" public.bot_messages)"
   bm_depois="$(count_de "$depois" public.bot_messages)"
-  if [ -n "$bm_depois" ] && [ "$bm_depois" != "$bm_antes" ]; then
+  if grep -q '"tag": *"0013_' "$NEW_DIR/drizzle/meta/_journal.json"; then
+    [ -z "$bm_depois" ] || fail "public.bot_messages deveria ter sido apagada pela migração 0013 (depois=${bm_depois})"
+  elif [ -n "$bm_depois" ] && [ "$bm_depois" != "$bm_antes" ]; then
     fail "public.bot_messages mudou de ${bm_antes:-ausente} para ${bm_depois} sem ser apagada"
   fi
-  say "mudancas_esperadas: pass (migracoes=${mig_depois}/${n_diario}, bot_messages=${bm_depois:-ausente})"
+  say "mudancas_esperadas: pass (migracoes=${mig_depois}/${n_diario}, bot_messages linhas_antes=${bm_antes:-ausente} depois=${bm_depois:-ausente})"
 }
 
 measure_counts() {
