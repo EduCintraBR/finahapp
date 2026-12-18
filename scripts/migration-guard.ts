@@ -10,6 +10,13 @@ export type Finding = { file: string; message: string };
 /** Marca de aprovação, numa linha de comentário da migração nova: `-- destrutiva-aprovada: EDU-39`. */
 export const APPROVAL_MARK = /^[ \t]*--[ \t]*destrutiva-aprovada:[ \t]*(EDU-\d+)\b/im;
 
+/**
+ * Lista fechada de migrações revisadas pela Cibersecurity autorizadas a usar comandos de permissão
+ * (`GRANT ... TO PUBLIC`, `SECURITY DEFINER`, `ALTER/CREATE ROLE`), no formato `<pasta>/<arquivo>.sql` (E6).
+ * Só entra aqui com revisão explícita da Cibersecurity; `-- destrutiva-aprovada` não libera.
+ */
+export const SECURITY_REVIEWED_MIGRATIONS: ReadonlySet<string> = new Set();
+
 const JOURNAL = 'meta/_journal.json';
 const isSnapshot = (path: string) => /^meta\/\d+_snapshot\.json$/.test(path);
 const isMigration = (path: string) => /^[^/]+\.sql$/.test(path);
@@ -108,6 +115,27 @@ export function forbiddenCommands(sql: string): string[] {
   return [...found];
 }
 
+/** Comandos que abrem permissão ou mexem em papéis (E6): proibidos fora de `SECURITY_REVIEWED_MIGRATIONS`. */
+export function forbiddenPrivilegeCommands(sql: string): string[] {
+  const found = new Set<string>();
+  for (const split of [BODY_BREAK, STATEMENT_BREAK]) {
+    for (const s of statementsOf(sql, split)) {
+      if (/\bGRANT\b[\s\S]*?\bTO\b[\s\S]*?\bPUBLIC\b/.test(s)) found.add('GRANT ... TO PUBLIC');
+      if (/\bSECURITY\s+DEFINER\b/.test(s)) found.add('SECURITY DEFINER');
+      if (/\bALTER\s+(?:ROLE|USER)\b/.test(s)) found.add('ALTER ROLE');
+      if (/\bCREATE\s+(?:ROLE|USER)\b/.test(s)) found.add('CREATE ROLE');
+    }
+  }
+  return [...found];
+}
+
+export interface CheckMigrationsOptions {
+  /** Nome da pasta (`drizzle` ou `drizzle-central`), usado para casar a lista `securityAllowlist`. */
+  dir?: string;
+  /** Lista de exceções revisadas pela Cibersecurity (padrão: `SECURITY_REVIEWED_MIGRATIONS`). */
+  securityAllowlist?: ReadonlySet<string>;
+}
+
 type JournalEntry = Record<string, unknown>;
 
 function journalEntries(text: string): JournalEntry[] | null {
@@ -120,7 +148,11 @@ function journalEntries(text: string): JournalEntry[] | null {
 }
 
 /** Compara a pasta drizzle/ da base do PR com a do PR. Lista vazia = pode seguir. */
-export function checkMigrations(base: MigrationFiles, head: MigrationFiles): Finding[] {
+export function checkMigrations(
+  base: MigrationFiles,
+  head: MigrationFiles,
+  options: CheckMigrationsOptions = {},
+): Finding[] {
   const findings: Finding[] = [];
 
   // 1) o que já existe na base não muda: migração aplicada não se edita
@@ -163,6 +195,22 @@ export function checkMigrations(base: MigrationFiles, head: MigrationFiles): Fin
         (commands.includes(NOT_NULL_WITHOUT_DEFAULT)
           ? '. Coluna nova NOT NULL: a versão anterior não preenche a coluna; ponha um DEFAULT ou crie a coluna aceitando NULL'
           : ''),
+    });
+  }
+
+  // 4) segurança (E6): abertura de permissão falha em qualquer migração fora da lista revisada pela Cibersecurity
+  const allowlist = options.securityAllowlist ?? SECURITY_REVIEWED_MIGRATIONS;
+  for (const [path, sql] of head) {
+    if (!isMigration(path)) continue;
+    const key = options.dir ? `${options.dir}/${path}` : path;
+    if (allowlist.has(key) || allowlist.has(path)) continue;
+    const privs = forbiddenPrivilegeCommands(sql);
+    if (privs.length === 0) continue;
+    findings.push({
+      file: path,
+      message:
+        `abre permissão (${privs.join(', ')}). Migrações não podem conceder privilégios a PUBLIC, ` +
+        'usar SECURITY DEFINER nem criar/alterar papéis sem revisão da Cibersecurity (SECURITY_REVIEWED_MIGRATIONS).',
     });
   }
 

@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   checkMigrations,
   forbiddenCommands,
+  forbiddenPrivilegeCommands,
   type MigrationFiles,
   NOT_NULL_WITHOUT_DEFAULT,
 } from './migration-guard';
@@ -224,8 +225,65 @@ describe('migração que já existe na base', () => {
   });
 });
 
-describe('o histórico da pasta drizzle/', () => {
-  const dir = join(import.meta.dirname, '..', 'drizzle');
+describe('abertura de permissão em migração (E6)', () => {
+  it.each([
+    ['GRANT ... TO PUBLIC', 'GRANT SELECT ON TABLE "public"."users" TO PUBLIC;'],
+    ['GRANT ... TO PUBLIC', 'GRANT USAGE ON SCHEMA public TO finah_app, PUBLIC;'],
+    [
+      'GRANT ... TO PUBLIC',
+      'ALTER DEFAULT PRIVILEGES FOR ROLE finah_provisioner IN SCHEMA public GRANT SELECT ON TABLES TO PUBLIC;',
+    ],
+    ['GRANT ... TO PUBLIC', 'DO $$ BEGIN GRANT ALL ON TABLE "a" TO PUBLIC; END $$;'],
+    [
+      'SECURITY DEFINER',
+      'CREATE FUNCTION "public"."f"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN RETURN NEW; END $$;',
+    ],
+    ['SECURITY DEFINER', 'ALTER FUNCTION "public"."f"() SECURITY\n  DEFINER;'],
+    ['ALTER ROLE', 'ALTER ROLE "finah_app" WITH SUPERUSER;'],
+    ['ALTER ROLE', 'ALTER USER finah_app SUPERUSER;'],
+    ['CREATE ROLE', 'CREATE ROLE evil LOGIN;'],
+    ['CREATE ROLE', 'CREATE USER evil LOGIN;'],
+  ])('%s: o CI falha mesmo com -- destrutiva-aprovada', (command, sql) => {
+    expect(forbiddenPrivilegeCommands(sql)).toEqual([command]);
+    const head = withNew(`-- destrutiva-aprovada: EDU-99\n${sql}`);
+    const findings = checkMigrations(BASE, head, { dir: 'drizzle' });
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.file).toBe('0001_new.sql');
+    expect(findings[0]?.message).toContain(command);
+  });
+
+  it('arquivo listado em securityAllowlist revisada pela Cibersecurity passa', () => {
+    const head = withNew('GRANT SELECT ON TABLE "public"."users" TO PUBLIC;');
+    expect(
+      checkMigrations(BASE, head, {
+        dir: 'drizzle-central',
+        securityAllowlist: new Set(['drizzle-central/0001_new.sql']),
+      }),
+    ).toEqual([]);
+    // Outra pasta com mesmo nome de arquivo não é liberada.
+    expect(
+      checkMigrations(BASE, head, {
+        dir: 'drizzle',
+        securityAllowlist: new Set(['drizzle-central/0001_new.sql']),
+      }),
+    ).toHaveLength(1);
+  });
+
+  it.each([
+    ['GRANT para papel específico em schema public', 'GRANT SELECT ON TABLE public.users TO finah_app;'],
+    ['REVOKE FROM PUBLIC', 'REVOKE ALL ON FUNCTION "public"."accounts_guard"() FROM PUBLIC;'],
+    [
+      'termos só em comentário ou string',
+      '-- GRANT ALL TO PUBLIC; SECURITY DEFINER; ALTER ROLE finah_app;\nALTER TABLE "a" ADD COLUMN "note" text DEFAULT \'GRANT SELECT TO PUBLIC; SECURITY DEFINER; ALTER ROLE x\';',
+    ],
+  ])('%s: passa sem falso positivo', (_name, sql) => {
+    expect(forbiddenPrivilegeCommands(sql)).toEqual([]);
+    expect(checkMigrations(BASE, withNew(sql), { dir: 'drizzle' })).toEqual([]);
+  });
+});
+
+describe.each(['drizzle', 'drizzle-central'])('o histórico da pasta %s/', (folder) => {
+  const dir = join(import.meta.dirname, '..', folder);
   const files: MigrationFiles = new Map(
     readdirSync(dir, { recursive: true, withFileTypes: true })
       .filter((e) => e.isFile())
@@ -236,10 +294,10 @@ describe('o histórico da pasta drizzle/', () => {
   );
 
   it('sem mudança, passa', () => {
-    expect(checkMigrations(files, files)).toEqual([]);
+    expect(checkMigrations(files, files, { dir: folder })).toEqual([]);
   });
 
   it('nenhuma migração existente seria reprovada nem como nova', () => {
-    expect(checkMigrations(new Map(), files)).toEqual([]);
+    expect(checkMigrations(new Map(), files, { dir: folder })).toEqual([]);
   });
 });
