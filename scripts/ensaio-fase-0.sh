@@ -638,11 +638,15 @@ journal_entradas() {
 }
 # Lista fechada: só public.bot_messages pode sumir, e só pela migração 0013. Com a 0013 no diário da fase 0 ela tem de
 # estar AUSENTE depois (mesmo que tivesse linhas antes: a cópia real pode ter; só o número é mostrado). Sem a 0013 no
-# diário, a tabela tem de ficar com a mesma contagem. Outra tabela que some continua reprovando na comparação.
+# diário, a tabela tem de continuar lá com a mesma contagem. As linhas dela, antes e depois, saem no relatório antes de
+# qualquer reprovação. Outra tabela que some continua reprovando na comparação.
 # Controle do migrator: depois tem de ter UMA linha por entrada do diário da fase 0 (nem a menos, nem a mais: o migrator
 # do Drizzle pula sem erro uma migração com data menor que a última aplicada) e nunca menos do que tinha antes.
 confere_mudancas_esperadas() {
   local antes="$1" depois="$2" n_diario mig_antes mig_depois bm_antes bm_depois
+  bm_antes="$(count_de "$antes" public.bot_messages)"
+  bm_depois="$(count_de "$depois" public.bot_messages)"
+  say "bot_messages: linhas_antes=${bm_antes:-ausente} linhas_depois=${bm_depois:-ausente}"
   n_diario="$(journal_entradas)"
   mig_antes="$(count_de "$antes" drizzle.__drizzle_migrations)"
   mig_depois="$(count_de "$depois" drizzle.__drizzle_migrations)"
@@ -651,11 +655,11 @@ confere_mudancas_esperadas() {
     || fail "migrações aplicadas (${mig_depois}) diferem das entradas do diário da fase 0 (${n_diario})"
   [ -z "$mig_antes" ] || [ "$mig_depois" -ge "$mig_antes" ] \
     || fail "migrações aplicadas diminuíram (antes=${mig_antes} depois=${mig_depois})"
-  bm_antes="$(count_de "$antes" public.bot_messages)"
-  bm_depois="$(count_de "$depois" public.bot_messages)"
   if grep -q '"tag": *"0013_' "$NEW_DIR/drizzle/meta/_journal.json"; then
     [ -z "$bm_depois" ] || fail "public.bot_messages deveria ter sido apagada pela migração 0013 (depois=${bm_depois})"
-  elif [ -n "$bm_depois" ] && [ "$bm_depois" != "$bm_antes" ]; then
+  elif [ -n "$bm_antes" ] && [ -z "$bm_depois" ]; then
+    fail "public.bot_messages sumiu sem a migração 0013 no diário (linhas_antes=${bm_antes})"
+  elif [ "$bm_depois" != "$bm_antes" ]; then
     fail "public.bot_messages mudou de ${bm_antes:-ausente} para ${bm_depois} sem ser apagada"
   fi
   say "mudancas_esperadas: pass (migracoes=${mig_depois}/${n_diario}, bot_messages linhas_antes=${bm_antes:-ausente} depois=${bm_depois:-ausente})"
@@ -1010,7 +1014,7 @@ HASH_DEPOIS="$(measure_totals_hash compose-new "$CUT_DATE" "$COUNTS_DEPOIS_FILTR
 confere_mudancas_esperadas "$COUNTS_ANTES" "$COUNTS_DEPOIS"
 
 if diff -u "$COUNTS_ANTES_FILTRADO" "$COUNTS_DEPOIS_FILTRADO" >/dev/null 2>&1; then
-  say "contagens_tabelas: igual (${NUM_TABELAS_ANTES} tabelas)"
+  say "contagens_tabelas: igual ($(wc -l < "$COUNTS_ANTES_FILTRADO" | tr -d '[:space:]') tabelas)"
 else
   say "contagens_tabelas: diferente"
   awk '
