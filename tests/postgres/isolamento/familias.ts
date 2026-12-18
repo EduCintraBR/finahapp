@@ -17,6 +17,7 @@ import { runCentralStep } from '@/db/central-setup';
 import { createDb } from '@/db/client';
 import type { HouseholdResolver } from '@/db/household-db';
 import { applyRoles, ROLES } from '@/db/roles';
+import { EXPECTED_SCHEMA_VERSION } from '@/db/schema-version';
 import { seed, seedConfigFromEnv } from '@/db/seed';
 import { today } from '@/domain/dates';
 import { MEDICINE_FORMS } from '@/domain/stock/medicine';
@@ -912,7 +913,10 @@ async function preencher(letra: Letra, superSql: postgres.Sql, urlDoApp: string)
 
 async function registrarNoCentral(f: Fixtura, sql: postgres.Sql): Promise<void> {
   const { familia, pessoa, conjuge } = f.ids;
-  await sql`INSERT INTO households (id, db_name, status) VALUES (${familia}, ${f.dbName}, 'active')`;
+  await sql`
+    INSERT INTO households (id, db_name, status, schema_version)
+    VALUES (${familia}, ${f.dbName}, 'active', ${EXPECTED_SCHEMA_VERSION})
+  `;
   for (const [id, email, papel] of [
     [pessoa, f.email, 'titular'],
     [conjuge, f.email.replace('pessoa', 'conjuge'), 'conjuge'],

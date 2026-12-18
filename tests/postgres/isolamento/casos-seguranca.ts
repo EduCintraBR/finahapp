@@ -228,6 +228,11 @@ export const SESSOES_BARRADAS: SessaoBarrada[] = [
       sql: (f: Fixtura) => `UPDATE households SET status = '${status}' WHERE id = '${f.ids.familia}'`,
       aviso: 'Família indisponível.',
     })),
+  ...['NULL', `'0000_versao_antiga'`].map((versao) => ({
+    nome: `Família em manutenção (versão do esquema ${versao})`,
+    sql: (f: Fixtura) => `UPDATE households SET schema_version = ${versao} WHERE id = '${f.ids.familia}'`,
+    aviso: 'Família em manutenção.',
+  })),
 ];
 
 /** Nem tela nem ação: sem dado de A, sem dado de B, e nada muda. O token segue apontando para a Família de B. */

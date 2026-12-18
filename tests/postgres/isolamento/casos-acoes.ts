@@ -18,4 +18,6 @@ export const ACOES: CasoAcao[] = [
 export const ACOES_DISPENSADAS: Record<string, string> = {
   'src/app/(app)/ajustes/page.tsx#inline1':
     'botão "Sair": não recebe nada e não abre banco de Família nenhuma',
+  'src/components/layout/maintenance-screen.tsx#inline1':
+    'o mesmo botão "Sair", na tela "Em manutenção": não recebe nada e não abre banco de Família nenhuma',
 };
