@@ -54,6 +54,7 @@ import {
   toMonthParam,
 } from '@/domain/dates';
 import { firstStepView } from '@/domain/first-step';
+import { GuidedTour, HideWhileTour } from '@/components/tour/guided-tour';
 import { HOME_TITLE_ID } from '@/lib/first-balance';
 import { pendingPayableCents } from '@/domain/pending-total';
 import { reminderGroups } from '@/domain/reminders';
@@ -62,6 +63,8 @@ import { resolveMonth } from '@/lib/month';
 import { cn } from '@/lib/utils';
 import { ensureOccurrences } from '@/server/ensure-occurrences';
 import { getPeople, getServiceCtx } from '@/server/session';
+import { tourPending } from '@/server/tour';
+import { markTourSeenAction } from './actions';
 
 export default async function HomePage({ searchParams }: PageProps<'/'>) {
   const ctx = await getServiceCtx();
@@ -92,7 +95,14 @@ export default async function HomePage({ searchParams }: PageProps<'/'>) {
   const firstStepShown =
     firstStep &&
     firstStepView(firstStep, readFirstStepChoice((await cookies()).get(FIRST_STEP_COOKIE)?.value));
-  if (firstStepShown?.welcome) return <Welcome today={hoje} />;
+  // "Vamos começar" vem antes do tour; ali ele só abre por "Ver o tour de novo" (sem a parada do saldo)
+  if (firstStepShown?.welcome)
+    return (
+      <>
+        <Welcome today={hoje} />
+        <GuidedTour />
+      </>
+    );
 
   const current = monthStart(hoje);
   const isCurrentMonth = month === current;
@@ -116,6 +126,7 @@ export default async function HomePage({ searchParams }: PageProps<'/'>) {
     budgetView,
     reminderItems,
     people,
+    tourShown,
   ] = await Promise.all([
     getAccountBalance(db, account.id, hoje),
     cashSummary(db, month, hoje),
@@ -135,6 +146,8 @@ export default async function HomePage({ searchParams }: PageProps<'/'>) {
     // Lembretes (EDU-61) só no mês atual: atrasadas, vencem hoje e faturas em até 3 dias
     isCurrentMonth ? listReminderItems(db, hoje) : [],
     getPeople(ctx),
+    // tour guiado (EDU-163): abre sozinho até a pessoa ver a parada 1 (users.tour_visto_em, EDU-162)
+    tourPending(ctx),
   ]);
   if (!summary) return null;
 
@@ -209,6 +222,7 @@ export default async function HomePage({ searchParams }: PageProps<'/'>) {
       <h1 id={HOME_TITLE_ID} tabIndex={-1} className="sr-only">
         Início
       </h1>
+      <GuidedTour autoStart={tourShown} onSeen={markTourSeenAction} />
 
       <div className={cn('flex min-w-0 flex-col gap-3 lg:gap-2', AREA.top)}>
         <HomeSummary
@@ -224,7 +238,11 @@ export default async function HomePage({ searchParams }: PageProps<'/'>) {
           reminders={
             <>
               <Reminders groups={reminderGroups(reminderItems, hoje)} today={hoje} />
-              {firstStep && firstStepShown?.steps && <FirstSteps facts={firstStep} />}
+              {firstStep && firstStepShown?.steps && (
+                <HideWhileTour pending={tourShown}>
+                  <FirstSteps facts={firstStep} />
+                </HideWhileTour>
+              )}
             </>
           }
         />

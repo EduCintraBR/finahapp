@@ -6,6 +6,7 @@ import { FirstBalanceForm } from '@/components/dashboard/first-balance-form';
 import { Button } from '@/components/ui/button';
 import type { ISODate } from '@/domain/dates';
 import type { FirstStepFacts } from '@/domain/first-step';
+import { HOME_TITLE_ID } from '@/lib/first-balance';
 
 const LINK = 'font-semibold underline decoration-rule-strong underline-offset-4';
 
@@ -14,7 +15,14 @@ export function Welcome({ today }: { today: ISODate }) {
   return (
     <div className="mx-auto max-w-lg space-y-5">
       <div className="space-y-2">
-        <h1 className="text-[1.4375rem] leading-tight font-semibold tracking-[-0.01em]">Vamos começar</h1>
+        {/* id do Início: o foco volta para cá ao fechar o tour aberto por "Ver o tour de novo" */}
+        <h1
+          id={HOME_TITLE_ID}
+          tabIndex={-1}
+          className="text-[1.4375rem] leading-tight font-semibold tracking-[-0.01em] outline-none"
+        >
+          Vamos começar
+        </h1>
         <p className="text-base">
           Primeiro, diga quanto tem na conta. É daí que o Finah calcula o seu saldo.
         </p>
