@@ -4,11 +4,15 @@
  */
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, readdirSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { verifyDatabaseCatalog } from '@/db/catalog-audit';
 import {
   applyCentralGrants,
+  buildCentralCatalogSpec,
   CENTRAL_GRANTS,
   type CentralGrant,
   createRestrictedDatabase,
@@ -342,7 +346,7 @@ describe('banco central e permissões C1 (EDU-80)', () => {
         SELECT has_database_privilege('public', ${PLAIN}, 'CONNECT') AS pub
       `;
       expect(pubBefore[0]?.pub).toBe(true);
-      await applyCentralGrants(plain);
+      await applyCentralGrants(plain, { verifyCatalog: false });
       const pubAfter = await admin<{ pub: boolean }[]>`
         SELECT has_database_privilege('public', ${PLAIN}, 'CONNECT') AS pub
       `;
@@ -739,5 +743,349 @@ describe('banco central e permissões C1 (EDU-80)', () => {
     await expect(
       runCentralStep('grants', urlFor(FAMILY, ROLES.app, APP_PASS), { dbName: CENTRAL }),
     ).rejects.toThrow('superusuário');
+  });
+
+  it('catálogo no central (combinado): o que o grants zera fica zerado mesmo quando a conferência reprova', async () => {
+    const privs = async () =>
+      (
+        await central<{ pub: boolean; app: boolean; schema: boolean }[]>`
+        SELECT has_table_privilege('public', 'public.admin_audit', 'UPDATE') AS pub,
+               has_table_privilege('finah_app', 'public.admin_audit', 'UPDATE') AS app,
+               EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'c_combo_schema') AS schema`
+      )[0]!;
+    await central.unsafe(`GRANT UPDATE ON TABLE "public"."admin_audit" TO PUBLIC`);
+    await central.unsafe(`CREATE SCHEMA "c_combo_schema" AUTHORIZATION "finah_provisioner"`);
+    try {
+      expect(await privs()).toEqual({ pub: true, app: true, schema: true });
+      await expect(applyCentralGrants(central, { requireAllTables: true })).rejects.toThrow(
+        'Schemas fora da lista permitida: c_combo_schema.',
+      );
+      expect(await privs()).toEqual({ pub: false, app: false, schema: true });
+    } finally {
+      await central.unsafe(`DROP SCHEMA IF EXISTS "c_combo_schema" CASCADE`);
+      await central.unsafe(`REVOKE UPDATE ON TABLE "public"."admin_audit" FROM PUBLIC`);
+    }
+    await applyCentralGrants(central, { requireAllTables: true });
+    expect(await privilegeCatalog(central)).toEqual(EXPECTED_PRIVILEGES);
+  });
+
+  it('catálogo no central: applyCentralGrants reprova schema extra, view, SECURITY DEFINER, regra, gatilho extra, default ACL, extensão e large object', async () => {
+    // Gatilhos de trava (A6): desligar, trocar o corpo, apagar ou mudar o gatilho reprova.
+    const [guardDef] = await central<{ def: string }[]>`
+      SELECT pg_get_functiondef('public.accounts_guard()'::regprocedure) AS def`;
+    const restoreTrigger = async () => {
+      await central.unsafe(`DROP TRIGGER IF EXISTS "accounts_guard" ON "public"."accounts"`);
+      await central.unsafe(
+        `CREATE TRIGGER "accounts_guard" BEFORE INSERT OR UPDATE ON "public"."accounts" FOR EACH ROW EXECUTE FUNCTION "public"."accounts_guard"()`,
+      );
+    };
+    const changed = 'Gatilhos diferentes do esperado: public.accounts.accounts_guard';
+    const triggerCases = [
+      {
+        name: 'DISABLE TRIGGER do gatilho de trava',
+        setup: () => central.unsafe(`ALTER TABLE "public"."accounts" DISABLE TRIGGER "accounts_guard"`),
+        cleanup: () => central.unsafe(`ALTER TABLE "public"."accounts" ENABLE TRIGGER "accounts_guard"`),
+        expectedError: changed,
+      },
+      {
+        name: 'DISABLE TRIGGER USER',
+        setup: () => central.unsafe(`ALTER TABLE "public"."accounts" DISABLE TRIGGER USER`),
+        cleanup: () => central.unsafe(`ALTER TABLE "public"."accounts" ENABLE TRIGGER USER`),
+        expectedError: changed,
+      },
+      {
+        name: 'ENABLE REPLICA TRIGGER',
+        setup: () =>
+          central.unsafe(`ALTER TABLE "public"."accounts" ENABLE REPLICA TRIGGER "accounts_guard"`),
+        cleanup: () => central.unsafe(`ALTER TABLE "public"."accounts" ENABLE TRIGGER "accounts_guard"`),
+        expectedError: changed,
+      },
+      {
+        name: 'ENABLE ALWAYS TRIGGER',
+        setup: () => central.unsafe(`ALTER TABLE "public"."accounts" ENABLE ALWAYS TRIGGER "accounts_guard"`),
+        cleanup: () => central.unsafe(`ALTER TABLE "public"."accounts" ENABLE TRIGGER "accounts_guard"`),
+        expectedError: changed,
+      },
+      {
+        name: 'CREATE OR REPLACE FUNCTION troca o corpo da trava',
+        setup: () =>
+          central.unsafe(
+            `CREATE OR REPLACE FUNCTION "public"."accounts_guard"() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$ BEGIN RETURN NEW; END $$`,
+          ),
+        cleanup: () => central.unsafe(guardDef!.def),
+        expectedError: changed,
+      },
+      {
+        name: 'DROP TRIGGER do gatilho de trava',
+        setup: () => central.unsafe(`DROP TRIGGER "accounts_guard" ON "public"."accounts"`),
+        cleanup: restoreTrigger,
+        expectedError: 'Gatilhos esperados ausentes: public.accounts.accounts_guard.',
+      },
+      {
+        name: 'gatilho de trava com WHEN',
+        setup: () =>
+          central.unsafe(
+            `CREATE OR REPLACE TRIGGER "accounts_guard" BEFORE INSERT OR UPDATE ON "public"."accounts" FOR EACH ROW WHEN (NEW.id IS NULL) EXECUTE FUNCTION "public"."accounts_guard"()`,
+          ),
+        cleanup: restoreTrigger,
+        expectedError: changed,
+      },
+      {
+        name: 'gatilho de trava só em INSERT',
+        setup: () =>
+          central.unsafe(
+            `CREATE OR REPLACE TRIGGER "accounts_guard" BEFORE INSERT ON "public"."accounts" FOR EACH ROW EXECUTE FUNCTION "public"."accounts_guard"()`,
+          ),
+        cleanup: restoreTrigger,
+        expectedError: changed,
+      },
+    ];
+
+    const cases: {
+      name: string;
+      setup: () => Promise<unknown>;
+      cleanup: () => Promise<unknown>;
+      expectedError: string;
+    }[] = [
+      {
+        name: 'schema extra',
+        setup: async () => {
+          await central.unsafe(`CREATE SCHEMA "c_extra_schema" AUTHORIZATION "finah_provisioner"`);
+        },
+        cleanup: async () => {
+          await central.unsafe(`DROP SCHEMA IF EXISTS "c_extra_schema" CASCADE`);
+        },
+        expectedError: 'Schemas fora da lista permitida: c_extra_schema.',
+      },
+      {
+        name: 'view em public',
+        setup: async () => {
+          await central.unsafe(`CREATE VIEW "public"."c_view_probe" AS SELECT 1 AS v`);
+          await central.unsafe(`ALTER VIEW "public"."c_view_probe" OWNER TO "finah_provisioner"`);
+        },
+        cleanup: async () => {
+          await central.unsafe(`DROP VIEW IF EXISTS "public"."c_view_probe"`);
+        },
+        expectedError: 'Views ou tabelas externas fora da lista permitida: public.c_view_probe.',
+      },
+      {
+        name: 'SECURITY DEFINER em drizzle',
+        setup: async () => {
+          await central.unsafe(
+            `CREATE FUNCTION "drizzle"."c_definer"() RETURNS int LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS 'SELECT 1'`,
+          );
+          await central.unsafe(`ALTER FUNCTION "drizzle"."c_definer"() OWNER TO "finah_provisioner"`);
+        },
+        cleanup: async () => {
+          await central.unsafe(`DROP FUNCTION IF EXISTS "drizzle"."c_definer"()`);
+        },
+        expectedError: 'Funções SECURITY DEFINER fora da lista revisada: drizzle.c_definer().',
+      },
+      {
+        name: 'regra pg_rewrite fora de view (A2)',
+        setup: async () => {
+          await central.unsafe(
+            `CREATE RULE "c_rule_probe" AS ON INSERT TO "public"."admin_audit" DO INSTEAD NOTHING`,
+          );
+        },
+        cleanup: async () => {
+          await central.unsafe(`DROP RULE IF EXISTS "c_rule_probe" ON "public"."admin_audit"`);
+        },
+        expectedError: 'Regras de reescrita não permitidas: public.admin_audit.c_rule_probe.',
+      },
+      {
+        name: 'gatilho extra fora dos 3 guardas (A6)',
+        setup: async () => {
+          await central.unsafe(
+            `CREATE FUNCTION "public"."c_trg_fn"() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NULL; END'`,
+          );
+          await central.unsafe(
+            `CREATE TRIGGER "c_trg_probe" BEFORE INSERT ON "public"."admin_audit" FOR EACH ROW EXECUTE FUNCTION "public"."c_trg_fn"()`,
+          );
+        },
+        cleanup: async () => {
+          await central.unsafe(`DROP TRIGGER IF EXISTS "c_trg_probe" ON "public"."admin_audit"`);
+          await central.unsafe(`DROP FUNCTION IF EXISTS "public"."c_trg_fn"()`);
+        },
+        expectedError: 'Gatilhos fora da lista permitida: public.admin_audit.c_trg_probe.',
+      },
+      {
+        name: 'default ACL fora de public',
+        setup: async () => {
+          await central.unsafe(
+            `ALTER DEFAULT PRIVILEGES FOR ROLE "finah_provisioner" IN SCHEMA "drizzle" GRANT SELECT ON TABLES TO PUBLIC`,
+          );
+        },
+        cleanup: async () => {
+          await central.unsafe(
+            `ALTER DEFAULT PRIVILEGES FOR ROLE "finah_provisioner" IN SCHEMA "drizzle" REVOKE ALL ON TABLES FROM PUBLIC`,
+          );
+        },
+        expectedError: 'Privilégios padrão fora da lista permitida',
+      },
+      {
+        name: 'extensão fora da lista (A3)',
+        setup: async () => {
+          await central.unsafe(`CREATE EXTENSION "citext" SCHEMA "public"`);
+        },
+        cleanup: async () => {
+          await central.unsafe(`DROP EXTENSION IF EXISTS "citext"`);
+        },
+        expectedError: 'Extensões fora da lista permitida: citext.',
+      },
+      {
+        name: 'large object com GRANT a PUBLIC',
+        setup: async () => {
+          await central.unsafe(`SELECT lo_create(990002)`);
+          await central.unsafe(`ALTER LARGE OBJECT 990002 OWNER TO "finah_provisioner"`);
+          await central.unsafe(`GRANT SELECT ON LARGE OBJECT 990002 TO PUBLIC`);
+        },
+        cleanup: async () => {
+          await central.unsafe(
+            `SELECT lo_unlink(990002) WHERE EXISTS (SELECT 1 FROM pg_largeobject_metadata WHERE oid = 990002)`,
+          );
+        },
+        expectedError: 'Large objects fora da lista permitida',
+      },
+      ...triggerCases,
+    ];
+
+    for (const c of cases) {
+      await c.setup();
+      try {
+        await expect(applyCentralGrants(central, { requireAllTables: true }), c.name).rejects.toThrow(
+          c.expectedError,
+        );
+      } finally {
+        await c.cleanup();
+      }
+    }
+
+    // Conferência direta em rollback: datacl com CONNECT/TEMPORARY para PUBLIC (A4) e dono errado (A1).
+    const existingRows = await central<{ relname: string; attname: string | null }[]>`
+      SELECT c.relname, a.attname
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+       WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+    `;
+    const columnsOf = new Map<string, Set<string>>();
+    for (const r of existingRows) {
+      const cols = columnsOf.get(r.relname) ?? new Set<string>();
+      if (r.attname !== null) cols.add(r.attname);
+      columnsOf.set(r.relname, cols);
+    }
+    const spec = buildCentralCatalogSpec(columnsOf);
+    await verifyDatabaseCatalog(central, spec);
+
+    for (const [label, mutate, expectedError] of [
+      [
+        'PUBLIC CONNECT no central (A4)',
+        (tx: postgres.TransactionSql) => tx.unsafe(`GRANT CONNECT ON DATABASE "${CENTRAL}" TO PUBLIC`),
+        'Privilégios do banco fora da lista esperada',
+      ],
+      [
+        'PUBLIC TEMPORARY no central (A4)',
+        (tx: postgres.TransactionSql) => tx.unsafe(`GRANT TEMPORARY ON DATABASE "${CENTRAL}" TO PUBLIC`),
+        'Privilégios do banco fora da lista esperada',
+      ],
+      [
+        'tabela com dono finah_app no central (A1)',
+        async (tx: postgres.TransactionSql) => {
+          await tx.unsafe(`CREATE TABLE "public"."c_owner_probe" (id int)`);
+          await tx.unsafe(`ALTER TABLE "public"."c_owner_probe" OWNER TO "finah_app"`);
+        },
+        'Donos de objetos fora da lista esperada: class:public.c_owner_probe(finah_app)',
+      ],
+    ] as const) {
+      let auditErr: unknown;
+      await central
+        .begin(async (tx) => {
+          await mutate(tx);
+          try {
+            await verifyDatabaseCatalog(tx, spec);
+          } catch (err) {
+            auditErr = err;
+          }
+          throw new Error('rollback');
+        })
+        .catch(() => {});
+      expect(auditErr, label).toBeInstanceOf(Error);
+      expect((auditErr as Error).message, label).toContain(expectedError);
+    }
+
+    // Depois da limpeza, o central segue passando.
+    await applyCentralGrants(central, { requireAllTables: true });
+  });
+
+  it('central da versão anterior com trava diferente: prepare não confere, e prepare → migrate → grants corrige', async () => {
+    const [guardDef] = await central<{ def: string }[]>`
+      SELECT pg_get_functiondef('public.accounts_guard()'::regprocedure) AS def`;
+    const changed = 'Gatilhos diferentes do esperado: public.accounts.accounts_guard';
+    const dir = mkdtempSync(join(tmpdir(), 'finah-central-fix-'));
+    cpSync('drizzle-central', dir, { recursive: true });
+    const journalPath = join(dir, 'meta', '_journal.json');
+    const journal = JSON.parse(readFileSync(journalPath, 'utf8')) as {
+      entries: { idx: number; version: string; when: number; tag: string; breakpoints: boolean }[];
+    };
+    const last = journal.entries.at(-1)!;
+    const tag = '0099_central_fix_guard';
+    const when = last.when + 10_000;
+    journal.entries.push({ idx: last.idx + 1, version: last.version, when, tag, breakpoints: true });
+    writeFileSync(journalPath, JSON.stringify(journal, null, 2));
+    writeFileSync(join(dir, `${tag}.sql`), guardDef!.def);
+
+    // Banco como o de uma versão anterior: a trava com outro corpo.
+    await central.unsafe(
+      `CREATE OR REPLACE FUNCTION "public"."accounts_guard"() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$ BEGIN RETURN NEW; END $$`,
+    );
+    try {
+      await expect(applyCentralGrants(central, { requireAllTables: true })).rejects.toThrow(changed);
+      // O prepare só aperta permissões e não trava a publicação; a migração nova corrige a trava.
+      await runCentralStep('prepare', urlFor(FAMILY), { dbName: CENTRAL });
+      await runCentralStep('migrate', urlFor(FAMILY, ROLES.provisioner, PROV_PASS), {
+        dbName: CENTRAL,
+        migrationsFolder: dir,
+      });
+      await runCentralStep('grants', urlFor(FAMILY), { dbName: CENTRAL });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      await central.unsafe(guardDef!.def);
+      await central.unsafe(`DELETE FROM "drizzle"."__drizzle_migrations" WHERE created_at = $1`, [when]);
+    }
+    expect(await privilegeCatalog(central)).toEqual(EXPECTED_PRIVILEGES);
+  });
+
+  it('migrate do central: cada bloco roda com o ajuste padrão de texto, mesmo se o bloco anterior o mudar', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'finah-central-scs-'));
+    cpSync('drizzle-central', dir, { recursive: true });
+    const journalPath = join(dir, 'meta', '_journal.json');
+    const journal = JSON.parse(readFileSync(journalPath, 'utf8')) as {
+      entries: { idx: number; version: string; when: number; tag: string; breakpoints: boolean }[];
+    };
+    const last = journal.entries.at(-1)!;
+    const tag = '0099_central_scs_probe';
+    journal.entries.push({
+      idx: last.idx + 1,
+      version: last.version,
+      when: last.when + 10_000,
+      tag,
+      breakpoints: true,
+    });
+    writeFileSync(journalPath, JSON.stringify(journal, null, 2));
+    writeFileSync(
+      join(dir, `${tag}.sql`),
+      `SET standard_conforming_strings = off;\n--> statement-breakpoint\nSELECT 'x\\' ';`,
+    );
+    try {
+      await expect(
+        runCentralStep('migrate', urlFor(FAMILY, ROLES.provisioner, PROV_PASS), {
+          dbName: CENTRAL,
+          migrationsFolder: dir,
+        }),
+      ).rejects.toMatchObject({ migration: tag, cause: { code: '42601' } });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

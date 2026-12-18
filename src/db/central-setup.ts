@@ -3,16 +3,17 @@
  * Família, em 3 passos, cada um num processo com só a credencial que precisa:
  *
  *   node dist/central.mjs prepare   superusuário: tira o CONNECT de PUBLIC em `postgres`/`template1`, cria o central
- *                                   (template0, sem CONNECT de PUBLIC) e aplica donos e privilégios (1ª passada)
+ *                                   (template0, sem CONNECT de PUBLIC) e aplica donos e privilégios (1ª passada,
+ *                                   sem conferir o catálogo: o banco ainda é o da versão anterior)
  *   node dist/central.mjs migrate   finah_provisioner: aplica `drizzle-central/`
- *   node dist/central.mjs grants    superusuário: reaplica os privilégios, exigindo todas as tabelas (2ª passada)
+ *   node dist/central.mjs grants    superusuário: reaplica os privilégios, exigindo todas as tabelas, e confere o
+ *                                   catálogo inteiro (2ª passada)
  *
  * `DATABASE_URL` aponta para qualquer banco do cluster (o da Família); o script troca só o nome do banco.
  */
-import { drizzle } from 'drizzle-orm/postgres-js';
-import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import { pathToFileURL } from 'node:url';
 import postgres from 'postgres';
+import { applySqlMigrations } from './apply-migrations';
 import {
   applyCentralGrants,
   assertDatabaseName,
@@ -68,11 +69,15 @@ export async function runCentralStep(
   const central = open(centralDatabaseUrl(databaseUrl, dbName));
   try {
     if (step === 'migrate') {
-      await migrate(drizzle(central), {
-        migrationsFolder: options.migrationsFolder ?? process.env.CENTRAL_MIGRATIONS_DIR ?? 'drizzle-central',
-      });
+      await applySqlMigrations(
+        central,
+        options.migrationsFolder ?? process.env.CENTRAL_MIGRATIONS_DIR ?? 'drizzle-central',
+      );
     } else {
-      await applyCentralGrants(central, { requireAllTables: step === 'grants' });
+      await applyCentralGrants(central, {
+        requireAllTables: step === 'grants',
+        verifyCatalog: step === 'grants',
+      });
     }
   } finally {
     await central.end();

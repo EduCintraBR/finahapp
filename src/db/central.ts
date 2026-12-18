@@ -9,6 +9,17 @@
  * fechada até entrar em `CENTRAL_GRANTS`, com revisão.
  */
 import type postgres from 'postgres';
+import {
+  type CatalogAuditSpec,
+  CENTRAL_ALLOWED_SCHEMAS,
+  CENTRAL_ALLOWED_TRIGGERS,
+  CENTRAL_DEFAULT_ACL_GRANTS,
+  columnGrantKey,
+  DEFAULT_ALLOWED_EXTENSIONS,
+  type ExpectedTrigger,
+  tableGrantKey,
+  verifyDatabaseCatalog,
+} from './catalog-audit';
 import { quoteIdent, ROLES, transferSchemaObjectsOwner, type SqlExecutor } from './roles';
 
 export const CENTRAL_DB = 'finah_central';
@@ -180,6 +191,75 @@ export interface ApplyCentralGrantsOptions {
   requireAllTables?: boolean;
   /** Lista a aplicar. Padrão: `CENTRAL_GRANTS` (os testes simulam a lista de uma release futura). */
   grants?: readonly CentralGrant[];
+  /** Funções `SECURITY DEFINER` revisadas aceitas no central. Padrão: vazio. */
+  securityDefinerFunctions?: ReadonlySet<string>;
+  /** Extensões permitidas no central. Padrão: `DEFAULT_ALLOWED_EXTENSIONS`. */
+  allowedExtensions?: ReadonlySet<string>;
+  /** Gatilhos não-internos permitidos no central. Padrão: `CENTRAL_ALLOWED_TRIGGERS`. */
+  allowedTriggers?: ReadonlyMap<string, ExpectedTrigger>;
+  /**
+   * Confere o catálogo inteiro depois de aplicar (padrão: sim). O passo `prepare`, antes das migrações, só zera e
+   * reaplica: o banco ainda é o da versão anterior, e a conferência completa fica com o `grants`.
+   */
+  verifyCatalog?: boolean;
+}
+
+export const CENTRAL_SECURITY_DEFINER_FUNCTIONS: ReadonlySet<string> = new Set<string>();
+
+/** Monta a especificação esperada do catálogo do central a partir das tabelas/colunas presentes e da lista `grants`. */
+export function buildCentralCatalogSpec(
+  columnsOf: ReadonlyMap<string, ReadonlySet<string>>,
+  options: Pick<
+    ApplyCentralGrantsOptions,
+    'grants' | 'securityDefinerFunctions' | 'allowedExtensions' | 'allowedTriggers'
+  > = {},
+): CatalogAuditSpec {
+  const grants = options.grants ?? CENTRAL_GRANTS;
+  const expectedTableAndColumnGrants = new Set<string>();
+  for (const grant of grants) {
+    const cols = columnsOf.get(grant.table);
+    if (!cols) continue;
+    if (!grant.columns) {
+      expectedTableAndColumnGrants.add(tableGrantKey('public', grant.table, grant.role, grant.privilege));
+    } else {
+      for (const col of grant.columns) {
+        if (cols.has(col)) {
+          expectedTableAndColumnGrants.add(
+            columnGrantKey('public', grant.table, col, grant.role, grant.privilege),
+          );
+        }
+      }
+    }
+  }
+  return {
+    allowedSchemas: CENTRAL_ALLOWED_SCHEMAS,
+    schemaOwners: {
+      public: ROLES.provisioner,
+      drizzle: ROLES.provisioner,
+    },
+    largeObjectOwner: ROLES.provisioner,
+    databaseGrants: {
+      [ROLES.app]: ['CONNECT'],
+      [ROLES.admin]: ['CONNECT'],
+      [ROLES.provisioner]: ['CONNECT', 'CREATE'],
+    },
+    schemaGrants: {
+      public: {
+        [ROLES.app]: ['USAGE'],
+        [ROLES.admin]: ['USAGE'],
+      },
+      drizzle: {},
+    },
+    expectedTableAndColumnGrants,
+    sequenceGrantsBySchema: {
+      public: {},
+      drizzle: {},
+    },
+    securityDefinerFunctions: options.securityDefinerFunctions ?? CENTRAL_SECURITY_DEFINER_FUNCTIONS,
+    allowedExtensions: options.allowedExtensions ?? DEFAULT_ALLOWED_EXTENSIONS,
+    allowedTriggers: options.allowedTriggers ?? CENTRAL_ALLOWED_TRIGGERS,
+    allowedDefaultAclGrants: CENTRAL_DEFAULT_ACL_GRANTS,
+  };
 }
 
 /** Aplica de forma idempotente donos e privilégios do central. Conexão de superusuário no próprio banco central. */
@@ -187,7 +267,9 @@ export async function applyCentralGrants(
   sql: postgres.Sql,
   options: ApplyCentralGrantsOptions = {},
 ): Promise<void> {
-  await sql.begin(async (tx) => {
+  // 1) Zera e reaplica a lista fechada e faz commit: o passo só aperta, então gravar antes da conferência é seguro
+  //    e garante que uma conferência reprovada não devolva o que ele zerou.
+  const { columnsOf, missing } = await sql.begin(async (tx) => {
     const [ctx] = await tx.unsafe<{ is_superuser: boolean; db_name: string }[]>(
       `SELECT current_setting('is_superuser') = 'on' AS is_superuser, current_database() AS db_name`,
     );
@@ -220,10 +302,11 @@ export async function applyCentralGrants(
     await tx.unsafe(`GRANT USAGE ON SCHEMA "public" TO ${appIdent}, ${adminIdent}`);
     await tx.unsafe(`REVOKE ALL ON ALL TABLES IN SCHEMA "public" FROM ${everyone}`);
     await tx.unsafe(`REVOKE ALL ON ALL SEQUENCES IN SCHEMA "public" FROM ${everyone}`);
-    await tx.unsafe(`REVOKE ALL ON ALL FUNCTIONS IN SCHEMA "public" FROM ${everyone}`);
+    await tx.unsafe(`REVOKE ALL ON ALL ROUTINES IN SCHEMA "public" FROM ${everyone}`);
     await tx.unsafe(`REVOKE ALL ON SCHEMA "drizzle" FROM ${everyone}`);
     await tx.unsafe(`REVOKE ALL ON ALL TABLES IN SCHEMA "drizzle" FROM ${everyone}`);
     await tx.unsafe(`REVOKE ALL ON ALL SEQUENCES IN SCHEMA "drizzle" FROM ${everyone}`);
+    await tx.unsafe(`REVOKE ALL ON ALL ROUTINES IN SCHEMA "drizzle" FROM ${everyone}`);
 
     // Tabela nova do provisioner nasce fechada (sem DML padrão para app ou painel).
     await tx.unsafe(
@@ -260,9 +343,6 @@ export async function applyCentralGrants(
       if (!cols) missing.add(g.table);
       else for (const c of g.columns ?? []) if (!cols.has(c)) missing.add(`${g.table}.${c}`);
     }
-    if (options.requireAllTables && missing.size > 0) {
-      throw new Error(`Tabelas ou colunas do central ausentes: ${[...missing].sort().join(', ')}.`);
-    }
     for (const grant of grants) {
       const cols = columnsOf.get(grant.table);
       if (!cols) continue;
@@ -275,5 +355,15 @@ export async function applyCentralGrants(
         await tx.unsafe(grantStatement({ ...grant, columns: present }));
       }
     }
+    return { columnsOf, missing };
+  });
+
+  // 2) Conferência fechada em transação própria, só de leitura.
+  if (options.requireAllTables && missing.size > 0) {
+    throw new Error(`Tabelas ou colunas do central ausentes: ${[...missing].sort().join(', ')}.`);
+  }
+  if (options.verifyCatalog === false) return;
+  await sql.begin('read only', async (tx) => {
+    await verifyDatabaseCatalog(tx, buildCentralCatalogSpec(columnsOf, options));
   });
 }

@@ -12,7 +12,8 @@ export const APPROVAL_MARK = /^[ \t]*--[ \t]*destrutiva-aprovada:[ \t]*(EDU-\d+)
 
 /**
  * Lista fechada de migrações revisadas pela Cibersecurity autorizadas a usar comandos de permissão
- * (`GRANT ... TO PUBLIC`, `SECURITY DEFINER`, `ALTER/CREATE ROLE`), no formato `<pasta>/<arquivo>.sql` (E6).
+ * (`GRANT ... TO PUBLIC`, `GRANT` de papel, identificador Unicode `U&`, `SECURITY DEFINER`,
+ * `ALTER/CREATE ROLE`, `EXECUTE` dinâmico), no formato `<pasta>/<arquivo>.sql` (E6).
  * Só entra aqui com revisão explícita da Cibersecurity; `-- destrutiva-aprovada` não libera.
  */
 export const SECURITY_REVIEWED_MIGRATIONS: ReadonlySet<string> = new Set();
@@ -21,16 +22,96 @@ const JOURNAL = 'meta/_journal.json';
 const isSnapshot = (path: string) => /^meta\/\d+_snapshot\.json$/.test(path);
 const isMigration = (path: string) => /^[^/]+\.sql$/.test(path);
 
-// Uma só varredura, da esquerda para a direita: assim `--` dentro de um texto não vira comentário,
-// e aspas dentro de um comentário não viram texto. Ordem: comentário de bloco, de linha, texto com
-// escape (E'...'), texto, nome entre aspas.
-const SQL_TOKENS = /\/\*[\s\S]*?\*\/|--[^\n]*|\b[Ee]'(?:[^'\\]|\\[\s\S]|'')*'|'(?:[^']|'')*'|"(?:[^"]|"")*"/g;
+// O Postgres lê o nome `"public"` entre aspas como o PUBLIC de um GRANT.
+const QUOTED_PUBLIC = /^"public"$/i;
 
-/** Tira comentários e troca textos e nomes entre aspas, para um nome como "rename" não contar como comando. */
-function stripSql(sql: string): string {
-  return sql.replace(SQL_TOKENS, (t) =>
-    t.startsWith('"') ? '"_"' : t.startsWith('/*') || t.startsWith('--') ? ' ' : "''",
-  );
+// Abertura de texto com cifrão (`$$`, `$tag$`). `$1` é parâmetro, não abre texto.
+const DOLLAR_TAG = /\$(?:[A-Za-z_\u0080-\uFFFF][\w\u0080-\uFFFF]*)?\$/y;
+// Caractere que continua um nome: `a$b$` é um nome só, não abre texto com cifrão.
+const IDENT_CHAR = /[\w$\u0080-\uFFFF]/;
+
+// Marca, na saída do stripSql, de um texto sem E que a barra invertida faria terminar em outro ponto
+// (fora de texto não sobra aspa).
+const BACKSLASH_MARK = "'\\'";
+
+/** Fim (exclusivo) de um texto ou nome entre `quote` a partir de `start`; sem fechamento, vai até o fim. */
+function quotedEnd(sql: string, start: number, quote: string, backslashEscapes = false): number {
+  let j = start + 1;
+  while (j < sql.length) {
+    const ch = sql[j];
+    if (backslashEscapes && ch === '\\') j += 2;
+    else if (ch === quote) {
+      if (sql[j + 1] !== quote) return j + 1;
+      j += 2;
+    } else j++;
+  }
+  return sql.length;
+}
+
+/**
+ * Tira comentários e troca textos e nomes entre aspas, para um nome como "rename" não contar como comando.
+ * Com `quotedPublic`, o nome `"public"` vira `PUBLIC` (conferência de permissão).
+ *
+ * Uma só varredura, da esquerda para a direita, lendo como o Postgres: `--` dentro de um texto não vira
+ * comentário, aspas dentro de um comentário não viram texto, comentário de bloco aninha (`/* /* *\/ *\/`)
+ * e texto com cifrão termina só no mesmo cifrão. O conteúdo do texto com cifrão (corpo de `DO`/função)
+ * continua lido, com as bordas `$tag$` mantidas para o corte de comandos.
+ */
+function stripSql(sql: string, quotedPublic = false): string {
+  let out = '';
+  let i = 0;
+  while (i < sql.length) {
+    const ch = sql[i]!;
+    const next = sql[i + 1];
+    if (ch === '-' && next === '-') {
+      // O Postgres termina o comentário de linha em `\n` ou em `\r`.
+      while (i < sql.length && sql[i] !== '\n' && sql[i] !== '\r') i++;
+      out += ' ';
+    } else if (ch === '/' && next === '*') {
+      let depth = 1;
+      i += 2;
+      while (i < sql.length && depth > 0) {
+        if (sql.startsWith('/*', i)) {
+          depth++;
+          i += 2;
+        } else if (sql.startsWith('*/', i)) {
+          depth--;
+          i += 2;
+        } else i++;
+      }
+      out += ' ';
+    } else if (ch === "'") {
+      // E'...' aceita barra invertida como escape.
+      const escapes = /[Ee]/.test(sql[i - 1] ?? '') && !IDENT_CHAR.test(sql[i - 2] ?? '');
+      const end = quotedEnd(sql, i, "'", escapes);
+      // Sem o E, a barra invertida só é letra comum com `standard_conforming_strings = on`. Se ela muda onde o
+      // texto termina, as duas leituras divergem: marca com `'\'` e a conferência reprova.
+      const diverges = !escapes && quotedEnd(sql, i, "'", true) !== end;
+      out += diverges ? BACKSLASH_MARK : "''";
+      i = end;
+    } else if (ch === '"') {
+      const end = quotedEnd(sql, i, '"');
+      out += quotedPublic && QUOTED_PUBLIC.test(sql.slice(i, end)) ? 'PUBLIC' : '"_"';
+      i = end;
+    } else if (ch === '$' && !IDENT_CHAR.test(sql[i - 1] ?? '')) {
+      DOLLAR_TAG.lastIndex = i;
+      const tag = DOLLAR_TAG.exec(sql)?.[0];
+      if (tag === undefined) {
+        out += ch;
+        i++;
+        continue;
+      }
+      const bodyStart = i + tag.length;
+      const close = sql.indexOf(tag, bodyStart);
+      const bodyEnd = close === -1 ? sql.length : close;
+      out += tag + stripSql(sql.slice(bodyStart, bodyEnd), quotedPublic) + tag;
+      i = close === -1 ? sql.length : close + tag.length;
+    } else {
+      out += ch;
+      i++;
+    }
+  }
+  return out;
 }
 
 // DROP de outra coisa que não estas, dentro de ALTER TABLE, apaga coluna (a palavra COLUMN é opcional).
@@ -44,8 +125,21 @@ const BODY_BREAK = /;|\$\w*\$/;
 
 export const NOT_NULL_WITHOUT_DEFAULT = 'ADD COLUMN NOT NULL sem DEFAULT';
 
-const statementsOf = (sql: string, split: RegExp) =>
-  stripSql(sql)
+export const PLAIN_BACKSLASH = 'barra invertida em texto sem E';
+export const QUOTED_BODY = 'corpo de DO ou função sem $$';
+
+// Corpo em texto entre aspas (`DO '...'`, `AS '...'`): o stripSql não lê o que roda dentro dele. Fora de texto
+// não sobra aspa, então a aspa depois de `DO` ou do `AS` da função é o corpo.
+const QUOTED_BODY_STATEMENT = /^(?:DO\b.*'|CREATE (?:OR REPLACE )?(?:FUNCTION|PROCEDURE)\b.*\bAS (?:E|U&)?')/;
+
+/** Achados de leitura que valem nas duas conferências: o texto pode ser lido de outro jeito pelo banco. */
+function readingFindings(s: string, found: Set<string>): void {
+  if (s.includes(BACKSLASH_MARK)) found.add(PLAIN_BACKSLASH);
+  if (QUOTED_BODY_STATEMENT.test(s)) found.add(QUOTED_BODY);
+}
+
+const statementsOf = (sql: string, split: RegExp, quotedPublic = false) =>
+  stripSql(sql, quotedPublic)
     .split(split)
     .map((s) => s.replace(/\s+/g, ' ').trim().toUpperCase())
     .filter(Boolean);
@@ -101,7 +195,10 @@ function alterTableFindings(s: string, found: Set<string>): void {
 export function forbiddenCommands(sql: string): string[] {
   const found = new Set<string>();
   // 2ª leitura com corte só por `;` e `$$`: pega o ALTER TABLE que o corte em THEN/ELSE partiria ao meio.
-  for (const s of statementsOf(sql, BODY_BREAK)) alterTableFindings(s, found);
+  for (const s of statementsOf(sql, BODY_BREAK)) {
+    alterTableFindings(s, found);
+    readingFindings(s, found);
+  }
   for (const s of statementsOf(sql, STATEMENT_BREAK)) {
     const drop = /^DROP (MATERIALIZED VIEW|[A-Z]+)\b/.exec(s);
     if (drop && drop[1] !== 'INDEX') found.add(`DROP ${drop[1]}`);
@@ -110,20 +207,39 @@ export function forbiddenCommands(sql: string): string[] {
     if (/\bALTER (?:COLUMN )?\S+ (?:SET DATA )?TYPE\b/.test(s)) found.add('mudança de tipo de coluna');
     if (/\bSET NOT NULL\b/.test(s)) found.add('SET NOT NULL');
     if (/^TRUNCATE\b/.test(s)) found.add('TRUNCATE');
+    readingFindings(s, found);
     if (/\bDELETE FROM\b/.test(s)) found.add('DELETE');
   }
   return [...found];
 }
 
+export const ROLE_GRANT = 'GRANT de papel (sem ON)';
+export const DYNAMIC_EXECUTE = 'EXECUTE dinâmico';
+export const UNICODE_IDENTIFIER = 'identificador Unicode U&';
+
+// EXECUTE de SQL montado em texto (DO, função). `EXECUTE FUNCTION/PROCEDURE` de gatilho e o privilégio
+// `EXECUTE ON` de GRANT/REVOKE não contam.
+const EXECUTE_DYNAMIC = /\bEXECUTE\b(?! (?:FUNCTION|PROCEDURE|ON)\b)/;
+
 /** Comandos que abrem permissão ou mexem em papéis (E6): proibidos fora de `SECURITY_REVIEWED_MIGRATIONS`. */
 export function forbiddenPrivilegeCommands(sql: string): string[] {
   const found = new Set<string>();
   for (const split of [BODY_BREAK, STATEMENT_BREAK]) {
-    for (const s of statementsOf(sql, split)) {
+    for (const s of statementsOf(sql, split, true)) {
+      // O stripSql preserva o prefixo U& e troca o nome entre aspas por "_" (ou PUBLIC). Reprovar toda essa forma,
+      // inclusive com UESCAPE, evita depender de uma decodificação própria igual à do Postgres.
+      if (/\bU&(?:"|PUBLIC\b)/.test(s)) found.add(UNICODE_IDENTIFIER);
+      readingFindings(s, found);
       if (/\bGRANT\b[\s\S]*?\bTO\b[\s\S]*?\bPUBLIC\b/.test(s)) found.add('GRANT ... TO PUBLIC');
+      // GRANT sem ON antes do TO dá a outro papel a filiação (e os privilégios) de um papel.
+      if (/\bGRANT\b(?:(?!\bON\b)[\s\S])*?\bTO\b/.test(s)) found.add(ROLE_GRANT);
+      // O texto de um EXECUTE dinâmico some no stripSql: o comando dentro dele não seria lido.
+      if (split === STATEMENT_BREAK && EXECUTE_DYNAMIC.test(s)) {
+        found.add(DYNAMIC_EXECUTE);
+      }
       if (/\bSECURITY\s+DEFINER\b/.test(s)) found.add('SECURITY DEFINER');
-      if (/\bALTER\s+(?:ROLE|USER)\b/.test(s)) found.add('ALTER ROLE');
-      if (/\bCREATE\s+(?:ROLE|USER)\b/.test(s)) found.add('CREATE ROLE');
+      if (/\bALTER\s+(?:ROLE|USER|GROUP)\b/.test(s)) found.add('ALTER ROLE');
+      if (/\bCREATE\s+(?:ROLE|USER|GROUP)\b/.test(s)) found.add('CREATE ROLE');
     }
   }
   return [...found];
@@ -210,7 +326,8 @@ export function checkMigrations(
       file: path,
       message:
         `abre permissão (${privs.join(', ')}). Migrações não podem conceder privilégios a PUBLIC, ` +
-        'usar SECURITY DEFINER nem criar/alterar papéis sem revisão da Cibersecurity (SECURITY_REVIEWED_MIGRATIONS).',
+        'conceder um papel a outro, usar identificadores Unicode U&, SECURITY DEFINER, criar/alterar papéis, ' +
+        'rodar EXECUTE dinâmico, usar barra invertida em texto sem E nem corpo de DO/função entre aspas sem revisão da Cibersecurity (SECURITY_REVIEWED_MIGRATIONS).',
     });
   }
 
