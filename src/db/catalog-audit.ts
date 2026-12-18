@@ -25,6 +25,7 @@ export function triggerDescriptor(t: ExpectedTrigger): string {
 }
 
 const BEFORE_ROW_INSERT = 1 | 2 | 4;
+const BEFORE_ROW_UPDATE = 1 | 2 | 16;
 const BEFORE_ROW_INSERT_UPDATE = 1 | 2 | 4 | 16;
 
 /** Gatilhos de `drizzle-central/0001`, mapa exato `schema.tabela.gatilho` → gatilho esperado. */
@@ -51,6 +52,30 @@ export const CENTRAL_ALLOWED_TRIGGERS: ReadonlyMap<string, ExpectedTrigger> = ne
       fn: 'public.deletion_requests_guard()',
       tgtype: BEFORE_ROW_INSERT_UPDATE,
       bodySha256: 'a906616efccb987b3e7b81a8f1082bc3c0bf84b2b4ec594a930a641a7b1aa97d',
+    },
+  ],
+]);
+
+/**
+ * Gatilhos da próxima migração do central (EDU-104), aceitos antes de existirem para que esta versão possa voltar ao ar
+ * depois dela. Ausente passa; presente tem de ser idêntico. O SQL está em
+ * `tests/postgres/fixtures/central-optional-triggers.sql`.
+ */
+export const CENTRAL_OPTIONAL_TRIGGERS: ReadonlyMap<string, ExpectedTrigger> = new Map([
+  [
+    'public.invites.invites_update_guard',
+    {
+      fn: 'public.invites_update_guard()',
+      tgtype: BEFORE_ROW_UPDATE,
+      bodySha256: '6029309a84cb69da6f87c39154501ef5564f6a5893f07f3fdd0acb4a579bac27',
+    },
+  ],
+  [
+    'public.provision_retries.provision_retries_guard',
+    {
+      fn: 'public.provision_retries_guard()',
+      tgtype: BEFORE_ROW_INSERT,
+      bodySha256: 'f54bd8e4e205e79191c1d5e61fe8f3a0365c52eb0253a723be33968e8a19850e',
     },
   ],
 ]);
@@ -94,6 +119,8 @@ export interface CatalogAuditSpec {
   allowedExtensions?: ReadonlySet<string>;
   /** Mapa exato dos gatilhos não-internos (`schema.tabela.gatilho` → função e tipo); ausente ou diferente reprova. */
   allowedTriggers: ReadonlyMap<string, ExpectedTrigger>;
+  /** Gatilhos que podem faltar; quando existem, são conferidos como os de `allowedTriggers`. */
+  optionalTriggers?: ReadonlyMap<string, ExpectedTrigger>;
   /** Entradas não-dono permitidas em `pg_default_acl` (`role|schema|objtype|grantee|PRIV`). */
   allowedDefaultAclGrants: ReadonlySet<string>;
 }
@@ -342,15 +369,17 @@ export async function verifyDatabaseCatalog(tx: SqlExecutor, spec: CatalogAuditS
       ORDER BY 1`,
   );
   const actualTriggers = new Map(triggers.map((t) => [t.trigger_id, t.descriptor]));
-  const badTriggers = triggers.map((t) => t.trigger_id).filter((id) => !spec.allowedTriggers.has(id));
+  const presentOptional = [...(spec.optionalTriggers ?? [])].filter(([id]) => actualTriggers.has(id));
+  const expectedTriggers = new Map([...spec.allowedTriggers, ...presentOptional]);
+  const badTriggers = triggers.map((t) => t.trigger_id).filter((id) => !expectedTriggers.has(id));
   if (badTriggers.length > 0) {
     throw new Error(`Gatilhos fora da lista permitida: ${badTriggers.join(', ')}.`);
   }
-  const missingTriggers = [...spec.allowedTriggers.keys()].filter((id) => !actualTriggers.has(id)).sort();
+  const missingTriggers = [...expectedTriggers.keys()].filter((id) => !actualTriggers.has(id)).sort();
   if (missingTriggers.length > 0) {
     throw new Error(`Gatilhos esperados ausentes: ${missingTriggers.join(', ')}.`);
   }
-  const changedTriggers = [...spec.allowedTriggers]
+  const changedTriggers = [...expectedTriggers]
     .filter(([id, expected]) => actualTriggers.get(id) !== triggerDescriptor(expected))
     .map(([id]) => `${id} (${actualTriggers.get(id)})`)
     .sort();
