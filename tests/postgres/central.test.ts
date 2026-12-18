@@ -7,9 +7,10 @@ import { randomBytes } from 'node:crypto';
 import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { eq } from 'drizzle-orm';
+import { eq, sql as dsql, TransactionRollbackError } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
+import { PgBoss } from 'pg-boss';
 import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { verifyDatabaseCatalog } from '@/db/catalog-audit';
@@ -35,6 +36,7 @@ import { LoginRateLimiter } from '@/server/auth/rate-limit';
 import { deriveKeys } from '@/server/auth/secret-box';
 import { validSession } from '@/server/auth/session-check';
 import { totpCode, totpStep } from '@/server/auth/totp';
+import { forEachHousehold, listWorkerHouseholds, readWorkerHousehold } from '@/worker/household-dbs';
 
 if (existsSync('.env')) process.loadEnvFile('.env');
 
@@ -900,6 +902,146 @@ describe('banco central e permissões C1 (EDU-80)', () => {
     expect(await ensureCentralDatabase(admin, CENTRAL)).toEqual({ created: false });
     await applyCentralGrants(central);
     expect(await snapshot(central)).toEqual(before);
+  });
+
+  describe('fila de jobs no central (EDU-85, H2)', () => {
+    /**
+     * Dono e ACL efetiva do schema pgboss e de tudo dentro dele, direto do catálogo. ACL nula vale o padrão do
+     * Postgres (`acldefault`): em função, o padrão inclui PUBLIC, então não pode contar como fechada.
+     */
+    async function pgbossAcl() {
+      return central<{ kind: string; name: string; owner: string; acl: string }[]>`
+        SELECT 'schema' AS kind, n.nspname AS name, pg_get_userbyid(n.nspowner) AS owner,
+               coalesce(n.nspacl, acldefault('n', n.nspowner))::text AS acl
+          FROM pg_namespace n WHERE n.nspname = 'pgboss'
+        UNION ALL
+        SELECT c.relkind::text, c.relname, pg_get_userbyid(c.relowner),
+               coalesce(c.relacl, acldefault(CASE c.relkind WHEN 'S' THEN 's' ELSE 'r' END::"char", c.relowner))::text
+          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'pgboss'
+        UNION ALL
+        SELECT 'function', p.proname, pg_get_userbyid(p.proowner),
+               coalesce(p.proacl, acldefault('f', p.proowner))::text
+          FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'pgboss'
+        ORDER BY 1, 2
+      `;
+    }
+
+    it('finah_app não cria nada no banco central; o schema pgboss é dele e fechado para os outros', async () => {
+      const [db] = await central<{ create: boolean; temp: boolean }[]>`
+        SELECT has_database_privilege(${ROLES.app}, current_database(), 'CREATE') AS create,
+               has_database_privilege(${ROLES.app}, current_database(), 'TEMP') AS temp
+      `;
+      expect(db).toEqual({ create: false, temp: false });
+      await expectInsufficientPrivilege(() => appDb.unsafe(`CREATE SCHEMA _probe_app`));
+
+      const [schema] = await pgbossAcl();
+      expect(schema).toMatchObject({ kind: 'schema', name: 'pgboss', owner: ROLES.app });
+      for (const role of ['public', ROLES.admin, ROLES.provisioner]) {
+        const [p] = await central<{ usage: boolean; create: boolean }[]>`
+          SELECT has_schema_privilege(${role}, 'pgboss', 'USAGE') AS usage,
+                 has_schema_privilege(${role}, 'pgboss', 'CREATE') AS create
+        `;
+        expect(p, role).toEqual({ usage: false, create: false });
+      }
+    });
+
+    it('pg-boss com createSchema:false sobe como finah_app no central; painel e provisioner não leem a fila', async () => {
+      const boss = new PgBoss({
+        connectionString: urlFor(CENTRAL, ROLES.app, APP_PASS),
+        schema: 'pgboss',
+        createSchema: false,
+      });
+      boss.on('error', () => {});
+      await boss.start();
+      try {
+        await boss.createQueue('edu85-central');
+        expect(await boss.send('edu85-central', null)).toBeTruthy();
+      } finally {
+        await boss.stop({ graceful: false });
+      }
+
+      const objects = await pgbossAcl();
+      expect(objects.filter((o) => o.kind === 'r').length).toBeGreaterThan(0);
+      for (const o of objects) {
+        expect(o.owner, `${o.kind} ${o.name}`).toBe(ROLES.app);
+        expect(o.acl, `${o.kind} ${o.name}`).not.toMatch(/(^|[{,])=|finah_admin|finah_provisioner/);
+      }
+
+      await expectInsufficientPrivilege(() => asAdmin(central, (tx) => tx`SELECT count(*) FROM pgboss.job`));
+      const prov = postgres(urlFor(CENTRAL, ROLES.provisioner, PROV_PASS), { max: 1, onnotice: () => {} });
+      try {
+        await expectInsufficientPrivilege(() => prov`SELECT count(*) FROM pgboss.job`);
+        await expectInsufficientPrivilege(() => prov.unsafe(`CREATE TABLE pgboss._probe (id int)`));
+      } finally {
+        await prov.end();
+      }
+
+      // Reaplicar as permissões (todo deploy) com a fila instalada não muda donos nem ACLs.
+      await applyCentralGrants(central);
+      expect(await pgbossAcl()).toEqual(objects);
+    });
+
+    it('listWorkerHouseholds como finah_app: só Famílias active e blocked', async () => {
+      const ids: Record<string, string> = {};
+      const d = drizzle(central, { schema: centralSchema });
+      await d
+        .transaction(async (tx) => {
+          for (const status of ['provisioning', 'active', 'blocked', 'deleting', 'deleted'] as const) {
+            const [row] = await tx
+              .insert(centralSchema.households)
+              .values({ status })
+              .returning({ id: centralSchema.households.id });
+            ids[status] = row!.id;
+          }
+          await tx.execute(dsql.raw(`SET LOCAL ROLE ${ROLES.app}`));
+          const rows = await listWorkerHouseholds(tx as never);
+          const got = new Set(rows.map((r) => r.householdId));
+          expect(rows.every((r) => r.status === 'active' || r.status === 'blocked')).toBe(true);
+          expect(got.has(ids.active!)).toBe(true);
+          expect(got.has(ids.blocked!)).toBe(true);
+          expect(got.has(householdId)).toBe(true);
+          for (const s of ['provisioning', 'deleting', 'deleted']) expect(got.has(ids[s]!), s).toBe(false);
+          tx.rollback();
+        })
+        .catch((err: unknown) => {
+          if (!(err instanceof TransactionRollbackError)) throw err;
+        });
+      expect(Object.keys(ids)).toHaveLength(5);
+    });
+
+    it('forEachHousehold como finah_app: Família real roda; banco que não existe falha sozinho', async () => {
+      const missingId = '00000000-0000-4000-8000-0000000000e1';
+      const centralAsApp = drizzle(appDb, { schema: centralSchema }) as never;
+      const logs: string[] = [];
+      try {
+        await central`
+          INSERT INTO households (id, db_name, status) VALUES (${missingId}, 'hh_edu85_nao_existe', 'active')
+        `;
+        await central`UPDATE households SET status = 'blocked' WHERE id = ${householdId}`;
+        const runs = await forEachHousehold({
+          households: [{ householdId: missingId }, { householdId }],
+          reload: (id) => readWorkerHousehold(centralAsApp, id),
+          baseUrl: urlFor(CENTRAL, ROLES.app, APP_PASS),
+          run: async (db) => {
+            const rows = await db.execute(
+              dsql`SELECT current_database() AS d, current_user AS u, current_setting('statement_timeout') AS t`,
+            );
+            return { ...(rows as unknown as { d: string; u: string; t: string }[])[0] };
+          },
+          log: (l) => logs.push(l),
+        });
+        expect(runs).toEqual([
+          { householdId: missingId, ok: false },
+          { householdId, ok: true, value: { d: FAMILY, u: ROLES.app, t: '1min' } },
+        ]);
+        expect(logs).toHaveLength(1);
+        expect(logs[0]).not.toContain('hh_edu85_nao_existe');
+        expect(logs[0]).not.toContain(APP_PASS);
+      } finally {
+        await central`DELETE FROM households WHERE id = ${missingId}`;
+        await central`UPDATE households SET status = 'active' WHERE id = ${householdId}`;
+      }
+    });
   });
 
   it('recusa aplicar as permissões sem superusuário', async () => {

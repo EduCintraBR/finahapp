@@ -21,18 +21,19 @@ const COMPONENT_MESSAGE =
 const STOCK_MESSAGE = 'O estoque (Casa) não depende de módulos financeiros.';
 const DIRECT_DB_MESSAGE =
   'Acesso direto a getDb/createDb ou ao driver Postgres é proibido fora da lista fechada (EDU-84): use ctx.db / getServiceCtx().';
+const WORKER_DB_MESSAGE =
+  'Os bancos das Famílias por id são só do worker (EDU-85, H3): o app chega ao banco da Família pela sessão (ctx.db).';
 const REEXPORT_DB_MESSAGE =
   'Não reexporte getDb, createDb nem o driver Postgres (EDU-84): o acesso fica restrito à lista fechada.';
 
 // Lista fechada (EDU-84, D1): únicos arquivos que podem importar getDb/createDb de src/db/client.ts.
-// Sem curingas e sem nenhum arquivo em src/app/. O worker sai daqui na EDU-85.
+// Sem curingas e sem nenhum arquivo em src/app/. O worker saiu daqui na EDU-85 (usa src/worker/household-dbs.ts).
 export const DIRECT_DB_CLIENT_FILES = [
   'src/db/client.ts',
   'src/db/household-db.ts',
   'src/db/migrate.ts',
   'src/db/seed.ts',
   'src/db/backfill-central.ts',
-  'src/worker/index.ts',
   'scripts/ui-shots.ts',
 ];
 
@@ -42,6 +43,7 @@ export const DIRECT_DB_DRIVER_FILES = [
   'src/db/central-client.ts',
   'src/db/roles.ts',
   'src/db/central-setup.ts',
+  'src/worker/household-dbs.ts',
 ];
 
 const DIRECT_DB_CLIENT_SET = new Set(DIRECT_DB_CLIENT_FILES);
@@ -367,6 +369,17 @@ export default defineConfig([
               message: DOMAIN_MESSAGE,
             },
             { target: STOCK_FILES, from: FINANCE_FILES, message: STOCK_MESSAGE },
+            // Só o entrypoint do worker (e o teste do helper) importa o helper; e ninguém importa o entrypoint, para
+            // ele não servir de atalho com uma reexportação.
+            {
+              target: [
+                'src/!(worker)/**/*',
+                'src/*.{ts,tsx}',
+                'src/worker/!(index|household-dbs|household-dbs.test).{ts,tsx}',
+              ],
+              from: ['src/worker/household-dbs.ts', 'src/worker/index.ts'],
+              message: WORKER_DB_MESSAGE,
+            },
           ],
         },
       ],

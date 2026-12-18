@@ -187,7 +187,7 @@ export async function updateBenefitCard(ctx: ServiceCtx, id: string, input: Bene
       after: { card: after, wallets: input.wallets },
     });
   });
-  invalidateDailyGeneration(); // a regra ou o valor mudou: créditos que faltam saem no mesmo dia (EDU-36)
+  invalidateDailyGeneration(ctx.householdId); // a regra ou o valor mudou: créditos que faltam saem no mesmo dia (EDU-36)
 }
 
 /**
