@@ -222,9 +222,11 @@ backup_banco() { # backup_banco <tipo_alvo> <db> <subpasta> <alvo_id>
 
   echo "[backup] $(date -Iseconds) gerando $alvo_id"
   # A transação exporta o snapshot e o pg_dump lê dele: dump e retrato enxergam exatamente os mesmos dados.
+  # Só nomes do próprio Postgres valem sem schema, como nos scripts de restauração. O pg_dump abre a conexão dele.
   export DUMP="$file.partial"
   export DUMP_DB="$db"
   if ! psql -X -q -tA -v ON_ERROR_STOP=1 -v VERBOSITY=terse -v data="$today" -d "$db" > "$retrato.partial" <<SQL
+set search_path = pg_catalog;
 begin isolation level repeatable read read only;
 select pg_export_snapshot() as snap \gset
 \setenv SNAP :snap
