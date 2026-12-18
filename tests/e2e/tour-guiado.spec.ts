@@ -2,34 +2,33 @@
  * Tour guiado (EDU-163) no celular. Cinco paradas na barra inferior; Próximo/Concluir, Voltar a partir da 2ª, Pular
  * tour até a 4ª, Esc pula; tocar fora não faz nada; a 200% de texto os botões quebram linha. Com o usuário do seed (já viu) o tour só abre por Ajustes, "Ver o
  * tour de novo", que não grava nada. O início automático e o "visto" (EDU-162) usam a Família nova da EDU-106.
+ * Outras telas, temas e giro: `tour-telas.spec.ts`; iPad e desktop: `dispositivos/tour-*.spec.ts`.
  */
-import { expect, type Locator, type Page, test } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import { e2eEnv } from './env';
 import { waitHydrated } from './forms';
 import { login } from './login';
-import { createNewHouseholdTourPending, dropNewHousehold, newPerson } from './primeiro-passo-seed';
-
-async function openTour(page: Page) {
-  await page.goto('/ajustes');
-  await page.getByRole('button', { name: 'Ver o tour de novo' }).click();
-  await page.waitForURL((url) => url.pathname === '/');
-  const card = page.getByTestId('tour-card');
-  await expect(card.getByRole('heading', { name: 'Saldo e mês' })).toBeVisible();
-  return card;
-}
-
-/** Linhas do 1º parágrafo da parada inteiras à vista na faixa do texto do cartão. */
-async function visibleTextLines(card: Locator) {
-  return card.getByTestId('tour-text').evaluate((scroller) => {
-    const range = document.createRange();
-    range.selectNodeContents(scroller.querySelector('p')!);
-    const box = scroller.getBoundingClientRect();
-    const bottom = Math.min(box.bottom, window.innerHeight);
-    const lines = new Map<number, number>();
-    for (const r of range.getClientRects()) lines.set(Math.round(r.top), r.bottom);
-    return [...lines].filter(([top, end]) => top >= box.top - 1 && end <= bottom + 1).length;
-  });
-}
+import {
+  addSecondPerson,
+  createNewHouseholdTourPending,
+  dropNewHousehold,
+  makeTourPending,
+  newPerson,
+  secondPerson,
+  tourState,
+} from './primeiro-passo-seed';
+import {
+  expectNoTour,
+  FIVE_STOPS,
+  isSeenRequest,
+  mainButton,
+  openTour,
+  stopTitle,
+  tourCard,
+  tourNotice,
+  visibleTextLines,
+  walkTour,
+} from './tour';
 
 test.describe('usuário que já viu', () => {
   test.beforeEach(async ({ page }) => {
@@ -153,7 +152,9 @@ test.describe('usuário que já viu', () => {
     for (const title of ['Saldo e mês', 'Novo lançamento', 'Lançamentos', 'Relatórios', 'Mais']) {
       const main = card.getByRole('button', { name: title === 'Mais' ? 'Concluir' : 'Próximo' });
       await expect(card.getByRole('heading', { name: title })).toBeInViewport({ ratio: 1 });
-      await expect(async () => expect(await visibleTextLines(card)).toBeGreaterThanOrEqual(1)).toPass();
+      // em Mais o 1º parágrafo tem uma linha só ("Em Mais ficam:")
+      const lines = title === 'Mais' ? 1 : 2;
+      await expect(async () => expect(await visibleTextLines(card)).toBeGreaterThanOrEqual(lines)).toPass();
       await expect(main).toBeInViewport({ ratio: 1 });
       if (title !== 'Mais') await main.click();
     }
@@ -209,19 +210,112 @@ test.describe('pessoa nova', () => {
     await page.goBack();
     await page.waitForURL((url) => url.pathname === '/');
     await expect(page.getByRole('region', { name: 'Primeiros passos' })).toBeVisible();
-    // o tour abriria no quadro seguinte à tela; espera alguns quadros antes de conferir
-    await page.evaluate(
-      () =>
-        new Promise((done) =>
-          requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 300))),
-        ),
-    );
-    await expect(page.getByTestId('tour-card')).toHaveCount(0);
+    await expectNoTour(page);
     await expect(page.getByRole('region', { name: 'Primeiros passos' })).toBeVisible();
 
     // pular conta como visto: ao voltar ao Início, não abre de novo
     await page.reload();
     await expect(page.getByRole('region', { name: 'Primeiros passos' })).toBeVisible();
     await expect(page.getByTestId('tour-card')).toHaveCount(0);
+  });
+
+  // daqui em diante a Família já informou o saldo: o tour é a primeira coisa do Início
+  test('o "visto" grava na parada 1, uma vez só; rever não grava nada', async ({ page }) => {
+    await makeTourPending();
+    let posts = 0;
+    page.on('request', (r) => isSeenRequest(r) && posts++);
+    await login(page, newPerson, { heading: 'Saldo e mês' });
+    // gravou antes de qualquer botão
+    await expect.poll(async () => (await tourState(newPerson)).seenAt).not.toBeNull();
+    await walkTour(page, FIVE_STOPS);
+    await mainButton(page).click();
+    await expect(tourCard(page)).toHaveCount(0);
+    expect(posts).toBe(1);
+
+    const before = await tourState(newPerson);
+    await openTour(page);
+    await walkTour(page, FIVE_STOPS);
+    await mainButton(page).click();
+    await expect(tourCard(page)).toHaveCount(0);
+    expect(posts, 'rever não chama a gravação').toBe(1);
+    expect(await tourState(newPerson)).toEqual(before);
+  });
+
+  test('falha ao gravar o "visto": o tour segue e tenta de novo na parada seguinte', async ({ page }) => {
+    await makeTourPending();
+    let posts = 0;
+    await page.route(
+      (url) => url.pathname === '/',
+      async (route) => {
+        if (!isSeenRequest(route.request())) return route.fallback();
+        posts++;
+        return posts <= 2 ? route.abort() : route.continue();
+      },
+    );
+    const failed = () => page.waitForEvent('requestfailed', isSeenRequest);
+
+    const first = failed();
+    await login(page, newPerson, { heading: 'Saldo e mês' });
+    await first;
+    const second = failed();
+    await mainButton(page).click();
+    await expect(stopTitle(page, 'Novo lançamento')).toBeVisible();
+    await second;
+    expect((await tourState(newPerson)).seenAt).toBeNull();
+    // nenhuma mensagem: só o cartão do tour na tela
+    await expect(page.getByRole('dialog')).toHaveCount(1);
+
+    await mainButton(page).click();
+    await expect(stopTitle(page, 'Lançamentos')).toBeVisible();
+    await expect.poll(async () => (await tourState(newPerson)).seenAt).not.toBeNull();
+    await mainButton(page).click();
+    await expect(stopTitle(page, 'Relatórios')).toBeVisible();
+    expect(posts, 'gravou: não tenta mais').toBe(3);
+  });
+
+  test('nenhuma parada na tela: o tour não abre e não grava o "visto"', async ({ page }) => {
+    await makeTourPending();
+    await page.addInitScript(() =>
+      document.addEventListener('DOMContentLoaded', () => {
+        const style = document.createElement('style');
+        style.textContent = '[data-tour] { display: none !important }';
+        document.head.append(style);
+      }),
+    );
+    await login(page, newPerson);
+    await expect(page.getByRole('region', { name: 'Primeiros passos' })).toBeVisible();
+    await expectNoTour(page);
+    expect((await tourState(newPerson)).seenAt).toBeNull();
+  });
+
+  test('troca de pessoa na mesma aba: quem ainda não viu tem o próprio tour; quem já viu, não', async ({
+    page,
+  }) => {
+    await addSecondPerson();
+    await makeTourPending();
+    const signOut = async () => {
+      // só por links: uma carga de página apagaria a memória da aba, que é o que se prova aqui
+      await page.locator('[data-nav-form="bar"] [data-tour="mais"]').click();
+      await page.getByRole('main').getByRole('link', { name: 'Ajustes' }).click();
+      await page.getByRole('button', { name: 'Sair', exact: true }).click();
+      await page.waitForURL((url) => url.pathname === '/login');
+    };
+
+    await login(page, newPerson, { heading: 'Saldo e mês' });
+    await page.evaluate(() => Object.assign(window, { sameTab: true }));
+    await page.keyboard.press('Escape');
+    await expect(tourNotice(page)).toBeVisible();
+    await signOut();
+
+    await login(page, secondPerson, { goto: false, heading: 'Saldo e mês' });
+    await expect.poll(async () => (await tourState(secondPerson)).seenAt).not.toBeNull();
+    await page.keyboard.press('Escape');
+    await expect(tourCard(page)).toHaveCount(0);
+    await signOut();
+
+    await login(page, newPerson, { goto: false });
+    await expect(page.getByRole('region', { name: 'Primeiros passos' })).toBeVisible();
+    await expectNoTour(page);
+    expect(await page.evaluate(() => 'sameTab' in window), 'a página nunca recarregou').toBe(true);
   });
 });
