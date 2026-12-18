@@ -6,14 +6,27 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { casoVazio, nomeDaAcao, nomeDoCaso } from './isolamento/arnes';
+import { type CasoPagina, casoVazio, nomeDaAcao, nomeDoCaso, trocavel } from './isolamento/arnes';
 import { ACOES, ACOES_DISPENSADAS } from './isolamento/casos-acoes';
-import { PAGINAS, PAGINAS_DISPENSADAS } from './isolamento/casos-paginas';
+import { PAGINAS, PAGINAS_DISPENSADAS, PARAMETRO_SEM_ID } from './isolamento/casos-paginas';
 import { ROTAS, ROTAS_DISPENSADAS } from './isolamento/casos-rotas';
-import { diferencas, varrer } from './isolamento/varredura';
+import { diferencas, parametrosDoCaminho, varrer } from './isolamento/varredura';
 
 const paginasComCaso = [...PAGINAS.map((c) => c.arquivo), ...Object.keys(PAGINAS_DISPENSADAS)];
 const rotasComCaso = [...ROTAS.map((c) => c.rota), ...Object.keys(ROTAS_DISPENSADAS)];
+/** Parte entre colchetes do caminho que algum caso troca pelo id de B. */
+const parametrosTrocados = (casos: CasoPagina[]) =>
+  casos.flatMap(({ arquivo, parametros = {} }) =>
+    Object.entries(parametros).flatMap(([nome, de]) => (trocavel(de) ? [`${arquivo} [${nome}]`] : [])),
+  );
+const parametrosComMotivo = Object.entries(PARAMETRO_SEM_ID).flatMap(([arquivo, motivos]) =>
+  Object.entries(motivos).flatMap(([nome, motivo]) => (motivo.trim() ? [`${arquivo} [${nome}]`] : [])),
+);
+const semProva = (paginas: string[], casos: CasoPagina[]) =>
+  diferencas(paginas.filter((arquivo) => !(arquivo in PAGINAS_DISPENSADAS)).flatMap(parametrosDoCaminho), [
+    ...parametrosTrocados(casos),
+    ...parametrosComMotivo,
+  ]);
 const acoesComCaso = [...ACOES.map((c) => c.acao), ...Object.keys(ACOES_DISPENSADAS)];
 
 describe('varredura: tudo que existe tem caso (EDU-90)', () => {
@@ -30,6 +43,27 @@ describe('varredura: tudo que existe tem caso (EDU-90)', () => {
   });
   it('toda ação tem caso ou motivo', () => {
     expect(diferencas(existe.acoes, acoesComCaso)).toEqual([]);
+  });
+
+  it('todo parâmetro do caminho tem caso com id que dá para trocar, ou motivo (EDU-150)', () => {
+    expect(semProva(existe.paginas, PAGINAS)).toEqual([]);
+    const trocados = parametrosTrocados(PAGINAS);
+    expect(parametrosComMotivo.filter((parametro) => trocados.includes(parametro))).toEqual([]);
+  });
+  it.each([
+    ['valor fixo', { id: { fixo: '1' } }],
+    ['id repetido nas duas Famílias', { id: 'cartaoRepetido' }],
+    ['nenhum parâmetro', undefined],
+  ] as const)('caso só com %s não vale como prova do parâmetro', (_nome, parametros) => {
+    const arquivo = 'src/app/(app)/nova/[id]/page.tsx';
+    const acusa = (caso: CasoPagina) => semProva([...existe.paginas, arquivo], [...PAGINAS, caso]);
+    expect(acusa({ arquivo, parametros })).toEqual([`sem caso: ${arquivo} [id]`]);
+    expect(acusa({ arquivo, parametros: { id: 'cartao' } })).toEqual([]);
+  });
+  it('cada parte entre colchetes conta', () => {
+    expect(parametrosDoCaminho('a/[id]/b/[...partes]/[[...resto]]/page.tsx')).toEqual(
+      ['id', 'partes', 'resto'].map((nome) => `a/[id]/b/[...partes]/[[...resto]]/page.tsx [${nome}]`),
+    );
   });
 
   it('todo caso declara o que a tela mostra, ou por que não mostra nada', () => {

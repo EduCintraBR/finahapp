@@ -250,6 +250,8 @@ describe('mutações da prova de isolamento (EDU-90)', () => {
   describe('M6: um pedido aproveita a busca de contexto de outro', () => {
     beforeEach(() => void (contextoEmCurso.ligado = true));
     afterEach(() => void (contextoEmCurso.ligado = false));
+    // Com o defeito ligado, as duas ações gravam no banco de quem buscar o contexto antes, e às vezes é o de B.
+    afterAll(() => mundo.recriar('B'));
 
     it('com um pedido de cada vez, não aparece', async () => {
       expect(await controleDaPagina(mundo, paginaDoCartaoRepetido)).toEqual([]);
@@ -275,8 +277,7 @@ describe('mutações da prova de isolamento (EDU-90)', () => {
     const inicio = PAGINAS.find((caso) => nomeDoCaso(caso) === 'src/app/(app)/(inicio)/page.tsx')!;
     const DEFEITOS = [
       ['saldo', ['saldoAtual'], ['saldoAtual']],
-      // "A pagar" também vem da lista de contas, que o defeito não toca: o de A continua na tela.
-      ['totais', ['saiu', 'aPagar', 'previsto'], ['saiu', 'previsto']],
+      ['totais', ['saiu', 'aPagar', 'previsto'], ['saiu', 'aPagar', 'previsto']],
     ] as const;
     afterEach(() => void Object.assign(totaisSemFamilia, { ligado: null, guardado: null }));
 

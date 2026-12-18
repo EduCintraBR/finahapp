@@ -34,7 +34,9 @@ const TOTAIS_DO_INICIO = [
   'aPagar',
   'gastoMensal',
   'gastoBruto',
+  'faturaDoMes',
   'limiteDisponivel',
+  'disponivelDoMes',
   'saldoDaCarteira',
 ] as const satisfies ChaveDeValor[];
 
@@ -42,10 +44,11 @@ const CASOS: CasoPagina[] = [
   app('(inicio)', {
     mostra: [
       ...['conta', 'cartao', 'livre', 'loja', 'salario', 'gasto', 'boleto', 'luz', 'renda', 'emprestimo'],
-      'vale',
+      ...['vale', 'do-mes'],
     ],
     mostraValores: [
       ...(['salario', 'gasto', 'renda', 'limiteLivre', 'credito', 'divida', 'orcamento'] as const),
+      'economia',
       ...TOTAIS_DO_INICIO,
     ],
     podeMudar: GERACAO,
@@ -90,6 +93,12 @@ const CASOS: CasoPagina[] = [
     mostra: ['geladeira', 'loja'],
     mostraValores: ['compraNaLoja', 'lojaSemJuros'],
   }),
+  app('cartoes/compras/[planId]', {
+    nome: 'com parcela antecipada',
+    parametros: { planId: 'sofa' },
+    mostra: ['sofa', 'do-mes'],
+    mostraValores: ['sofa', 'economia', 'antecipado'],
+  }),
   app('cartoes/faturas/[invoiceId]', {
     parametros: { invoiceId: 'fatura' },
     mostra: ['cartao', 'compra', 'categoria'],
@@ -98,6 +107,12 @@ const CASOS: CasoPagina[] = [
     nome: 'crediário',
     parametros: { invoiceId: 'faturaDaLoja' },
     mostra: ['loja', 'geladeira', 'categoria'],
+  }),
+  app('cartoes/faturas/[invoiceId]', {
+    nome: 'fechada, com o total',
+    parametros: { invoiceId: 'faturaDoMes' },
+    mostra: ['do-mes', 'sofa', 'categoria'],
+    mostraValores: ['faturaDoMes'],
   }),
   app('cartoes/novo', { semDadoDaFamilia: FORMULARIO_VAZIO }),
   app('casa', { mostra: ['produto', 'local', 'casa-categoria'] }),
@@ -205,7 +220,7 @@ const CASOS: CasoPagina[] = [
   app('lancamentos', {
     repassaConsulta: true,
     mostra: ['salario', 'gasto', 'boleto', 'luz', 'renda', 'emprestimo', 'categoria', 'conjuge'],
-    mostraValores: ['salario', 'gasto', 'boleto'],
+    mostraValores: ['salario', 'gasto', 'boleto', 'saiu', 'aPagar', 'saidasDoMes'],
     podeMudar: GERACAO,
   }),
   app('lancamentos', {
@@ -280,7 +295,7 @@ const CASOS: CasoPagina[] = [
     mostraValores: ['orcamento', 'gastoMensal'],
     podeMudar: GERACAO,
   }),
-  app('relatorios', { repassaConsulta: true, mostra: ['categoria'] }),
+  app('relatorios', { repassaConsulta: true, mostra: ['categoria'], mostraValores: ['economia'] }),
   app('relatorios', {
     repassaConsulta: true,
     nome: 'filtros',
@@ -310,13 +325,16 @@ const CASOS: CasoPagina[] = [
     },
     mostra: ['categoria', 'sub'],
   }),
-  app('relatorios/projecao', { mostraValores: ['luz', 'renda', 'assinatura'], podeMudar: GERACAO }),
+  app('relatorios/projecao', {
+    mostraValores: ['luz', 'renda', 'assinatura', 'saldoEmAbril'],
+    podeMudar: GERACAO,
+  }),
   ...(
     [
       ['entrou', ['salario', 'receita-categoria'], ['salario']],
-      ['saiu', ['gasto', 'categoria'], ['gasto', 'saiu']],
+      ['saiu', ['gasto', 'sofa', 'categoria'], ['gasto', 'antecipado', 'saiu']],
       ['a-receber', ['renda', 'receita-categoria'], ['renda']],
-      ['a-pagar', ['boleto', 'luz', 'categoria'], ['boleto', 'luz', 'aPagar']],
+      ['a-pagar', ['boleto', 'luz', 'do-mes', 'categoria'], ['boleto', 'luz', 'faturaDoMes', 'aPagar']],
     ] satisfies [string, string[], ChaveDeValor[]][]
   ).map(([tipo, mostra, mostraValores]) =>
     app('resumo/[tipo]', {
@@ -329,7 +347,7 @@ const CASOS: CasoPagina[] = [
   ),
   app('resumo/previsto', {
     mostra: ['conta', 'cartao', 'livre', 'boleto', 'luz', 'renda', 'categoria'],
-    mostraValores: ['saldo', 'boleto', 'luz', 'renda', 'saldoAtual', 'previsto'],
+    mostraValores: ['saldo', 'boleto', 'luz', 'renda', 'faturaDoMes', 'saldoAtual', 'previsto'],
     podeMudar: GERACAO,
   }),
   { arquivo: 'src/app/login/page.tsx', semDadoDaFamilia: 'fora da sessão: pede só e-mail e senha' },
@@ -378,6 +396,11 @@ const CONSULTA_SEM_CASO: Record<string, Record<string, string>> = {
   'src/app/(app)/relatorios/categoria/[id]/page.tsx': { visao: OPCAO, de: OPCAO, meio: OPCAO },
   'src/app/(app)/relatorios/projecao/page.tsx': { ate: 'mês' },
   'src/app/login/page.tsx': { callbackUrl: 'caminho para depois do login' },
+};
+
+/** Parte entre colchetes do caminho que nenhum caso troca pelo id de B → motivo. */
+export const PARAMETRO_SEM_ID: Record<string, Record<string, string>> = {
+  'src/app/(app)/resumo/[tipo]/page.tsx': { tipo: OPCAO },
 };
 
 /** O que um caso manda na consulta vale como declarado nos outros casos da mesma página. */

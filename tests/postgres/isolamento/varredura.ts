@@ -129,3 +129,7 @@ export function diferencas(existem: readonly string[], comCaso: readonly string[
     ...[...casos].filter((item) => !existem.includes(item)).map((item) => `caso sem item no código: ${item}`),
   ];
 }
+
+/** `…/[id]/page.tsx` → `…/[id]/page.tsx [id]`: um item por parte entre colchetes, inclusive `[...partes]`. */
+export const parametrosDoCaminho = (arquivo: string): string[] =>
+  [...arquivo.matchAll(/\[+(?:\.{3})?([^\][]+)\]/g)].map(([, nome]) => `${arquivo} [${nome}]`);
