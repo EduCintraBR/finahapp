@@ -14,6 +14,7 @@ import {
   CENTRAL_ALLOWED_SCHEMAS,
   CENTRAL_ALLOWED_TRIGGERS,
   CENTRAL_DEFAULT_ACL_GRANTS,
+  CENTRAL_OPTIONAL_TRIGGERS,
   columnGrantKey,
   DEFAULT_ALLOWED_EXTENSIONS,
   type ExpectedTrigger,
@@ -337,6 +338,7 @@ export function buildCentralCatalogSpec(
     securityDefinerFunctions: options.securityDefinerFunctions ?? CENTRAL_SECURITY_DEFINER_FUNCTIONS,
     allowedExtensions: options.allowedExtensions ?? DEFAULT_ALLOWED_EXTENSIONS,
     allowedTriggers: options.allowedTriggers ?? CENTRAL_ALLOWED_TRIGGERS,
+    optionalTriggers: CENTRAL_OPTIONAL_TRIGGERS,
     allowedDefaultAclGrants: CENTRAL_DEFAULT_ACL_GRANTS,
   };
 }
