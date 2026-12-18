@@ -51,7 +51,16 @@ services:
 
   # Garante os papéis (como superusuário, se dist/roles.mjs existir na imagem), aplica drizzle/ como finah_provisioner
   # e reaplica roles.mjs após as migrações para travar tabelas novas (ex.: audit_log em banco limpo).
-  # O check `-f dist/roles.mjs` preserva o rollback rápido só de imagem (`finah:previous`) para versões sem roles.mjs.
+  # Depois prepara o banco central finah_central (dist/central.mjs, EDU-80): prepare e grants como superusuário,
+  # migrate de drizzle-central/ como finah_provisioner. Nenhum serviço usa o central ainda.
+  # Por último, o migrate das Famílias (dist/households.mjs, EDU-86a): `prepare` devolve CONNECT e donos ao
+  # finah_provisioner em cada Família como superusuário, sem exigir todas as tabelas (Família restaurada de dump
+  # antigo, EDU-136); `migrate` aplica drizzle/ como finah_provisioner (nunca superusuário);
+  # `grants` reaplica e confere fechado os GRANTs como superusuário e só então grava schema_version (cada passo em
+  # subshell com só a credencial que precisa). Uma Família que falha não para as outras; no fim o migrate sai com
+  # erro e a publicação para.
+  # Imagem anterior sem o passo `prepare` responde 64 (passo inválido): segue sem ele.
+  # Os checks `-f dist/roles.mjs`, `-f dist/central.mjs` e `-f dist/households.mjs` preservam o rollback rápido só de imagem (`finah:previous`).
   migrate:
     <<: *app
     restart: 'no'
@@ -73,6 +82,22 @@ services:
         (unset ADMIN_DATABASE_URL FINAH_APP_DB_PASSWORD FINAH_PROVISIONER_DB_PASSWORD; export DATABASE_URL="$$PROVISIONER_DATABASE_URL"; exec node dist/migrate.mjs)
         if [ -f dist/roles.mjs ]; then
           (unset PROVISIONER_DATABASE_URL; export DATABASE_URL="$$ADMIN_DATABASE_URL"; exec node dist/roles.mjs)
+        fi
+        if [ -f dist/central.mjs ]; then
+          (unset PROVISIONER_DATABASE_URL FINAH_APP_DB_PASSWORD FINAH_PROVISIONER_DB_PASSWORD; export DATABASE_URL="$$ADMIN_DATABASE_URL"; exec node dist/central.mjs prepare)
+          (unset ADMIN_DATABASE_URL FINAH_APP_DB_PASSWORD FINAH_PROVISIONER_DB_PASSWORD; export DATABASE_URL="$$PROVISIONER_DATABASE_URL"; exec node dist/central.mjs migrate)
+          (unset PROVISIONER_DATABASE_URL FINAH_APP_DB_PASSWORD FINAH_PROVISIONER_DB_PASSWORD; export DATABASE_URL="$$ADMIN_DATABASE_URL"; exec node dist/central.mjs grants)
+        else
+          echo "[migrate] dist/central.mjs ausente (imagem anterior): pulando o banco central."
+        fi
+        if [ -f dist/households.mjs ]; then
+          hh_rc=0
+          (unset PROVISIONER_DATABASE_URL FINAH_APP_DB_PASSWORD FINAH_PROVISIONER_DB_PASSWORD; export DATABASE_URL="$$ADMIN_DATABASE_URL"; exec node dist/households.mjs prepare) || { rc=$$?; [ "$$rc" -eq 64 ] || hh_rc=$$rc; }
+          (unset ADMIN_DATABASE_URL FINAH_APP_DB_PASSWORD FINAH_PROVISIONER_DB_PASSWORD; export DATABASE_URL="$$PROVISIONER_DATABASE_URL"; exec node dist/households.mjs migrate) || hh_rc=$$?
+          (unset PROVISIONER_DATABASE_URL FINAH_APP_DB_PASSWORD FINAH_PROVISIONER_DB_PASSWORD; export DATABASE_URL="$$ADMIN_DATABASE_URL"; exec node dist/households.mjs grants)
+          [ "$$hh_rc" -eq 0 ] || exit "$$hh_rc"
+        else
+          echo "[migrate] dist/households.mjs ausente (imagem anterior): pulando o migrate das Famílias."
         fi
     healthcheck:
       disable: true

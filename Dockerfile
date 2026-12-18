@@ -48,11 +48,12 @@ COPY --from=build --chown=finah:finah /app/.next/static ./.next/static
 COPY --from=build --chown=finah:finah /app/public ./public
 COPY --from=build --chown=finah:finah /app/dist-prod ./dist
 COPY --from=build --chown=finah:finah /app/drizzle ./drizzle
+COPY --from=build --chown=finah:finah /app/drizzle-central ./drizzle-central
 
 USER finah
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD wget -qO- http://127.0.0.1:3000/api/health >/dev/null || exit 1
 
-# app (padrão) | worker: node dist/worker.mjs | migrate: node dist/migrate.mjs
+# app (padrão) | worker: node dist/worker.mjs | migrate: dist/roles.mjs, dist/migrate.mjs e dist/central.mjs (docker-compose.yml)
 CMD ["node", "server.js"]

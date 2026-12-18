@@ -1,5 +1,5 @@
 /**
- * Empacota os entrypoints que rodam fora do Next (worker, migrate, seed, roles) em dist/*.mjs,
+ * Empacota os entrypoints que rodam fora do Next (worker, migrate, seed, roles, central, households) em dist/*.mjs,
  * com todas as dependências embutidas. Assim a imagem de produção só precisa do
  * output standalone do Next + estes arquivos.
  */
@@ -11,6 +11,8 @@ await build({
     migrate: 'src/db/migrate.ts',
     seed: 'src/db/seed.ts',
     roles: 'src/db/roles.ts',
+    central: 'src/db/central-setup.ts',
+    households: 'src/db/household-migrate.ts',
   },
   outdir: 'dist',
   outExtension: { '.js': '.mjs' },
