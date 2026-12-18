@@ -44,7 +44,7 @@ export default async function LotPage({ params }: PageProps<'/casa/lotes/[id]'>)
         {i > 0 && ', '}
         <Link
           href={`/casa/lotes/${s.lotId}`}
-          className="font-mono underline decoration-rule-strong underline-offset-4 hover:decoration-foreground"
+          className="font-mono underline underline-offset-4 hover:decoration-2"
         >
           {s.code}
         </Link>{' '}

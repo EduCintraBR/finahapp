@@ -250,7 +250,7 @@ export default async function CardPage({ params, searchParams }: PageProps<'/car
               label={store ? 'Editar crediário' : 'Editar cartão'}
               money
               variant="ghost"
-              className="-ml-2 w-auto text-muted-foreground underline decoration-rule-strong underline-offset-4"
+              className="-ml-2 w-auto text-muted-foreground underline underline-offset-4"
             >
               <div className="space-y-6">
                 <CardForm

@@ -271,7 +271,7 @@ export function EntryDetailView({
             {isOccurrence && (
               <Link
                 href={`/fixos/${entry.recurringTemplateId}`}
-                className="inline-flex min-h-11 items-center gap-1 rounded-sm px-1 text-meta font-semibold underline decoration-rule-strong underline-offset-4 transition-[background-color] duration-120 ease-concreto hover:bg-accent"
+                className="inline-flex min-h-11 items-center gap-1 rounded-sm px-1 text-meta font-semibold underline underline-offset-4 transition-[background-color] duration-120 ease-concreto hover:bg-accent"
               >
                 <Repeat className="size-3.5" aria-hidden /> ver fixo
               </Link>
@@ -307,7 +307,7 @@ export function EntryDetailView({
                 {', '}
                 <Link
                   href={`/beneficios/${benefitCard.id}`}
-                  className="font-medium underline decoration-rule-strong underline-offset-4"
+                  className="font-medium underline underline-offset-4"
                 >
                   {benefitCard.name}, {wallet.name}
                 </Link>
@@ -357,7 +357,7 @@ export function EntryDetailView({
                 <Link
                   href={otherHref(link.other.id)}
                   data-testid="anticipation-link"
-                  className="font-medium underline decoration-rule-strong underline-offset-4"
+                  className="font-medium underline underline-offset-4"
                 >
                   vencia em {link.other.dueDate ? formatDateBR(link.other.dueDate) : 'sem data'}, ver conta
                   original
@@ -372,7 +372,7 @@ export function EntryDetailView({
                 <Link
                   href={otherHref(link.other.id)}
                   data-testid="anticipation-link"
-                  className="font-medium underline decoration-rule-strong underline-offset-4"
+                  className="font-medium underline underline-offset-4"
                 >
                   {link.other.postedDate ? formatDateBR(link.other.postedDate) : ''},{' '}
                   <Amount cents={link.other.amountCents} />, ver pagamento

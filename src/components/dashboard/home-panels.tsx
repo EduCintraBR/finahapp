@@ -41,7 +41,7 @@ export function HomeSection({
         {action && (
           <Link
             href={action.href}
-            className="-mr-2 inline-flex min-h-11 shrink-0 items-center rounded-md px-2 text-sm font-semibold underline decoration-rule-strong underline-offset-4 transition-[background-color] duration-120 ease-concreto hover:bg-accent"
+            className="-mr-2 inline-flex min-h-11 shrink-0 items-center rounded-md px-2 text-sm font-semibold underline underline-offset-4 transition-[background-color] duration-120 ease-concreto hover:bg-accent"
           >
             {action.label}
           </Link>

@@ -195,7 +195,7 @@ export default async function EntriesPage({ searchParams }: PageProps<'/lancamen
           {activeFilters > 0 && (
             <Link
               href={clearHref}
-              className="inline-flex min-h-11 shrink-0 items-center rounded-md px-2 text-sm font-semibold underline decoration-rule-strong underline-offset-4 transition-[background-color] duration-120 ease-concreto hover:bg-accent focus-visible:outline-offset-2"
+              className="inline-flex min-h-11 shrink-0 items-center rounded-md px-2 text-sm font-semibold underline underline-offset-4 transition-[background-color] duration-120 ease-concreto hover:bg-accent focus-visible:outline-offset-2"
             >
               Limpar filtros
             </Link>
