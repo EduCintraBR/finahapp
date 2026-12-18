@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 60_000 });
 
 const SCRIPT = join(import.meta.dirname, 'ensaio-fase-1.sh');
+const CONFERE = join(import.meta.dirname, 'ci-confere-ensaio-fase-1.sh');
 
 const COMPOSE = 'name: finah\nservices:\n  db:\n    image: postgres:16-alpine\n';
 
@@ -76,7 +77,8 @@ if (cmd === 'ps') {
     opt[argv[i]] = argv[i + 1]; i += 2;
   }
   let rest = argv.slice(i);
-  if (rest[0] === '--profile') rest = rest.slice(2);
+  let perfil = '';
+  if (rest[0] === '--profile') { perfil = rest[1]; rest = rest.slice(2); }
   const [sub, ...args] = rest;
   const project = opt['-p'];
   // Sem --project-directory (publicar.sh e deploy-guard.sh), vale a pasta atual, com o .env e o override dela.
@@ -98,7 +100,10 @@ if (cmd === 'ps') {
   fs.writeFileSync(path.join(dir, 'segredos.json'), JSON.stringify(
     [env.POSTGRES_PASSWORD, env.FINAH_APP_DB_PASSWORD, env.FINAH_PROVISIONER_DB_PASSWORD, env.AUTH_SECRET, env.OPS_HEALTH_TOKEN]));
   if (process.env.BACKUP_DIR || process.env.COMPOSE_PROFILES) die('ambiente do shell vazou para o compose');
-  if (sub === 'config' && args.includes('--services')) {
+  if (sub === 'config' && args.includes('--services') && perfil === '*') {
+    out(['db', 'migrate', 'app', 'worker', 'backup', ...(cfg.perfisFechados ? [] : ['backfill', 'caddy']),
+      ...(cfg.servicoExtra ? [cfg.servicoExtra] : [])].join('\\n'));
+  } else if (sub === 'config' && args.includes('--services')) {
     out(['db', 'migrate', 'app', 'worker', 'backup', ...(cfg.backfillNoProfile && codigo !== 'f0' ? ['backfill'] : [])].join('\\n'));
   } else if (sub === 'config') {
     const comoApp = { environment: { DATABASE_URL: 'postgres://finah_app:x@db:5432/finah' } };
@@ -114,6 +119,7 @@ if (cmd === 'ps') {
     if (codigo !== 'f0') services.backfill = { ...(cfg.backfillNoProfile ? {} : { profiles: ['backfill'] }),
       environment: { APP_DATABASE_URL: 'a', PROVISIONER_DATABASE_URL: 'p', TZ: 'America/Sao_Paulo',
         ...(cfg.backfillSuper ? { POSTGRES_PASSWORD: 'x' } : {}) } };
+    if (cfg.provisionerSemPerfil && codigo === 'f1') services.provisioner = {};
     out(JSON.stringify({ name: project, services,
       volumes: { pgdata: { name: project + '_pgdata', external: Boolean(cfg.externalVolume),
         ...(cfg.driverOpts ? { driver_opts: { type: 'none', o: 'bind', device: '/opt/finah/backups' } } : {}) } },
@@ -238,6 +244,7 @@ if (cmd === 'ps') {
       else if (sql.includes('select id from public.households')) out(cfg.noHousehold ? '' : HH);
       else if (sql.includes('from pg_database')) out(cfg.tmpDbLeft ? '1' : '0');
       else if (sql.includes('update public.accounts set session_version')) st.central.sv += 1;
+      else if (sql.includes('pg_catalog.pg_class') && cfg.psqlSai3) die('ERROR: falha simulada', 3);
       else if (sql.includes('pg_catalog.pg_class')) out('public.audit_log 7\\npublic.transactions 42\\npublic.users 2');
       else if (sql.includes("'conta '")) out('conta 111 ' + (cfg.totalsChange && st.stage === 'f1' ? 987654322 : 987654321) + '\\nMARCADOR-NOME-REAL');
       else if (sql.includes('cardinality') && sql.includes('public.accounts')) out(String(total(st.central.codes)));
@@ -391,6 +398,10 @@ beforeEach(() => {
     "INSERT INTO central_meta VALUES ('backfill_closed');\n",
   );
   writeFileSync(join(T, 'nginx.conf'), 'server { listen 443 ssl; }\n');
+  // só um teste usa o provisionamento: é o caso do código que ainda não cria Famílias
+  mkdirSync(join(novo, 'src', 'db'), { recursive: true });
+  writeFileSync(join(novo, 'src', 'db', 'provision-household.ts'), 'export {};\n');
+  writeFileSync(join(novo, 'src', 'db', 'a.test.ts'), "import './provision-household';\n");
   // um Compose diferente na fase 1, para a volta ter o que repor
   writeFileSync(join(novo, 'docker-compose.yml'), `${COMPOSE}# fase 1\n`);
   for (const d of [mid, novo]) {
@@ -449,6 +460,13 @@ function run({ cfg = {}, args = [], env = {}, script = SCRIPT }: Opts = {}) {
     out: `${res.stdout}${res.stderr}`,
     calls: existsSync(log) ? readFileSync(log, 'utf8') : '',
   };
+}
+
+/** A conferência que a CI faz da saída do ensaio. */
+function conferir({ code, out }: { code: number | null; out: string }) {
+  const log = join(T, 'ensaio.log');
+  writeFileSync(log, out);
+  return spawnSync('bash', [CONFERE, String(code), log], { encoding: 'utf8' });
 }
 
 // O stub lê o número do SQL: '+ 1' casa com '+ 1000000' como texto, mas soma só 1.
@@ -577,12 +595,42 @@ describe('isolamento do Compose renderizado', () => {
     [{ pidHost: true }, 'worker: pid não é permitido'],
     [{ devices: true }, 'db: devices não é permitido'],
     [{ driverOpts: true }, 'pasta do servidor (driver_opts)'],
+    [{ provisionerSemPerfil: true }, 'servicos fora do ensaio: provisioner'],
   ])('reprova %o', (cfg, motivo) => {
     const r = run({ cfg });
     expect(r.out).toContain(motivo);
     expect(r.code).toBe(1);
     expect(r.calls).not.toMatch(/ up -d /);
     expect(existsSync(WORK)).toBe(false);
+  });
+});
+
+describe('passo 4g: só não se aplica enquanto o código ensaiado não cria Famílias', () => {
+  const reprova = (motivo: string, cfg: Opts['cfg'] = {}) => {
+    const r = run({ cfg });
+    expect(r.out).toContain(motivo);
+    expect(r.out).toContain('RESULTADO: FAIL');
+    expect(r.code).toBe(1);
+    // para antes de construir ou subir qualquer coisa, e a CI recusa a saída
+    expect(r.calls).not.toMatch(/^docker build| up -d /m);
+    expect(conferir(r).status).toBe(1);
+  };
+
+  it.each(['provisioner', 'criar-familia'])('reprova o Compose com o serviço "%s"', (servicoExtra) =>
+    reprova(`serviço fora da lista fechada (${servicoExtra})`, { servicoExtra }),
+  );
+
+  it('reprova se a lista não trouxe os serviços de todos os perfis', () =>
+    reprova('não consegui listar os serviços de todos os perfis', { perfisFechados: true }));
+
+  it('reprova src/ que usa provision-household, e --new-dir sem src/', () => {
+    const { novo } = dirs();
+    writeFileSync(join(novo, 'src', 'acao.ts'), "import { x } from '@/db/provision-household';\n");
+    commitar(novo);
+    reprova('src/ usa provision-household');
+    rmSync(join(novo, 'src'), { recursive: true });
+    commitar(novo);
+    reprova('--new-dir sem src/');
   });
 });
 
@@ -601,7 +649,7 @@ describe('fluxo completo', () => {
       '4d_env_app_worker: pass',
       '4e_central_fora: pass',
       '4f_bloqueios: pass',
-      '4g_provisioner: PENDENTE',
+      '4g_provisioner: não se aplica (o código ensaiado não cria Família; EDU-87)',
       '4h_volta_automatica_para_edu81: pass',
       'passo 5 (backup e restauracao): pass (tabelas_central=3 saldos_familia=5',
       '6a_backup_novo_no_compose_fase0: pass',
@@ -609,7 +657,7 @@ describe('fluxo completo', () => {
       'passo 6 (volta para a fase 0): pass tempo_volta_s=',
       'passo 7 (reaplica a fase 1): pass',
       'passo 8 (limpeza): pass',
-      'RESULTADO: PARCIAL',
+      'RESULTADO: PARCIAL (falta: passo 4g/EDU-87)',
     ]) {
       expect(r.out).toContain(linha);
     }
@@ -647,8 +695,20 @@ describe('fluxo completo', () => {
 
   const EMAIL = '--titular ensaio-f1-1@finah.invalid';
 
+  it('comando interno que sai com 3 é falha (1), nunca PARCIAL', () => {
+    const r = run({ cfg: { psqlSai3: true } });
+    expect(r.out).toContain('erro inesperado');
+    expect(r.out).toContain('RESULTADO: FAIL');
+    expect(r.code).toBe(1);
+    expect(conferir(r).status).toBe(1);
+  });
+
   it('com empate de created_at, prova a recusa sem --titular e copia e confere com o e-mail de teste', () => {
-    const r = run({ cfg: { empate: true } });
+    // como na CI: usuários do seed com a mesma data e máquina sem nginx; a conferência da CI aceita esta saída
+    const r = run({ cfg: { empate: true }, args: ['--nginx-conf', join(T, 'nao-existe.conf')] });
+    const ci = conferir(r);
+    expect(ci.stdout).toContain('confere-ensaio: pass');
+    expect(ci.status).toBe(0);
     expect(r.out).toContain('empate: sim');
     expect(r.out).toContain('3_empate_sem_titular_recusado: pass');
     expect(r.out).toContain('passo 3 (copia das contas): pass');

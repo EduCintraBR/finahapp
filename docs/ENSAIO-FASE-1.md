@@ -5,7 +5,7 @@
 
 **Também se perdem na volta:** os códigos de recuperação do 2FA já gastos depois da publicação voltam a valer. Depois da volta, gere códigos novos para as duas contas.
 
-**Situação: RASCUNHO (`EDU-89`).** O script ainda não rodou num Docker de verdade e tem passos pendentes. Não vale como ensaio aprovado.
+**Situação: RASCUNHO (`EDU-89`).** O ensaio na CI usa dados inventados (ver "Ensaio na CI") e não substitui o ensaio numa cópia real: este ainda não foi feito. O passo 4g não se aplica enquanto o código publicado não criar Famílias.
 
 A fase 1 passa o login das contas para um banco central (`finah_central`). Este documento descreve o ensaio numa cópia isolada do último dump de produção, a ordem da janela de publicação e o plano de volta para a fase 0.
 
@@ -64,13 +64,13 @@ Depois, antes de subir cada etapa, confere o Compose renderizado: projeto, lista
 
 Só `pass`, `FALHA`, contagens e tempos em segundos. Nenhum valor financeiro, nome, e-mail, senha, chave, hash de 64 caracteres ou endereço interno. O dump copiado é apagado logo depois da restauração.
 
-| Código | Significado                                                                |
-| ------ | -------------------------------------------------------------------------- |
-| `3`    | `PARCIAL`: o que está pronto passou, mas há passo pendente. Não é aprovado |
-| `2`    | trava: nada foi criado                                                     |
-| `1`    | falha num passo                                                            |
+| Código | Significado                                                        |
+| ------ | ------------------------------------------------------------------ |
+| `3`    | `PARCIAL`: todos os passos passaram, menos o 4g, que não se aplica |
+| `2`    | trava: nada foi criado                                             |
+| `1`    | falha num passo                                                    |
 
-Enquanto houver passo pendente, o script nunca sai com `0`.
+Enquanto houver passo que não se aplica, o script nunca sai com `0`. Uma falha sai sempre com `1`, qualquer que seja o código do comando que falhou. O código `3` sozinho não aprova nada: a saída inteira tem que ser a esperada. Para conferir, guarde a saída num arquivo e rode `bash scripts/ci-confere-ensaio-fase-1.sh <código> <arquivo>`. Ele espera o que a CI monta: empate na data de criação e máquina sem `nginx`. Na VPS, as linhas `3_empate_sem_titular_recusado` (só existe com empate) e `nginx=igual` podem ser diferentes: confira essas duas à mão.
 
 ## Etapas do ensaio
 
@@ -86,19 +86,27 @@ Enquanto houver passo pendente, o script nunca sai com `0`.
 | 4e    | Banco central fora do ar: login e sessão recusados (a prova falha se o login for aceito); ao religar, saúde, worker e geração diária ok                                                                                               | pronto              |
 | 4f    | Conta bloqueada recusada; Família bloqueada recusada também nas telas `/` e `/lancamentos`                                                                                                                                            | pronto              |
 | 4h    | Volta automática `fase 1 → meio` (EDU-81) depois da troca, sem `migrate`; depois app e worker parados, salto nas sessões, cookie da fase 1 recusado, login novo, totais iguais a T0                                                   | pronto              |
-| 4g    | Criação de uma Família de teste pelo `provisioner`                                                                                                                                                                                    | pendente (`EDU-87`) |
+| 4g    | Criação de uma Família de teste. Não se aplica enquanto o código ensaiado não cria Famílias, e o script confere isso (ver abaixo)                                                                                                     | não se aplica ainda |
 | 5     | Backup do banco central e da Família 1 com a imagem da fase 1, cada um na sua pasta e com retrato, sem envio externo; `ensaio.sh` restaura os dois                                                                                    | pronto              |
 | 6     | Volta para a fase 0 pelo plano manual, sem `migrate` (app e worker parados, salto nas sessões, só então religa); sessão da fase 1 recusada; login novo; totais iguais a T0; backup conferido                                          | pronto              |
 | 7     | Reaplica a fase 1 na cópia (login só com código de recuperação, ver abaixo): login, escrita no banco, geração diária, totais iguais, `nginx` igual                                                                                    | pronto              |
 | 8     | Limpeza (roda também quando um passo falha)                                                                                                                                                                                           | pronto              |
 
-O ensaio que vale para a produção precisa do passo 4g implementado e da fase 1 completa (inclusive `EDU-85` e `EDU-86`) em `--new-dir`. Por isso o script ainda não confere se `--new-dir` está completo: ele nunca sai com `0` e, quando o passo pendente entrar, essa conferência entra junto. O passo 5 precisa do backup por Família (`EDU-88` e `EDU-92`) em `--new-dir`: sem ele, reprova. A pasta `docker/backup` tem que ser igual em `--mid-dir` e `--new-dir`: a imagem de backup ensaiada é a que a publicação 1 leva.
+**Passo 4g.** Antes de construir as imagens, e de novo no passo 4, o script confere que o código de `--new-dir` não cria Famílias: o Compose, com todos os perfis, só pode ter `db`, `migrate`, `backfill`, `app`, `worker`, `backup` e `caddy`, e nada em `src/`, fora dos testes, pode usar `provision-household`. Apareceu algo: o ensaio falha (código `1`). O teste de criação de Família (`EDU-87`) é obrigatório no primeiro PR que ligar a criação por qualquer caminho: serviço, trabalho no worker, comando ou tela. A dispensa vale só para esta publicação.
+
+O ensaio que vale para a produção usa em `--mid-dir` e `--new-dir` os mesmos commits que serão publicados. O passo 5 precisa do backup por Família (`EDU-88` e `EDU-92`) em `--new-dir`: sem ele, reprova. A pasta `docker/backup` tem que ser igual em `--mid-dir` e `--new-dir`: a imagem de backup ensaiada é a que a publicação 1 leva.
 
 **Backup na volta.** O passo 6 confere as duas situações: (a) a imagem de backup nova com o Compose da fase 0, que é o que a volta automática do deploy deixa (ela devolve só o app e o Compose); o central e a Família 1 continuam nas pastas separadas; (b) a imagem de backup da fase 0 restaurada, que é o plano de volta manual; o dump volta para `daily/`. Nos dois casos o `ensaio.sh` restaura o que foi gravado.
 
 **2FA no ensaio.** Cada login do ensaio usa um código de recuperação ainda não gasto (um por etapa; os códigos são de teste, trocados no passo 1). O código do aplicativo (TOTP) não é testado: a proteção contra repetição só aceita um código por janela de 30 segundos e o ensaio faz muitos logins. Na janela real, o passo 7 exige conferir o login com o **código do aplicativo** nas duas contas.
 
 **Sessões na volta (por quê o salto).** As duas fases comparam a versão da sessão por igualdade, e na fase 1 trocar senha ou "sair de todos" soma 1 só no central. Por isso a volta soma um salto grande (`1000000`) em `users.session_version`, e não `1`: com `+ 1` o número de um usuário podia cair no de um cookie da fase 1. A ordem é sempre parar `app` e `worker`, rodar o SQL, conferir as linhas e só então subir a versão de destino. O ensaio prova com mutação que sem o SQL e com `+ 1` a etapa reprova.
+
+### Ensaio na CI
+
+`scripts/ci-ensaio-fase-0.sh` (workflow `ensaio-fase-0`, nas três versões do Docker Compose) monta um banco com dados inventados e roda este ensaio inteiro em Docker real. A fase 0 e a versão do meio têm o commit fixo no script; a fase 1 é o código do PR. Quando a publicação 1 tiver o commit final, trocar `MEIO_SHA`.
+
+O job só passa se `scripts/ci-confere-ensaio-fase-1.sh` aceitar a saída: código `3`, uma única linha `RESULTADO` citando só o passo 4g, todas as linhas `pass` esperadas, na ordem, e nenhuma linha de falha, trava ou pendência. Mudou uma linha de resultado no ensaio, mude a lista lá.
 
 ### Limpeza manual
 

@@ -10,7 +10,8 @@
 # Publica como o deploy (EDU-151): a partir do passo 2, roda o publicar.sh e o deploy-guard.sh do código publicado.
 #
 # Saída: só pass/fail, contagens e tempos. Nunca senha, hash, 2FA, e-mail, nome real nem valor financeiro.
-# Códigos de saída: 0 não é usado enquanto houver passo pendente · 1 falha · 2 trava · 3 PARCIAL.
+# Códigos de saída: 0 não é usado enquanto houver passo que não se aplica · 1 falha · 2 trava · 3 PARCIAL.
+# A CI confere a saída linha a linha (scripts/ci-confere-ensaio-fase-1.sh): mudou uma linha de resultado, mude lá.
 #
 # shortcut: travas e auxiliares repetidos de ensaio-fase-0.sh para não mexer no ensaio da fase 0;
 # juntar num arquivo comum depois que a fase 0 estiver publicada.
@@ -269,11 +270,11 @@ cleanup() {
     say "passo 8 (limpeza): pass (containers=0 volumes=0 redes=0)"
   fi
   if [ "$code" -eq 0 ] && [ "$RESULT_OK" -eq 1 ]; then
-    say "RESULTADO: PARCIAL (faltam: passo 4g/EDU-87, EDU-85 e EDU-86)"
+    say "RESULTADO: PARCIAL (falta: passo 4g/EDU-87)"
     code=3
   else
     say "RESULTADO: FAIL"
-    [ "$code" -ne 0 ] || code=1
+    code=1 # o código de um comando interno não sai daqui: 2 é só trava e 3 é só PARCIAL
   fi
   exit "$code"
 }
@@ -369,7 +370,7 @@ for tipo, rotulo in (("volumes", "volume"), ("networks", "rede")):
         if opts.get("device") or opts.get("type") in ("none", "bind") or "bind" in str(opts.get("o", "")):
             erros.append(rotulo + " com pasta do servidor (driver_opts): " + chave)
 servicos = cfg.get("services") or {}
-extras = sorted(set(servicos) - {"db", "migrate", "backfill", "app", "worker", "provisioner", "backup"})
+extras = sorted(set(servicos) - {"db", "migrate", "backfill", "app", "worker", "backup"})
 if extras:
     erros.append("servicos fora do ensaio: " + ",".join(extras))
 raiz = os.path.realpath(work)
@@ -411,6 +412,24 @@ print("; ".join(erros))
 verify_rendered_isolation f0
 verify_rendered_isolation meio
 verify_rendered_isolation f1
+
+# 4g (EDU-87): o teste de criação de Família só não se aplica enquanto o código ensaiado não cria Famílias. Isso é
+# conferido aqui: Compose com todos os perfis contra uma lista fechada e nenhum uso do provisionamento em src/.
+exigir_sem_criacao_de_familia() {
+  local servicos extras code=0
+  servicos="$(dc f1 --profile '*' config --services 2>/dev/null)" || fail "passo 4g: docker compose config falhou"
+  # backfill e caddy têm perfil próprio: sem eles na lista, o Compose não abriu todos os perfis.
+  for extras in backfill caddy; do
+    grep -qx "$extras" <<<"$servicos" || fail "passo 4g: não consegui listar os serviços de todos os perfis"
+  done
+  extras="$(sort -u <<<"$servicos" | awk '!/^(db|migrate|backfill|app|worker|backup|caddy)$/' | paste -sd, -)"
+  [ -z "$extras" ] || fail "passo 4g: serviço fora da lista fechada ($extras); falta o teste de criação de Família (EDU-87)"
+  [ -d "$NEW_DIR/src" ] || fail "passo 4g: --new-dir sem src/"
+  grep -rlF --exclude='*.test.ts' --exclude='*.test.tsx' -- provision-household "$NEW_DIR/src" >/dev/null 2>&1 || code=$?
+  [ "$code" != 0 ] || fail "passo 4g: src/ usa provision-household; falta o teste de criação de Família (EDU-87)"
+  [ "$code" = 1 ] || fail "passo 4g: não consegui conferir src/"
+}
+exigir_sem_criacao_de_familia # antes dos builds; repetido no 4g
 
 # ─────────────────────────── auxiliares ───────────────────────────
 BASE="http://127.0.0.1:${ENS_APP_PORT}"
@@ -918,7 +937,8 @@ sql f1 "$CENTRAL_DB" "update public.households set status = 'active';" >/dev/nul
   || fail "passo 4f: não consegui desbloquear a Família"
 home_abriu "$JAR1" || fail "passo 4f: sessão não voltou após o desbloqueio"
 say "  4f_bloqueios: pass"
-say "  4g_provisioner: PENDENTE (EDU-87)"
+exigir_sem_criacao_de_familia
+say "  4g_provisioner: não se aplica (o código ensaiado não cria Família; EDU-87)"
 
 # 4h: a publicação da EDU-82 falhou depois da troca e o deploy voltou sozinho para a EDU-81 (versão do meio). Essa
 # volta não roda o migrate nem encerra sessões; quem encerra é o SQL abaixo, com app e worker parados (adendo A1/A2).
