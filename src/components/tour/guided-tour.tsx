@@ -38,6 +38,8 @@ const ARROW_H = 10;
 /** Parada 1: a seta fica a 40px da borda do cartão (a moldura é larga e o radix esconderia a seta). */
 const SALDO_ARROW_AT = 40;
 const BAR_GAP = 4;
+/** Parada 1 sem espaço nem para o topo (texto grande): o cartão sobe por cima da moldura, deixando à vista esta altura dela. */
+const FRAME_PEEK = 48;
 
 // ───────────── estado compartilhado: "Ver o tour de novo" e quem se esconde durante o tour ─────────────
 
@@ -150,6 +152,8 @@ export function GuidedTour({
   const [notice, setNotice] = useState(false);
   const [frame, setFrame] = useState<Rect | null>(null);
   const [compact, setCompact] = useState(false);
+  /** Parada 1: altura da âncora do cartão quando ele precisa subir por cima da moldura (null = a moldura toda). */
+  const [anchorH, setAnchorH] = useState<number | null>(null);
   const [tick, setTick] = useState(0);
   const mark = useRef(false);
   const seen = useRef<'no' | 'saving' | 'ok'>('no');
@@ -255,10 +259,19 @@ export function GuidedTour({
       const fits = el.getBoundingClientRect().bottom + FRAME_OUT + CARD_GAP + cardH <= limit;
       const top = visibleAnchor('saldo-topo');
       const useTop = !fits && top !== null;
+      const rect = frameRect(useTop ? top : el);
+      // nem o topo cabe (texto a 200%): o cartão sobe por cima da parte de baixo da moldura, em vez de virar uma tira
+      const room = limit - (rect.top + rect.height) - CARD_GAP;
+      setAnchorH(
+        cardH > room
+          ? Math.min(rect.height, Math.max(FRAME_PEEK, limit - CARD_GAP - cardH - rect.top))
+          : null,
+      );
       setCompact(useTop);
-      setFrame(frameRect(useTop ? top : el));
+      setFrame(rect);
       return;
     }
+    setAnchorH(null);
     setCompact(false);
     setFrame(frameRect(el));
   }, [tour, tick]);
@@ -344,7 +357,11 @@ export function GuidedTour({
                   aria-hidden
                   style={
                     tour.stop === 'saldo'
-                      ? { ...frame, width: Math.min(frame.width, SALDO_ARROW_AT * 2) }
+                      ? {
+                          ...frame,
+                          width: Math.min(frame.width, SALDO_ARROW_AT * 2),
+                          height: anchorH ?? frame.height,
+                        }
                       : frame
                   }
                   className="pointer-events-none fixed transition-[top,left,width,height] duration-200 ease-concreto"
@@ -393,11 +410,11 @@ export function GuidedTour({
             )}
           >
             {content && counter && buttons && (
-              // texto a 200% ou tela muito baixa: primeiro rola o texto (mínimo de 2 linhas), depois o cartão inteiro;
-              // os botões nunca ficam fora do alcance. O espaçamento fica aqui dentro para não cortar o anel de foco.
+              // texto a 200% ou tela muito baixa: o cartão inteiro rola (título, texto e botões, que quebram linha);
+              // nada se sobrepõe. O espaçamento fica aqui dentro para não cortar o anel de foco.
               <div ref={scrollRef} className="flex min-h-0 flex-col gap-3 overflow-y-auto p-4">
                 {/* título e texto numa região viva: ao trocar de parada, o leitor de tela lê a nova */}
-                <div aria-live="polite" className="flex min-h-0 flex-col gap-2">
+                <div aria-live="polite" className="flex shrink-0 flex-col gap-2">
                   <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                     <h2 id={titleId} className="min-w-0 text-lg font-semibold break-words">
                       {content.title}
@@ -414,14 +431,14 @@ export function GuidedTour({
                   <div
                     id={textId}
                     key={tour?.stop}
-                    className="min-h-[2lh] animate-in space-y-1.5 overflow-y-auto text-sm duration-120 fade-in-0"
+                    className="animate-in space-y-1.5 text-sm duration-120 fade-in-0"
                   >
                     {content.lines.map((line) => (
                       <p key={line}>{line}</p>
                     ))}
                   </div>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
                   {buttons.skip && (
                     <Button variant="ghost" className="-ml-3 px-3" onClick={skip}>
                       Pular tour
