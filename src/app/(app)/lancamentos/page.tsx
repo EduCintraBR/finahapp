@@ -11,26 +11,24 @@ import { DETAIL_PARAM, withDetail } from '@/components/entries/split-url';
 import { MoreFilters } from '@/components/entries/more-filters';
 import { monthSuffix } from '@/components/layout/month-link';
 import { PageHeader } from '@/components/layout/page-header';
+import { CsvDownload } from '@/components/reports/csv-download';
 import { FilterChip } from '@/components/ui/filter-chip';
 import { Input } from '@/components/ui/input';
-import { listEntries, type EntryFilters } from '@/db/queries/entries';
+import { listEntries } from '@/db/queries/entries';
 import { listCategories } from '@/db/queries/lookups';
 import { cashSummary } from '@/db/queries/reports';
 import { categoryLabel } from '@/domain/categories';
 import { monthStart, toMonthParam } from '@/domain/dates';
-import { beneficiaryFilter, filterPeople, hasCouple, personFilter, personName } from '@/domain/people';
+import { filterPeople, hasCouple, personName } from '@/domain/people';
+import { entryListQuery, parseEntryFilters } from '@/lib/entry-filters';
 import { ACCOUNT_PAYMENT_METHODS, PAYMENT_METHOD_LABEL } from '@/lib/labels';
 import { resolveMonth } from '@/lib/month';
+import { str } from '@/lib/report-filters';
 import { cn } from '@/lib/utils';
 import { ensureOccurrences } from '@/server/ensure-occurrences';
 import { getPeople, getServiceCtx } from '@/server/session';
 
 export const metadata: Metadata = { title: 'Lançamentos' };
-
-const str = (v: string | string[] | undefined) => (typeof v === 'string' && v !== '' ? v : undefined);
-const oneOf = <T extends string>(v: string | undefined, allowed: readonly T[]) =>
-  allowed.includes(v as T) ? (v as T) : undefined;
-const uuidOrUndefined = (v: string | undefined) => (v && /^[0-9a-f-]{36}$/i.test(v) ? v : undefined);
 
 export default async function EntriesPage({ searchParams }: PageProps<'/lancamentos'>) {
   const ctx = await getServiceCtx();
@@ -40,20 +38,10 @@ export default async function EntriesPage({ searchParams }: PageProps<'/lancamen
   const { db, today: hoje } = ctx;
   const people = await getPeople(ctx);
 
-  const filters: EntryFilters = {
-    month,
-    kind: oneOf(str(sp.tipo), ['INCOME', 'EXPENSE'] as const),
-    status: oneOf(str(sp.status), ['POSTED', 'PENDING'] as const),
-    categoryId: uuidOrUndefined(str(sp.categoria)),
-    paymentMethod: oneOf(str(sp.meio), ACCOUNT_PAYMENT_METHODS),
-    createdBy: personFilter(people, str(sp.lancou)),
-    beneficiary: beneficiaryFilter(people, str(sp.dequem)),
-    q: str(sp.q)?.slice(0, 100),
-  };
+  const filters = parseEntryFilters(sp, people);
   const [session, entries, categories, summary] = await Promise.all([
     auth(),
-    // D72: os atrasados de antes que ainda pedem baixa entram no mês (a lista bate com o A pagar / A receber)
-    listEntries(db, { ...filters, overdueAsOf: filters.status === 'POSTED' ? undefined : hoje }),
+    listEntries(db, entryListQuery(filters, month, hoje)),
     listCategories(db, { includeArchived: true }),
     cashSummary(db, month, hoje),
   ]);
@@ -154,18 +142,31 @@ export default async function EntriesPage({ searchParams }: PageProps<'/lancamen
       : []),
   ];
 
-  const activeFilters = Object.entries(filters).filter(([k, v]) => k !== 'month' && v !== undefined).length;
+  const activeFilters = Object.values(filters).filter((v) => v !== undefined).length;
   const mesParam = toMonthParam(month);
   const clearHref = `/lancamentos?mes=${mesParam}`;
   const returnTo = `/lancamentos?${new URLSearchParams(params)}`;
   const listHref = `/lancamentos${withDetail(params, null)}`;
   const paneHref = detailId ? `/lancamentos${withDetail(params, detailId)}` : listHref;
+  const csvHref = `/api/exportar/lancamentos?${new URLSearchParams({ ...params, mes: mesParam })}`;
   // abaixo de 1024px, com o painel aberto (link direto, iPad girado), o detalhe ocupa a tela no lugar da lista
   const listOnlyWide = detailId ? 'hidden lg:block' : undefined;
 
   return (
     <div className="space-y-5">
-      <PageHeader title="Lançamentos" />
+      <PageHeader
+        title="Lançamentos"
+        actions={
+          <div className={listOnlyWide}>
+            <CsvDownload
+              key={csvHref}
+              href={csvHref}
+              of="dos lançamentos"
+              emptyReason={entries.length === 0 ? 'Sem lançamentos neste filtro.' : undefined}
+            />
+          </div>
+        }
+      />
 
       {summary && (
         <div className={listOnlyWide}>
