@@ -577,7 +577,10 @@ function parseCliArgs(args: readonly string[]): CliCommand | null {
   return { mode, titularEmail: value };
 }
 
-/** Linha de comando: escreve o resultado em `out` e devolve o código de saída (64 = uso errado, sem abrir conexão). */
+/**
+ * Linha de comando: escreve o resultado em `out` e devolve o código de saída: 0 = certo, 1 = falha ou `DIFERENTE`
+ * (na cópia e no `--conferir`), 64 = uso errado, sem abrir conexão.
+ */
 export async function runBackfillCli(
   args: readonly string[],
   url: string | undefined,
@@ -609,7 +612,7 @@ export async function runBackfillCli(
       out.log(
         `[backfill] passo 2 (accounts): ${r.equal ? 'IGUAL' : 'DIFERENTE'} (users: ${r.users}, accounts: ${r.accounts}, memberships: ${r.memberships}, novas: ${r.accountsCreated} contas, ${r.membershipsCreated} vínculos).`,
       );
-      return 0;
+      return r.equal ? 0 : 1;
     }
     const r = await verifyBackfill(url, opts);
     out.log(
