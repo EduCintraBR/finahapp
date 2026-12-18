@@ -516,6 +516,93 @@ describe('contrato de menor privilégio no Compose e worker (EDU-77)', () => {
     expect(conferir).toMatch(/unset [^;]*PROVISIONER_DATABASE_URL/);
   });
 
+  describe('entrada do serviço backfill com --titular (EDU-148)', () => {
+    /** Roda o `entrypoint` de verdade com `sh`, trocando só o `node` por um que anota argumentos e credencial. */
+    const run = (...args: string[]) => {
+      const script = section('backfill')
+        .split(/^ {6}- \|\n/m)[1]!
+        .split(/^ {6}- --$/m)[0]!
+        .replace(/^ {8}/gm, '')
+        .replaceAll('$$', '$');
+      const dir = mkdtempSync(join(tmpdir(), 'finah-backfill-'));
+      try {
+        const log = join(dir, 'calls');
+        writeFileSync(
+          join(dir, 'node'),
+          `#!/bin/sh\n{ printf '%s|' "$DATABASE_URL" "\${APP_DATABASE_URL-}" "\${PROVISIONER_DATABASE_URL-}"; printf '[%s]' "$@"; echo; } >> "${log}"\n`,
+        );
+        chmodSync(join(dir, 'node'), 0o755);
+        const r = spawnSync('sh', ['-ec', script, '--', ...args], {
+          cwd: dir,
+          encoding: 'utf8',
+          env: {
+            NODE_ENV: 'test',
+            PATH: `${dir}:${process.env.PATH}`,
+            APP_DATABASE_URL: 'url-app',
+            PROVISIONER_DATABASE_URL: 'url-prov',
+          },
+        });
+        const calls = existsSync(log) ? readFileSync(log, 'utf8').trimEnd().split('\n') : [];
+        return { status: r.status, out: r.stdout + r.stderr, calls, files: readdirSync(dir).sort() };
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    };
+    const household = 'url-prov|||[dist/backfill-central.mjs][household]';
+    const accounts = 'url-app|||[dist/backfill-central.mjs][accounts]';
+    const conferir = 'url-app|||[dist/backfill-central.mjs][--conferir]';
+
+    it('sem argumento e só com --conferir: como antes', () => {
+      expect(run()).toMatchObject({ status: 0, calls: [household, accounts] });
+      expect(run('--conferir')).toMatchObject({ status: 0, calls: [conferir] });
+    });
+
+    it('--titular vai para accounts e --conferir, nunca para household', () => {
+      const email = 'Bia@Exemplo.test';
+      expect(run('--titular', email)).toMatchObject({
+        status: 0,
+        out: '',
+        calls: [household, `${accounts}[--titular][${email}]`],
+      });
+      expect(run('--conferir', '--titular', email)).toMatchObject({
+        status: 0,
+        out: '',
+        calls: [`${conferir}[--titular][${email}]`],
+      });
+    });
+
+    it('o valor chega inteiro, sem o shell interpretar espaço, curinga nem comando', () => {
+      const value = 'a b*;touch x;$(touch y)`touch z`"\'@exemplo.test';
+      for (const prefix of [[], ['--conferir']]) {
+        const r = run(...prefix, '--titular', value);
+        expect(r.status).toBe(0);
+        expect(r.calls.at(-1)).toMatch(/\[--titular\]/);
+        expect(r.calls.at(-1)!.endsWith(`[${value}]`)).toBe(true);
+        expect(r.files).toEqual(['calls', 'node']);
+      }
+    });
+
+    it.each([
+      [['--titular']],
+      [['--titular', '']],
+      [['--titular', ' ']],
+      [['--titular', '--conferir']],
+      [['--titular', 'bia@exemplo.test', '--conferir']],
+      [['--titular', 'bia@exemplo.test', 'ana@exemplo.test']],
+      [['--titular=bia@exemplo.test']],
+      [['bia@exemplo.test']],
+      [['--conferir', 'bia@exemplo.test']],
+      [['--conferir', '--titular']],
+      [['--conferir', '--titular', '']],
+      [['household', '--titular', 'bia@exemplo.test']],
+    ])('uso errado %j: sai com 64, não roda passo nenhum e não repete o e-mail', (args) => {
+      const r = run(...args);
+      expect(r.status).toBe(64);
+      expect(r.calls).toEqual([]);
+      expect(r.out).toBe('[backfill] uso: backfill [--conferir] [--titular <e-mail do titular>]\n');
+    });
+  });
+
   it('worker inicializa PgBoss com createSchema: false', () => {
     const workerSrc = readFileSync('src/worker/index.ts', 'utf8');
     expect(workerSrc).toMatch(/new PgBoss\(\{[^}]*createSchema:\s*false[^}]*\}\)/);

@@ -23,7 +23,9 @@
  * - A5: `totp_secret` e hashes copiados byte a byte, ainda cifrados; não importa `secret-box` nem lê `AUTH_SECRET`.
  * - A6: passo 1 exige `finah_provisioner`; passo 2 e `--conferir` exigem `finah_app`; nunca superusuário.
  * - A7: `db_name` lido de `current_database()` na conexão da Família e validado (C4); papel fixo no código
- *   (`created_at` mais antigo = `titular`, o outro = `conjuge`; empate de `created_at` aborta).
+ *   (`created_at` mais antigo = `titular`, o outro = `conjuge`). Com `created_at` empatado (o seed cria os dois na
+ *   mesma transação) não há desempate automático: quem opera informa `--titular <e-mail>` (EDU-148).
+ * - EDU-148: o e-mail informado nunca aparece na saída, nem na mensagem de uso errado.
  */
 import { pathToFileURL } from 'node:url';
 import postgres from 'postgres';
@@ -55,6 +57,8 @@ export const LOGIN_COLUMNS = [
 
 export interface BackfillOptions {
   centralDbName?: string;
+  /** E-mail do titular (`--titular`), obrigatório só quando `created_at` empata. Nunca vai para mensagem nem log. */
+  titularEmail?: string;
 }
 
 export interface RegisterHouseholdReport {
@@ -83,6 +87,8 @@ export interface VerifyBackfillReport {
   accounts: number;
   memberships: number;
   roles: RoleSummary[];
+  /** Só presente quando `created_at` empata e o `--titular` não foi informado. */
+  titularMissing?: true;
 }
 
 export interface BackfillCentralReport {
@@ -171,6 +177,67 @@ export function extractFirstName(fullName: string): string {
   return first || '?';
 }
 
+type TitularResolution =
+  { ok: true; titularId: string; userIds: string[] } | { ok: false; problem: string; titularMissing?: true };
+
+/**
+ * Única regra que define o titular, usada pela cópia e pelo `--conferir` (EDU-148): o usuário mais antigo ou, com
+ * `created_at` empatado, o do e-mail informado. Problema nos dados de `users` volta em `problem`; e-mail informado que
+ * não serve (vazio, inexistente ou de quem não é o mais antigo) lança erro nos dois comandos.
+ */
+async function resolveTitular(
+  tx: postgres.TransactionSql,
+  titularEmail?: string,
+): Promise<TitularResolution> {
+  const informed = titularEmail?.trim();
+  if (informed === '') {
+    throw new BackfillError('O --titular está vazio. Nada foi gravado.');
+  }
+
+  const [check] = await tx.unsafe<{ total: number; repeated: number }[]>(
+    `SELECT count(*)::int AS total, (count(*) - count(DISTINCT lower(email)))::int AS repeated FROM users`,
+  );
+  const total = check!.total;
+  if (total === 0 || total > 2) {
+    return {
+      ok: false,
+      problem: `Quantidade de usuários em users fora do esperado (encontrado: ${total}; esperado: 1 ou 2).`,
+    };
+  }
+  if (check!.repeated > 0) {
+    return { ok: false, problem: 'E-mail repetido em users (ignorando maiúsculas).' };
+  }
+
+  const users = await tx.unsafe<{ id: string; oldest: boolean; informed: boolean | null }[]>(
+    `SELECT id, created_at = min(created_at) OVER () AS oldest, lower(email) = lower($1::text) AS informed
+       FROM users`,
+    [informed ?? null],
+  );
+  const userIds = users.map((u) => u.id);
+  const oldest = users.filter((u) => u.oldest);
+
+  if (informed === undefined) {
+    if (oldest.length > 1) {
+      return {
+        ok: false,
+        titularMissing: true,
+        problem:
+          'Datas de criação (created_at) empatadas em users: informe quem é o titular com --titular <e-mail do titular>.',
+      };
+    }
+    return { ok: true, titularId: oldest[0]!.id, userIds };
+  }
+
+  const chosen = users.find((u) => u.informed);
+  if (!chosen) {
+    throw new BackfillError('O e-mail do --titular não é de nenhum usuário em users. Nada foi gravado.');
+  }
+  if (!chosen.oldest) {
+    throw new BackfillError('O e-mail do --titular não é do usuário mais antigo em users. Nada foi gravado.');
+  }
+  return { ok: true, titularId: chosen.id, userIds };
+}
+
 /**
  * Passo 1 (A6, A7): roda como `finah_provisioner`.
  * Lê `current_database()` na conexão da Família, valida o nome (C4), checa a marca `backfill_closed`,
@@ -231,8 +298,8 @@ export async function registerHousehold(
 
 /**
  * Passo 2 (A1–A7): roda como `finah_app`.
- * Lê `users` na Família (1 ou 2 usuários, sem e-mail repetido ignorando caixa, sem `created_at` empatado) e grava
- * `accounts` e `memberships` numa transação só no central com `ON CONFLICT DO NOTHING`.
+ * Lê `users` na Família (1 ou 2 usuários, sem e-mail repetido ignorando caixa, titular definido por
+ * `resolveTitular`) e grava `accounts` e `memberships` numa transação só no central com `ON CONFLICT DO NOTHING`.
  */
 export async function copyAccounts(
   appFamilyUrl: string,
@@ -256,30 +323,10 @@ export async function copyAccounts(
         await tx.unsafe(`SET LOCAL TimeZone = 'UTC'`);
         const familyDb = await readFamilyDbName(tx, centralDbName);
 
-        const [check] = await tx.unsafe<{ total: number; repeated: number; distinct_created: number }[]>(
-          `SELECT count(*)::int AS total,
-                  (count(*) - count(DISTINCT lower(email)))::int AS repeated,
-                  count(DISTINCT created_at)::int AS distinct_created
-             FROM users`,
-        );
-        const total = check?.total ?? 0;
-        if (total === 0 || total > 2) {
-          throw new BackfillError(
-            `Quantidade de usuários em users fora do esperado (encontrado: ${total}; esperado: 1 ou 2). Nada foi gravado.`,
-          );
+        const titular = await resolveTitular(tx, options.titularEmail);
+        if (!titular.ok) {
+          throw new BackfillError(`${titular.problem} Nada foi gravado.`);
         }
-        if ((check?.repeated ?? 0) > 0) {
-          throw new BackfillError('E-mail repetido em users (ignorando maiúsculas). Nada foi gravado.');
-        }
-        if (check?.distinct_created !== total) {
-          throw new BackfillError(
-            'Datas de criação (created_at) empatadas em users: não é possível definir titular e cônjuge. Nada foi gravado.',
-          );
-        }
-
-        const [oldest] = await tx.unsafe<{ id: string }[]>(
-          'SELECT id FROM users ORDER BY created_at ASC LIMIT 1',
-        );
         const cols = loginSelectList('u', true);
         const [payload] = await tx.unsafe<{ rows: string }[]>(
           `SELECT coalesce(json_agg(r ORDER BY r.created_at ASC), '[]')::text AS rows
@@ -289,7 +336,7 @@ export async function copyAccounts(
         return {
           dbName: familyDb,
           rowsJson: payload!.rows,
-          titularId: oldest!.id,
+          titularId: titular.titularId,
           source: await loginFingerprint(tx, 'users', 'users', { lowerEmail: true }),
         };
       },
@@ -379,6 +426,11 @@ export async function copyAccounts(
         'a',
         { lowerEmail: false, params: [hh.id] },
       );
+      // Mesma exigência do `--conferir`: conta que já existia bloqueada ou de saída não conta como `IGUAL`.
+      const [inactive] = await tx.unsafe<{ n: number }[]>(
+        `SELECT count(*)::int AS n FROM ${rows} u JOIN accounts a ON a.id = u.id WHERE a.status <> 'active'`,
+        [rowsJson],
+      );
 
       return {
         users: source.count,
@@ -386,7 +438,7 @@ export async function copyAccounts(
         memberships: familyMembers.total,
         accountsCreated: accounts.count,
         membershipsCreated: memberships.count,
-        equal: copied.count === source.count && copied.digest === source.digest,
+        equal: inactive?.n === 0 && copied.count === source.count && copied.digest === source.digest,
       };
     });
   } finally {
@@ -398,7 +450,8 @@ export async function copyAccounts(
  * Modo `--conferir` (somente leitura, roda como `finah_app`):
  * compara o conteúdo completo das colunas de login entre `users` e `accounts` (linha a linha via sha256),
  * verifica contagens e papéis (exatamente 1 titular e no máximo 1 cônjuge), e devolve `IGUAL` ou `DIFERENTE`
- * mais os papéis apenas com o primeiro nome.
+ * mais os papéis apenas com o primeiro nome. Com `created_at` empatado, os papéis são conferidos contra o titular
+ * informado; sem ele, o resultado é `DIFERENTE` com `titularMissing`.
  */
 export async function verifyBackfill(
   appFamilyUrl: string,
@@ -413,21 +466,15 @@ export async function verifyBackfill(
       await tx.unsafe(`SET LOCAL TimeZone = 'UTC'`);
       const dbName = await readFamilyDbName(tx, centralDbName);
       const source = await loginFingerprint(tx, 'users', 'users', { lowerEmail: true });
-      const [check] = await tx.unsafe<{ total: number; repeated: number; distinct_created: number }[]>(
-        `SELECT count(*)::int AS total,
-                (count(*) - count(DISTINCT lower(email)))::int AS repeated,
-                count(DISTINCT created_at)::int AS distinct_created
-           FROM users`,
-      );
-      const rows = await tx.unsafe<{ id: string }[]>('SELECT id FROM users ORDER BY created_at ASC');
-      const total = check?.total ?? 0;
-      const valid =
-        total >= 1 && total <= 2 && (check?.repeated ?? 0) === 0 && check?.distinct_created === total;
+      const titular = await resolveTitular(tx, options.titularEmail);
       const expectedRoles = new Map<string, 'titular' | 'conjuge'>();
-      if (valid) {
-        rows.forEach((r, idx) => expectedRoles.set(r.id, idx === 0 ? 'titular' : 'conjuge'));
+      if (titular.ok) {
+        for (const id of titular.userIds) {
+          expectedRoles.set(id, id === titular.titularId ? 'titular' : 'conjuge');
+        }
       }
-      return { dbName, source, valid, expectedRoles };
+      const missing = !titular.ok && titular.titularMissing ? { titularMissing: true as const } : {};
+      return { dbName, source, valid: titular.ok, expectedRoles, missing };
     });
 
     return await central.begin('READ ONLY', async (tx) => {
@@ -445,6 +492,7 @@ export async function verifyBackfill(
           accounts: 0,
           memberships: 0,
           roles: [],
+          ...familyState.missing,
         };
       }
 
@@ -485,6 +533,7 @@ export async function verifyBackfill(
         accounts: copied.count,
         memberships: members.length,
         roles: members.map((m) => ({ firstName: extractFirstName(m.name), role: m.role })),
+        ...familyState.missing,
       };
     });
   } finally {
@@ -513,6 +562,74 @@ export function describeBackfillError(err: unknown, secrets: readonly string[] =
   return sanitizeErrorMessage(err, secrets);
 }
 
+const USAGE =
+  '[backfill] uso: backfill-central (household | accounts [--titular <e-mail do titular>] | --conferir [--titular <e-mail do titular>])';
+
+type CliCommand = { mode: 'household' | 'accounts' | '--conferir'; titularEmail?: string };
+
+/** `null` = uso errado. O valor do `--titular` precisa ter `@` e não pode parecer outra opção (mesma regra do Compose). */
+function parseCliArgs(args: readonly string[]): CliCommand | null {
+  const [mode, flag, value, ...rest] = args;
+  if (mode !== 'household' && mode !== 'accounts' && mode !== '--conferir') return null;
+  if (flag === undefined) return { mode };
+  if (mode === 'household' || flag !== '--titular' || rest.length > 0) return null;
+  if (value === undefined || value.startsWith('-') || !value.includes('@')) return null;
+  return { mode, titularEmail: value };
+}
+
+/** Linha de comando: escreve o resultado em `out` e devolve o código de saída (64 = uso errado, sem abrir conexão). */
+export async function runBackfillCli(
+  args: readonly string[],
+  url: string | undefined,
+  options: Pick<BackfillOptions, 'centralDbName'> = {},
+  out: Pick<Console, 'log' | 'error'> = console,
+): Promise<number> {
+  const command = parseCliArgs(args);
+  if (!command) {
+    out.error(USAGE);
+    return 64;
+  }
+  if (!url) {
+    out.error('[backfill] DATABASE_URL não definida.');
+    return 1;
+  }
+  const { mode, titularEmail } = command;
+  const opts: BackfillOptions = { ...options, ...(titularEmail === undefined ? {} : { titularEmail }) };
+  const password = URL.canParse(url) ? new URL(url).password : '';
+  try {
+    if (mode === 'household') {
+      const r = await registerHousehold(url, opts);
+      out.log(
+        `[backfill] passo 1 (household): ok (Família ${r.created ? 'registrada agora' : 'já registrada'}).`,
+      );
+      return 0;
+    }
+    if (mode === 'accounts') {
+      const r = await copyAccounts(url, opts);
+      out.log(
+        `[backfill] passo 2 (accounts): ${r.equal ? 'IGUAL' : 'DIFERENTE'} (users: ${r.users}, accounts: ${r.accounts}, memberships: ${r.memberships}, novas: ${r.accountsCreated} contas, ${r.membershipsCreated} vínculos).`,
+      );
+      return 0;
+    }
+    const r = await verifyBackfill(url, opts);
+    out.log(
+      `[backfill] ${r.equal ? 'IGUAL' : 'DIFERENTE'} (users: ${r.users}, accounts: ${r.accounts}, memberships: ${r.memberships})`,
+    );
+    if (r.titularMissing) {
+      out.log(
+        '[backfill] falta --titular <e-mail do titular>: datas de criação empatadas em users, papéis não conferidos.',
+      );
+    }
+    if (r.roles.length > 0) {
+      out.log(`[backfill] papéis: ${r.roles.map((x) => `${x.firstName} = ${x.role}`).join(', ')}`);
+    }
+    return r.equal ? 0 : 1;
+  } catch (err) {
+    out.error(`[backfill] falhou: ${describeBackfillError(err, [password, titularEmail ?? ''])}`);
+    return 1;
+  }
+}
+
 // Confere também o nome do arquivo de entrada (mesmo cuidado do central-setup.ts e roles.ts com o empacotamento).
 const entry = process.argv[1];
 const isMain =
@@ -521,40 +638,5 @@ const isMain =
   /(^|[\\/])backfill-central\.(ts|mjs)$/.test(entry);
 
 if (isMain) {
-  const mode = process.argv[2];
-  const url = process.env.DATABASE_URL;
-  if (mode !== 'household' && mode !== 'accounts' && mode !== '--conferir') {
-    console.error('[backfill] uso: backfill-central (household | accounts | --conferir)');
-    process.exit(64);
-  }
-  if (!url) {
-    console.error('[backfill] DATABASE_URL não definida.');
-    process.exit(1);
-  }
-  const password = URL.canParse(url) ? new URL(url).password : '';
-  try {
-    if (mode === 'household') {
-      const r = await registerHousehold(url);
-      console.log(
-        `[backfill] passo 1 (household): ok (Família ${r.created ? 'registrada agora' : 'já registrada'}).`,
-      );
-    } else if (mode === 'accounts') {
-      const r = await copyAccounts(url);
-      console.log(
-        `[backfill] passo 2 (accounts): ${r.equal ? 'IGUAL' : 'DIFERENTE'} (users: ${r.users}, accounts: ${r.accounts}, memberships: ${r.memberships}, novas: ${r.accountsCreated} contas, ${r.membershipsCreated} vínculos).`,
-      );
-    } else {
-      const r = await verifyBackfill(url);
-      console.log(
-        `[backfill] ${r.equal ? 'IGUAL' : 'DIFERENTE'} (users: ${r.users}, accounts: ${r.accounts}, memberships: ${r.memberships})`,
-      );
-      if (r.roles.length > 0) {
-        console.log(`[backfill] papéis: ${r.roles.map((x) => `${x.firstName} = ${x.role}`).join(', ')}`);
-      }
-      if (!r.equal) process.exitCode = 1;
-    }
-  } catch (err) {
-    console.error(`[backfill] falhou: ${describeBackfillError(err, [password])}`);
-    process.exitCode = 1;
-  }
+  process.exitCode = await runBackfillCli(process.argv.slice(2), process.env.DATABASE_URL);
 }
