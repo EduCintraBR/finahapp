@@ -36,6 +36,8 @@ export default defineConfig({
           fileParallelism: false,
           testTimeout: 60_000,
           hookTimeout: 60_000,
+          // Só Postgres local, informado em TEST_DATABASE_URL; scripts/roles-test-setup.test.ts cobra este preparo.
+          setupFiles: ['tests/postgres/setup.ts'],
         },
       },
     ],

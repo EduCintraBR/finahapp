@@ -8,22 +8,23 @@ import { PageHeader } from '@/components/layout/page-header';
 import { ScrollToHash } from '@/components/layout/scroll-to-hash';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/states';
-import { getDb } from '@/db/client';
 import { listBenefitCards } from '@/db/queries/benefits';
 import { listCardMonthViews } from '@/db/queries/cards';
-import { monthStart, today } from '@/domain/dates';
+import { monthStart } from '@/domain/dates';
 import { resolveMonth } from '@/lib/month';
 import { ensureOccurrences } from '@/server/ensure-occurrences';
+import { getServiceCtx } from '@/server/session';
 
 export const metadata: Metadata = { title: 'Cartões' };
 
 export default async function CardsPage({ searchParams }: PageProps<'/cartoes'>) {
-  await ensureOccurrences(); // assinaturas no cartão do mês
-  const hoje = today();
+  const ctx = await getServiceCtx();
+  await ensureOccurrences(ctx); // assinaturas no cartão do mês
+  const { db, today: hoje } = ctx;
   const month = await resolveMonth(searchParams);
   const [summaries, benefits] = await Promise.all([
-    listCardMonthViews(getDb(), hoje, month),
-    listBenefitCards(getDb(), hoje, month),
+    listCardMonthViews(db, hoje, month),
+    listBenefitCards(db, hoje, month),
   ]);
   const suffix = monthSuffix(month, monthStart(hoje));
   const cards = summaries.filter((s) => s.card.kind === 'CARD');

@@ -8,7 +8,7 @@ import { e2eEnv } from './env';
 import { login } from './login';
 
 test.beforeEach(async ({ page }) => {
-  await login(page, e2eEnv.users.eduardo);
+  await login(page, e2eEnv.users.rodrigo);
 });
 
 const bottomNav = (page: Page) => page.getByRole('navigation', { name: 'Navegação principal' });

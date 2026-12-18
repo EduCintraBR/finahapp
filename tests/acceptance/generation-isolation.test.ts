@@ -15,8 +15,8 @@ import { createBenefitCard, generateBenefitCredits } from '@/server/benefits';
 import type { ServiceCtx } from '@/server/context';
 import { createTemplate, generateOccurrences } from '@/server/recurring';
 import type { TemplateInput } from '@/server/schemas';
-import { runGenerationJob } from '@/worker/jobs-status';
-import { freshDb } from './helpers';
+import { generateHousehold, type HouseholdGenerators, runGenerationJob } from '@/worker/jobs-status';
+import { freshDb, TEST_HOUSEHOLD_ID } from './helpers';
 
 // Fixos começam em outubro; criados em setembro, nada é gerado no cadastro.
 const CREATED_ON = '2026-09-20';
@@ -30,6 +30,10 @@ let dir = '';
 
 const q = async <T>(s: string, p: unknown[] = []) => (await pg.query<T>(s, p)).rows;
 const silent = { log: () => {}, error: () => {} };
+/** Uma Família só, como era antes da EDU-85. */
+const oneHousehold = (g: HouseholdGenerators) => async () => [
+  { ok: true as const, value: await generateHousehold('00000000-0000-4000-8000-00000000000a', g, silent) },
+];
 
 const template = (description: string): TemplateInput => ({
   type: 'FIXED',
@@ -86,7 +90,7 @@ beforeEach(async () => {
   );
   mercado = (await q<{ id: string }>(`select id from categories where name = 'Mercado'`))[0]!.id;
   const userId = (await q<{ id: string }>(`select id from users where name = 'Pessoa Um'`))[0]!.id;
-  ctx = { db, userId, today: CREATED_ON };
+  ctx = { db, userId, householdId: TEST_HOUSEHOLD_ID, today: CREATED_ON };
   for (const d of ['Fixo A', 'Fixo B', 'Fixo C']) await createTemplate(ctx, template(d));
   await createBenefitCard(ctx, {
     name: 'Cartão Fictício',
@@ -129,8 +133,10 @@ describe('no worker, fixos e benefícios são independentes', () => {
     await pg.exec(`alter table recurring_templates rename to recurring_templates_fora`);
     const statusFile = join(dir, 'worker-jobs.json');
     const status = await runGenerationJob({
-      recurring: () => generateOccurrences(db, RUN_ON),
-      benefits: () => generateBenefitCredits(db, RUN_ON),
+      runAll: oneHousehold({
+        recurring: () => generateOccurrences(db, RUN_ON),
+        benefits: () => generateBenefitCredits(db, RUN_ON),
+      }),
       statusFile,
       ...silent,
     });
@@ -143,8 +149,10 @@ describe('no worker, fixos e benefícios são independentes', () => {
     // volta ao normal: a próxima execução gera os fixos, não repete os créditos e o arquivo fica ok
     await pg.exec(`alter table recurring_templates_fora rename to recurring_templates`);
     const again = await runGenerationJob({
-      recurring: () => generateOccurrences(db, RUN_ON),
-      benefits: () => generateBenefitCredits(db, RUN_ON),
+      runAll: oneHousehold({
+        recurring: () => generateOccurrences(db, RUN_ON),
+        benefits: () => generateBenefitCredits(db, RUN_ON),
+      }),
       statusFile,
       ...silent,
     });

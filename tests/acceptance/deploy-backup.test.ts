@@ -48,11 +48,13 @@ const STUBS: Record<string, string> = {
   sleep: 'exit 0',
   docker: `
 case "$*" in
-  # renderização do Compose (conferência do deploy-guard, sem log): usuário do banco conforme o arquivo -f
+  # renderização do Compose (conferência do deploy-guard, sem log): usuário do banco conforme o arquivo -f e
+  # senhas conforme o --env-file
   *" config --format json"*)
-    for a; do [ "$prev" = -f ] && f="$a"; prev="$a"; done
+    for a; do [ "$prev" = -f ] && f="$a"; [ "$prev" = --env-file ] && e="$a"; prev="$a"; done
     if grep -q 'finah_app:' "$f"; then u=finah_app; else u=finah; fi
-    printf '{"services":{"app":{"environment":{"DATABASE_URL":"postgres://%s:x@db/f"}},"worker":{"environment":{"DATABASE_URL":"postgres://%s:x@db/f"}}}}' "$u" "$u"
+    v() { grep "^$1=" "$e" | cut -d= -f2-; }
+    printf '{"services":{"app":{"environment":{"DATABASE_URL":"postgres://%s:x@db/f"}},"worker":{"environment":{"DATABASE_URL":"postgres://%s:x@db/f"}},"db":{"environment":{"POSTGRES_PASSWORD":"%s"}},"migrate":{"environment":{"FINAH_APP_DB_PASSWORD":"%s","FINAH_PROVISIONER_DB_PASSWORD":"%s"}}}}' "$u" "$u" "$(v POSTGRES_PASSWORD)" "$(v FINAH_APP_DB_PASSWORD)" "$(v FINAH_PROVISIONER_DB_PASSWORD)"
     exit 0 ;;
 esac
 echo "docker $*" >> "$T/calls"
@@ -61,16 +63,24 @@ case "$*" in
   "compose exec -T backup backup.sh") exec sh "$T/backup.sh" ;;
   "image inspect finah:"*) [ -f "$T/images/\${3#finah:}" ] ;;
   "tag finah:"*) [ -z "\${TAG_FAILS:-}" ] && cp "$T/images/\${2#finah:}" "$T/images/\${3#finah:}" ;;
-  "compose up -d --build"*) [ -z "\${BUILD_FAILS:-}" ] && echo nova > "$T/images/local" && echo nova > "$T/running" ;;
-  "compose up -d --no-build") cp "$T/images/local" "$T/running" ;;
+  "compose build") [ -z "\${BUILD_FAILS:-}" ] && echo nova > "$T/images/local" ;;
+  "compose up -d --no-build --no-recreate --no-deps --wait --wait-timeout 180 db") ;;
+  "compose run --rm --no-deps -T migrate") echo saida-do-migrate; [ -z "\${MIGRATE_FAILS:-}" ] ;;
+  "compose config --services") printf '%s\\n' db migrate app worker backup ;;
+  "compose up -d --no-build --no-deps --remove-orphans db app worker backup") cp "$T/images/local" "$T/running" ;;
   "compose ps"*) echo "app running healthy" ;;
   *) echo "docker: não esperado: $*" >&2; exit 98 ;;
 esac`,
   pg_dump:
     '[ -z "${DUMP_FAILS:-}" ] || exit 1\nfor a; do case "$a" in --file=*) echo dump > "${a#--file=}";; esac; done',
   pg_restore: '[ -z "${VALIDATION_FAILS:-}" ]',
-  // o retrato do ensaio (EDU-38) usa psql: aqui ele falha, e o backup tem que sair igual
-  psql: 'echo "psql $*" >> "$T/calls"; exit 2',
+  // o retrato do ensaio (EDU-38) usa psql: aqui ele falha, e o backup tem que sair igual;
+  // a conferência do catálogo de bancos (EDU-88) responde 0 (sem banco central neste cenário).
+  psql: `echo "psql $*" >> "$T/calls"
+case "$*" in
+  *"pg_database where datname"*) echo 0; exit 0 ;;
+  *) exit 2 ;;
+esac`,
   age: '[ -z "${AGE_FAILS:-}" ] || exit 1\nwhile [ "$1" != --output ]; do shift; done; echo cifrado > "$2"',
   rclone: 'echo rclone >> "$T/calls"; exit "${RCLONE_EXIT:-0}"',
 };
@@ -108,6 +118,7 @@ beforeEach(() => {
   const script = readFileSync('docker/backup/backup.sh', 'utf8');
   expect(script).toContain('\nDIR=/backups\n');
   writeFileSync(join(T, 'backup.sh'), script.replace('\nDIR=/backups\n', `\nDIR=${T}/backups\n`));
+  writeFileSync(join(T, 'banco-novo.sh'), readFileSync('docker/backup/banco-novo.sh', 'utf8'));
   // produção roda a "atual"; finah:previous ainda é a de um deploy mais antigo
   writeFileSync(join(T, 'images/local'), 'atual\n');
   writeFileSync(join(T, 'running'), 'atual\n');
@@ -245,6 +256,17 @@ describe('deploy de produção e backup', () => {
     expect(deploy({ BUILD_FAILS: '1' })).toMatchObject({ ok: false, rolledBack: true, running: 'atual' });
   });
 
+  it('migrate falha: a versão nova não entra e nenhum serviço é recriado, nem na volta', () => {
+    const r = deploy({ MIGRATE_FAILS: '1' });
+    expect(r).toMatchObject({ ok: false, rolledBack: true, running: 'atual', previous: 'atual' });
+    expect(read('calls')).not.toContain('remove-orphans');
+    expect(read('state/troca-iniciada')).toBeNull();
+    expect(r.log).toContain('banco não atualizado');
+    // a saída do migrate fica no servidor, nunca no log público
+    expect(r.log).not.toContain('saida-do-migrate');
+    expect(read('finah-migrate.log')).toBe('saida-do-migrate');
+  });
+
   it('falha ao guardar a imagem atual: para sem recriar os containers', () => {
     const r = deploy({ TAG_FAILS: '1' });
     expect(r).toMatchObject({ ok: false, rolledBack: false, running: 'atual', sentCode: false });
@@ -256,7 +278,7 @@ describe('deploy de produção e backup', () => {
     const r = deploy({ RSYNC_EXIT: '12' });
     expect(r).toMatchObject({ ok: false, rolledBack: true, running: 'atual', sentCode: true });
     expect(r.compose).toBe(COMPOSE_FASE0.trim());
-    expect(read('calls')).not.toContain('compose up -d --build');
+    expect(read('calls')).not.toContain('compose up');
   });
 
   it('sem imagem atual para guardar, uma falha não traz de volta uma imagem antiga', () => {
@@ -407,7 +429,10 @@ describe('contrato de menor privilégio no Compose e worker (EDU-77)', () => {
     expect(compose).not.toContain('env_file:');
     for (const svc of ['app', 'worker']) {
       const body = section(svc);
-      expect(body).toContain('postgres://finah_app:${FINAH_APP_DB_PASSWORD}@');
+      expect(body).toContain('DATABASE_URL: postgres://finah_app:${FINAH_APP_DB_PASSWORD}@');
+      expect(body).toContain(
+        'CENTRAL_DATABASE_URL: postgres://finah_app:${FINAH_APP_DB_PASSWORD}@db:5432/finah_central',
+      );
       expect(body).not.toContain('POSTGRES_PASSWORD');
       expect(body).not.toContain('FINAH_PROVISIONER_DB_PASSWORD');
     }
@@ -455,9 +480,130 @@ describe('contrato de menor privilégio no Compose e worker (EDU-77)', () => {
     expect(body.indexOf(grants)).toBeGreaterThan(body.indexOf(migrateStep));
   });
 
-  it('a imagem leva drizzle-central/ e o build gera dist/central.mjs', () => {
+  it('a imagem leva drizzle-central/ e o build gera dist/central.mjs e dist/backfill-central.mjs', () => {
     expect(readFileSync('Dockerfile', 'utf8')).toContain('/app/drizzle-central ./drizzle-central');
-    expect(readFileSync('scripts/build-scripts.mjs', 'utf8')).toContain("central: 'src/db/central-setup.ts'");
+    const buildScripts = readFileSync('scripts/build-scripts.mjs', 'utf8');
+    expect(buildScripts).toContain("central: 'src/db/central-setup.ts'");
+    expect(buildScripts).toContain("'backfill-central': 'src/db/backfill-central.ts'");
+  });
+
+  it('backfill (EDU-81) fica em perfil próprio fora do migrate, sem POSTGRES_PASSWORD nem AUTH_SECRET', () => {
+    const migrateBody = section('migrate');
+    expect(migrateBody).not.toContain('backfill-central');
+
+    const body = section('backfill');
+    expect(body).toContain('profiles: [backfill]');
+    expect(body).toContain("restart: 'no'");
+    expect(body).toContain('command: []');
+    expect(body).toContain('APP_DATABASE_URL: postgres://finah_app:${FINAH_APP_DB_PASSWORD}@');
+    expect(body).toContain(
+      'PROVISIONER_DATABASE_URL: postgres://finah_provisioner:${FINAH_PROVISIONER_DB_PASSWORD}@',
+    );
+    expect(body).not.toContain('POSTGRES_PASSWORD');
+    expect(body).not.toContain('AUTH_SECRET');
+
+    const lines = body.split('\n');
+    const stepLine = (arg: string) => {
+      const found = lines.filter((l) => l.includes(`node dist/backfill-central.mjs ${arg}`));
+      expect(found).toHaveLength(1);
+      return found[0]!;
+    };
+    const household = stepLine('household');
+    const accounts = stepLine('accounts');
+    const conferir = stepLine('--conferir');
+    expect(household).toContain('DATABASE_URL="$$PROVISIONER_DATABASE_URL"');
+    expect(household).toMatch(/unset [^;]*APP_DATABASE_URL/);
+    expect(accounts).toContain('DATABASE_URL="$$APP_DATABASE_URL"');
+    expect(accounts).toMatch(/unset [^;]*PROVISIONER_DATABASE_URL/);
+    expect(conferir).toContain('DATABASE_URL="$$APP_DATABASE_URL"');
+    expect(conferir).toMatch(/unset [^;]*PROVISIONER_DATABASE_URL/);
+  });
+
+  describe('entrada do serviço backfill com --titular (EDU-148)', () => {
+    /** Roda o `entrypoint` de verdade com `sh`, trocando só o `node` por um que anota argumentos e credencial. */
+    const run = (...args: string[]) => {
+      const script = section('backfill')
+        .split(/^ {6}- \|\n/m)[1]!
+        .split(/^ {6}- --$/m)[0]!
+        .replace(/^ {8}/gm, '')
+        .replaceAll('$$', '$');
+      const dir = mkdtempSync(join(tmpdir(), 'finah-backfill-'));
+      try {
+        const log = join(dir, 'calls');
+        writeFileSync(
+          join(dir, 'node'),
+          `#!/bin/sh\n{ printf '%s|' "$DATABASE_URL" "\${APP_DATABASE_URL-}" "\${PROVISIONER_DATABASE_URL-}"; printf '[%s]' "$@"; echo; } >> "${log}"\n`,
+        );
+        chmodSync(join(dir, 'node'), 0o755);
+        const r = spawnSync('sh', ['-ec', script, '--', ...args], {
+          cwd: dir,
+          encoding: 'utf8',
+          env: {
+            NODE_ENV: 'test',
+            PATH: `${dir}:${process.env.PATH}`,
+            APP_DATABASE_URL: 'url-app',
+            PROVISIONER_DATABASE_URL: 'url-prov',
+          },
+        });
+        const calls = existsSync(log) ? readFileSync(log, 'utf8').trimEnd().split('\n') : [];
+        return { status: r.status, out: r.stdout + r.stderr, calls, files: readdirSync(dir).sort() };
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    };
+    const household = 'url-prov|||[dist/backfill-central.mjs][household]';
+    const accounts = 'url-app|||[dist/backfill-central.mjs][accounts]';
+    const conferir = 'url-app|||[dist/backfill-central.mjs][--conferir]';
+
+    it('sem argumento e só com --conferir: como antes', () => {
+      expect(run()).toMatchObject({ status: 0, calls: [household, accounts] });
+      expect(run('--conferir')).toMatchObject({ status: 0, calls: [conferir] });
+    });
+
+    it('--titular vai para accounts e --conferir, nunca para household', () => {
+      const email = 'Bia@Exemplo.test';
+      expect(run('--titular', email)).toMatchObject({
+        status: 0,
+        out: '',
+        calls: [household, `${accounts}[--titular][${email}]`],
+      });
+      expect(run('--conferir', '--titular', email)).toMatchObject({
+        status: 0,
+        out: '',
+        calls: [`${conferir}[--titular][${email}]`],
+      });
+    });
+
+    it('o valor chega inteiro, sem o shell interpretar espaço, curinga nem comando', () => {
+      const value = 'a b*;touch x;$(touch y)`touch z`"\'@exemplo.test';
+      for (const prefix of [[], ['--conferir']]) {
+        const r = run(...prefix, '--titular', value);
+        expect(r.status).toBe(0);
+        expect(r.calls.at(-1)).toMatch(/\[--titular\]/);
+        expect(r.calls.at(-1)!.endsWith(`[${value}]`)).toBe(true);
+        expect(r.files).toEqual(['calls', 'node']);
+      }
+    });
+
+    it.each([
+      [['--titular']],
+      [['--titular', '']],
+      [['--titular', ' ']],
+      [['--titular', '--conferir']],
+      [['--titular', 'bia@exemplo.test', '--conferir']],
+      [['--titular', 'bia@exemplo.test', 'ana@exemplo.test']],
+      [['--titular=bia@exemplo.test']],
+      [['bia@exemplo.test']],
+      [['--conferir', 'bia@exemplo.test']],
+      [['--conferir', '--titular']],
+      [['--conferir', '--titular', '']],
+      [['household', '--titular', 'bia@exemplo.test']],
+    ])('uso errado %j: sai com 64, não roda passo nenhum e não repete o e-mail', (args) => {
+      const r = run(...args);
+      expect(r.status).toBe(64);
+      expect(r.calls).toEqual([]);
+      expect(r.out).toBe('[backfill] uso: backfill [--conferir] [--titular <e-mail do titular>]\n');
+    });
   });
 
   it('worker inicializa PgBoss com createSchema: false', () => {

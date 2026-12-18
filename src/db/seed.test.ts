@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AnyDB } from './client';
-import { assertSeedAllowed, runSeedCli, seed, seedConfigFromEnv } from './seed';
+import { assertSeedAllowed, describeSeedError, runSeedCli, seed, seedConfigFromEnv } from './seed';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const SEED_SCRIPT = join(ROOT, 'src', 'db', 'seed.ts');
@@ -13,11 +13,11 @@ const SPAWN_TIMEOUT = 30_000;
 
 const VALID_ENV = {
   DATABASE_URL: 'postgres://invalido:invalido@127.0.0.1:1/invalido',
-  SEED_USER1_NAME: 'Eduardo',
-  SEED_USER1_EMAIL: 'eduardo@example.com',
+  SEED_USER1_NAME: 'Rodrigo',
+  SEED_USER1_EMAIL: 'rodrigo@example.com',
   SEED_USER1_PASSWORD: 'senha-ficticia-1',
-  SEED_USER2_NAME: 'Viviane',
-  SEED_USER2_EMAIL: 'viviane@example.com',
+  SEED_USER2_NAME: 'Tatiane',
+  SEED_USER2_EMAIL: 'tatiane@example.com',
   SEED_USER2_PASSWORD: 'senha-ficticia-2',
   SEED_OPENING_BALANCE: '1.000,00',
   SEED_OPENING_BALANCE_DATE: '2026-10-01',
@@ -151,4 +151,47 @@ describe('guarda de produção do seed (EDU-78, lista de permissão da EDU-113)'
     },
     SPAWN_TIMEOUT,
   );
+});
+
+describe('mensagem de erro do seed (EDU-82)', () => {
+  const failed = (cause: unknown) =>
+    new Error(
+      'Failed query: insert into "households" ("id") values ($1)\nparams: eduardo@example.com,$argon2id$hash-ficticio',
+      { cause },
+    );
+
+  it('mostra a causa do Postgres e nunca os parâmetros da consulta', () => {
+    const text = describeSeedError(failed(Object.assign(new Error('permission denied'), { code: '42501' })));
+    expect(text).toBe('Failed query: insert into "households" ("id") values ($1) (causa: permission denied)');
+  });
+
+  it.each(['3D000', '42P01'])('banco ou tabela ausente (%s): manda rodar o db:migrate', (code) => {
+    const text = describeSeedError(failed(Object.assign(new Error('does not exist'), { code })));
+    expect(text).toContain('(causa: does not exist)');
+    expect(text).toContain('Rode `pnpm db:migrate` antes');
+    expect(text).not.toContain('eduardo@example.com');
+    expect(text).not.toContain('argon2id');
+  });
+
+  it('sem mensagem na causa, usa o código; sem causa, só a mensagem', () => {
+    expect(describeSeedError(failed({ message: '', code: 'ECONNREFUSED' }))).toContain(
+      '(causa: ECONNREFUSED)',
+    );
+    expect(describeSeedError(new Error('Esperava 2 usuários'))).toBe('Esperava 2 usuários');
+    expect(describeSeedError('texto')).toBe('texto');
+  });
+
+  it('o pnpm db:migrate local prepara a Família, os papéis e o banco central, nesta ordem', () => {
+    const { scripts } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as {
+      scripts: Record<string, string>;
+    };
+    expect(scripts['db:migrate']!.split(' && ').map((s) => s.replace(/^tsx .* /, ''))).toEqual([
+      'src/db/migrate.ts',
+      'pnpm db:roles',
+      'pnpm db:central prepare',
+      'pnpm db:central migrate',
+      'pnpm db:central grants',
+    ]);
+    expect(scripts['db:central']).toMatch(/src\/db\/central-setup\.ts$/);
+  });
 });

@@ -6,7 +6,16 @@
  *  - Limpeza garantida (passo 7) mesmo quando uma verificação falha.
  */
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -32,6 +41,8 @@ services:
   backup:
     image: finah-backup:local
 `;
+// O `# fase0` é como o docker falso distingue o Compose novo do anterior.
+const COMPOSE_FASE0 = `${COMPOSE_BASE}# fase0\n`;
 
 let T: string;
 let PROD_DIR: string;
@@ -83,12 +94,15 @@ const DOCKER_STUB = [
   '      exit 0',
   '    fi',
   '    if [[ "$*" == *"State.ExitCode"* ]]; then',
-  '      if [ -f "$STUB_TMP/falha_up" ] && [ "${STUB_4B1_MIGRATE_OK:-0}" != 1 ]; then echo 1; else echo "${STUB_MIGRATE_EXIT:-0}"; fi',
+  '      echo "${STUB_MIGRATE_EXIT:-0}"',
+  '      exit 0',
+  '    fi',
+  '    if [[ "$*" == *"State.StartedAt"* ]]; then',
+  '      echo "2026-01-01T00:00:00Z"',
   '      exit 0',
   '    fi',
   '    if [[ "$*" == *"Config.Env"* ]]; then',
-  '      last="${!#}"',
-  '      if [ "${STUB_LEAK_SUPER_ENV:-0}" = 1 ] || { [ -f "$STUB_TMP/leak_env" ] && [[ "$last" == *-r ]]; } || { [ "${STUB_P4_LEAK:-0}" = 1 ] && [ -f "$STUB_TMP/p4" ]; }; then',
+  '      if [ "${STUB_LEAK_SUPER_ENV:-0}" = 1 ] || { [ "${STUB_P4_LEAK:-0}" = 1 ] && [ -f "$STUB_TMP/p4" ]; }; then',
   '        grep -E \'^POSTGRES_PASSWORD=\' "$STUB_WORK_DIR/.env" || true',
   '      fi',
   '      echo "DATABASE_URL=postgres://finah_app:efemera@db:5432/finah"',
@@ -103,28 +117,51 @@ const DOCKER_STUB = [
   '    if [ "${2:-}" = inspect ] && [[ "${3:-}" == *-app:new ]] && [ "${STUB_IMAGE_EXISTS:-0}" != 1 ]; then exit 1; fi',
   '    exit 0',
   '    ;;',
-  '  tag|build)',
+  '  tag)',
+  '    # Só a volta da guarda põe a imagem anterior de volta na etiqueta no ar.',
+  '    if [ "${STUB_VOLTA_RECRIA:-0}" = 1 ] && [[ "${2:-}" == *:anterior ]]; then touch "$STUB_TMP/recriado"; fi',
+  '    exit 0',
+  '    ;;',
+  '  build)',
   '    exit 0',
   '    ;;',
   '  compose)',
   '    shift',
-  '    proj=""',
-  '    pdir=""',
+  '    echo "host=${DOCKER_HOST:-} context=${DOCKER_CONTEXT:-}" >> "$(dirname "$0")/compose-env.log"',
+  '    proj="${COMPOSE_PROJECT_NAME:-}"',
+  '    pdir="$PWD"',
   '    envf=""',
-  '    falha=0',
+  '    files=()',
   '    while [ $# -gt 0 ]; do',
   '      case "$1" in',
   '        -p) proj="$2"; shift 2 ;;',
   '        --project-directory) pdir="$2"; shift 2 ;;',
-  '        -f) case "$2" in *falha-roles*) falha=1 ;; esac; shift 2 ;;',
+  '        -f) files+=("$2"); shift 2 ;;',
   '        --env-file) envf="$2"; shift 2 ;;',
   '        *) break ;;',
   '      esac',
   '    done',
+  '    if [ "${#files[@]}" = 0 ] && [ -n "${COMPOSE_FILE:-}" ]; then IFS=: read -ra files <<<"$COMPOSE_FILE"; fi',
+  '    [ -n "$envf" ] || envf="$pdir/.env"',
+  '    falha=""',
+  '    for f in ${files[@]+"${files[@]}"}; do',
+  '      case "$f" in *falha-roles*) falha=roles ;; *falha-migrate*) falha=migrate ;; *falha-app*) falha=app ;; esac',
+  '    done',
+  '    base="${files[0]:-docker-compose.yml}"',
+  '    [[ "$base" == /* ]] || base="$pdir/$base"',
+  '    fase=compose-old',
+  '    if grep -q "^# fase0" "$base" 2>/dev/null; then fase=compose-new; fi',
   '    sub="${1:-}"; shift || true',
   '    case "$sub" in',
   '      config)',
+  '        if [[ "$*" == *"--services"* ]]; then',
+  "          printf 'db\\nmigrate\\napp\\nworker\\nbackup\\n'",
+  '          exit 0',
+  '        fi',
   '        if [[ "$*" == *"--format json"* ]]; then',
+  '          dbuser=finah',
+  '          if [ "$fase" = compose-new ] || [ "${STUB_GUARD_ACEITA:-0}" = 1 ]; then dbuser=finah_app; fi',
+  '          dbenv="\\"environment\\":{\\"DATABASE_URL\\":\\"postgres://$dbuser:x@db:5432/finah\\"}"',
   '          # Como o Compose real: variável do ambiente do processo vence o --env-file.',
   '          bdir="${BACKUP_DIR:-$(grep -E "^BACKUP_DIR=" "$envf" | cut -d= -f2-)}"',
   '          rdir="${RCLONE_CONFIG_DIR:-$(grep -E "^RCLONE_CONFIG_DIR=" "$envf" | cut -d= -f2-)}"',
@@ -134,8 +171,22 @@ const DOCKER_STUB = [
   `            extra=',"caddy":{"ports":[{"host_ip":"0.0.0.0","target":80,"published":"80"}]}'`,
   '          fi',
   '          appport=13000',
+  '          dbport=15432',
   '          if [ "${STUB_CFG_BAD_PORT:-0}" = 1 ]; then appport=3000; fi',
-  '          printf \'{"name":"%s","services":{"app":{"ports":[{"host_ip":"127.0.0.1","target":3000,"published":"%s"}]},"db":{"ports":[{"host_ip":"127.0.0.1","target":5432,"published":"15432"}]},"migrate":{},"worker":{},"backup":{"environment":{"RCLONE_REMOTE":""},"volumes":[{"type":"bind","source":"%s","target":"/backups"},{"type":"bind","source":"%s","target":"/config/rclone"},{"type":"volume","source":"ops_status","target":"/ops-status"}]}%s}}\\n\' "$proj" "$appport" "$bdir" "$rdir" "$extra"',
+  '          if [ "${STUB_CFG_SWAP_PORTS:-0}" = 1 ]; then appport=15432; dbport=13000; fi',
+  '          vols=\'"pgdata":{"name":"\'"$proj"\'_pgdata"}\'',
+  '          nets=\'"default":{"name":"\'"$proj"\'_default"}\'',
+  '          case "${STUB_CFG_RECURSO:-}" in',
+  '            volume_externo) vols=\'"pgdata":{"name":"\'"$proj"\'_pgdata","external":true}\' ;;',
+  '            volume_nome_fixo) vols=\'"pgdata":{"name":"finah_pgdata"}\' ;;',
+  '            rede_externa) nets=\'"default":{"name":"\'"$proj"\'_default","external":true}\' ;;',
+  '            rede_nome_fixo) nets=\'"default":{"name":"finah_default"}\' ;;',
+  '          esac',
+  '          appx=""',
+  '          if [ "${STUB_CFG_HOST_NET:-0}" = 1 ]; then appx=\'"network_mode":"host",\'; fi',
+  '          if [ "${STUB_CFG_PRIVILEGED:-0}" = 1 ]; then appx=\'"privileged":true,\'; fi',
+  '          if [ "${STUB_CFG_SOCK:-0}" = 1 ]; then appx=\'"volumes":[{"type":"bind","source":"/var/run/docker.sock","target":"/var/run/docker.sock"}],\'; fi',
+  '          printf \'{"name":"%s","volumes":{%s},"networks":{%s},"services":{"app":{%s%s,"ports":[{"host_ip":"127.0.0.1","target":3000,"published":"%s"}]},"db":{"ports":[{"host_ip":"127.0.0.1","target":5432,"published":"%s"}]},"migrate":{},"worker":{%s},"backup":{"environment":{"RCLONE_REMOTE":""},"volumes":[{"type":"bind","source":"%s","target":"/backups"},{"type":"bind","source":"%s","target":"/config/rclone"},{"type":"volume","source":"ops_status","target":"/ops-status"}]}%s}}\\n\' "$proj" "$vols" "$nets" "$appx" "$dbenv" "$appport" "$dbport" "$dbenv" "$bdir" "$rdir" "$extra"',
   '          exit 0',
   '        fi',
   '        cat <<CFG',
@@ -159,30 +210,29 @@ const DOCKER_STUB = [
   'CFG',
   '        ;;',
   '      up)',
-  '        if [ "$falha" = 1 ]; then',
-  '          echo "falha=1" >> "$STUB_STATE"',
-  '          if [ "${STUB_4B1_UP_OK:-0}" = 1 ]; then rm -f "$STUB_TMP/falha_up"; exit 0; fi',
-  '          touch "$STUB_TMP/falha_up"',
-  '          if [ "${STUB_4B1_RECREATE:-0}" = 1 ]; then touch "$STUB_TMP/recriado"; fi',
-  '          echo "dependency failed to start: container migrate exited (1)" >&2',
-  '          exit 1',
-  '        fi',
-  '        if [ -f "$STUB_TMP/falha_up" ] && [ "${STUB_4B2_RECREATE_LEAK:-0}" = 1 ]; then',
-  '          touch "$STUB_TMP/recriado" "$STUB_TMP/leak_env"',
-  '        fi',
-  '        if [ "$(basename "$pdir")" = compose-new ] && [ ! -f "$STUB_TMP/falha_up" ]; then',
-  '          if grep -q "^FINAH_IMAGE=finah:local$" "$envf"; then touch "$STUB_TMP/p4"; elif [ -f "$STUB_TMP/p4" ]; then touch "$STUB_TMP/p6"; fi',
+  '        # Só o banco (publicar.sh): nada muda.',
+  '        if [[ " $* " == *" --no-recreate "* ]]; then exit 0; fi',
+  '        if [[ " $* " == *" --no-deps "* ]]; then',
+  '          # Troca de app/worker (publicação ou volta): contêineres novos quando a versão muda.',
+  '          if [ "$falha" = app ]; then',
+  '            echo -b > "$STUB_TMP/gen"; touch "$STUB_TMP/quebrado"',
+  '          elif [ -f "$STUB_TMP/quebrado" ]; then',
+  '            echo -c > "$STUB_TMP/gen"; rm -f "$STUB_TMP/quebrado"',
+  '          fi',
   '        fi',
   '        rm -f "$STUB_TMP/falha_up"',
-  '        echo "phase=$(basename "$pdir")" >> "$STUB_STATE"',
+  '        if [ "$fase" = compose-new ]; then',
+  '          if grep -q "^FINAH_IMAGE=finah:local$" "$envf"; then touch "$STUB_TMP/p4"; elif [ -f "$STUB_TMP/p4" ]; then touch "$STUB_TMP/p6"; fi',
+  '        fi',
+  '        echo "phase=$fase" >> "$STUB_STATE"',
   '        ;;',
   '      down)',
   '        echo "down=1" >> "$STUB_STATE"',
   '        ;;',
   '      ps)',
   '        if [[ "$*" == *"-q"* ]]; then',
-  '          suffix=""',
-  '          if [ -f "$STUB_TMP/recriado" ]; then suffix="-r"; fi',
+  '          suffix="$(cat "$STUB_TMP/gen" 2>/dev/null || true)"',
+  '          if [ -f "$STUB_TMP/recriado" ]; then suffix="${suffix}-r"; fi',
   '          echo "cid-${proj}-svc${suffix}"',
   '        else',
   "          printf 'app running healthy\\ndb running healthy\\nworker running healthy\\nbackup running \\n'",
@@ -196,9 +246,6 @@ const DOCKER_STUB = [
   '        if [[ "$*" == *migrate* ]] && [ "${STUB_NO_GUARD:-0}" != 1 ] && [ "${STUB_OLD_HAS_ROLES:-0}" != 1 ]; then',
   '          echo "migrate-1 | [migrate] dist/roles.mjs ausente (imagem anterior): pulando papéis."',
   '        fi',
-  '        if [ "${STUB_LEAK_PW_4B1:-0}" = 1 ] && [ -f "$STUB_TMP/falha_up" ]; then',
-  '          echo "migrate-1 | $(grep -E "^FINAH_APP_DB_PASSWORD=" "$STUB_WORK_DIR/.env")"',
-  '        fi',
   '        if [ "${STUB_LEAK_PW_P6:-0}" = 1 ] && [ -f "$STUB_TMP/p6" ]; then',
   '          echo "migrate-1 | $(grep -E "^FINAH_PROVISIONER_DB_PASSWORD=" "$STUB_WORK_DIR/.env")"',
   '        fi',
@@ -207,6 +254,19 @@ const DOCKER_STUB = [
   '        fi',
   '        ;;',
   '      run)',
+  '        if [ "${!#}" = migrate ]; then',
+  '          echo "migrate-1 | [migrate] ensaio"',
+  '          if { [ "$falha" = roles ] && [ "${STUB_4B1_MIGRATE_OK:-0}" != 1 ]; } || { [ "$falha" = migrate ] && [ "${STUB_4B3_MIGRATE_OK:-0}" != 1 ]; }; then',
+  '            echo "falha=$falha" >> "$STUB_STATE"',
+  '            touch "$STUB_TMP/falha_up"',
+  '            if [ "${STUB_4B1_RECREATE:-0}" = 1 ]; then touch "$STUB_TMP/recriado"; fi',
+  '            if [ "${STUB_LEAK_PW_4B1:-0}" = 1 ]; then',
+  '              echo "migrate-1 | $(grep -E "^FINAH_APP_DB_PASSWORD=" "$STUB_WORK_DIR/.env")"',
+  '            fi',
+  '            exit 1',
+  '          fi',
+  '          exit 0',
+  '        fi',
   '        if [[ "$*" == *"test -f /app/dist/seed.mjs"* ]]; then',
   '          [ "${STUB_SEED_REMOVED:-0}" = 1 ] && exit 1 || exit 0',
   '        fi',
@@ -264,7 +324,13 @@ const DOCKER_STUB = [
   '              exit 2',
   '            fi',
   '            if grep -Eqi \'^(create table|drop table|update public\\.audit_log|delete from public\\.audit_log)\' <<<"$sql"; then',
-  '              echo "ERROR: permission denied" >&2',
+  '              case "$sql" in',
+  '                create*) alvo="permission denied for schema public" ;;',
+  '                drop*) alvo="must be owner of table transactions" ;;',
+  '                *) alvo="permission denied for table audit_log" ;;',
+  '              esac',
+  '              if [ "${STUB_PSQL_OUTRA_RECUSA:-0}" = 1 ]; then alvo="permission denied for schema outro"; fi',
+  '              echo "ERROR:  $alvo" >&2',
   '              exit 1',
   '            fi',
   '            if grep -qi \'insert into public.users\' <<<"$sql"; then',
@@ -277,18 +343,15 @@ const DOCKER_STUB = [
   '            fi',
   '          fi',
   '          if grep -qi \'pg_catalog\\.pg_class\' <<<"$sql"; then',
-  '            phase="$(basename "$pdir")"',
   '            tx=42; audit=7',
-  '            n="$(grep -c "^phase=" "$STUB_STATE" 2>/dev/null || true)"',
-  '            if [ "$phase" = compose-new ] && [ "${STUB_COUNT_MISMATCH:-0}" = 1 ]; then tx=999; fi',
-  '            if [ "${STUB_P6_COUNT_MISMATCH:-0}" = 1 ] && [ "${n:-0}" -ge 8 ]; then tx=43; fi',
-  '            if [ "${STUB_P6_AUDIT_DROP:-0}" = 1 ] && [ "${n:-0}" -ge 8 ]; then audit=3; fi',
+  '            if [ "$fase" = compose-new ] && [ "${STUB_COUNT_MISMATCH:-0}" = 1 ]; then tx=999; fi',
+  '            if [ "${STUB_P6_COUNT_MISMATCH:-0}" = 1 ] && [ -f "$STUB_TMP/p6" ]; then tx=43; fi',
+  '            if [ "${STUB_P6_AUDIT_DROP:-0}" = 1 ] && [ -f "$STUB_TMP/p6" ]; then audit=3; fi',
   '            printf "drizzle.__drizzle_migrations 12\\npublic.audit_log %s\\npublic.transactions %s\\npublic.users 2\\n" "$audit" "$tx"',
   '            exit 0',
   '          fi',
   '          if grep -qi \'finah\\.data_corte\' <<<"$sql"; then',
-  '            n="$(grep -c "^phase=" "$STUB_STATE" 2>/dev/null || true)"',
-  '            if [ "${STUB_P6_HASH_MISMATCH:-0}" = 1 ] && [ "${n:-0}" -ge 8 ]; then',
+  '            if [ "${STUB_P6_HASH_MISMATCH:-0}" = 1 ] && [ -f "$STUB_TMP/p6" ]; then',
   "              printf 'conta 111 987654322 MARCADOR-NOME-REAL\\ncarteira 222 50000\\n'",
   '            else',
   "              printf 'conta 111 987654321 MARCADOR-NOME-REAL\\ncarteira 222 50000\\n'",
@@ -301,9 +364,9 @@ const DOCKER_STUB = [
   '          fi',
   '          if grep -qi \'from pg_roles\' <<<"$sql"; then',
   '            if [ "${STUB_APP_SUPER:-0}" = 1 ]; then',
-  "              printf 'finah_admin|f|f|f|f|f|f\\nfinah_app|t|t|f|f|f|f\\nfinah_provisioner|t|f|t|f|f|f\\n'",
+  "              printf 'finah_admin|false|false|false|false|false|false\\nfinah_app|true|true|false|false|false|false\\nfinah_provisioner|true|false|true|false|false|false\\n'",
   '            else',
-  "              printf 'finah_admin|f|f|f|f|f|f\\nfinah_app|t|f|f|f|f|f\\nfinah_provisioner|t|f|t|f|f|f\\n'",
+  "              printf 'finah_admin|false|false|false|false|false|false\\nfinah_app|true|false|false|false|false|false\\nfinah_provisioner|true|false|true|false|false|false\\n'",
   '            fi',
   '            exit 0',
   '          fi',
@@ -313,6 +376,10 @@ const DOCKER_STUB = [
   '          fi',
   '          if grep -qi \'from pg_namespace.*pgboss\' <<<"$sql"; then',
   '            echo "finah_app"',
+  '            exit 0',
+  '          fi',
+  '          if grep -qi \'finah_provisioner\' <<<"$sql" && grep -qi \'relowner\' <<<"$sql"; then',
+  '            echo "${STUB_DONOS_ERRADOS:-0}"',
   '            exit 0',
   '          fi',
   '          if grep -qi \'role_table_grants\' <<<"$sql" || grep -qi \'relowner\' <<<"$sql"; then',
@@ -367,6 +434,7 @@ const CURL_STUB = [
   '  */api/health)',
   '    body=\'{"ok":true}\'',
   '    code="200"',
+  '    if [ -f "$STUB_TMP/quebrado" ]; then code="503"; fi',
   '    ;;',
   '  */api/health/ops)',
   '    body=\'{"ok":true,"worker":{"ok":true},"jobs":{"ok":true,"status":"ok"},"backup":{"ok":true,"status":"ok"},"restore":{"ok":true,"status":"ok"}}\'',
@@ -429,7 +497,11 @@ beforeEach(() => {
   mkdirSync(NEW_DIR, { recursive: true });
   mkdirSync(BIN_DIR, { recursive: true });
   writeFileSync(join(PROD_DIR, 'docker-compose.yml'), COMPOSE_BASE);
-  writeFileSync(join(NEW_DIR, 'docker-compose.yml'), COMPOSE_BASE);
+  writeFileSync(join(NEW_DIR, 'docker-compose.yml'), COMPOSE_FASE0);
+  mkdirSync(join(NEW_DIR, 'scripts'));
+  for (const f of ['publicar.sh', 'deploy-guard.sh']) {
+    copyFileSync(join(ROOT, 'scripts', f), join(NEW_DIR, 'scripts', f));
+  }
   writeFileSync(join(PROD_DIR, '.env'), 'APP_PORT=3000\nDB_PORT=5432\n');
   DUMP_FILE = join(PROD_DIR, 'backups', 'daily', 'finah-20261211-030000.dump');
   writeFileSync(DUMP_FILE, 'PGDMP-fake');
@@ -634,6 +706,56 @@ describe('trava contra produção (para antes de qualquer escrita)', () => {
     expect(r.stderr).toContain('TRAVA:');
   });
 
+  it.each([
+    ['--app-port', '5432'],
+    ['--app-port', '5433'],
+    ['--db-port', '5432'],
+    ['--db-port', '5433'],
+  ])('recusa %s %s como porta reservada, sem portas no .env da produção', (opcao, porta) => {
+    writeFileSync(join(PROD_DIR, '.env'), 'FOO=bar\n');
+    const r = runEnsaio([opcao, porta]);
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain('reservada/produção');
+    expectNoWrites(r.calls);
+  });
+
+  // `join` resolveria o `..`: o caminho é montado como texto, como o operador digitaria.
+  it.each([
+    ['ENS_BACKUP_DIR', (p: string) => [[], { ENS_BACKUP_DIR: p }] as const],
+    ['--work-dir', (p: string) => [['--work-dir', p], {}] as const],
+  ])('recusa %s com .. que aponta para pasta existente, e não a apaga', (_nome, monta) => {
+    const existente = join(T, 'importante');
+    mkdirSync(existente);
+    writeFileSync(join(existente, 'arquivo'), 'x');
+    const [args, env] = monta(`${T}/naoexiste/../importante`);
+    const r = runEnsaio([...args], env);
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain("não pode ter '..'");
+    expect(existsSync(join(existente, 'arquivo'))).toBe(true);
+    expectNoWrites(r.calls);
+  });
+
+  it('recusa pasta de backups sem pasta pai', () => {
+    const r = runEnsaio([], { ENS_BACKUP_DIR: join(T, 'sem-pai', 'bk') });
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain('pasta pai');
+    expectNoWrites(r.calls);
+  });
+
+  it('não apaga a pasta de backups que não conseguiu criar', () => {
+    const alvo = join(T, 'bk-de-outro');
+    const real = spawnSync('bash', ['-c', 'command -v mkdir'], { encoding: 'utf8' }).stdout.trim();
+    // Outro processo cria a pasta entre a trava e o mkdir do script.
+    writeStub(
+      'mkdir',
+      `if [ "$*" = '${alvo}' ]; then ${real} '${alvo}'; echo x > '${alvo}/arquivo'; exit 1; fi\nexec ${real} "$@"`,
+    );
+    const r = runEnsaio([], { ENS_BACKUP_DIR: alvo });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('não foi possível criar a pasta de backups');
+    expect(existsSync(join(alvo, 'arquivo'))).toBe(true);
+  });
+
   it('recusa pasta de backups que já existe', () => {
     const existente = join(T, 'bk-existente');
     mkdirSync(existente);
@@ -658,6 +780,29 @@ describe('trava contra produção (para antes de qualquer escrita)', () => {
     const r = runEnsaio(['--app-port', '13050']);
     expect(r.code).toBe(2);
     expect(r.stderr).toContain('APP_PORT da produção');
+    expectNoWrites(r.calls);
+  });
+
+  it('recusa projeto sem "ensaio" no nome', () => {
+    const r = runEnsaio(['--project', 'finah-copia']);
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain("precisa conter 'ensaio'");
+    expectNoWrites(r.calls);
+  });
+
+  it('recusa --new-dir sem os scripts da publicação', () => {
+    rmSync(join(NEW_DIR, 'scripts', 'publicar.sh'));
+    const r = runEnsaio();
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain('sem scripts/publicar.sh');
+    expectNoWrites(r.calls);
+  });
+
+  it.each(['publicar.sh', 'deploy-guard.sh'])('recusa --new-dir com %s sem o modo ensaio', (f) => {
+    writeFileSync(join(NEW_DIR, 'scripts', f), '#!/usr/bin/env bash\n');
+    const r = runEnsaio();
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain('sem scripts/publicar.sh');
     expectNoWrites(r.calls);
   });
 
@@ -693,9 +838,12 @@ describe('fluxo completo do ensaio, provas da Cibersecurity e higiene da saída'
     expect(r.stdout).toContain('imagem_antiga_com_esquema_migrado: pass');
     expect(r.stdout).toContain('imagem_antiga_com_esquema_migrado_compose_antigo: pass');
     expect(r.stdout).toContain('4b.1_falha_roles_falha_fechada: pass');
-    expect(r.stdout).toContain('4b.2_volta_so_imagem_sem_papeis: pass (falha_fechada)');
-    expect(r.stdout).toMatch(/4b\.3_volta_completa_sem_papeis: pass tempo_volta_completa_sem_papeis_s=\d+/);
-    expect(r.stdout).toContain('passo 4b (volta automatica completa): pass');
+    expect(r.stdout).toContain('4b.2_volta_real_pela_guarda: pass (saida_guarda=3 app_worker=intactos)');
+    expect(r.stdout).toContain('4b.3_falha_migrate_e_volta: pass (migrate_exit=1');
+    expect(r.stdout).toMatch(/4b\.4_falha_depois_da_troca_e_volta: pass .*tempo_volta_apos_troca_s=\d+/);
+    expect(r.stdout).toContain('passo 4b (publicacao que falha e volta): pass');
+    expect(r.stdout).toContain('volta_ao_superusuario_recusada: pass');
+    expect(r.stdout).toContain('donos_inesperados: 0');
     expect(r.stdout).toContain('contagens_tabelas: igual (3 tabelas, sem audit_log)');
     expect(r.stdout).toContain('audit_log: pass (nao diminuiu)');
     expect(r.stdout).toMatch(/passo 4 \(volta so imagem\): pass tempo_volta_imagem_s=\d+/);
@@ -705,7 +853,11 @@ describe('fluxo completo do ensaio, provas da Cibersecurity e higiene da saída'
     expect(r.stdout.indexOf('passo 4b:')).toBeGreaterThan(r.stdout.indexOf('passo 1 (versao atual)'));
     expect(r.stdout.indexOf('passo 4b:')).toBeLessThan(r.stdout.indexOf('passo 2:'));
     // A falha forçada de roles.mjs usa um Compose extra só no teste, nunca o .env nem os arquivos do repositório.
-    expect(readFileSync(join(T, 'state.log'), 'utf8')).toContain('falha=1');
+    expect(readFileSync(join(T, 'state.log'), 'utf8')).toContain('falha=roles\nfalha=migrate');
+    // Publicação e volta do ensaio: sempre com -p do ensaio, sem nunca mexer nas etiquetas da produção.
+    expect(r.calls).toContain('compose -p finah-ensaio-f0 run --rm --no-deps -T migrate');
+    expect(r.calls).not.toMatch(/docker compose (up|run|down|build)/);
+    expect(r.calls).not.toMatch(/docker (tag \S+|image rm -f) finah:(local|previous)$/m);
     expect(r.stdout).toContain('passo 7 (limpeza projeto separado): pass (containers=0 volumes=0)');
     expect(r.stdout).toContain('RESULTADO: PASS');
 
@@ -728,6 +880,38 @@ describe('fluxo completo do ensaio, provas da Cibersecurity e higiene da saída'
     expect(r.code).toBe(0);
     expect(r.stdout).toContain('RESULTADO: PASS');
     expect(r.calls).toContain('docker compose');
+  });
+
+  it('apaga no fim a pasta de backups informada que ele mesmo criou', () => {
+    const bk = join(T, 'bk-novo');
+    const r = runEnsaio([], { ENS_BACKUP_DIR: bk });
+    expect(r.code).toBe(0);
+    expect(existsSync(bk)).toBe(false);
+  });
+
+  it('o Compose do ensaio usa o mesmo DOCKER_HOST e DOCKER_CONTEXT do operador', () => {
+    const r = runEnsaio([], { DOCKER_HOST: 'unix:///run/outro.sock', DOCKER_CONTEXT: 'outro' });
+    expect(r.code).toBe(0);
+    const linhas = new Set(readFileSync(join(BIN_DIR, 'compose-env.log'), 'utf8').trim().split('\n'));
+    expect([...linhas]).toEqual(['host=unix:///run/outro.sock context=outro']);
+  });
+
+  it('não passa senha do ensaio como argumento do grep (apareceria no ps)', () => {
+    const real = spawnSync('bash', ['-c', 'command -v grep'], { encoding: 'utf8' }).stdout.trim();
+    writeStub(
+      'grep',
+      [
+        `printf '%s\\n' "$*" >> "$STUB_TMP/grep-argv.log"`,
+        `[ ! -f "$STUB_WORK_DIR/.env" ] || cp "$STUB_WORK_DIR/.env" "$STUB_TMP/env-copia"`,
+        `exec ${real} "$@"`,
+      ].join('\n'),
+    );
+    const r = runEnsaio();
+    expect(r.code).toBe(0);
+    const senhas = readFileSync(join(T, 'env-copia'), 'utf8').match(/(?<=PASSWORD=)\S+/g) ?? [];
+    expect(senhas).toHaveLength(3);
+    const argv = readFileSync(join(T, 'grep-argv.log'), 'utf8');
+    for (const senha of senhas) expect(argv.includes(senha)).toBe(false);
   });
 
   it('o script não contém DO de DML que termina em silêncio sem conta ou categoria', () => {
@@ -763,14 +947,14 @@ describe('fluxo completo do ensaio, provas da Cibersecurity e higiene da saída'
       'migrate não terminou com exit=0',
     ],
     [
-      'up que deveria falhar com roles.mjs quebrado',
-      { STUB_4B1_UP_OK: '1' },
-      'o up deveria falhar com roles.mjs quebrado',
+      'publicação que passa apesar de roles.mjs quebrado',
+      { STUB_4B1_MIGRATE_OK: '1' },
+      'a publicação deveria falhar com roles.mjs quebrado',
     ],
     [
-      'migrate com exit 0 apesar de roles.mjs quebrado',
-      { STUB_4B1_MIGRATE_OK: '1' },
-      'migrate deveria terminar com exit diferente de 0',
+      'publicação que passa apesar de migrate.mjs quebrado',
+      { STUB_4B3_MIGRATE_OK: '1' },
+      'a publicação deveria falhar com migrate.mjs quebrado',
     ],
     [
       'papéis criados apesar da falha do roles.mjs',
@@ -784,10 +968,16 @@ describe('fluxo completo do ensaio, provas da Cibersecurity e higiene da saída'
       'não está rodando depois da falha do migrate',
     ],
     [
-      'volta só de imagem devolvendo o superusuário a app/worker',
-      { STUB_4B2_RECREATE_LEAK: '1' },
-      'recriado com credencial privilegiada',
+      'volta que recria app/worker sem eles terem sido trocados',
+      { STUB_VOLTA_RECRIA: '1' },
+      'passo 4b.2: app/worker foram recriados',
     ],
+    [
+      'guarda que aceita voltar ao superusuário depois da fase 0',
+      { STUB_GUARD_ACEITA: '1' },
+      'a guarda deveria recusar a volta ao superusuário',
+    ],
+    ['dono inesperado no banco', { STUB_DONOS_ERRADOS: '1' }, 'prova 3 (donos/permissões/recusas) falhou'],
     [
       'Compose renderizado montando pasta fora da pasta do ensaio',
       { STUB_CFG_BAD_MOUNT: '1' },
@@ -803,6 +993,35 @@ describe('fluxo completo do ensaio, provas da Cibersecurity e higiene da saída'
       { STUB_CFG_BAD_PORT: '1' },
       'porta publicada fora das portas do ensaio',
     ],
+    [
+      'Compose renderizado com volume externo',
+      { STUB_CFG_RECURSO: 'volume_externo' },
+      'volume de fora do projeto do ensaio: pgdata',
+    ],
+    [
+      'Compose renderizado com volume de nome fixo',
+      { STUB_CFG_RECURSO: 'volume_nome_fixo' },
+      'volume de fora do projeto do ensaio: pgdata',
+    ],
+    [
+      'Compose renderizado com rede externa',
+      { STUB_CFG_RECURSO: 'rede_externa' },
+      'rede de fora do projeto do ensaio: default',
+    ],
+    [
+      'Compose renderizado com rede de nome fixo',
+      { STUB_CFG_RECURSO: 'rede_nome_fixo' },
+      'rede de fora do projeto do ensaio: default',
+    ],
+    ['serviço na rede do host', { STUB_CFG_HOST_NET: '1' }, 'network_mode não é permitido'],
+    ['serviço privileged', { STUB_CFG_PRIVILEGED: '1' }, 'privileged não é permitido'],
+    ['socket do Docker montado', { STUB_CFG_SOCK: '1' }, 'pasta montada fora da pasta do ensaio'],
+    [
+      'portas de app e db trocadas',
+      { STUB_CFG_SWAP_PORTS: '1' },
+      'porta publicada fora das portas do ensaio',
+    ],
+    ['recusa de permissão em outro objeto', { STUB_PSQL_OUTRA_RECUSA: '1' }, 'falhou por outro motivo'],
     [
       'recusa que falha por senha errada, não por permissão',
       { STUB_PSQL_AUTHFAIL: '1' },

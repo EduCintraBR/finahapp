@@ -52,11 +52,13 @@ services:
   # Garante os papéis (como superusuário, se dist/roles.mjs existir na imagem), aplica drizzle/ como finah_provisioner
   # e reaplica roles.mjs após as migrações para travar tabelas novas (ex.: audit_log em banco limpo).
   # Depois prepara o banco central finah_central (dist/central.mjs, EDU-80): prepare e grants como superusuário,
-  # migrate de drizzle-central/ como finah_provisioner. Nenhum serviço usa o central ainda.
-  # Por último, o migrate das Famílias (dist/households.mjs, EDU-86a): aplica drizzle/ em cada Família do central
-  # como finah_provisioner (nunca superusuário) gravando schema_version, e depois reaplica e confere fechado os
-  # GRANTs em cada Família como superusuário (cada passo em subshell com só a credencial que precisa). Uma Família
-  # que falha não para as outras; no fim o migrate sai com erro e a publicação para.
+  # migrate de drizzle-central/ como finah_provisioner. O app e o worker leem o central (CENTRAL_DATABASE_URL).
+  # Por último, o migrate das Famílias (dist/households.mjs, EDU-86a): `prepare` devolve CONNECT e donos ao
+  # finah_provisioner em cada Família como superusuário, sem exigir todas as tabelas (Família restaurada de dump
+  # antigo, EDU-136); `migrate` aplica drizzle/ como finah_provisioner (nunca superusuário) gravando schema_version;
+  # `grants` reaplica e confere fechado os GRANTs como superusuário (cada passo em subshell com só a credencial que
+  # precisa). Uma Família que falha não para as outras; no fim o migrate sai com erro e a publicação para.
+  # Imagem anterior sem o passo `prepare` responde 64 (passo inválido): segue sem ele.
   # Os checks `-f dist/roles.mjs`, `-f dist/central.mjs` e `-f dist/households.mjs` preservam o rollback rápido só de imagem (`finah:previous`).
   migrate:
     <<: *app
@@ -89,6 +91,7 @@ services:
         fi
         if [ -f dist/households.mjs ]; then
           hh_rc=0
+          (unset PROVISIONER_DATABASE_URL FINAH_APP_DB_PASSWORD FINAH_PROVISIONER_DB_PASSWORD; export DATABASE_URL="$$ADMIN_DATABASE_URL"; exec node dist/households.mjs prepare) || { rc=$$?; [ "$$rc" -eq 64 ] || hh_rc=$$rc; }
           (unset ADMIN_DATABASE_URL FINAH_APP_DB_PASSWORD FINAH_PROVISIONER_DB_PASSWORD; export DATABASE_URL="$$PROVISIONER_DATABASE_URL"; exec node dist/households.mjs migrate) || hh_rc=$$?
           (unset PROVISIONER_DATABASE_URL FINAH_APP_DB_PASSWORD FINAH_PROVISIONER_DB_PASSWORD; export DATABASE_URL="$$ADMIN_DATABASE_URL"; exec node dist/households.mjs grants)
           [ "$$hh_rc" -eq 0 ] || exit "$$hh_rc"
@@ -101,11 +104,53 @@ services:
       db:
         condition: service_healthy
 
+  # Cópia manual das contas de users para o banco central (EDU-81, Fase A: não apaga nem muda users).
+  # Perfil próprio (`profiles: [backfill]`): nunca roda no `up` nem no `migrate` (A1).
+  # Recebe só as URLs de finah_provisioner e finah_app (nunca POSTGRES_PASSWORD nem AUTH_SECRET); cada passo
+  # limpa a credencial do outro na subshell (A5/A6). Uso manual:
+  #   docker compose --profile backfill run --rm backfill
+  #   docker compose --profile backfill run --rm backfill --conferir
+  # Se os dois usuários têm a mesma data de criação, os dois comandos pedem no fim: --titular "$TITULAR"
+  # (EDU-148; o guia mostra como ler o valor). O uso errado sai com 64 antes de qualquer passo e nunca repete o valor recebido.
+  backfill:
+    <<: *app
+    profiles: [backfill]
+    restart: 'no'
+    environment:
+      APP_DATABASE_URL: postgres://finah_app:${FINAH_APP_DB_PASSWORD}@db:5432/${POSTGRES_DB:-finah}
+      PROVISIONER_DATABASE_URL: postgres://finah_provisioner:${FINAH_PROVISIONER_DB_PASSWORD}@db:5432/${POSTGRES_DB:-finah}
+      TZ: America/Sao_Paulo
+    entrypoint:
+      - sh
+      - -ec
+      - |
+        uso() { echo "[backfill] uso: backfill [--conferir] [--titular <e-mail do titular>]" >&2; exit 64; }
+        modo=copiar
+        if [ "$${1:-}" = "--conferir" ]; then modo=conferir; shift; fi
+        if [ "$$#" -ne 0 ]; then
+          if [ "$$#" -ne 2 ] || [ "$$1" != "--titular" ]; then uso; fi
+          case "$$2" in -*) uso ;; *@*) ;; *) uso ;; esac
+        fi
+        if [ "$$modo" = conferir ]; then
+          (export DATABASE_URL="$$APP_DATABASE_URL"; unset APP_DATABASE_URL PROVISIONER_DATABASE_URL; exec node dist/backfill-central.mjs --conferir "$$@")
+        else
+          (export DATABASE_URL="$$PROVISIONER_DATABASE_URL"; unset APP_DATABASE_URL PROVISIONER_DATABASE_URL; exec node dist/backfill-central.mjs household)
+          (export DATABASE_URL="$$APP_DATABASE_URL"; unset APP_DATABASE_URL PROVISIONER_DATABASE_URL; exec node dist/backfill-central.mjs accounts "$$@")
+        fi
+      - --
+    command: []
+    healthcheck:
+      disable: true
+    depends_on:
+      db:
+        condition: service_healthy
+
   app:
     <<: *app
     # Ambiente enxuto: recebe apenas finah_app e variáveis do app (nunca POSTGRES_PASSWORD nem FINAH_PROVISIONER_DB_PASSWORD).
     environment:
       DATABASE_URL: postgres://finah_app:${FINAH_APP_DB_PASSWORD}@db:5432/${POSTGRES_DB:-finah}
+      CENTRAL_DATABASE_URL: postgres://finah_app:${FINAH_APP_DB_PASSWORD}@db:5432/finah_central
       AUTH_SECRET: ${AUTH_SECRET:-}
       AUTH_URL: ${AUTH_URL:-}
       OPS_HEALTH_TOKEN: ${OPS_HEALTH_TOKEN:-}
@@ -136,6 +181,7 @@ services:
     # Ambiente enxuto: recebe apenas finah_app e sinais de vida (nunca POSTGRES_PASSWORD nem FINAH_PROVISIONER_DB_PASSWORD).
     environment:
       DATABASE_URL: postgres://finah_app:${FINAH_APP_DB_PASSWORD}@db:5432/${POSTGRES_DB:-finah}
+      CENTRAL_DATABASE_URL: postgres://finah_app:${FINAH_APP_DB_PASSWORD}@db:5432/finah_central
       WORKER_HEARTBEAT_FILE: /ops-status/worker/worker-heartbeat
       WORKER_JOBS_STATUS_FILE: /ops-status/worker/worker-jobs.json
       WORKER_WATCHDOG_MS: ${WORKER_WATCHDOG_MS:-}

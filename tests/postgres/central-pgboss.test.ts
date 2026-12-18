@@ -47,15 +47,6 @@ async function centralSteps(migrationsFolder?: string): Promise<void> {
   await runCentralStep('grants', urlFor(FAMILY), { dbName: CENTRAL });
 }
 
-/** Cria o schema da fila do jeito da versão que passa a usá-lo no central (EDU-85). */
-async function createQueueSchema(sql: postgres.Sql): Promise<void> {
-  await sql.unsafe(`CREATE SCHEMA IF NOT EXISTS "pgboss" AUTHORIZATION "finah_app"`);
-  // O EXECUTE de PUBLIC em função nova é um padrão global: só sai sem `IN SCHEMA`.
-  await sql.unsafe(
-    `ALTER DEFAULT PRIVILEGES FOR ROLE "finah_app" REVOKE ALL ON FUNCTIONS FROM PUBLIC, "finah_admin"`,
-  );
-}
-
 /** Sobe o pg-boss como o worker (`finah_app`, sem criar schema) e passa um trabalho pela fila. */
 async function runQueueOnce(): Promise<void> {
   const boss = new PgBoss({
@@ -78,16 +69,22 @@ async function runQueueOnce(): Promise<void> {
   expect(errors).toEqual([]);
 }
 
-/** Donos e permissões gravados de tudo que existe em `pgboss`, mais os privilégios padrão do banco. */
+/**
+ * Donos e permissões de tudo que existe em `pgboss`, mais os privilégios padrão do banco. Permissão nula vale o padrão do
+ * Postgres: o primeiro REVOKE só a escreve por extenso, sem mudar quem tem acesso.
+ */
 async function queueSnapshot(sql: postgres.Sql): Promise<string[]> {
   const rows = await sql<{ entry: string }[]>`
-    SELECT format('schema %s %s %s', n.nspname, pg_get_userbyid(n.nspowner), n.nspacl) AS entry
+    SELECT format('schema %s %s %s', n.nspname, pg_get_userbyid(n.nspowner),
+                  COALESCE(n.nspacl, acldefault('n', n.nspowner))) AS entry
       FROM pg_namespace n WHERE n.nspname = 'pgboss'
     UNION ALL
-    SELECT format('class %s %s %s', c.relname, pg_get_userbyid(c.relowner), c.relacl)
+    SELECT format('class %s %s %s', c.relname, pg_get_userbyid(c.relowner),
+                  COALESCE(c.relacl, acldefault(CASE c.relkind WHEN 'S' THEN 's'::"char" ELSE 'r'::"char" END, c.relowner)))
       FROM pg_class c WHERE c.relnamespace = to_regnamespace('pgboss')
     UNION ALL
-    SELECT format('proc %s %s %s', p.oid::regprocedure, pg_get_userbyid(p.proowner), p.proacl)
+    SELECT format('proc %s %s %s', p.oid::regprocedure, pg_get_userbyid(p.proowner),
+                  COALESCE(p.proacl, acldefault('f', p.proowner)))
       FROM pg_proc p WHERE p.pronamespace = to_regnamespace('pgboss')
     UNION ALL
     SELECT format('default %s %s %s %s', pg_get_userbyid(d.defaclrole), d.defaclnamespace, d.defaclobjtype, d.defaclacl)
@@ -194,7 +191,6 @@ describe('banco central com a fila do worker em pgboss (EDU-170)', () => {
     }
     await centralSteps();
     central = postgres(urlFor(CENTRAL), { max: 2, onnotice: () => {} });
-    await createQueueSchema(central);
     await runQueueOnce();
   });
 
@@ -280,6 +276,68 @@ describe('banco central com a fila do worker em pgboss (EDU-170)', () => {
         expect((err as Error).message, statement).toContain(entry);
       }
     }
+  });
+
+  it('permissão a mais em pgboss: a conferência recusa e reaplicar as permissões corrige, por tipo e por papel', async () => {
+    const spec = await currentSpec(central);
+    const audit = () => central.begin('read only', (tx) => verifyDatabaseCatalog(tx, spec));
+    await central.begin((tx) => createProbes(tx));
+    try {
+      await applyCentralGrants(central, { requireAllTables: true });
+      const clean = await queueSnapshot(central);
+      for (const grantee of ['PUBLIC', `"${ROLES.admin}"`, `"${ROLES.provisioner}"`]) {
+        for (const statement of [
+          `GRANT USAGE ON SCHEMA "pgboss" TO ${grantee}`,
+          `GRANT CREATE ON SCHEMA "pgboss" TO ${grantee}`,
+          `GRANT SELECT ON "pgboss"."_probe" TO ${grantee}`,
+          `GRANT SELECT (id) ON "pgboss"."_probe" TO ${grantee}`,
+          `GRANT USAGE ON SEQUENCE "pgboss"."_probe_seq" TO ${grantee}`,
+          `GRANT EXECUTE ON FUNCTION "pgboss"."_probe_fn"() TO ${grantee}`,
+          ...['SELECT ON TABLES', 'USAGE ON SEQUENCES', 'EXECUTE ON ROUTINES', 'USAGE ON TYPES'].map(
+            (what) =>
+              `ALTER DEFAULT PRIVILEGES FOR ROLE "finah_app" IN SCHEMA "pgboss" GRANT ${what} TO ${grantee}`,
+          ),
+        ]) {
+          await central.unsafe(statement);
+          await expect(audit(), statement).rejects.toThrow();
+          await applyCentralGrants(central, { requireAllTables: true });
+          expect(await queueSnapshot(central), statement).toEqual(clean);
+        }
+      }
+    } finally {
+      await central.unsafe(
+        `DROP TABLE "pgboss"."_probe"; DROP SEQUENCE "pgboss"."_probe_seq";
+         DROP FUNCTION "pgboss"."_probe_fn"(); DROP TYPE "pgboss"."_probe_type"`,
+      );
+    }
+  });
+
+  it('privilégio padrão dado por outro papel só é recusado: a correção é manual', async () => {
+    const statement = (verb: string) =>
+      `ALTER DEFAULT PRIVILEGES FOR ROLE "finah_provisioner" IN SCHEMA "pgboss" ${verb} "finah_admin"`;
+    await central.unsafe(statement('GRANT SELECT ON TABLES TO'));
+    try {
+      await expect(applyCentralGrants(central, { requireAllTables: true })).rejects.toThrow(
+        'finah_provisioner|pgboss|r|finah_admin|SELECT',
+      );
+    } finally {
+      await central.unsafe(statement('REVOKE ALL ON TABLES FROM'));
+    }
+    await applyCentralGrants(central, { requireAllTables: true });
+  });
+
+  it('schema pgboss com outro dono: a conferência recusa e reaplicar as permissões devolve ao finah_app', async () => {
+    const spec = await currentSpec(central);
+    await central.unsafe(`ALTER SCHEMA "pgboss" OWNER TO "finah_provisioner"`);
+    await expect(central.begin('read only', (tx) => verifyDatabaseCatalog(tx, spec))).rejects.toThrow(
+      'schema:pgboss(finah_provisioner)',
+    );
+    await applyCentralGrants(central, { requireAllTables: true });
+    const [row] = await central<{ owner: string }[]>`
+      SELECT pg_get_userbyid(nspowner) AS owner FROM pg_namespace WHERE nspname = 'pgboss'
+    `;
+    expect(row!.owner).toBe(ROLES.app);
+    await runQueueOnce();
   });
 
   it('view e função SECURITY DEFINER em pgboss são recusadas; schema desconhecido também', async () => {

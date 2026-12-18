@@ -13,7 +13,6 @@ import { chipVariants } from '@/components/ui/chip';
 import { SheetAction } from '@/components/ui/sheet-action';
 import { EmptyState } from '@/components/ui/states';
 import { Tag } from '@/components/ui/tag';
-import { getDb } from '@/db/client';
 import { getBenefitCard, listBenefitMovements } from '@/db/queries/benefits';
 import { creditDateFor } from '@/domain/benefits/credits';
 import {
@@ -23,12 +22,12 @@ import {
   formatMonthLabel,
   formatMonthShort,
   monthStart,
-  today,
   toMonthParam,
 } from '@/domain/dates';
 import { resolveMonth } from '@/lib/month';
 import { cn } from '@/lib/utils';
 import { ensureOccurrences } from '@/server/ensure-occurrences';
+import { getServiceCtx } from '@/server/session';
 import { deleteBenefitSpendAction } from '../actions';
 
 export const metadata: Metadata = { title: 'Cartão de benefícios' };
@@ -36,11 +35,11 @@ export const metadata: Metadata = { title: 'Cartão de benefícios' };
 const RULE_LABEL = { LAST_BUSINESS_DAY: 'no último dia útil do mês', DAY_OF_MONTH: 'em dia fixo' } as const;
 
 export default async function BenefitCardPage({ params, searchParams }: PageProps<'/beneficios/[id]'>) {
-  await ensureOccurrences(); // creditar o que já caiu
+  const ctx = await getServiceCtx();
+  await ensureOccurrences(ctx); // creditar o que já caiu
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
-  const db = getDb();
-  const hoje = today();
+  const { db, today: hoje } = ctx;
   const month = await resolveMonth(searchParams);
   const { carteira, [MONTH_PARAM]: mes } = await searchParams;
   const card = await getBenefitCard(db, id, hoje, month);

@@ -48,7 +48,7 @@ const accountBalance = async () => {
 
 test.beforeAll(async ({ browser }) => {
   page = await browser.newPage();
-  await login(page, e2eEnv.users.eduardo);
+  await login(page, e2eEnv.users.rodrigo);
 });
 test.afterAll(async () => page.close());
 
@@ -130,6 +130,44 @@ test('pagar a 1ª parcela com atraso e valor maior: aparece o acréscimo', async
   await expect(page.getByText(/Pagamento registrado/)).toContainText('acréscimo de');
   await expect(page.getByText('Acréscimos pagos')).toBeVisible();
   await expect(page.getByTestId('loan-remaining')).toContainText(brl('8.000,00'));
+});
+
+test('prévia de pagar parcelas: zero e negativo não anunciam desconto', async () => {
+  await page.goto(loanUrl);
+  await expect(payButton()).toHaveText(/Pagar 1 parcela/);
+  await openPay();
+  const sheet = page.getByRole('dialog', { name: 'Pagar parcelas' });
+  const paid = sheet.getByLabel('Valor que paguei');
+  const preview = sheet.getByTestId('pay-preview');
+  const submit = sheet.getByRole('button', { name: 'Registrar pagamento' });
+
+  await paid.fill('0');
+  await expect(paid).toHaveValue('0,00');
+  await expect(preview).toContainText('Parcelas escolhidas:');
+  await expect(preview).toContainText(brl('1.000,00'));
+  await expect(preview).toContainText('O valor pago precisa ser maior que zero.');
+  await expect(preview).not.toContainText(/desconto|acréscimo/i);
+  await expect(submit).toBeEnabled();
+
+  await paid.fill('-10000');
+  await expect(paid).toHaveValue('-100,00');
+  await expect(preview).toContainText('Parcelas escolhidas:');
+  await expect(preview).toContainText(brl('1.000,00'));
+  await expect(preview).toContainText('O valor pago precisa ser maior que zero.');
+  await expect(preview).not.toContainText(/desconto|acréscimo/i);
+  await expect(submit).toBeEnabled();
+
+  await paid.fill('');
+  await expect(preview).toContainText('Parcelas escolhidas:');
+  await expect(preview).toContainText(brl('1.000,00'));
+  await expect(preview).not.toContainText(/desconto|acréscimo|maior que zero/i);
+
+  await paid.fill('90000');
+  await expect(preview).toContainText('desconto de R$');
+  await expect(preview).toContainText(brl('100,00'));
+
+  await page.keyboard.press('Escape');
+  await expect(sheet).toBeHidden();
 });
 
 test('as parcelas aparecem em Lançamentos e não são editadas por lá', async () => {

@@ -15,6 +15,20 @@
       "when": 1797044632955,
       "tag": "0001_central_guards",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797199279306,
+      "tag": "0002_central_meta",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797218755583,
+      "tag": "0003_account_audit_and_close_backfill",
+      "breakpoints": true
     }
   ]
 }

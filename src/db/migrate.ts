@@ -1,6 +1,7 @@
 /**
  * Aplica as migrações de `drizzle/` (as mesmas que o teste de aceitação usa).
- * Dev: `pnpm db:migrate`. Docker: serviço one-shot `migrate` (`node dist/migrate.mjs`).
+ * Dev: 1º passo do `pnpm db:migrate` (que depois cria os papéis e o banco central). Docker:
+ * serviço one-shot `migrate` (`node dist/migrate.mjs`).
  *
  * Segura a mesma trava do migrate das Famílias no banco central (E4): o banco principal também é uma Família,
  * e duas publicações em paralelo não podem aplicar `drizzle/` nele ao mesmo tempo. Sem central, roda sem trava.
@@ -23,6 +24,8 @@ export async function runMigrate(
     async () => {
       const { db, client } = createDb(url, { max: 1 });
       try {
+        // A versão anterior segue no ar durante o migrate (EDU-151): sem trava livre em 5s, falha e nada é trocado.
+        await client.unsafe("SET lock_timeout = '5s'");
         await migrate(db, { migrationsFolder });
       } finally {
         await client.end();

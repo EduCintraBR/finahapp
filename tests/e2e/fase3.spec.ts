@@ -21,7 +21,7 @@ const available = (p: Page) => p.getByText(/^Disponível/).first();
 
 test.beforeAll(async ({ browser }) => {
   page = await browser.newPage();
-  await login(page, e2eEnv.users.eduardo);
+  await login(page, e2eEnv.users.rodrigo);
 });
 
 test.afterAll(async () => page.close());
@@ -87,7 +87,7 @@ test('fatura adiantada: a linha do adiantamento cabe na tela e o Desfazer devolv
   const box = (await desfazer.boundingBox())!;
   expect(box.x + box.width).toBeLessThanOrEqual(375);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
-  await expect(page.getByText(/por Eduardo/)).toBeVisible();
+  await expect(page.getByText(/por Rodrigo/)).toBeVisible();
 
   await desfazer.click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Desfazer adiantamento' }).click();

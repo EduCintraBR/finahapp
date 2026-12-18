@@ -5,7 +5,7 @@ import { PageHeader } from '@/components/layout/page-header';
 import { NewStockCategoryForm, RenameForm } from '@/components/stock/catalog-forms';
 import { StockCategoryIcon } from '@/components/stock/stock-icons';
 import { SheetAction } from '@/components/ui/sheet-action';
-import { getDb } from '@/db/client';
+import { getServiceCtx } from '@/server/session';
 import { listStockCategories, type StockCategoryRow } from '@/db/queries/stock';
 import { archiveStockCategoryAction, createSuggestedStockCategoriesAction } from '../actions';
 
@@ -59,7 +59,8 @@ function Row({ c, sub = false }: { c: StockCategoryRow; sub?: boolean }) {
 
 /** Categorias da Casa (D81): 2 níveis, independentes das financeiras. Remover arquiva; nada é apagado. */
 export default async function StockCategoriesPage() {
-  const categories = await listStockCategories(getDb());
+  const { db } = await getServiceCtx();
+  const categories = await listStockCategories(db);
   const tops = categories.filter((c) => c.parentId === null);
 
   return (

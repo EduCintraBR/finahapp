@@ -227,7 +227,8 @@ export async function verifyDatabaseCatalog(tx: SqlExecutor, spec: CatalogAuditS
     throw new Error(formatDiff('Privilégios do banco fora da lista esperada', dbDiff));
   }
 
-  // 3. Extensões em lista fechada e nenhum FDW / servidor externo / user mapping (A3).
+  // 3. Extensões em lista fechada e nenhum FDW / servidor externo / user mapping (A3). A view `pg_user_mappings`
+  //    (mesmas linhas de `pg_user_mapping`, `umid` = oid) é legível sem superusuário, como o `finah_provisioner`.
   const extensions = await tx.unsafe<{ extname: string }[]>(
     `SELECT extname FROM pg_extension ORDER BY extname`,
   );
@@ -240,7 +241,7 @@ export async function verifyDatabaseCatalog(tx: SqlExecutor, spec: CatalogAuditS
      UNION ALL
      SELECT 'server:' || srvname AS item FROM pg_foreign_server
      UNION ALL
-     SELECT 'user_mapping:' || oid::text AS item FROM pg_user_mapping
+     SELECT 'user_mapping:' || umid::text AS item FROM pg_user_mappings
      ORDER BY 1`,
   );
   if (foreignObjects.length > 0) {

@@ -8,13 +8,17 @@ Regras de negócio em [docs/SPEC.md](SPEC.md), fases em [docs/ROADMAP.md](ROADMA
 Requisitos: Node 24+, pnpm (via `corepack enable`) e Docker (para o Postgres).
 
 ```bash
-cp .env.example .env          # preencha POSTGRES_PASSWORD, FINAH_APP_DB_PASSWORD, FINAH_PROVISIONER_DB_PASSWORD, DATABASE_URL, AUTH_SECRET e os SEED_*
+cp .env.example .env          # preencha POSTGRES_PASSWORD, FINAH_APP_DB_PASSWORD, FINAH_PROVISIONER_DB_PASSWORD, DATABASE_URL, CENTRAL_DATABASE_URL, AUTH_SECRET e os SEED_*
 docker compose up -d db       # só o Postgres, em 127.0.0.1:5432
 pnpm install
-pnpm db:migrate
-pnpm db:seed
+pnpm db:migrate               # banco da Família, papéis do Postgres e banco central (finah_central)
+pnpm db:seed                  # os dois usuários, nos dois bancos
 pnpm dev                      # http://localhost:3000
 ```
+
+O `pnpm db:migrate` faz tudo o que o banco local precisa, nesta ordem: migrações do banco da Família, papéis (`pnpm db:roles`) e banco central (`pnpm db:central prepare`, `migrate` e `grants`). Pode rodar de novo à vontade. As contas e o login ficam no central: sem ele, o seed falha e ninguém entra.
+
+**Seu banco local é de antes do banco central?** O `pnpm db:migrate` recusa quando já há usuários no banco da Família e o central ainda está vazio. Em desenvolvimento, o caminho é recriar o volume e refazer os passos acima: `docker compose down` + `docker volume rm finah_pgdata`. **Isso apaga todos os dados locais**; se algo neles importa, faça antes uma cópia com `docker compose exec -T db pg_dump -U finah -d finah -Fc > copia-local.dump`.
 
 Armadilhas comuns no `.env` (o seed e o login falham sem uma mensagem clara):
 
@@ -76,7 +80,7 @@ Testes de navegador (Playwright, tela de celular): `docker compose up -d db` e d
 - **Cadastrar** (Cartões → **+ Cartão**): informe o dia de vencimento; o fechamento é sugerido como 7 dias antes (padrão do Nubank) e pode ser ajustado. Para o adicional da sua mãe, marque **Cartão adicional**, informe a titular e deixe o limite em branco (o app mostra só o comprometido).
 - **Empréstimo** (Lançamentos → ícone de banco, ou Fixos → Empréstimos): informe o **valor que recebeu**, o **total a pagar já com juros**, o número de parcelas e o vencimento da 1ª. O dinheiro entra no saldo da conta (sem contar como receita) e o app divide o total em parcelas mensais, que viram contas a pagar nos meses certos e entram na projeção. Em **Pagar parcelas** escolha uma ou várias (por exemplo, as últimas), informe **quanto pagou** e **quando**: o app mostra o desconto (soma das parcelas − o que você pagou) ou o acréscimo, e a parcela passa a contar como saída no mês do pagamento. A tela do empréstimo mostra o que falta, o que já foi pago, a economia e quantos dias cada parcela foi adiantada ou atrasada. Também dá para usar "Paguei" nas parcelas em Lançamentos. Errou antes de pagar qualquer parcela? Exclua o empréstimo. Depois do primeiro pagamento, só desfazendo o pagamento da parcela.
 - **Cards da Home como atalhos**: toque em **Entrou**, **Saiu**, **A receber** ou **A pagar** para ver os itens que formam aquele valor no mês escolhido (a soma da lista é igual ao número do card). Em **A pagar**, cada fatura que vence no mês é uma linha só, com o que falta pagar, e tocar nela abre a fatura detalhada. Nos meses seguintes, os fixos e recorrentes aparecem como "Previstos" (tocar leva ao fixo) e já entram em A pagar / A receber.
-- **Cartão de benefícios** (multibenefícios, vale-refeição): em Cartões → **+ Benefício**. Informe o nome, quando o crédito cai (último dia útil, ou um dia fixo) e as **carteiras**: para cada uma, o crédito mensal (ex.: 1.500,00 e 704,00) e o saldo que ela tem hoje. Todo mês o app credita sozinho, como receita, e o saldo de cada carteira aparece no cartão e na Home. O dinheiro não passa pela conta: **o Saldo atual não muda**, mas os gastos entram nos relatórios (filtro "Cartão de benefícios"). Para gastar: botão **+** → aba **Benefício** (escolhe a carteira; sem saldo suficiente o app não deixa). Errou um gasto? Exclua no histórico do cartão e lance de novo. **Encerrar** (no cartão): escolha o último mês com crédito; depois dele o app não credita mais, e o histórico e o saldo que sobrar continuam (dá para gastar o resto). Mudar o valor mensal (Editar) vale só para os próximos créditos. O app não conhece feriados: se o crédito real cair em outro dia, o saldo só difere por alguns dias.
+- **Cartão de benefícios** (multibenefícios, vale-refeição): em Cartões → **+ Benefício**. Informe o nome, quando o crédito cai (último dia útil, ou um dia fixo) e as **carteiras**: para cada uma, o crédito mensal (ex.: 1.000,00 e 500,00) e o saldo que ela tem hoje. Todo mês o app credita sozinho, como receita, e o saldo de cada carteira aparece no cartão e na Home. O dinheiro não passa pela conta: **o Saldo atual não muda**, mas os gastos entram nos relatórios (filtro "Cartão de benefícios"). Para gastar: botão **+** → aba **Benefício** (escolhe a carteira; sem saldo suficiente o app não deixa). Errou um gasto? Exclua no histórico do cartão e lance de novo. **Encerrar** (no cartão): escolha o último mês com crédito; depois dele o app não credita mais, e o histórico e o saldo que sobrar continuam (dá para gastar o resto). Mudar o valor mensal (Editar) vale só para os próximos créditos. O app não conhece feriados: se o crédito real cair em outro dia, o saldo só difere por alguns dias.
 - **Compra no cartão**: botão **+** → aba **Cartão** → valor total e número de parcelas (a prévia mostra as parcelas; o resto dos centavos vai na 1ª). A compra cai na fatura certa pela data (comprou no dia do fechamento ou depois → próxima fatura) e compromete o limite inteiro na hora.
 - **Fatura**: no cartão, toque na fatura para ver os itens (separados por dia, com o total de cada dia), **Pagar fatura** (sugere o que falta; pode pagar só uma parte, e o resto fica na fatura) e desfazer um pagamento. Se o banco mudar o fechamento, edite as datas: as compras afetadas mudam de fatura sozinhas e o app avisa quais foram.
 - **Antecipar parcelas** (na tela da compra): escolha as parcelas (padrão: a última), informe quanto o banco cobrou (o desconto aparece como economia) e se entrou **na fatura** ou foi **pago avulso** pela conta.
@@ -96,24 +100,175 @@ Testes de navegador (Playwright, tela de celular): `docker compose up -d db` e d
    ```bash
    docker compose --profile vps up -d --build
    ```
-4. Crie os usuários pela cópia do banco. Uma produção nova sobe **sem usuários**: o seed não vai para a produção e ainda não há cadastro nem convite (o seed sai de vez com os convites do painel, nas fases 4 e 5 do plano de várias Famílias). Até lá, o único caminho é copiar o banco da sua máquina, que já tem os dois usuários:
-   1. Na sua máquina, com o Docker local ligado e o banco local com os dois usuários: `VPS=deploy@<ip-da-vps> bash scripts/sync-db-to-vps.sh` (detalhes em "Copiar os dados do banco local para a VPS", abaixo). O script substitui o banco da VPS pelo local e confere as contagens.
-   2. O script termina com `docker compose up -d` na VPS: o `migrate` recria os papéis do banco e troca os donos a cada subida. Se ele parar no meio, rode na VPS `cd /opt/finah && docker compose up -d` antes de testar.
-5. Acesse `https://<DOMAIN>` e entre com cada um dos dois usuários. O 2FA copiado só vale se o `AUTH_SECRET` da VPS for o mesmo da sua máquina; se for diferente, zere o 2FA dos dois (comando em "Segurança") e cada um cadastra o autenticador de novo no 1º login.
+4. Usuários: uma produção nova sobe **sem usuários, e hoje não há um passo pronto para criá-los**. O seed não vai para a produção, ainda não há cadastro nem convite (chegam com o painel, nas fases 4 e 5 do plano de várias Famílias) e a cópia do banco local (`scripts/sync-db-to-vps.sh`) **não serve mais**: as contas e o login ficam no banco central (`finah_central`), que ela não leva. Para refazer uma produção que já existia, recupere **os dois bancos da mesma data**, o da Família e o central.
+5. Com as contas no central, acesse `https://<DOMAIN>` e entre com cada usuário. O 2FA restaurado só vale com o mesmo `AUTH_SECRET` da época do backup; se for outro, zere o 2FA de cada um (comando em "Segurança") e cada um cadastra o autenticador de novo no 1º login.
 
 O seed (`pnpm db:seed`) é só para desenvolvimento e testes: ele fica fora da imagem de produção e só roda com `NODE_ENV=development` ou `NODE_ENV=test` (qualquer outro valor, inclusive vazio, é recusado). O `pnpm db:seed` usa `development` por padrão (`scripts/seed-dev.env`); um `NODE_ENV` do ambiente ou do `.env` vence esse padrão.
 
-O serviço `migrate` garante os papéis do banco (`dist/roles.mjs` com o superusuário), aplica as migrações como `finah_provisioner` e reaplica as permissões a cada `up`, antes de `app` e `worker` subirem. Depois prepara o banco central `finah_central` (`dist/central.mjs`, EDU-80): tira o CONNECT de PUBLIC nos bancos `postgres` e `template1`, cria o central se faltar, aplica `drizzle-central/` como `finah_provisioner` e reaplica as permissões dele. Nenhum serviço usa o central ainda; se esse passo falhar, o `migrate` falha e `app` e `worker` não sobem. `app` e `worker` conectam como `finah_app` (sem superusuário nem `FINAH_PROVISIONER_DB_PASSWORD` no ambiente); o superusuário fica restrito a `db`, `migrate` e `backup`. O workflow `deploy.yml` (travas em `scripts/deploy-guard.sh`) para antes do backup e de qualquer alteração se: o ramo não gera o `dist/roles.mjs`; faltar `POSTGRES_PASSWORD`, `FINAH_APP_DB_PASSWORD` ou `FINAH_PROVISIONER_DB_PASSWORD` no `.env` da VPS; `FINAH_APP_DB_PASSWORD` ou `FINAH_PROVISIONER_DB_PASSWORD` não forem só letras e números com pelo menos 32 caracteres; ou as 3 senhas não forem diferentes entre si. O log do Actions é público: ele diz só passou ou falhou e o nome da variável, nunca o valor nem o tamanho.
+O serviço `migrate` garante os papéis do banco (`dist/roles.mjs` com o superusuário), aplica as migrações como `finah_provisioner` e reaplica as permissões. Depois prepara o banco central `finah_central` (`dist/central.mjs`, EDU-80): tira o CONNECT de PUBLIC nos bancos `postgres` e `template1`, cria o central se faltar, aplica `drizzle-central/` como `finah_provisioner` e reaplica as permissões dele. O `app` já usa o central para login, sessão e 2FA (`CENTRAL_DATABASE_URL` como `finah_app`); se o preparo do central falhar (inclusive a trava que recusa aplicar a migração `0003` quando há linhas em `users` e o central ainda está sem contas), o `migrate` falha e a versão nova não entra.
 
-**Volta automática completa.** Antes de enviar o código, o deploy guarda, no próprio servidor, uma cópia fiel do `docker-compose.yml` que está no ar, com o hash conferido, numa **pasta de estado fora de `/opt/finah`** (o `rsync --delete` não alcança) e só do usuário de deploy (modo 700). Se o deploy falhar depois do envio, a volta devolve **a imagem anterior e o Compose guardado juntos**, ou não muda nada (cópia ausente, hash diferente ou imagem anterior ausente = falha fechada). Depois do primeiro deploy bom da fase 0 o deploy grava ali a **marca da fase 0**; com a marca, a volta **recusa** (e deixa tudo como está) qualquer Compose guardado em que `app` e `worker` não entrem como `finah_app`: o superusuário nunca volta para eles. Só na 1ª publicação da fase 0 (sem marca) a volta pode devolver o Compose antigo; ela **trava os próximos deploys antes de mexer** (a trava vale mesmo se a subida falhar), termina **vermelha** e registra o fato, até o Eduardo conferir o servidor e liberar (nova tentativa só com ele presente). Nenhuma automação apaga a marca nem a trava. A conferência do Compose usa `python3` no servidor.
+**Ordem da publicação** (`scripts/publicar.sh`): build, banco no ar, `migrate` com a versão anterior ainda atendendo e, só se ele sair com `0`, a troca de `app` e `worker`. Se o banco não for atualizado, a versão nova não entra. Num servidor que já está no ar, **nunca** publique com `docker compose up -d --build` puro: ele recria `app` e `worker` antes de esperar o `migrate`. A saída do `migrate` fica só no servidor, em `~/finah-migrate.log`.
+
+`app` e `worker` conectam como `finah_app` (sem superusuário nem `FINAH_PROVISIONER_DB_PASSWORD` no ambiente); o superusuário fica restrito a `db`, `migrate` e `backup`. O workflow `deploy.yml` (travas em `scripts/deploy-guard.sh`) para antes do backup e de qualquer alteração se: o ramo não gera o `dist/roles.mjs`; faltar `POSTGRES_PASSWORD`, `FINAH_APP_DB_PASSWORD` ou `FINAH_PROVISIONER_DB_PASSWORD` no `.env` da VPS; `FINAH_APP_DB_PASSWORD` ou `FINAH_PROVISIONER_DB_PASSWORD` não forem só letras e números com pelo menos 32 caracteres; ou as 3 senhas não forem diferentes entre si. O log do Actions é público: ele diz só passou ou falhou e o nome da variável, nunca o valor nem o tamanho.
+
+A cópia das contas de `users` para o banco central (`backfill`, EDU-81) fica num perfil próprio do Compose (`profiles: [backfill]`) e nunca roda no `up` nem no `migrate`. Só rodar em produção depois de o backup do central estar ativo (EDU-88) e na mesma janela do deploy que liga o login pelo central (EDU-82), sem ninguém trocar senha nem 2FA no intervalo:
+
+```bash
+docker compose --profile backfill run --rm backfill
+docker compose --profile backfill run --rm backfill --conferir
+```
+
+O `--conferir` compara o conteúdo das colunas de login e mostra `IGUAL` ou `DIFERENTE`, contagens e papéis (só primeiro nome). A cópia também mostra `IGUAL` ou `DIFERENTE`, e os dois comandos saem com código 1 quando dá `DIFERENTE`. **Se der `DIFERENTE`, não publique a EDU-82.** Depois que a migração da EDU-82 grava a marca `backfill_closed` em `central_meta`, novas execuções do `backfill` recusam sem gravar nada.
+
+**Dois usuários com a mesma data de criação (EDU-148).** A cópia define o titular pelo usuário mais antigo. Se as datas empatam (é o caso do banco criado pelo seed), ela não escolhe sozinha: a cópia recusa sem gravar conta nenhuma e o `--conferir` dá `DIFERENTE` e avisa que falta o `--titular`. Informe o titular **nos dois comandos**. Primeiro rode só esta linha, digite o e-mail do titular e tecle Enter (assim ele não fica no histórico do terminal):
+
+```bash
+read -r TITULAR
+```
+
+Depois, no mesmo terminal:
+
+```bash
+docker compose --profile backfill run --rm backfill --titular "$TITULAR"
+docker compose --profile backfill run --rm backfill --conferir --titular "$TITULAR"
+```
+
+Maiúsculas no e-mail não fazem diferença, e nenhuma mensagem repete o valor informado. Sem empate o argumento é opcional e só vale o e-mail do usuário mais antigo; qualquer outro é recusado.
+
+**Antes de publicar a EDU-82, leia na saída do `--conferir` o nome ao lado de `titular` e confirme que é a pessoa certa.** Se não for, pare: rodar a cópia de novo com outro `--titular` não corrige, porque ela nunca altera um vínculo que já existe. Até a EDU-82 o login continua em `users`, então parar aqui não derruba nada. Quem corrige o titular errado é o time, à mão, antes da EDU-82. O que fazer depois da correção depende das datas de criação:
+
+- **Datas empatadas:** `$TITULAR` ainda guarda o e-mail errado. Repita o `read -r TITULAR` com o e-mail certo, rode só o `--conferir --titular "$TITULAR"` e leia os papéis outra vez.
+- **Datas diferentes:** se o titular certo não é o usuário mais antigo, o `--conferir` nunca dá `IGUAL`, com ou sem `--titular`. Não publique a EDU-82 e chame o time.
+
+**Volta automática completa.** Antes de enviar o código, o deploy guarda, no próprio servidor, uma cópia fiel do `docker-compose.yml` que está no ar, com o hash conferido, numa **pasta de estado fora de `/opt/finah`** (o `rsync --delete` não alcança) e só do usuário de deploy (modo 700). Se o deploy falhar depois do envio, a volta devolve **a imagem anterior e o Compose guardado juntos**, ou não muda nada (cópia ausente, hash diferente ou imagem anterior ausente = falha fechada). Ela só sobe serviços se eles chegaram a ser trocados (marca `troca-iniciada` na pasta de estado); falha no build, no banco ou no `migrate` repõe só a etiqueta e o Compose, sem tocar nos contêineres. Depois do primeiro deploy bom da fase 0 o deploy grava ali a **marca da fase 0**; com a marca, a volta **recusa** (e deixa tudo como está) qualquer Compose guardado em que `app` e `worker` não entrem como `finah_app`: o superusuário nunca volta para eles. Só na 1ª publicação da fase 0 (sem marca) a volta pode devolver o Compose antigo; ela **trava os próximos deploys antes de mexer** (a trava vale mesmo se a subida falhar), termina **vermelha** e registra o fato, até o Eduardo conferir o servidor e liberar (nova tentativa só com ele presente). Nenhuma automação apaga a marca nem a trava. A conferência do Compose usa `python3` no servidor.
 
 **Publicação em andamento.** Antes de enviar o código o deploy grava o arquivo `publicacao-pendente` na pasta de estado; ele só some com deploy bom ou volta que subiu. Se sobrar (job cancelado, SSH caído, volta que falhou ou foi recusada), o próximo deploy é recusado, porque o Compose no servidor pode nunca ter subido.
 
-**Liberar um deploy recusado (só o Eduardo).** Conferir no servidor que o `docker-compose.yml` e os containers no ar são os que deveriam estar; só então apagar da pasta de estado o arquivo que a mensagem indica: `publicacao-pendente` (publicação que não terminou) ou `rollback-travado` (volta em superusuário).
+**Liberar um deploy recusado:** nunca apagar o arquivo sem conferir antes. Passo a passo em [Liberar um deploy recusado](#liberar-um-deploy-recusado-só-o-eduardo).
 
 **Pasta de estado (uma vez, à mão, antes da 1ª publicação da fase 0).** Pasta padrão `/var/lib/finah-deploy` (a variável do repositório `DEPLOY_STATE_DIR` troca o caminho): criada como root, com dono o usuário de deploy e modo 700. Sem a pasta, ou com outro dono/modo, o deploy é recusado antes de mexer em qualquer coisa; pasta ausente nunca vale como 1ª publicação. Comandos exatos: ver o passo a passo entregue ao Eduardo.
 Os logs de todos os containers têm rotação (`x-logging` no Compose: até 5 arquivos de 10 MB por container); vale a partir do próximo `up`, que recria os containers.
 Para conferir tudo de uma vez numa máquina com Docker: `bash scripts/compose-smoke.sh` (sobe do zero, faz seed, testa os dois logins, o PWA, o worker e um backup/restore, e derruba tudo no final; **use um `.env` de teste**, porque o script apaga os volumes).
+
+### Liberar um deploy recusado (só o Eduardo)
+
+O deploy se recusa a rodar quando sobra um destes arquivos na pasta de estado (`/var/lib/finah-deploy`). Os dois podem existir juntos.
+
+| Arquivo               | O que quer dizer                                                                                               |
+| --------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `publicacao-pendente` | A última publicação não terminou. O que está no servidor pode nunca ter funcionado.                            |
+| `rollback-travado`    | A volta (automática ou a do passo 3) devolveu o Compose de antes da fase 0. Os próximos deploys estão parados. |
+
+**O arquivo `fase0-aplicada` nunca é apagado**, em nenhum caso.
+
+Regras para não vazar senha:
+
+- **Não** rode `docker compose config`, **não** rode `docker inspect` sem o `-f` escrito aqui e **não** abra o `.env`. Os três mostram senhas na tela.
+- Nada que aparecer na tela vai para o Linear, o GitHub ou o chat. Para pedir ajuda, diga em que passo parou e o que veio diferente, com suas palavras.
+
+Antes de começar, abra a aba **Actions** no GitHub e confirme que **nenhum "Deploy" está rodando**: durante uma publicação normal o `publicacao-pendente` existe e está certo.
+
+**Passo 1. Olhar o que está no ar** (só leitura, pode repetir). No servidor, como root. Faça todos os passos **no mesmo terminal**: os blocos seguintes usam o `cd` e o `E=` daqui. Se fechar, rode de novo essas duas linhas.
+
+```bash
+cd /opt/finah
+E=/var/lib/finah-deploy
+ls "$E"
+cat "$E/publicacao-pendente" 2>/dev/null   # hora (UTC) em que a publicação começou
+docker compose ps -a
+docker inspect -f '{{.Name}} {{.State.Status}} {{.State.Health.Status}} criado={{.Created}} imagem={{.Image}}' finah-app-1 finah-worker-1
+echo "local    $(docker image inspect -f '{{.Id}}' finah:local)"
+echo "previous $(docker image inspect -f '{{.Id}}' finah:previous)"
+curl -fsS https://finahapp.com/api/health; echo
+curl -fsS https://finahapp.com/login | grep -q Finah && echo LOGIN-OK
+```
+
+"No ar e saudável" quer dizer: `app` e `worker` com `running healthy`; o `docker compose ps -a` sem nenhum serviço parado, reiniciando ou `unhealthy` (só o `migrate` aparece parado, com `Exited (0)`, e isso é normal); o health respondendo `{"ok":true}`; e a última linha mostrando `LOGIN-OK`.
+
+Se existir `publicacao-pendente`, siga o passo 2. Se existir **só** `rollback-travado`, vá direto para [a volta travada](#volta-travada-rollback-travado).
+
+**Passo 2. Decidir pelo que está no ar, não pelo arquivo.** Compare a hora do `publicacao-pendente` com o `criado=` de `app` e `worker` (as duas em UTC):
+
+| `app` e `worker`, os dois iguais                                                                                 | O que está no ar      | O que fazer                                              |
+| ---------------------------------------------------------------------------------------------------------------- | --------------------- | -------------------------------------------------------- |
+| No ar e saudável, criados **depois** da hora do arquivo, `imagem=` igual à `local` e **diferente** da `previous` | A versão **nova**     | Manter o `docker-compose.yml`. Não mexer: vá ao passo 4. |
+| No ar e saudável, criados **antes** da hora do arquivo, `imagem=` igual à `previous`                             | A versão **anterior** | Devolver a cópia: passo 3.                               |
+| Qualquer outra coisa (um novo e outro velho, algo parado, imagem que não bate, contêiner que não existe)         | **Mistura** ou dúvida | **Pare. Não apague nada.** Chame o DevOps e o PM.        |
+
+**Passo 3. Devolver a versão anterior** (só nesse caso). Compose e imagem voltam juntos, nunca um sem o outro.
+
+3a. A cópia tem de estar intacta:
+
+```bash
+printf '%s  %s\n' "$(cat "$E/compose.previous.sha256")" "$E/compose.previous.yml" | sha256sum -c --strict --status - && echo BATE || echo NAO-BATE
+```
+
+`NAO-BATE` (arquivo alterado ou faltando): **pare** e chame o DevOps.
+
+3b. Veja com que usuário a cópia entra no banco. Vale com e sem a marca:
+
+```bash
+grep -E '^  (app|worker):$|^      DATABASE_URL:' "$E/compose.previous.yml"
+```
+
+Aparecem só nomes de variáveis, sem senha. "As 2 linhas certas" quer dizer: uma linha `DATABASE_URL` debaixo de `app:` **e** outra debaixo de `worker:`, as duas começando com `postgres://finah_app:`. Veja no `ls "$E"` se existe `fase0-aplicada` e siga a tabela:
+
+| O `grep` mostrou            | **Com** `fase0-aplicada`         | **Sem** `fase0-aplicada`       |
+| --------------------------- | -------------------------------- | ------------------------------ |
+| As 2 linhas certas          | Siga para o 3c                   | Siga para o 3c                 |
+| Linha faltando ou diferente | **Não devolva**. Chame o DevOps. | Grave a trava e siga para o 3c |
+
+Sem a marca, não aparecer nenhuma linha `DATABASE_URL` é o esperado: no Compose de antes da fase 0 o valor vem de um bloco comum, e `app` e `worker` entram no banco como superusuário (o usuário que manda em tudo). Nesse caso (sem a marca e sem as 2 linhas certas), grave a trava **antes do 3c**, como a volta automática faz:
+
+```bash
+date -u +%Y-%m-%dT%H:%M:%SZ > "$E/rollback-travado"
+echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) volta-manual-superusuario-travada" >> "$E/historico.log"
+```
+
+3c. Devolver e subir. Os comandos vão ligados: se um falhar, os seguintes não rodam.
+
+```bash
+cp "$E/compose.previous.yml" /opt/finah/docker-compose.yml &&
+  docker tag finah:previous finah:local &&
+  docker compose up -d --no-build --no-deps --remove-orphans app worker backup &&
+  echo VOLTA-OK || echo VOLTA-FALHOU
+```
+
+`VOLTA-FALHOU`: **não repita e não apague nada**, chame o DevOps. A volta pode ter ficado pela metade: se o `docker tag` falhar depois do `cp`, o Compose já voltou, mas a imagem não.
+
+**Passo 4. Conferir e só então liberar.** Espere 2 minutos e repita o passo 1. Está certo se tudo estiver "no ar e saudável" (como no passo 1) e o `imagem=` de `app` e `worker` for igual à `local`. Se não estiver, não apague nada e chame o time.
+
+Se você veio do passo 3, o 3c tem de ter dado `VOLTA-OK` e o comando abaixo tem de responder `IGUAL`. `DIFERENTE`: não apague nada.
+
+```bash
+cmp /opt/finah/docker-compose.yml "$E/compose.previous.yml" && echo IGUAL || echo DIFERENTE
+```
+
+Com tudo certo, libere:
+
+```bash
+rm "$E/publicacao-pendente"
+echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) liberado-manual" >> "$E/historico.log"
+```
+
+Se também existir `rollback-travado`, continue abaixo.
+
+#### Volta travada (`rollback-travado`)
+
+O Compose anterior já foi devolvido (pela volta automática ou por você no passo 3), então **não há nada para copiar**. Só confira que é ele que está no ar (rode antes o passo 1):
+
+```bash
+cmp /opt/finah/docker-compose.yml "$E/compose.previous.yml" && echo IGUAL || echo DIFERENTE
+```
+
+Está certo se saiu `IGUAL`, `app` e `worker` estão no ar e saudáveis e as três imagens (`app`/`worker`, `local` e `previous`) são a mesma. `DIFERENTE` ou qualquer item faltando: **não apague** e chame o time.
+
+Mesmo estando certo, o arquivo fica. Apague **só na hora da nova tentativa, com o Eduardo presente**:
+
+```bash
+rm "$E/rollback-travado"
+echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) liberado-manual" >> "$E/historico.log"
+```
 
 ### Produção atual: finahapp.com (Ubuntu 24.04 + nginx)
 
@@ -126,7 +281,7 @@ Em produção usamos **nginx no host** com Let's Encrypt (Certbot), e não o Cad
 
 ### Ambiente de dev (VPS de dev, via Tailscale)
 
-O dev **não roda na VPS de produção**: roda numa **VPS própria de dev** (`finah-dev` na tailnet), isolada da produção, e é acessado só pela tailnet em **https://finah-dev.taile04221.ts.net** (quem não está no Tailscale não chega lá; não há porta do app aberta na internet). O HTTPS vem do próprio Tailscale (`tailscale serve --bg --https=443 http://127.0.0.1:3001`, que volta sozinho após reiniciar). Até 28/11/2026 o dev rodava no servidor local `cintraserver` (D91), que foi desligado. O domínio `dev.finahapp.com` não é mais usado: o DNS dele ainda aponta para a VPS, que não tem mais containers nem vhost para ele (por isso dá erro de TLS), então pode ser removido no provedor do domínio.
+O dev **não roda na VPS de produção**: roda numa **VPS própria de dev** (`finah-dev` na tailnet), isolada da produção, e é acessado só pela tailnet em **`https://finah-dev.<tailnet>.ts.net`** (quem não está no Tailscale não chega lá; não há porta do app aberta na internet). O HTTPS vem do próprio Tailscale (`tailscale serve --bg --https=443 http://127.0.0.1:3001`, que volta sozinho após reiniciar). Até 28/11/2026 o dev rodava no servidor local `servidor-local` (D91), que foi desligado. O domínio `dev.finahapp.com` não é mais usado: o DNS dele ainda aponta para a VPS, que não tem mais containers nem vhost para ele (por isso dá erro de TLS), então pode ser removido no provedor do domínio.
 
 Na VPS de dev: código em `/opt/finah-dev` (checkout git da `dev`; dono: usuário `deploy`), projeto Compose `finah-dev` (`docker compose -p finah-dev ...`), **Postgres e volume próprios** (banco `finah_dev`), app em `127.0.0.1:3001`, imagem `finah-dev:local` e `.env` próprio (segredos diferentes e sem backup no Drive).
 
@@ -140,7 +295,7 @@ Na VPS de dev: código em `/opt/finah-dev` (checkout git da `dev`; dono: usuári
   bash scripts/seed-dev.sh finah-dev
   ```
 
-  O `seed-dev.sh` faz o build do estágio `build` do Dockerfile (o seed não vai na imagem final) e roda o seed com `NODE_ENV=development`, como `finah_app`, com os `SEED_*` do `.env` de dev (o mesmo caminho do `compose-smoke.sh`). Ele recusa o projeto `finah` (produção), um `.env` com `NODE_ENV=production` e um projeto sem o app no ar. O login também pede 2FA: cada um cadastra um autenticador de dev no 1º login.
+  O `seed-dev.sh` faz o build do estágio `build` do Dockerfile (o seed não vai na imagem final) e roda o seed com `NODE_ENV=development` em dois passos mínimos (nunca superusuário): primeiro registra a Família no `finah_central` como `finah_provisioner`, depois grava os usuários, categorias, conta principal e as contas/vínculos no `finah_central` como `finah_app`, com os `SEED_*` do `.env` de dev (o mesmo caminho do `compose-smoke.sh`). Ele só aceita o projeto `finah-dev` ou `finah-dev-<nome>` (lista permitida: `finah`, da produção, ensaios como `finah-ensaio-f0` e qualquer outro nome são recusados) e recusa também um `.env` com `NODE_ENV=production` e um projeto sem o app no ar. As senhas do `finah_app` e do `finah_provisioner` vão codificadas na URL do banco, então caracteres especiais não quebram a conexão. O login também pede 2FA: cada um cadastra um autenticador de dev no 1º login.
 
 **Atualizar a produção** (na sua máquina, na raiz do projeto):
 
@@ -149,10 +304,10 @@ tar --exclude=./node_modules --exclude=./.next --exclude=./.next-e2e --exclude=.
     --exclude=./test-results --exclude=./tmp --exclude=./backups --exclude=./.env \
     --exclude=./.env.bak --exclude=./docker/backup/rclone \
     -czf - . | ssh deploy@<ip-da-vps> 'tar -xzf - -C /opt/finah'
-ssh deploy@<ip-da-vps> 'cd /opt/finah && docker compose up -d --build'
+ssh deploy@<ip-da-vps> 'cd /opt/finah && docker image tag finah:local finah:previous && STATE_DIR=/var/lib/finah-deploy bash scripts/publicar.sh'
 ```
 
-**Copiar os dados do banco local para a VPS** (uma vez, ou para refazer a produção a partir do local): `VPS=deploy@<ip-da-vps> bash scripts/sync-db-to-vps.sh`. Só funciona com o Docker local ligado. O script faz um backup de segurança da VPS, substitui o banco da VPS pelo local e confere as contagens. Ele recusa se a VPS já tiver lançamentos (use `--force` só se for isso mesmo que você quer). Depois que a produção passa a ser a fonte dos dados, **não rode mais**: ele apagaria o que foi lançado só na VPS.
+**Copiar os dados do banco local para a VPS** (`scripts/sync-db-to-vps.sh`): **não vale mais para uma VPS com o banco central**. O script copia só o banco da Família, e as contas ficam no `finah_central`: ninguém conseguiria entrar depois da cópia. Por isso ele recusa, sem alterar nada, quando a VPS já tem o `finah_central`, mesmo com `--force`. Para refazer uma produção, recupere os dois bancos da mesma data, o da Família e o central.
 
 ### Instalar no celular
 
@@ -167,8 +322,9 @@ Para usar a imagem publicada pelo workflow `Imagem` (amd64 + arm64): `FINAH_IMAG
 
 - **Login**: senha + **código do app autenticador** (Google Authenticator, 1Password, Authy…). No 1º login o app mostra um QR code para cadastrar o autenticador e **10 códigos de recuperação**: guarde-os no gerenciador de senhas. Cada código de recuperação entra uma vez só, no lugar do código do app.
 - **Ajustes → Segurança**: trocar a senha (pelo menos 12 caracteres; derruba todas as sessões), gerar novos códigos de recuperação, trocar de app autenticador (celular novo) e **sair de todos os aparelhos** (celular perdido).
-- **Perdi o celular**: entre com um código de recuperação e use "Trocar de app autenticador" em Ajustes. **Perdi o celular e os códigos**: na VPS, zere o 2FA da pessoa e ela cadastra de novo no próximo login:
-  `docker compose exec backup psql -c "update users set totp_secret = null, totp_pending_secret = null, totp_enabled_at = null, recovery_code_hashes = '{}', session_version = session_version + 1 where email = 'email@da.pessoa'"`
+- **Perdi o celular**: entre com um código de recuperação e use "Trocar de app autenticador" em Ajustes. **Perdi o celular e os códigos**: na VPS, zere o 2FA da pessoa no banco central (`finah_central`) e ela cadastra de novo no próximo login:
+  `docker compose exec backup psql -d finah_central -c "with u as (update accounts set totp_secret = null, totp_pending_secret = null, totp_enabled_at = null, totp_last_step = null, recovery_code_hashes = '{}', pending_recovery_code_hashes = '{}', session_version = session_version + 1 where email = 'email@da.pessoa' returning id) insert into account_audit (account_id, action, after) select id, 'UPDATE', '{\"mfa\":\"reset_by_operator\"}'::jsonb from u"`
+  O comando também registra o evento na auditoria da conta. A resposta certa é `INSERT 0 1`; `INSERT 0 0` quer dizer que o e-mail não existe e nada mudou.
 - **Ajustes pede novos códigos de recuperação**: gere os novos em "Novos códigos de recuperação" e guarde-os no lugar dos antigos. Os antigos continuam valendo até você gerar os novos.
 - **AUTH_SECRET**: assina as sessões, cifra os segredos do 2FA e protege os códigos de recuperação. Trocar ou perder o AUTH_SECRET derruba todas as sessões **e** invalida os autenticadores **e** os códigos de recuperação: nesse caso o código de recuperação não serve de saída. Rode o comando acima para os dois e cadastrem de novo.
 - **Restaurar backup**: o 2FA e os códigos de recuperação do backup só valem com o mesmo AUTH_SECRET da época do backup. Com outro AUTH_SECRET, rode o comando acima para os dois.
@@ -181,10 +337,10 @@ Para usar a imagem publicada pelo workflow `Imagem` (amd64 + arm64): `FINAH_IMAG
 
 Cada execução grava o resultado em `/ops-status/backup/backup-status.json` (volume `ops_status`), que o app expõe em `GET /api/health/ops` para a monitoria. Alertas de backup falho, worker parado e app fora do ar: [MONITORAMENTO.md](MONITORAMENTO.md).
 
-O serviço `backup` roda `pg_dump` todo dia às 03:00 (America/Sao_Paulo) em `./backups/daily`, copia o de domingo para `./backups/weekly` e mantém 14 diários + 8 semanais (ajustável no `.env`).
-Cópia off-site opcional: coloque um `rclone.conf` em `docker/backup/rclone/` e defina `RCLONE_REMOTE` (ex.: `b2:finah-backups`). A cópia é um `rclone copy`: um disco local vazio nunca apaga o que já está na nuvem.
+O serviço `backup` roda `pg_dump` todo dia às 03:00 (America/Sao_Paulo), um banco por vez, em pastas separadas: `./backups/central/daily` para o banco central (`finah_central`, quando existir) e `./backups/households/<household_id>/daily` para cada Família registrada em `households` (ativas e bloqueadas). Aos domingos, cria cópia semanal em `weekly/` dentro de cada pasta e mantém 14 diários + 8 semanais por pasta (ajustável no `.env`), removendo arquivos antigos só depois de validar o dump novo. Backups anteriores do banco único em `./backups/daily` e `./backups/weekly` permanecem intactos.
+Cópia off-site opcional: coloque um `rclone.conf` em `docker/backup/rclone/` e defina `RCLONE_REMOTE` (ex.: `b2:finah-backups`). O remoto espelha a mesma estrutura (`central/` e `households/<household_id>/`) usando `rclone copy`: um disco local vazio nunca apaga o que já está na nuvem.
 
-**A cópia off-site sai cifrada** (age) para a chave pública `BACKUP_AGE_RECIPIENT` do `.env`: o Drive só guarda arquivos `.dump.age`, ilegíveis sem a chave privada (`AGE-SECRET-KEY-...`), que fica **só com você** (gerenciador de senhas + cópia offline), nunca na VPS. Com `RCLONE_REMOTE` e sem a chave pública, o backup não envia nada (falha avisando). Os dumps locais da VPS (`./backups/daily`) ficam sem cifra, para restaurar rápido.
+**A cópia off-site sai cifrada** (age) para a chave pública `BACKUP_AGE_RECIPIENT` do `.env`: o Drive só guarda arquivos `.dump.age`, ilegíveis sem a chave privada (`AGE-SECRET-KEY-...`), que fica **só com você** (gerenciador de senhas + cópia offline), nunca na VPS. Com `RCLONE_REMOTE` e sem a chave pública, o backup não envia nada (falha avisando). Os dumps locais da VPS (`./backups/central/` e `./backups/households/`) ficam sem cifra, para restaurar rápido.
 
 **Restaurar um backup do Drive**: baixe o `.dump.age`, copie-o e a chave privada para `/opt/finah/backups/` na VPS e rode `docker compose exec -e AGE_IDENTITY=/backups/chave.txt backup restore.sh /backups/<arquivo>.dump.age` (restaura num banco novo e compara as contagens). **Apague a chave da VPS em seguida** (`rm /opt/finah/backups/chave.txt`). Para só decifrar na sua máquina: `age -d -i chave.txt -o backup.dump arquivo.dump.age`.
 
@@ -209,9 +365,11 @@ Token revogado ou conta trocada: repita a partir do passo 4 (com outra conta, de
 **Se só o envio ao Drive falhar**, o backup local continua valendo: o deploy mostra um aviso no GitHub Actions e segue, e a monitoria marca a falha. Se o dump, a validação ou a cifra falhar, o deploy para antes de mexer na produção.
 
 ```bash
-docker compose exec backup backup.sh                 # backup agora
-docker compose exec backup restore.sh latest         # restaura o último num banco NOVO (finah_restore) e compara as contagens
-docker compose exec backup restore.sh /backups/daily/finah-AAAAMMDD-HHMMSS.dump outro_nome
+docker compose exec backup backup.sh                                   # backup agora (central + cada Família)
+docker compose exec backup restore.sh latest                           # restaura o último da Família principal em finah_restore
+docker compose exec backup restore.sh latest:finah_central central_chk # restaura o último do banco central
+docker compose exec backup restore.sh latest:<household_id> hh_chk     # restaura o último de uma Família pelo UUID
+docker compose exec backup restore.sh /backups/households/<id>/daily/<arquivo>.dump outro_nome
 ```
 
 ### Ensaio mensal de restauração
@@ -229,21 +387,23 @@ O resultado vai para `/ops-status/backup/restore-drill.json` e o `GET /api/healt
 
 O ensaio da VPS não prova que a cópia do Drive abre com a sua chave. A cada 3 meses, o dono dos backups faz, **no próprio computador** (a chave privada nunca vai para a VPS). Primeira data: **15/01/2027**; depois 15/04, 15/07 e 15/10.
 
-1. Baixe do Drive, da pasta `finah-backups/daily`, o `.dump.age` mais recente.
+1. Baixe do Drive, da pasta `finah-backups/central/daily` ou `finah-backups/households/<id>/daily`, o `.dump.age` mais recente.
 2. Decifre: `age -d -i chave.txt -o backup.dump finah-AAAAMMDD-HHMMSS.dump.age`.
 3. Se tiver o `pg_restore` na máquina, rode `pg_restore --list backup.dump`: a lista de tabelas precisa aparecer sem erro. Sem ele, o passo 2 sem erro já vale.
 4. Apague o `backup.dump` (tem seus dados sem cifra) e anote a data e o resultado.
 
 ### Restaurar
 
-O `restore.sh` nunca toca no banco em uso. **Restaurar de verdade** (desastre):
+O `restore.sh` nunca toca em nenhum banco em uso (Família ou `finah_central`). Para testar o último backup do central num banco novo: `docker compose exec backup restore.sh latest:finah_central finah_central_restore` (ou `latest:<household_id>` para uma Família específica). O banco que ele cria (e o do ensaio) nasce do `template0` e fechado para `PUBLIC` e `finah_admin`; o nome do destino aceita só letras minúsculas, números e `_`. **Restaurar de verdade** (desastre; o `up -d` do fim roda o `migrate`, que libera o app no banco novo):
 
 ```bash
 docker compose stop app worker
-docker compose exec backup psql -d postgres -c 'drop database finah' -c 'create database finah'
-docker compose exec backup pg_restore --no-owner --no-privileges --exit-on-error -d finah /backups/daily/<arquivo>.dump
+docker compose exec backup psql -d postgres -v ON_ERROR_STOP=1 -c 'drop database finah' -c 'create database finah template template0' -c 'revoke all on database finah from public'
+docker compose exec backup pg_restore --no-owner --no-privileges --exit-on-error -d finah /backups/households/<id>/daily/<arquivo>.dump
 docker compose up -d
 ```
+
+Em desastre total com o banco central ativo (fase 1), restaure primeiro o `finah_central` com o mesmo padrão (trocando `finah` por `finah_central` e o dump correspondente), depois cada banco de Família, e só então rode `docker compose up -d` para o `migrate` reaplicar papéis e conferências.
 
 ## Estrutura
 

@@ -19,7 +19,7 @@ const noHorizontalScroll = async () =>
 
 test.beforeAll(async ({ browser }) => {
   page = await browser.newPage();
-  await login(page, e2eEnv.users.eduardo);
+  await login(page, e2eEnv.users.rodrigo);
 });
 test.afterAll(async () => page.close());
 
@@ -99,6 +99,7 @@ test('sem total, a compra no crediário fica sem juros', async () => {
 test('corrigir o vencimento de uma fatura vale para todas as faturas do crediário', async () => {
   await page.goto(storeUrl);
   const tiles = page.getByRole('link', { name: /^Fatura de / });
+  await expect(tiles.first()).toBeVisible(); // count() não espera: sem isto, conta 0 com o esqueleto na tela
   const total = await tiles.count();
   expect(total).toBeGreaterThanOrEqual(3); // a compra em 3× tem 3 faturas
   await tiles.first().click();

@@ -6,7 +6,7 @@ import { decodeOfx, parseOfx } from './ofx';
 
 const statement = () =>
   parseOfx(decodeOfx(readFileSync(join(process.cwd(), 'tests/fixtures/nubank-account.ofx'))));
-const owners = ['eduardo', 'viviane'];
+const owners = ['rodrigo', 'tatiane'];
 
 describe('OFX da conta Nubank', () => {
   it('lê como conta corrente, UTF-8, com período e saldo', () => {
@@ -25,13 +25,13 @@ describe('OFX da conta Nubank', () => {
     const lines = statement().transactions.map((t) => classifyAccountLine(t, owners));
     expect(lines.map((l) => [l.description, l.direction, l.suggestedKind, l.paymentMethod])).toEqual([
       ['RECEITA FEDERAL', 'OUT', 'EXPENSE', 'PIX'],
-      ['Eduardo Teste Silva', 'IN', 'TRANSFER', 'PIX'],
+      ['Rodrigo Teste Silva', 'IN', 'TRANSFER', 'PIX'],
       ['Aplicação RDB', 'OUT', 'TRANSFER', 'OTHER'],
       ['Resgate RDB', 'IN', 'TRANSFER', 'OTHER'],
       ['MERCEARIA EXEMPLO', 'OUT', 'EXPENSE', 'DEBIT'],
-      ['Viviane Teste', 'OUT', 'TRANSFER', 'PIX'],
+      ['Tatiane Teste', 'OUT', 'TRANSFER', 'PIX'],
       ['iFood Delivery', 'OUT', 'EXPENSE', 'DEBIT'],
-      ['12.345.678 EDUARDO TESTE', 'IN', 'INCOME', 'BANK_TRANSFER'], // MEI com CNPJ: receita, não transferência
+      ['12.345.678 RODRIGO TESTE', 'IN', 'INCOME', 'BANK_TRANSFER'], // MEI com CNPJ: receita, não transferência
       ['JOAO PROPRIETARIO', 'OUT', 'EXPENSE', 'PIX'],
       ['PLANO DE SAUDE EXEMPLO', 'OUT', 'EXPENSE', 'BOLETO'],
       ['Pagamento de fatura', 'OUT', 'INVOICE_PAYMENT', 'OTHER'],

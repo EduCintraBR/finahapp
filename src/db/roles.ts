@@ -274,17 +274,23 @@ export interface DatabasePrivilegesOptions {
    * assinaturas da lista (já normalizadas, `schema.nome(tipos)`). Usado nos bancos das Famílias.
    */
   routines?: { appExecuteFunctions: ReadonlySet<string> };
+  /**
+   * Padrão `true`. Com `false`, pula tudo do schema `pgboss` (criar, dono, objetos e REVOKEs) e o
+   * `ALTER DEFAULT PRIVILEGES FOR ROLE finah_app` do ramo `routines`: são os únicos passos que exigem agir como
+   * `finah_app`. Usado pelo provisioner (EDU-87), que roda como `finah_provisioner` num banco novo sem pg-boss.
+   */
+  pgboss?: boolean;
 }
 
 /**
  * Bloco único de donos e privilégios mínimos de um banco do Finah (banco principal em `applyRoles`, Famílias em
- * `applyHouseholdDatabasePrivileges`). Roda dentro da transação de quem chama, como superusuário; não cria nem
- * altera papéis e não lê senhas.
+ * `applyHouseholdDatabasePrivileges`). Roda dentro da transação de quem chama, como superusuário (ou como
+ * `finah_provisioner` dono do banco, com `pgboss: false`); não cria nem altera papéis e não lê senhas.
  */
 export async function applyDatabasePrivileges(
   tx: SqlExecutor,
   dbName: string,
-  { routines }: DatabasePrivilegesOptions = {},
+  { routines, pgboss = true }: DatabasePrivilegesOptions = {},
 ): Promise<void> {
   const dbIdent = quoteIdent(dbName);
   const appIdent = quoteIdent(ROLES.app);
@@ -298,14 +304,20 @@ export async function applyDatabasePrivileges(
 
   // Schemas e donos.
   await tx.unsafe(`CREATE SCHEMA IF NOT EXISTS "drizzle" AUTHORIZATION ${provIdent}`);
-  await tx.unsafe(`CREATE SCHEMA IF NOT EXISTS "pgboss" AUTHORIZATION ${appIdent}`);
+  if (pgboss) {
+    await tx.unsafe(`CREATE SCHEMA IF NOT EXISTS "pgboss" AUTHORIZATION ${appIdent}`);
+  }
   await tx.unsafe(`ALTER SCHEMA "public" OWNER TO ${provIdent}`);
   await tx.unsafe(`ALTER SCHEMA "drizzle" OWNER TO ${provIdent}`);
-  await tx.unsafe(`ALTER SCHEMA "pgboss" OWNER TO ${appIdent}`);
+  if (pgboss) {
+    await tx.unsafe(`ALTER SCHEMA "pgboss" OWNER TO ${appIdent}`);
+  }
 
   await transferSchemaObjectsOwner(tx, 'public', ROLES.provisioner);
   await transferSchemaObjectsOwner(tx, 'drizzle', ROLES.provisioner);
-  await transferSchemaObjectsOwner(tx, 'pgboss', ROLES.app);
+  if (pgboss) {
+    await transferSchemaObjectsOwner(tx, 'pgboss', ROLES.app);
+  }
 
   // Privilégios em `public`: finah_app só com USAGE no schema, DML nas tabelas e uso das sequências.
   await tx.unsafe(`REVOKE ALL ON SCHEMA "public" FROM PUBLIC, ${appIdent}, ${adminIdent}`);
@@ -337,7 +349,11 @@ export async function applyDatabasePrivileges(
     }
     // Sem IN SCHEMA: o EXECUTE de PUBLIC é padrão global e não sai com ALTER DEFAULT PRIVILEGES de um esquema.
     await tx.unsafe(`ALTER DEFAULT PRIVILEGES FOR ROLE ${provIdent} REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC`);
-    await tx.unsafe(`ALTER DEFAULT PRIVILEGES FOR ROLE ${appIdent} REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC`);
+    if (pgboss) {
+      await tx.unsafe(
+        `ALTER DEFAULT PRIVILEGES FOR ROLE ${appIdent} REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC`,
+      );
+    }
   }
 
   // `audit_log` é append-only para o app: só SELECT e INSERT.
@@ -371,12 +387,19 @@ export async function applyDatabasePrivileges(
     await tx.unsafe(`REVOKE ALL ON ALL ROUTINES IN SCHEMA "drizzle" FROM PUBLIC, ${appIdent}, ${adminIdent}`);
   }
 
-  // `pgboss`: só `finah_app` (dono).
-  await tx.unsafe(`REVOKE ALL ON SCHEMA "pgboss" FROM PUBLIC, ${adminIdent}`);
-  await tx.unsafe(`REVOKE ALL ON ALL TABLES IN SCHEMA "pgboss" FROM PUBLIC, ${adminIdent}`);
-  await tx.unsafe(`REVOKE ALL ON ALL SEQUENCES IN SCHEMA "pgboss" FROM PUBLIC, ${adminIdent}`);
+  // `pgboss`: só `finah_app` (dono), inclusive no que ele criar depois.
+  if (!pgboss) return;
+  const others = `PUBLIC, ${adminIdent}, ${provIdent}`;
+  await tx.unsafe(`REVOKE ALL ON SCHEMA "pgboss" FROM ${others}`);
+  await tx.unsafe(`REVOKE ALL ON ALL TABLES IN SCHEMA "pgboss" FROM ${others}`);
+  await tx.unsafe(`REVOKE ALL ON ALL SEQUENCES IN SCHEMA "pgboss" FROM ${others}`);
   if (routines) {
-    await tx.unsafe(`REVOKE ALL ON ALL ROUTINES IN SCHEMA "pgboss" FROM PUBLIC, ${adminIdent}`);
+    await tx.unsafe(`REVOKE ALL ON ALL ROUTINES IN SCHEMA "pgboss" FROM ${others}`);
+  }
+  for (const kind of ['TABLES', 'SEQUENCES', ...(routines ? ['ROUTINES'] : []), 'TYPES']) {
+    await tx.unsafe(
+      `ALTER DEFAULT PRIVILEGES FOR ROLE ${appIdent} IN SCHEMA "pgboss" REVOKE ALL ON ${kind} FROM ${others}`,
+    );
   }
 }
 
@@ -404,6 +427,8 @@ export async function applyRoles(sql: postgres.Sql, passwords: RolePasswords): P
       throw new Error('Conexão precisa ser superusuário.');
     }
 
+    // Com a versão anterior no ar (EDU-151), trocar dono de tabela não pode esperar trava sem fim.
+    await tx.unsafe(`SET LOCAL lock_timeout = '5s'`);
     // Evita DDL de CREATE/ALTER ROLE no log do Postgres (Cibersecurity, seção 5, item 7) e fixa SCRAM-SHA-256.
     await tx.unsafe(`SET LOCAL log_statement = 'none'`);
     await tx.unsafe(`SET LOCAL password_encryption = 'scram-sha-256'`);

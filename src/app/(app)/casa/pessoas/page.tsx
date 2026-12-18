@@ -4,9 +4,8 @@ import { ActionButton } from '@/components/forms/action-button';
 import { PageHeader } from '@/components/layout/page-header';
 import { NewStockPersonForm, RenameForm } from '@/components/stock/catalog-forms';
 import { SheetAction } from '@/components/ui/sheet-action';
-import { getDb } from '@/db/client';
+import { getServiceCtx } from '@/server/session';
 import { listStockPeople } from '@/db/queries/stock';
-import { SUGGESTED_PEOPLE } from '@/domain/stock/catalog';
 import { archiveStockPersonAction, createSuggestedStockPeopleAction } from '../actions';
 
 export const metadata: Metadata = { title: 'Pessoas' };
@@ -14,16 +13,17 @@ export const metadata: Metadata = { title: 'Pessoas' };
 const H2 = 'text-[1.1875rem] font-semibold tracking-[-0.01em]';
 
 /**
- * Pessoas e bichos da casa (D89): servem só para dizer "para quem" é um produto (ex.: o remédio da Liz). Não são
- * usuários do app. Remover arquiva; os produtos que já eram dela continuam mostrando o nome.
+ * Pessoas e bichos da casa (D89): servem só para dizer "para quem" é um produto (ex.: um remédio infantil ou de um
+ * pet). Não são usuários do app. Remover arquiva; os produtos que já eram dela continuam mostrando o nome.
  */
 export default async function StockPeoplePage() {
-  const people = await listStockPeople(getDb());
+  const { db } = await getServiceCtx();
+  const people = await listStockPeople(db);
   return (
     <div className="mx-auto max-w-2xl space-y-5">
       <PageHeader
         title="Pessoas"
-        description="Para quem são os produtos: vocês, a filha e os bichos."
+        description="Para quem são os produtos: você, a família e os bichos."
         back={{ href: '/casa/mais', label: 'Mais' }}
       />
       {people.length === 0 && (
@@ -34,7 +34,7 @@ export default async function StockPeoplePage() {
           <div className="space-y-1">
             <h2 className={H2}>Começar pelos sugeridos</h2>
             <p className="text-meta text-muted-foreground">
-              Cria vocês dois ({SUGGESTED_PEOPLE.join(' e ')} entram também). Dá para mudar depois.
+              Cria os membros da Família. Dá para adicionar mais pessoas ou bichos depois.
             </p>
           </div>
           <ActionButton
@@ -49,9 +49,7 @@ export default async function StockPeoplePage() {
       <section aria-label="Nova pessoa ou bicho" className="space-y-3 rounded-lg border bg-card p-4 sm:p-5">
         <div className="space-y-1">
           <h2 className={H2}>Nova pessoa ou bicho</h2>
-          <p className="text-meta text-muted-foreground">
-            Nome como você chama: Eduardo, Viviane, Liz, Molly…
-          </p>
+          <p className="text-meta text-muted-foreground">Nome como você chama.</p>
         </div>
         <NewStockPersonForm />
       </section>

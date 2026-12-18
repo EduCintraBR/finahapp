@@ -15,7 +15,7 @@ import { createCard } from '@/server/cards';
 import { createCategory, setCategoryArchived } from '@/server/categories';
 import type { ServiceCtx } from '@/server/context';
 import { createEntry } from '@/server/entries';
-import { freshDb } from './helpers';
+import { freshDb, TEST_HOUSEHOLD_ID } from './helpers';
 
 let pg: PGlite;
 let db: AnyDB;
@@ -45,20 +45,20 @@ beforeEach(async () => {
   await seed(
     db,
     seedConfigFromEnv({
-      SEED_USER1_NAME: 'Eduardo',
-      SEED_USER1_EMAIL: 'eduardo@example.com',
-      SEED_USER1_PASSWORD: 'senha-do-eduardo',
-      SEED_USER2_NAME: 'Viviane',
-      SEED_USER2_EMAIL: 'viviane@example.com',
-      SEED_USER2_PASSWORD: 'senha-da-viviane',
+      SEED_USER1_NAME: 'Rodrigo',
+      SEED_USER1_EMAIL: 'rodrigo@example.com',
+      SEED_USER1_PASSWORD: 'senha-do-rodrigo',
+      SEED_USER2_NAME: 'Tatiane',
+      SEED_USER2_EMAIL: 'tatiane@example.com',
+      SEED_USER2_PASSWORD: 'senha-da-tatiane',
       SEED_OPENING_BALANCE: '5.000,00',
       SEED_OPENING_BALANCE_DATE: '2026-10-01',
     }),
   );
   for (const r of await q<{ id: string; name: string }>(`select id, name from categories`))
     cat[r.name] = r.id;
-  const eduardo = (await q<{ id: string }>(`select id from users where name = 'Eduardo'`))[0]!.id;
-  ctx = { db, userId: eduardo, today: '2026-10-17' };
+  const rodrigo = (await q<{ id: string }>(`select id from users where name = 'Rodrigo'`))[0]!.id;
+  ctx = { db, userId: rodrigo, householdId: TEST_HOUSEHOLD_ID, today: '2026-10-17' };
   horti = (
     await createCategory(ctx, { kind: 'EXPENSE', name: 'Hortifruti', aliases: [], parentId: cat['Mercado']! })
   ).id;

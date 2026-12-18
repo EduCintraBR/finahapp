@@ -3,6 +3,7 @@
  * Cria 2 despesas a pagar com vencimento hoje (entram no mês atual) e as exclui no fim, como o app faz (soft delete).
  */
 import { and, eq, isNull } from 'drizzle-orm';
+import { FOUNDING_HOUSEHOLD_ID } from '../../../src/db/backfill-central';
 import { createDb } from '../../../src/db/client';
 import { categories, transactions, users } from '../../../src/db/schema';
 import { today } from '../../../src/domain/dates';
@@ -15,7 +16,7 @@ export type SplitEntry = { id: string; description: string };
 export async function createSplitEntries(tag: string): Promise<SplitEntry[]> {
   const { db, client } = createDb(e2eEnv.databaseUrl, { max: 1 });
   try {
-    const [user] = await db.select().from(users).where(eq(users.email, e2eEnv.users.eduardo.email));
+    const [user] = await db.select().from(users).where(eq(users.email, e2eEnv.users.rodrigo.email));
     const [cat] = await db
       .select()
       .from(categories)
@@ -26,7 +27,7 @@ export async function createSplitEntries(tag: string): Promise<SplitEntry[]> {
           isNull(categories.parentId),
         ),
       );
-    const ctx = { db, userId: user!.id, today: today() };
+    const ctx = { db, userId: user!.id, householdId: FOUNDING_HOUSEHOLD_ID, today: today() };
     const out: SplitEntry[] = [];
     for (const [i, amount] of [
       ['1', '12,34'],
@@ -56,11 +57,15 @@ export async function createSplitEntries(tag: string): Promise<SplitEntry[]> {
 export async function removeSplitEntries(entries: SplitEntry[]) {
   const { db, client } = createDb(e2eEnv.databaseUrl, { max: 1 });
   try {
-    const [user] = await db.select().from(users).where(eq(users.email, e2eEnv.users.eduardo.email));
+    const [user] = await db.select().from(users).where(eq(users.email, e2eEnv.users.rodrigo.email));
     for (const e of entries) {
       const [row] = await db.select().from(transactions).where(eq(transactions.id, e.id));
       if (row && row.deletedAt === null)
-        await removeEntry({ db, userId: user!.id, today: today() }, e.id, row.version);
+        await removeEntry(
+          { db, userId: user!.id, householdId: FOUNDING_HOUSEHOLD_ID, today: today() },
+          e.id,
+          row.version,
+        );
     }
   } finally {
     await client.end();

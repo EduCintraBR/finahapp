@@ -121,10 +121,11 @@ Dados financeiros de duas pessoas, na internet: o Finah é fechado por padrão.
 Precisa de Node 24+, pnpm (`corepack enable`) e Docker.
 
 ```bash
-cp .env.example .env        # preencha as senhas, o AUTH_SECRET e os usuários do seed
+cp .env.example .env        # preencha as senhas (inclusive as duas FINAH_*_DB_PASSWORD), o AUTH_SECRET e os usuários do seed
 docker compose up -d db     # só o Postgres
 pnpm install
-pnpm db:migrate && pnpm db:seed
+pnpm db:migrate             # banco da Família, papéis e banco central (finah_central)
+pnpm db:seed
 pnpm dev                    # http://localhost:3000
 ```
 
@@ -153,7 +154,7 @@ feature ──► dev ──► Pull Request ──► main ──► produção
 ```
 
 - **`main` é produção.** Todo push na `main` (normalmente o merge de um Pull Request da `dev`) roda o CI completo e, **só se tudo passar**, o GitHub Actions publica na VPS.
-- **`dev` é onde o trabalho acontece e tem o seu ambiente**: todo push na `dev` (merge de PR ou commit direto) roda o CI e, se passar, publica na **VPS de dev** (separada da de produção), acessada pelo Tailscale em **https://finah-dev.taile04221.ts.net** (stack e banco próprios; a VPS de produção só roda a produção). Pull Requests rodam o CI, sem publicar.
+- **`dev` é onde o trabalho acontece e tem o seu ambiente**: todo push na `dev` (merge de PR ou commit direto) roda o CI e, se passar, publica na **VPS de dev** (separada da de produção), acessada pelo Tailscale em **`https://finah-dev.<tailnet>.ts.net`** (stack e banco próprios; a VPS de produção só roda a produção). Pull Requests rodam o CI, sem publicar.
 - **A `main` é protegida**: só entra por Pull Request, com o CI verde (typecheck/lint/testes, E2E e compose do zero); não aceita push direto nem force push.
 - O deploy faz **backup do banco**, envia o código, sobe a nova versão (as migrações rodam antes do app), confere se o app respondeu e **volta para a versão anterior** se algo falhar depois da troca. Se falhar antes, só para e a produção fica como está.
 - Detalhes em [`deploy.yml`](.github/workflows/deploy.yml) (produção), [`deploy-dev.yml`](.github/workflows/deploy-dev.yml) (dev) e [`ci.yml`](.github/workflows/ci.yml).

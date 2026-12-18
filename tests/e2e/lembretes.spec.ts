@@ -6,6 +6,7 @@
  */
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { and, eq, isNull } from 'drizzle-orm';
+import { FOUNDING_HOUSEHOLD_ID } from '../../src/db/backfill-central';
 import { createDb } from '../../src/db/client';
 import { categories, transactions, users } from '../../src/db/schema';
 import { addDays, addMonths, monthStart, today, toMonthParam } from '../../src/domain/dates';
@@ -24,8 +25,8 @@ let ids: { late: string; water: string; gas: string; card: string; plan: string;
 
 async function context() {
   const { db, client } = createDb(e2eEnv.databaseUrl, { max: 1 });
-  const [user] = await db.select().from(users).where(eq(users.email, e2eEnv.users.eduardo.email));
-  return { db, client, ctx: { db, userId: user!.id, today: today() } };
+  const [user] = await db.select().from(users).where(eq(users.email, e2eEnv.users.rodrigo.email));
+  return { db, client, ctx: { db, userId: user!.id, householdId: FOUNDING_HOUSEHOLD_ID, today: today() } };
 }
 
 test.beforeAll(async () => {
@@ -119,7 +120,7 @@ async function itemLink(row: Locator, name: string) {
 }
 
 test.beforeEach(async ({ page }) => {
-  await login(page, e2eEnv.users.eduardo);
+  await login(page, e2eEnv.users.rodrigo);
   await page.goto('/');
   await ready(page);
 });
@@ -161,6 +162,7 @@ test('teclado: o Tab sai do previsto para os lembretes; Enter abre e fecha a lin
   page,
 }) => {
   const box = region(page);
+  await expect(page.getByTestId('end-of-month')).toBeVisible(); // com o esqueleto na tela, o link não recebe foco
   await page.getByTestId('end-of-month').focus();
   await page.keyboard.press('Tab');
   await expect(box.getByTestId('reminder-late').locator('a, summary').first()).toBeFocused();

@@ -1,0 +1,55 @@
+name: Ensaio da fase 0 (dados inventados)
+
+# Docker real, sem segredo, sem servidor e sem artefato: scripts/ci-ensaio-fase-0.sh.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/ensaio-fase-0.yml
+      - .github/workflows/deploy.yml
+      - scripts/ci-ensaio-fase-0.sh
+      - scripts/ensaio-fase-0.sh
+      - scripts/publicar.sh
+      - scripts/deploy-guard.sh
+      - docker-compose.yml
+      - Dockerfile
+      - src/db/**
+      - drizzle/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ensaio-fase-0-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ensaio:
+    name: publicação e ensaio (Compose ${{ matrix.compose }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        compose: [runner, v2.29.7, v5.8.0]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # o script usa os commits de produção e de referência
+      - name: Compose fixo (${{ matrix.compose }})
+        if: matrix.compose != 'runner'
+        env:
+          COMPOSE_VERSAO: ${{ matrix.compose }}
+        run: |
+          case "$COMPOSE_VERSAO" in
+            v2.29.7) soma=383ce6698cd5d5bbf958d2c8489ed75094e34a77d340404d9f32c4ae9e12baf0 ;;
+            v5.8.0) soma=b8840f5008c447f41fce0a57ae3adeab42c89b1eb6e6012524bcabbfb4ffbaf6 ;;
+            *) echo "versão sem soma conhecida: $COMPOSE_VERSAO"; exit 1 ;;
+          esac
+          curl -fsSL -o /tmp/docker-compose \
+            "https://github.com/docker/compose/releases/download/${COMPOSE_VERSAO}/docker-compose-linux-x86_64"
+          echo "${soma}  /tmp/docker-compose" | sha256sum -c --strict -
+          sudo install -D -m 755 /tmp/docker-compose /usr/local/lib/docker/cli-plugins/docker-compose
+          docker compose version | grep -Fx "Docker Compose version ${COMPOSE_VERSAO}"
+      - run: docker compose version
+      - run: bash scripts/ci-ensaio-fase-0.sh

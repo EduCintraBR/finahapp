@@ -12,7 +12,7 @@ import { Amount, directionOf } from '@/components/money/amount';
 import { Button } from '@/components/ui/button';
 import { SheetAction } from '@/components/ui/sheet-action';
 import { Tag } from '@/components/ui/tag';
-import { getDb } from '@/db/client';
+import type { AnyDB } from '@/db/client';
 import { listBenefitCards, payableWallets } from '@/db/queries/benefits';
 import { getAnticipationLink, getEntry, planIdOfTransaction } from '@/db/queries/entries';
 import { listCategories, listUsers } from '@/db/queries/lookups';
@@ -41,8 +41,8 @@ type Users = Awaited<ReturnType<typeof listUsers>>;
  * Compra de cartão volta como `plan` (a página redireciona; o painel mostra o link). `users` já carregados
  * pela lista são reaproveitados.
  */
-export async function loadEntryDetail(id: string, loaded?: { users: Users }) {
-  const db = getDb();
+export async function loadEntryDetail(db: AnyDB, id: string, loaded?: { users: Users }) {
+  if (!db) throw new Error('db é obrigatório.');
   const [entry, users] = await Promise.all([getEntry(db, id), loaded?.users ?? listUsers(db)]);
   if (!entry || entry.categoryId === undefined) return { kind: 'missing' as const };
   if (entry.creditCardId) {
@@ -505,17 +505,19 @@ export function EntryDetailView({
 
 /** Painel do detalhe ao lado da lista (`/lancamentos?detalhe=<uuid>`): nunca derruba a lista com 404 ou redirect. */
 export async function EntryDetailPane({
+  db,
   id,
   listHref,
   paneHref,
   users,
 }: {
+  db: AnyDB;
   id: string;
   listHref: string;
   paneHref: string;
   users: Users;
 }) {
-  const detail = isEntryId(id) ? await loadEntryDetail(id, { users }) : { kind: 'missing' as const };
+  const detail = isEntryId(id) ? await loadEntryDetail(db, id, { users }) : { kind: 'missing' as const };
   if (detail.kind === 'ok') {
     return (
       <EntryDetailView

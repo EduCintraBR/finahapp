@@ -21,7 +21,7 @@ import { chipVariants } from '@/components/ui/chip';
 import { Figure, FigureGrid } from '@/components/ui/figure';
 import { SheetAction } from '@/components/ui/sheet-action';
 import { EmptyState } from '@/components/ui/states';
-import { getDb } from '@/db/client';
+import { getServiceCtx } from '@/server/session';
 import { listActiveCards } from '@/db/queries/cards';
 import { listCategories, listUsers } from '@/db/queries/lookups';
 import {
@@ -58,7 +58,7 @@ export default async function ReportsPage({ searchParams }: PageProps<'/relatori
   const view: View = str(sp.visao) === 'bruto' ? 'bruto' : 'mensal';
   const filters: ReportFilters = parseReportFilters(sp);
   const activeFilters = Object.values(filters).filter(Boolean).length;
-  const db = getDb();
+  const { db } = await getServiceCtx();
   const end = monthEnd(month);
   const prev = addMonths(month, -1);
   const first = addMonths(month, -11);

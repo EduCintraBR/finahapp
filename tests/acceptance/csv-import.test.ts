@@ -20,7 +20,7 @@ import {
 import { createCard } from '@/server/cards';
 import type { ServiceCtx } from '@/server/context';
 import { createAllNew, ignoreLine, importCardStatement } from '@/server/imports';
-import { freshDb } from './helpers';
+import { freshDb, TEST_HOUSEHOLD_ID } from './helpers';
 
 // A ação do formulário e a tela de revisão rodam de verdade; só a sessão, o banco e a navegação do Next são trocados.
 vi.mock('@/db/client', async (original) => ({
@@ -63,19 +63,19 @@ beforeEach(async () => {
   await seed(
     db,
     seedConfigFromEnv({
-      SEED_USER1_NAME: 'Eduardo',
-      SEED_USER1_EMAIL: 'eduardo@example.com',
-      SEED_USER1_PASSWORD: 'senha-do-eduardo',
-      SEED_USER2_NAME: 'Viviane',
-      SEED_USER2_EMAIL: 'viviane@example.com',
-      SEED_USER2_PASSWORD: 'senha-da-viviane',
+      SEED_USER1_NAME: 'Rodrigo',
+      SEED_USER1_EMAIL: 'rodrigo@example.com',
+      SEED_USER1_PASSWORD: 'senha-do-rodrigo',
+      SEED_USER2_NAME: 'Tatiane',
+      SEED_USER2_EMAIL: 'tatiane@example.com',
+      SEED_USER2_PASSWORD: 'senha-da-tatiane',
       SEED_OPENING_BALANCE: '1.000,00',
       SEED_OPENING_BALANCE_DATE: '2026-10-01',
     }),
   );
   accountId = (await q<{ id: string }>(`select id from bank_accounts`))[0]!.id;
-  const userId = (await q<{ id: string }>(`select id from users where name = 'Eduardo'`))[0]!.id;
-  ctx = { db, userId, today: '2026-10-18' };
+  const userId = (await q<{ id: string }>(`select id from users where name = 'Rodrigo'`))[0]!.id;
+  ctx = { db, userId, householdId: TEST_HOUSEHOLD_ID, today: '2026-10-18' };
   nubank = (
     await createCard(ctx, {
       name: 'Nubank',

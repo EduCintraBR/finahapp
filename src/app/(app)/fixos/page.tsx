@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { ListRow } from '@/components/ui/list-row';
 import { EmptyState } from '@/components/ui/states';
 import { Tag } from '@/components/ui/tag';
-import { getDb } from '@/db/client';
+import { getServiceCtx } from '@/server/session';
 import { listTemplates, type TemplateRow } from '@/db/queries/entries';
 import { compareDates, formatMonthShort, monthStart, today } from '@/domain/dates';
 import { PAYMENT_METHOD_LABEL } from '@/lib/labels';
@@ -24,7 +24,8 @@ function statusOf(t: TemplateRow, month: string) {
 }
 
 export default async function TemplatesPage() {
-  const templates = await listTemplates(getDb());
+  const { db } = await getServiceCtx();
+  const templates = await listTemplates(db);
   const month = monthStart(today());
   const sections = [
     {

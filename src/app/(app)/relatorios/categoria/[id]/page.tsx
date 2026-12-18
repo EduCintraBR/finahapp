@@ -9,7 +9,7 @@ import { chipVariants } from '@/components/ui/chip';
 import { Figure } from '@/components/ui/figure';
 import { ListGroup, ListRow } from '@/components/ui/list-row';
 import { EmptyState } from '@/components/ui/states';
-import { getDb } from '@/db/client';
+import { getServiceCtx } from '@/server/session';
 import { categoryLines } from '@/db/queries/category-detail';
 import { listCategories } from '@/db/queries/lookups';
 import { ADJUSTMENTS_KEY, grossSpend, monthlySpend, NO_CATEGORY_KEY } from '@/db/queries/reports';
@@ -42,7 +42,7 @@ export default async function CategoryDetailPage({
   const filters = parseReportFilters(sp);
   const subParam = str(sp.sub);
   const end = monthEnd(month);
-  const db = getDb();
+  const { db } = await getServiceCtx();
   const mes = toMonthParam(month);
   const viewName = view === 'mensal' ? 'Gasto Mensal' : 'Gasto Bruto';
 

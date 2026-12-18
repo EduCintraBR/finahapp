@@ -8,7 +8,7 @@ import { BulkIgnoreBar, LineCheckbox, RefreshSuggestionsButton } from '@/compone
 import { PageHeader } from '@/components/layout/page-header';
 import { Amount } from '@/components/money/amount';
 import { Tag } from '@/components/ui/tag';
-import { getDb } from '@/db/client';
+import { getServiceCtx } from '@/server/session';
 import { getPrimaryAccount } from '@/db/queries/accounts';
 import { batchKind, getAccountImportReview, getBatchCandidates, getImportReview } from '@/db/queries/imports';
 import { listCategories, listUsers } from '@/db/queries/lookups';
@@ -28,7 +28,7 @@ const H2 = 'text-[1.1875rem] font-semibold tracking-[-0.01em]';
 export default async function ImportReviewPage({ params }: PageProps<'/importacoes/[batchId]'>) {
   const { batchId } = await params;
   if (!/^[0-9a-f-]{36}$/i.test(batchId)) notFound();
-  const db = getDb();
+  const { db } = await getServiceCtx();
   if ((await batchKind(db, batchId)) === 'BANK_STATEMENT') {
     const [ar, cats, people] = await Promise.all([
       getAccountImportReview(db, batchId),

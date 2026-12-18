@@ -9,9 +9,11 @@ O `deploy-dev.yml` roda num runner da GitHub (`ubuntu-latest`), entra na tailnet
 2. trava (um deploy por vez), guarda a imagem e o commit atuais;
 3. faz o checkout, apaga os arquivos não rastreados (`git clean -fd`, sem `-x`: o que o `.gitignore` ignora fica; e
    `.env*`, `backups/`, `docker/backup/rclone/` e a trava `.deploy.lock` têm exclusão explícita, mesmo que o
-   `.gitignore` mude), `docker compose -p finah-dev up -d --build`, espera `127.0.0.1:3001/api/health` e todos os
-   healthchecks dos containers;
-4. se algo falhar, volta o commit e a imagem anteriores (o banco não volta: migrações só andam para frente);
+   `.gitignore` mude), faz o build, roda o `migrate` com a versão anterior no ar e, só se ele passar, troca os
+   containers; depois espera `127.0.0.1:3001/api/health` e todos os healthchecks. A saída do `migrate` fica em
+   `~/finah-dev-migrate.log`, no servidor;
+4. se algo falhar, volta o commit e a imagem anteriores, subindo containers só se eles chegaram a ser trocados (o
+   banco não volta: migrações só andam para frente);
 5. se der certo, limpa o Docker para o disco não encher: imagens sem etiqueta (`docker image prune -f`) e cache de
    build com mais de 7 dias (`docker builder prune -f --filter until=168h`). A imagem atual e a `finah-dev:previous`
    ficam. Se a limpeza falhar, só avisa no log.
@@ -40,7 +42,8 @@ Agora não há runner, não há `rsync` nem comando livre: quem tem a chave só 
 
 ## 1. Tailscale: tag e ACL
 
-No painel do Tailscale → **Access controls**, inclua no policy file (ajuste ao que já existe):
+No painel do Tailscale → **Access controls**, inclua no policy file (ajuste ao que já existe). As regras somam:
+substitua a regra ampla existente, não apenas acrescente a nova.
 
 ```jsonc
 {
@@ -49,10 +52,13 @@ No painel do Tailscale → **Access controls**, inclua no policy file (ajuste ao
   },
   "hosts": {
     "finah-dev": "<ip-tailnet-do-servidor-de-dev>",
+    // um nome para cada aparelho (e outro para o IPv6, se houver: ponha também esse nome em src)
+    "meu-celular": "<ip-tailnet-do-celular>",
+    "meu-pc": "<ip-tailnet-do-pc>",
   },
   "grants": [
-    // seus aparelhos continuam como hoje
-    { "src": ["autogroup:member"], "dst": ["*"], "ip": ["*"] },
+    // seus aparelhos: origem por aparelho
+    { "src": ["meu-celular", "meu-pc"], "dst": ["*"], "ip": ["*"] },
     // o CI só chega ao SSH do servidor de dev
     { "src": ["tag:ci"], "dst": ["finah-dev"], "ip": ["tcp:22"] },
   ],
@@ -60,8 +66,9 @@ No painel do Tailscale → **Access controls**, inclua no policy file (ajuste ao
 }
 ```
 
-Atenção: se o policy file ainda tem a regra padrão que libera tudo para todos (`"src": ["*"]`), troque-a pela de
-`autogroup:member` acima. Com `"*"`, o nó do CI também alcançaria os seus outros aparelhos.
+Regra de acesso amplo sempre com **origem por aparelho** (um nome em `hosts` para cada um), nunca `*`, grupo ou
+usuário. Só aparelhos pessoais entram como origem (`src`) dessa regra, nunca servidor. Ao trocar ou registrar de novo um aparelho, atualize
+o endereço em `hosts`.
 
 **Tailscale SSH desligado no servidor de dev.** O Tailscale SSH atende a porta 22 da tailnet sem passar pelo `sshd`
 e, portanto, sem o forced command. No servidor de dev:

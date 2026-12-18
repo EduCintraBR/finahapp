@@ -14,17 +14,13 @@ import { chromium, devices, type Browser, type BrowserContext, type Page } from 
 import { and, asc, eq, gt } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
+import { FOUNDING_HOUSEHOLD_ID } from '../src/db/backfill-central';
+import { createCentralDb } from '../src/db/central-client';
+import { accounts, households, memberships } from '../src/db/central-schema';
 import { createDb, type AnyDB } from '../src/db/client';
-import {
-  benefitWallets,
-  categories,
-  invoices,
-  stockCategories,
-  stockPeople,
-  transactions,
-  users,
-} from '../src/db/schema';
+import { benefitWallets, categories, invoices, stockCategories, transactions, users } from '../src/db/schema';
 import { seed, seedConfigFromEnv } from '../src/db/seed';
+import { EXPECTED_SCHEMA_VERSION } from '../src/db/schema-version';
 import {
   addDays,
   addMonths,
@@ -53,6 +49,7 @@ import {
   addStockLot,
   consumeStock,
   createStockLocation,
+  createStockPerson,
   createStockProduct,
   createSuggestedStockCategories,
   createSuggestedStockPeople,
@@ -71,11 +68,12 @@ if (!process.env.DATABASE_URL)
   throw new Error('ui:shots: defina DATABASE_URL no .env (Postgres do docker compose).');
 
 const DB_NAME = 'finah_shots';
+const CENTRAL_DB_NAME = 'finah_shots_central';
 const PORT = 3200;
 const BASE = `http://localhost:${PORT}`;
 const AUTH_SECRET = 'ui-shots-secret-nao-usar-em-producao-0123456789';
 const TOTP = base32Encode(Buffer.from('finah-ui-shots-totp!'));
-const USER = { email: 'eduardo@shots.test', password: 'senha-shots-eduardo' };
+const USER = { email: 'ana@shots.test', password: 'senha-shots-ana' };
 
 const [label = 'atual', filter] = process.argv.slice(2);
 /** UI_SHOTS_THEME=light: captura no tema claro (o padrão do app é o escuro) */
@@ -105,13 +103,13 @@ async function populate(db: AnyDB, hoje: ISODate) {
   await seed(
     db,
     seedConfigFromEnv({
-      SEED_USER1_NAME: 'Eduardo',
+      SEED_USER1_NAME: 'Ana',
       SEED_USER1_EMAIL: USER.email,
       SEED_USER1_PASSWORD: USER.password,
       SEED_USER1_COLOR: '#2563eb',
-      SEED_USER2_NAME: 'Viviane',
-      SEED_USER2_EMAIL: 'viviane@shots.test',
-      SEED_USER2_PASSWORD: 'senha-shots-viviane',
+      SEED_USER2_NAME: 'Bruno',
+      SEED_USER2_EMAIL: 'bruno@shots.test',
+      SEED_USER2_PASSWORD: 'senha-shots-bruno',
       SEED_USER2_COLOR: '#db2777',
       SEED_ACCOUNT_NAME: 'Conta principal',
       SEED_OPENING_BALANCE: '8.450,00',
@@ -124,13 +122,18 @@ async function populate(db: AnyDB, hoje: ISODate) {
     .where(eq(users.email, USER.email));
 
   const us = await db.select().from(users);
-  const edu = us.find((u) => u.email === USER.email)!.id;
-  const vivi = us.find((u) => u.email !== USER.email)!.id;
+  const ana = us.find((u) => u.email === USER.email)!.id;
+  const bruno = us.find((u) => u.email !== USER.email)!.id;
   const cats = await db.select().from(categories);
   const cat = (name: string, kind: 'EXPENSE' | 'INCOME' = 'EXPENSE') =>
     cats.find((c) => c.name === name && c.kind === kind)!.id;
-  const who = (w?: string) => (w === 'v' ? vivi : w === 'e' ? edu : undefined);
-  const ctx = (day: ISODate = hoje, userId = edu) => ({ db, userId, today: day });
+  const who = (w?: string) => (w === 'b' ? bruno : w === 'a' ? ana : undefined);
+  const ctx = (day: ISODate = hoje, userId = ana) => ({
+    db,
+    userId,
+    householdId: FOUNDING_HOUSEHOLD_ID,
+    today: day,
+  });
   // subcategorias (D77): as telas do menu Categorias não ficam vazias
   for (const name of ['Hortifruti', 'Açougue'])
     await createSubcategory(ctx(), { parentId: cat('Mercado'), name, aliases: [] });
@@ -140,19 +143,19 @@ async function populate(db: AnyDB, hoje: ISODate) {
   const income = { type: 'FIXED', direction: 'INCOME', paymentMethod: 'BANK_TRANSFER' };
   await tpl({
     ...income,
-    description: 'Salário Eduardo',
+    description: 'Salário Ana',
     categoryId: cat('Salário CLT', 'INCOME'),
     amount: '7.800,00',
     dayOfMonth: '5',
-    beneficiaryUserId: edu,
+    beneficiaryUserId: ana,
   });
   await tpl({
     ...income,
-    description: 'Salário Viviane',
+    description: 'Salário Bruno',
     categoryId: cat('Salário CLT', 'INCOME'),
     amount: '5.200,00',
     dayOfMonth: '28',
-    beneficiaryUserId: vivi,
+    beneficiaryUserId: bruno,
   });
   const bill = (
     type: string,
@@ -179,7 +182,7 @@ async function populate(db: AnyDB, hoje: ISODate) {
   await bill('RECURRING_VARIABLE', 'Conta de luz', 'Contas da casa', '210,00', '22', 'BOLETO');
   await bill('RECURRING_VARIABLE', 'Água e esgoto', 'Contas da casa', '95,00', '15', 'BOLETO');
   await bill('FIXED', 'Escola das crianças', 'Filhos', '1.450,00', '5', 'BOLETO');
-  await bill('FIXED', 'Academia', 'Cuidados pessoais', '119,90', '12', 'DEBIT', 'v');
+  await bill('FIXED', 'Academia', 'Cuidados pessoais', '119,90', '12', 'DEBIT', 'b');
   // os três estados raros da lista de Fixos (Tags "Encerrado em", "Começa em" e "Desativado") aparecem nas capturas
   await tpl({
     type: 'FIXED',
@@ -288,28 +291,28 @@ async function populate(db: AnyDB, hoje: ISODate) {
     [-2, 4, nubank, 'Supermercado Pão de Açúcar', '642,18', 'Mercado'],
     [-2, 9, nubank, 'iFood - Outback', '187,40', 'Alimentação fora'],
     [-2, 15, inter, 'Posto Shell', '280,00', 'Transporte'],
-    [-2, 21, nubank, 'Zara Shopping Iguatemi', '459,70', 'Compras', '3', 'v'],
+    [-2, 21, nubank, 'Zara Shopping Iguatemi', '459,70', 'Compras', '3', 'b'],
     [-2, 26, inter, 'Drogasil', '96,35', 'Saúde'],
     [-1, 2, nubank, 'Atacadão', '812,55', 'Mercado'],
-    [-1, 6, nubank, 'Uber', '43,90', 'Transporte', '1', 'e'],
-    [-1, 12, inter, 'Notebook Dell Inspiron 15', '4.299,00', 'Compras', '12', 'e'],
+    [-1, 6, nubank, 'Uber', '43,90', 'Transporte', '1', 'a'],
+    [-1, 12, inter, 'Notebook Dell Inspiron 15', '4.299,00', 'Compras', '12', 'a'],
     [-1, 18, nubank, 'Cinema Cinemark + pipoca', '126,00', 'Lazer'],
     [-1, 26, inter, 'Petz - ração e areia', '238,40', 'Outros'],
     [0, 1, nubank, 'Hortifruti Natural da Terra', '154,32', 'Mercado'],
     [0, 4, nubank, 'Supermercado Pão de Açúcar', '701,09', 'Mercado'],
-    [0, 7, nubank, 'Amazon - fone Bluetooth', '349,00', 'Compras', '2', 'e'],
+    [0, 7, nubank, 'Amazon - fone Bluetooth', '349,00', 'Compras', '2', 'a'],
     [0, 11, inter, 'Restaurante Coco Bambu - aniversário', '412,60', 'Alimentação fora'],
-    [0, 16, nubank, 'Farmácia São Paulo', '78,45', 'Saúde', '1', 'v'],
+    [0, 16, nubank, 'Farmácia São Paulo', '78,45', 'Saúde', '1', 'b'],
     [0, 19, extra, 'Magazine Luiza - air fryer', '599,00', 'Casa e manutenção', '5'],
     [0, 22, nubank, 'Posto Ipiranga', '250,00', 'Transporte'],
-    [0, 24, inter, 'Salão de beleza', '220,00', 'Cuidados pessoais', '1', 'v'],
+    [0, 24, inter, 'Salão de beleza', '220,00', 'Cuidados pessoais', '1', 'b'],
     [0, 27, nubank, 'Mercado Livre - presente de aniversário', '189,90', 'Presentes'],
   ];
   for (const [off, day, cardId, description, amount, c, n = '1', w] of purchases) {
     const date = d(off, day);
     if (date > hoje) continue; // compra no futuro não existe
     await createCardPurchase(
-      ctx(date, w === 'v' ? vivi : edu),
+      ctx(date, w === 'b' ? bruno : ana),
       S.cardPurchaseInput.parse({
         cardId,
         amount,
@@ -326,9 +329,9 @@ async function populate(db: AnyDB, hoje: ISODate) {
   const entries: [number, number, 'INCOME' | 'EXPENSE', string, string, string, string, string?, string?][] =
     [
       [-2, 12, 'EXPENSE', 'Feira de domingo', '86,50', 'Mercado', 'CASH'],
-      [-2, 19, 'INCOME', 'Freela design logotipo', '1.200,00', 'Renda extra', 'PIX', 'v'],
+      [-2, 19, 'INCOME', 'Freela design logotipo', '1.200,00', 'Renda extra', 'PIX', 'b'],
       [-1, 3, 'EXPENSE', 'Pediatra Dra. Ana', '450,00', 'Filhos', 'PIX'],
-      [-1, 21, 'EXPENSE', 'Barbeiro', '60,00', 'Cuidados pessoais', 'PIX', 'e'],
+      [-1, 21, 'EXPENSE', 'Barbeiro', '60,00', 'Cuidados pessoais', 'PIX', 'a'],
       [0, 2, 'EXPENSE', 'Conserto da máquina de lavar', '320,00', 'Casa e manutenção', 'PIX'],
       [0, 13, 'INCOME', 'Venda bicicleta usada OLX', '650,00', 'Renda extra', 'PIX'],
       [0, 20, 'EXPENSE', 'IPVA - parcela 3', '412,77', 'Transporte', 'BOLETO'],
@@ -424,7 +427,7 @@ async function populate(db: AnyDB, hoje: ISODate) {
   // fatura atual em aberto do Nubank (D98/D99): uma compra de hoje (cai nela em qualquer dia do mês) e um adiantamento
   // parcial, para a tela mostrar "Adiantado", "Falta pagar (até agora)", "Adiantar fatura" e "+ Lançar compra"
   await createCardPurchase(
-    ctx(hoje, edu),
+    ctx(hoje, ana),
     S.cardPurchaseInput.parse({
       cardId: nubank,
       amount: '84,90',
@@ -486,12 +489,10 @@ async function populate(db: AnyDB, hoje: ISODate) {
   const despensa = (await createStockLocation(ctx(), 'Despensa')).id;
   const area = (await createStockLocation(ctx(), 'Área de serviço')).id;
   const banheiro = (await createStockLocation(ctx(), 'Armário do banheiro')).id;
-  // para quem (D89): os dois usuários, a filha e o bicho
+  // para quem (D89): os membros da Família e mais uma pessoa e um pet
   await createSuggestedStockPeople(ctx());
-  const personId = async (name: string) =>
-    (await db.select().from(stockPeople).where(eq(stockPeople.name, name)))[0]!.id;
-  const liz = await personId('Liz');
-  const molly = await personId('Molly');
+  const maria = (await createStockPerson(ctx(), 'Maria')).id;
+  const rex = (await createStockPerson(ctx(), 'Rex')).id;
   const products: [string, string, string, Record<string, string>, Record<string, string>[]][] = [
     [
       'Arroz branco',
@@ -684,9 +685,9 @@ async function populate(db: AnyDB, hoje: ISODate) {
     ],
   ];
   const people: Record<string, string[]> = {
-    'Dipirona 500 mg': [liz],
-    'Xarope de ambroxol': [liz],
-    Vermífugo: [molly],
+    'Dipirona 500 mg': [maria],
+    'Xarope de ambroxol': [maria],
+    Vermífugo: [rex],
   };
   for (const [name, category, measure, fields, lots] of products) {
     const product = await createStockProduct(
@@ -753,14 +754,43 @@ async function populate(db: AnyDB, hoje: ISODate) {
 async function resetDatabase(hoje: ISODate) {
   const admin = postgres(dbUrl('postgres'), { max: 1, onnotice: () => {} });
   await admin.unsafe(`drop database if exists ${DB_NAME} with (force)`);
+  await admin.unsafe(`drop database if exists ${CENTRAL_DB_NAME} with (force)`);
   await admin.unsafe(`create database ${DB_NAME}`);
+  await admin.unsafe(`create database ${CENTRAL_DB_NAME}`);
   await admin.end();
   const { db, client } = createDb(dbUrl(DB_NAME), { max: 1 });
+  const { db: centralDb, client: centralClient } = createCentralDb(dbUrl(CENTRAL_DB_NAME), { max: 1 });
   try {
     await migrate(db, { migrationsFolder: 'drizzle' });
+    await migrate(centralDb, { migrationsFolder: 'drizzle-central' });
     await populate(db, hoje);
+    const seededUsers = await db.select().from(users).orderBy(asc(users.createdAt), asc(users.id));
+    await centralDb.insert(households).values({
+      id: FOUNDING_HOUSEHOLD_ID,
+      dbName: DB_NAME,
+      status: 'active',
+      schemaVersion: EXPECTED_SCHEMA_VERSION,
+    });
+    for (const [idx, u] of seededUsers.entries()) {
+      await centralDb.insert(accounts).values({
+        id: u.id,
+        email: u.email.toLowerCase(),
+        name: u.name,
+        passwordHash: u.passwordHash,
+        totpSecret: u.totpSecret,
+        totpEnabledAt: u.totpEnabledAt,
+        sessionVersion: u.sessionVersion,
+        createdAt: u.createdAt,
+      });
+      await centralDb.insert(memberships).values({
+        accountId: u.id,
+        householdId: FOUNDING_HOUSEHOLD_ID,
+        role: idx === 0 ? 'titular' : 'conjuge',
+        joinedAt: u.createdAt,
+      });
+    }
   } finally {
-    await client.end();
+    await Promise.all([client.end(), centralClient.end()]);
   }
 }
 
@@ -808,6 +838,7 @@ function startServer() {
     env: {
       ...process.env,
       DATABASE_URL: dbUrl(DB_NAME),
+      CENTRAL_DATABASE_URL: dbUrl(CENTRAL_DB_NAME),
       AUTH_SECRET,
       AUTH_URL: BASE,
       NEXT_DIST_DIR: '.next-shots',
