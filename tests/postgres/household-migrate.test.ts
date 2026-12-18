@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PgBoss } from 'pg-boss';
 import postgres from 'postgres';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { verifyDatabaseCatalog } from '@/db/catalog-audit';
 import { applyCentralGrants, createRestrictedDatabase } from '@/db/central';
 import { runCentralStep } from '@/db/central-setup';
@@ -26,6 +26,7 @@ import {
   runHouseholdsCli,
 } from '@/db/household-migrate';
 import { runMigrate } from '@/db/migrate';
+import { withOptionalCentralLock } from '@/db/migrate-lock';
 import { applyRoles, ROLES } from '@/db/roles';
 import { EXPECTED_SCHEMA_VERSION, householdNeedsMaintenance } from '@/db/schema-version';
 import { forbiddenPrivilegeCommands, UNICODE_IDENTIFIER } from '../../scripts/migration-guard';
@@ -591,6 +592,28 @@ describe('migrate em N bancos, Postgres real (EDU-86a · E1–E5)', () => {
     await runMigrate(familyUrl, { centralDb: 'finah_hhm_sem_central', log: (l) => lines.push(l) });
     expect(lines).toEqual(['[migrate] banco central ausente: seguindo sem a trava das Famílias.']);
     expect(await appliedCount(OK_A)).toBe(MIGRATIONS);
+  });
+
+  it('E4: o passo antigo só segue sem a trava se o central não existe; outro erro do central para tudo', async () => {
+    const semConnect = 'finah_hhm_sem_connect_test';
+    const senha = randomBytes(16).toString('hex');
+    await admin.unsafe(`DROP ROLE IF EXISTS ${semConnect}`);
+    await admin.unsafe(`CREATE ROLE ${semConnect} LOGIN PASSWORD '${senha}'`);
+    try {
+      const casos = [
+        { code: '42501', url: urlFor(CENTRAL, semConnect, senha) },
+        { code: '28P01', url: urlFor(CENTRAL, ROLES.provisioner, `${PROV_PASS}x`) },
+      ];
+      for (const { code, url } of casos) {
+        const fn = vi.fn(async () => {});
+        const lines: string[] = [];
+        await expect(withOptionalCentralLock(url, fn, (l) => lines.push(l))).rejects.toMatchObject({ code });
+        expect(fn).not.toHaveBeenCalled();
+        expect(lines).toEqual([]);
+      }
+    } finally {
+      await admin.unsafe(`DROP ROLE IF EXISTS ${semConnect}`);
+    }
   });
 
   it('E4: duas rodadas no mesmo banco ao mesmo tempo aplicam a migração de dados uma vez só', async () => {
