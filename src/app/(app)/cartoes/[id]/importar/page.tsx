@@ -5,7 +5,7 @@ import { UploadStatementForm } from '@/components/imports/import-forms';
 import { PageHeader } from '@/components/layout/page-header';
 import { ListRow } from '@/components/ui/list-row';
 import { Tag } from '@/components/ui/tag';
-import { getDb } from '@/db/client';
+import { getServiceCtx } from '@/server/session';
 import { listCardSummaries } from '@/db/queries/cards';
 import { listCardImports } from '@/db/queries/imports';
 import { formatMonthLabel, today, toMonthParam } from '@/domain/dates';
@@ -15,7 +15,7 @@ export const metadata: Metadata = { title: 'Importar fatura' };
 export default async function ImportPage({ params }: PageProps<'/cartoes/[id]/importar'>) {
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
-  const db = getDb();
+  const { db } = await getServiceCtx();
   const [[s], imports] = await Promise.all([
     listCardSummaries(db, today(), { cardId: id }),
     listCardImports(db, id),

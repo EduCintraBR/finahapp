@@ -3,7 +3,7 @@ import { TemplateForm } from '@/components/recurring/template-form';
 import { CardContent } from '@/components/ui/card';
 import { FormCard } from '@/components/forms/form-card';
 import { PageHeader } from '@/components/layout/page-header';
-import { getDb } from '@/db/client';
+import { getServiceCtx } from '@/server/session';
 import { listActiveCards } from '@/db/queries/cards';
 import { listCategories, listUsers } from '@/db/queries/lookups';
 import { today, toMonthParam } from '@/domain/dates';
@@ -11,7 +11,7 @@ import { today, toMonthParam } from '@/domain/dates';
 export const metadata: Metadata = { title: 'Novo fixo' };
 
 export default async function NewTemplatePage() {
-  const db = getDb();
+  const { db } = await getServiceCtx();
   const [categories, users, cards] = await Promise.all([
     listCategories(db),
     listUsers(db),

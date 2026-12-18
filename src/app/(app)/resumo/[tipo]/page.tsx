@@ -12,7 +12,6 @@ import { Amount, directionOf } from '@/components/money/amount';
 import { Button } from '@/components/ui/button';
 import { ListGroup, ListRow } from '@/components/ui/list-row';
 import { Tag } from '@/components/ui/tag';
-import { getDb } from '@/db/client';
 import type { EntryRow } from '@/db/queries/entries';
 import { SUMMARY_KINDS, summaryDetail, type SummaryKind } from '@/db/queries/summary-detail';
 import {
@@ -20,13 +19,13 @@ import {
   formatMonthLabel,
   monthStart,
   parseISODate,
-  today,
   toMonthParam,
   type ISODate,
 } from '@/domain/dates';
 import { KIND_LABEL, PAYMENT_METHOD_LABEL } from '@/lib/labels';
 import { resolveMonth } from '@/lib/month';
 import { ensureOccurrences } from '@/server/ensure-occurrences';
+import { getServiceCtx } from '@/server/session';
 
 export const metadata: Metadata = { title: 'Detalhe do mês' };
 
@@ -110,14 +109,15 @@ function EntriesByDay({
 }
 
 export default async function SummaryDetailPage({ params, searchParams }: PageProps<'/resumo/[tipo]'>) {
-  await ensureOccurrences();
+  const ctx = await getServiceCtx();
+  await ensureOccurrences(ctx);
   const { tipo } = await params;
   if (!isKind(tipo)) notFound();
-  const hoje = today();
+  const { db, today: hoje } = ctx;
   const month = await resolveMonth(searchParams);
   const suffix = monthSuffix(month, monthStart(hoje));
   const future = month > monthStart(hoje);
-  const d = await summaryDetail(getDb(), tipo, month, hoje);
+  const d = await summaryDetail(db, tipo, month, hoje);
   const empty = d.entries.length + d.invoices.length + d.projected.length === 0;
   const direction = tipo === 'entrou' || tipo === 'a-receber' ? 'in' : 'out';
   const ahead = tipo === 'a-receber' || tipo === 'a-pagar';

@@ -5,7 +5,7 @@ import { ProductList } from '@/components/stock/product-list';
 import { StockSearchForm } from '@/components/stock/search-form';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/states';
-import { getDb } from '@/db/client';
+import { getServiceCtx } from '@/server/session';
 import { listLots, stockOverview } from '@/db/queries/stock';
 import { today } from '@/domain/dates';
 import { matchesSearch, normalizeText } from '@/domain/stock/catalog';
@@ -20,7 +20,7 @@ export const metadata: Metadata = { title: 'Buscar no estoque' };
 export default async function StockSearchPage({ searchParams }: PageProps<'/casa/buscar'>) {
   const { q } = await searchParams;
   const query = typeof q === 'string' ? q.trim() : '';
-  const db = getDb();
+  const { db } = await getServiceCtx();
   const [products, lots] = query ? await Promise.all([stockOverview(db, today()), listLots(db)]) : [[], []];
   const codes = new Map<string, string[]>();
   for (const l of lots) codes.set(l.productId, [...(codes.get(l.productId) ?? []), l.code]);
