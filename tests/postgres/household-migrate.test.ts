@@ -717,6 +717,36 @@ DROP FUNCTION IF EXISTS "public"."gatilho_antigo"();`,
     expect(await appliedCount(OK_A)).toBe(MIGRATIONS);
   });
 
+  it('lock_timeout: no banco principal, tabela presa faz o migrate falhar em 5 s (55P03) sem aplicar nada', async () => {
+    const tempDir = makeTempMigrationsWithExtra(
+      '0099_trava_principal',
+      `LOCK TABLE "public"."users" IN SHARE MODE;`,
+    );
+    const when = extraMigrationWhen(tempDir);
+    const holder = postgres(urlFor(OK_A), { max: 1, onnotice: () => {} });
+    const reserved = await holder.reserve();
+    // Sem o limite, o migrate esperaria para sempre: solta a tabela e o teste falha em vez de travar.
+    const solta = setTimeout(() => void reserved.unsafe('ROLLBACK').catch(() => {}), 12_000);
+    try {
+      await reserved.unsafe('BEGIN');
+      await reserved.unsafe(`LOCK TABLE "public"."users" IN ACCESS EXCLUSIVE MODE`);
+      const err = await runMigrate(urlFor(OK_A, ROLES.provisioner, PROV_PASS), {
+        centralDb: CENTRAL,
+        migrationsFolder: tempDir,
+      }).catch((e: unknown) => e);
+      const { code, cause } = (err ?? {}) as { code?: string; cause?: { code?: string } };
+      expect(code ?? cause?.code).toBe('55P03');
+      expect(await appliedCount(OK_A)).toBe(MIGRATIONS);
+    } finally {
+      clearTimeout(solta);
+      await reserved.unsafe('ROLLBACK').catch(() => {});
+      reserved.release();
+      await holder.end();
+      rmSync(tempDir, { recursive: true, force: true });
+      await forgetExtraMigration(when);
+    }
+  });
+
   it('E4: o passo antigo só segue sem a trava se o central não existe; outro erro do central para tudo', async () => {
     const semConnect = 'finah_hhm_sem_connect_test';
     const senha = randomBytes(16).toString('hex');
