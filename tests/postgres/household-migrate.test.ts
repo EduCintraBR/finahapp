@@ -553,6 +553,32 @@ describe('migrate em N bancos, Postgres real (EDU-86a · E1–E5)', () => {
     );
   });
 
+  it('prepare e grants dizem na linha de falha qual dos dois falhou', async () => {
+    // Família ativa sem banco: o passo falha só nela.
+    const semBanco = 'hh_hhmtest0000h';
+    await withDb(CENTRAL, (sql) =>
+      sql.unsafe(`INSERT INTO households (db_name, status) VALUES ($1, 'active')`, [semBanco]),
+    );
+    try {
+      for (const [stepName, run] of [
+        ['prepare', prepareAllHouseholds],
+        ['grants', applyAllHouseholdGrants],
+      ] as const) {
+        const lines: string[] = [];
+        const report = await run(adminUrl(), { centralDb: CENTRAL, log: (l) => lines.push(l) });
+        expect(report.failed.map((f) => f.dbName)).toEqual([semBanco]);
+        const [falha] = report.failed;
+        expect(lines.filter((l) => l.includes(`household=${falha!.householdId} `))).toEqual([
+          expect.stringMatching(
+            new RegExp(`^\\[households\\] ${stepName} falhou household=\\S+ code=3D000 `),
+          ),
+        ]);
+      }
+    } finally {
+      await withDb(CENTRAL, (sql) => sql.unsafe(`DELETE FROM households WHERE db_name = $1`, [semBanco]));
+    }
+  });
+
   it('E2: grants exige todas as tabelas só na Família com todas as migrações da imagem', async () => {
     const expectedTables = ['users', 'tabela_que_nao_existe'];
     // Vale o registro de migrações do próprio banco, não a versão gravada no central.
