@@ -387,13 +387,19 @@ export async function applyDatabasePrivileges(
     await tx.unsafe(`REVOKE ALL ON ALL ROUTINES IN SCHEMA "drizzle" FROM PUBLIC, ${appIdent}, ${adminIdent}`);
   }
 
-  // `pgboss`: só `finah_app` (dono).
+  // `pgboss`: só `finah_app` (dono), inclusive no que ele criar depois.
   if (!pgboss) return;
-  await tx.unsafe(`REVOKE ALL ON SCHEMA "pgboss" FROM PUBLIC, ${adminIdent}`);
-  await tx.unsafe(`REVOKE ALL ON ALL TABLES IN SCHEMA "pgboss" FROM PUBLIC, ${adminIdent}`);
-  await tx.unsafe(`REVOKE ALL ON ALL SEQUENCES IN SCHEMA "pgboss" FROM PUBLIC, ${adminIdent}`);
+  const others = `PUBLIC, ${adminIdent}, ${provIdent}`;
+  await tx.unsafe(`REVOKE ALL ON SCHEMA "pgboss" FROM ${others}`);
+  await tx.unsafe(`REVOKE ALL ON ALL TABLES IN SCHEMA "pgboss" FROM ${others}`);
+  await tx.unsafe(`REVOKE ALL ON ALL SEQUENCES IN SCHEMA "pgboss" FROM ${others}`);
   if (routines) {
-    await tx.unsafe(`REVOKE ALL ON ALL ROUTINES IN SCHEMA "pgboss" FROM PUBLIC, ${adminIdent}`);
+    await tx.unsafe(`REVOKE ALL ON ALL ROUTINES IN SCHEMA "pgboss" FROM ${others}`);
+  }
+  for (const kind of ['TABLES', 'SEQUENCES', ...(routines ? ['ROUTINES'] : []), 'TYPES']) {
+    await tx.unsafe(
+      `ALTER DEFAULT PRIVILEGES FOR ROLE ${appIdent} IN SCHEMA "pgboss" REVOKE ALL ON ${kind} FROM ${others}`,
+    );
   }
 }
 

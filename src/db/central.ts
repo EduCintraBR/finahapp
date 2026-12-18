@@ -311,7 +311,7 @@ export function buildCentralCatalogSpec(
     schemaOwners: {
       public: ROLES.provisioner,
       drizzle: ROLES.provisioner,
-      // Fila do worker (EDU-85): aceita quando existe, nunca exigida nem criada aqui. Só o dono tem acesso.
+      // Fila do worker (EDU-85): aceita quando existe, nunca exigida na conferência. Só o dono tem acesso.
       pgboss: ROLES.app,
     },
     largeObjectOwner: ROLES.provisioner,
@@ -401,22 +401,22 @@ export async function applyCentralGrants(
     );
 
     // Fila do worker (pg-boss, EDU-85): schema `pgboss` com `finah_app` como dono, criado aqui porque o app não tem
-    // CREATE no banco (o PgBoss sobe com `createSchema: false`). Painel e PUBLIC ficam de fora, inclusive do que o
-    // pg-boss criar depois.
-    const others = `PUBLIC, ${adminIdent}`;
+    // CREATE no banco (o PgBoss sobe com `createSchema: false`). Painel, provisioner e PUBLIC ficam de fora,
+    // inclusive do que o pg-boss criar depois.
+    const others = `PUBLIC, ${adminIdent}, ${provIdent}`;
     await tx.unsafe(`CREATE SCHEMA IF NOT EXISTS "pgboss" AUTHORIZATION ${appIdent}`);
     await tx.unsafe(`ALTER SCHEMA "pgboss" OWNER TO ${appIdent}`);
     await transferSchemaObjectsOwner(tx, 'pgboss', ROLES.app);
     await tx.unsafe(`REVOKE ALL ON SCHEMA "pgboss" FROM ${others}`);
     await tx.unsafe(`REVOKE ALL ON ALL TABLES IN SCHEMA "pgboss" FROM ${others}`);
     await tx.unsafe(`REVOKE ALL ON ALL SEQUENCES IN SCHEMA "pgboss" FROM ${others}`);
-    await tx.unsafe(`REVOKE ALL ON ALL FUNCTIONS IN SCHEMA "pgboss" FROM ${others}`);
-    await tx.unsafe(
-      `ALTER DEFAULT PRIVILEGES FOR ROLE ${appIdent} IN SCHEMA "pgboss" REVOKE ALL ON TABLES FROM ${others}`,
-    );
-    await tx.unsafe(
-      `ALTER DEFAULT PRIVILEGES FOR ROLE ${appIdent} IN SCHEMA "pgboss" REVOKE ALL ON SEQUENCES FROM ${others}`,
-    );
+    await tx.unsafe(`REVOKE ALL ON ALL ROUTINES IN SCHEMA "pgboss" FROM ${others}`);
+    for (const kind of ['TABLES', 'SEQUENCES', 'ROUTINES', 'TYPES']) {
+      await tx.unsafe(
+        `ALTER DEFAULT PRIVILEGES FOR ROLE ${appIdent} IN SCHEMA "pgboss" REVOKE ALL ON ${kind} FROM ${others}`,
+      );
+    }
+    // O EXECUTE de PUBLIC em função nova é padrão global: só sai sem `IN SCHEMA`.
     await tx.unsafe(`ALTER DEFAULT PRIVILEGES FOR ROLE ${appIdent} REVOKE ALL ON FUNCTIONS FROM ${others}`);
 
     // A 1ª passada roda antes das migrações: tabela ou coluna que a release nova cria ainda não existe. Ela concede
