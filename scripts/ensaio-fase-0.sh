@@ -622,6 +622,49 @@ audit_log_count() {
   awk '$1 == "public.audit_log" { print $2 }' "$1"
 }
 
+# Mudanças esperadas da publicação (nomes escritos por extenso, nunca regra genérica de "tabela que sumiu"):
+# a tabela bot_messages (apagada pela migração 0013) e o controle do próprio migrator, que cresce a cada migração.
+# As duas saem da comparação de contagens e do hash e são conferidas à parte (confere_mudancas_esperadas).
+counts_sem_esperadas() {
+  grep -v -E '^(public\.bot_messages|drizzle\.__drizzle_migrations) ' "$1" > "$2" || true
+}
+count_de() {
+  awk -v t="$2" '$1 == t { print $2 }' "$1"
+}
+journal_entradas() {
+  local j="$NEW_DIR/drizzle/meta/_journal.json"
+  [ -f "$j" ] || fail "diário de migrações não encontrado em --new-dir (drizzle/meta/_journal.json)"
+  grep -c '"idx"' "$j" || true
+}
+# Lista fechada: só public.bot_messages pode sumir, e só pela migração 0013. Com a 0013 no diário da fase 0 ela tem de
+# estar AUSENTE depois (mesmo que tivesse linhas antes: a cópia real pode ter; só o número é mostrado). Sem a 0013 no
+# diário, a tabela tem de continuar lá com a mesma contagem. As linhas dela, antes e depois, saem no relatório antes de
+# qualquer reprovação. Outra tabela que some continua reprovando na comparação.
+# Controle do migrator: depois tem de ter UMA linha por entrada do diário da fase 0 (nem a menos, nem a mais: o migrator
+# do Drizzle pula sem erro uma migração com data menor que a última aplicada) e nunca menos do que tinha antes.
+confere_mudancas_esperadas() {
+  local antes="$1" depois="$2" n_diario mig_antes mig_depois bm_antes bm_depois
+  bm_antes="$(count_de "$antes" public.bot_messages)"
+  bm_depois="$(count_de "$depois" public.bot_messages)"
+  say "bot_messages: linhas_antes=${bm_antes:-ausente} linhas_depois=${bm_depois:-ausente}"
+  n_diario="$(journal_entradas)"
+  mig_antes="$(count_de "$antes" drizzle.__drizzle_migrations)"
+  mig_depois="$(count_de "$depois" drizzle.__drizzle_migrations)"
+  [ -n "$mig_depois" ] || fail "controle de migrações (drizzle.__drizzle_migrations) ausente depois da fase 0"
+  [ "$mig_depois" = "$n_diario" ] \
+    || fail "migrações aplicadas (${mig_depois}) diferem das entradas do diário da fase 0 (${n_diario})"
+  [ -z "$mig_antes" ] || [ "$mig_depois" -ge "$mig_antes" ] \
+    || fail "migrações aplicadas diminuíram (antes=${mig_antes} depois=${mig_depois})"
+  if grep -q '"tag": *"0013_' "$NEW_DIR/drizzle/meta/_journal.json"; then
+    [ -z "$bm_depois" ] || fail "public.bot_messages deveria ter sido apagada pela migração 0013 (depois=${bm_depois})"
+  elif [ -n "$bm_antes" ] && [ -z "$bm_depois" ]; then
+    fail "public.bot_messages sumiu sem a migração 0013 no diário (linhas_antes=${bm_antes})"
+  elif [ "$bm_depois" != "$bm_antes" ]; then
+    fail "public.bot_messages mudou de ${bm_antes:-ausente} para ${bm_depois} sem ser apagada"
+  fi
+  say "mudancas_esperadas: pass (migracoes=${mig_depois}/${n_diario}, bot_messages linhas_antes=${bm_antes:-ausente} depois=${bm_depois:-ausente})"
+}
+
 measure_counts() {
   local subdir="$1" out="$2"
   dc "$subdir" exec -T backup psql -X -q -tA -v ON_ERROR_STOP=1 2>/dev/null <<'SQL' | sort > "$out"
@@ -810,7 +853,9 @@ PG_HBA_ANTES="$(dc compose-old exec -T db sh -ec 'sha256sum "$PGDATA/pg_hba.conf
 CUT_DATE="$(TZ=America/Sao_Paulo date +%F)"
 COUNTS_ANTES="$WORK_DIR/counts_antes"
 measure_counts compose-old "$COUNTS_ANTES"
-HASH_ANTES="$(measure_totals_hash compose-old "$CUT_DATE" "$COUNTS_ANTES")"
+COUNTS_ANTES_FILTRADO="$WORK_DIR/counts_antes_filtrado"
+counts_sem_esperadas "$COUNTS_ANTES" "$COUNTS_ANTES_FILTRADO"
+HASH_ANTES="$(measure_totals_hash compose-old "$CUT_DATE" "$COUNTS_ANTES_FILTRADO")"
 NUM_TABELAS_ANTES="$(wc -l < "$COUNTS_ANTES" | tr -d '[:space:]')"
 [ "${NUM_TABELAS_ANTES:-0}" -ge 1 ] || fail "nenhuma tabela medida na versão atual"
 say "passo 1 (versao atual): pass (tabelas=${NUM_TABELAS_ANTES})"
@@ -963,10 +1008,13 @@ say "  volta_ao_superusuario_recusada: pass"
 
 COUNTS_DEPOIS="$WORK_DIR/counts_depois"
 measure_counts compose-new "$COUNTS_DEPOIS"
-HASH_DEPOIS="$(measure_totals_hash compose-new "$CUT_DATE" "$COUNTS_DEPOIS")"
+COUNTS_DEPOIS_FILTRADO="$WORK_DIR/counts_depois_filtrado"
+counts_sem_esperadas "$COUNTS_DEPOIS" "$COUNTS_DEPOIS_FILTRADO"
+HASH_DEPOIS="$(measure_totals_hash compose-new "$CUT_DATE" "$COUNTS_DEPOIS_FILTRADO")"
+confere_mudancas_esperadas "$COUNTS_ANTES" "$COUNTS_DEPOIS"
 
-if diff -u "$COUNTS_ANTES" "$COUNTS_DEPOIS" >/dev/null 2>&1; then
-  say "contagens_tabelas: igual (${NUM_TABELAS_ANTES} tabelas)"
+if diff -u "$COUNTS_ANTES_FILTRADO" "$COUNTS_DEPOIS_FILTRADO" >/dev/null 2>&1; then
+  say "contagens_tabelas: igual ($(wc -l < "$COUNTS_ANTES_FILTRADO" | tr -d '[:space:]') tabelas)"
 else
   say "contagens_tabelas: diferente"
   awk '
@@ -976,7 +1024,7 @@ else
       for (t in a) if (!(t in b) || a[t] != b[t]) printf "[ensaio-f0]   dif %s antes=%s depois=%s\n", t, a[t], (t in b ? b[t] : "ausente")
       for (t in b) if (!(t in a)) printf "[ensaio-f0]   dif %s antes=ausente depois=%s\n", t, b[t]
     }
-  ' "$COUNTS_ANTES" "$COUNTS_DEPOIS"
+  ' "$COUNTS_ANTES_FILTRADO" "$COUNTS_DEPOIS_FILTRADO"
   fail "contagens diferiram após aplicar fase 0"
 fi
 
