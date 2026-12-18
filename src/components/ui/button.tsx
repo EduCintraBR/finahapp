@@ -22,9 +22,9 @@ const buttonVariants = cva(
         default: 'bg-primary text-primary-foreground hover:bg-primary/88 active:bg-primary/76',
         destructive:
           'bg-destructive text-destructive-foreground hover:bg-destructive/88 active:bg-destructive/76',
-        // secundário: fio forte + tinta
+        // secundário: borda de campo + tinta
         outline:
-          'border border-rule-strong bg-transparent text-foreground hover:bg-accent active:bg-accent/60 aria-invalid:border-destructive aria-invalid:text-destructive data-success:text-income',
+          'border border-input bg-transparent text-foreground hover:bg-accent active:bg-accent/60 aria-invalid:border-destructive aria-invalid:text-destructive data-success:text-income',
         secondary: 'bg-secondary text-secondary-foreground hover:bg-secondary/80 active:bg-secondary/60',
         // quieto: só texto em tinta 2
         ghost:
