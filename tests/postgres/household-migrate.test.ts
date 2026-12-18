@@ -730,10 +730,12 @@ DROP FUNCTION IF EXISTS "public"."gatilho_antigo"();`,
     try {
       await reserved.unsafe('BEGIN');
       await reserved.unsafe(`LOCK TABLE "public"."users" IN ACCESS EXCLUSIVE MODE`);
+      const started = Date.now();
       const err = await runMigrate(urlFor(OK_A, ROLES.provisioner, PROV_PASS), {
         centralDb: CENTRAL,
         migrationsFolder: tempDir,
       }).catch((e: unknown) => e);
+      expect(Date.now() - started).toBeLessThan(9_000);
       const { code, cause } = (err ?? {}) as { code?: string; cause?: { code?: string } };
       expect(code ?? cause?.code).toBe('55P03');
       expect(await appliedCount(OK_A)).toBe(MIGRATIONS);
