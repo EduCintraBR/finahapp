@@ -121,6 +121,11 @@ describe('botões em tela baixa para o tamanho do texto', () => {
       expect(screenFit('16px', w, h)).toEqual({ tight: false, row: false });
   });
 
+  it('tamanho de letra com casa decimal conta inteiro', () => {
+    // 22 * 25,6 = 563,2: com 25 no lugar de 25,6 daria 550 e esta tela passaria por alta
+    expect(screenFit('25.6px', 375, 560).tight).toBe(true);
+  });
+
   it('a 200%: em tela baixa só o principal fica fixo; deitado, ele vai ao lado do texto', () => {
     expect(screenFit('32px', 375, 812)).toEqual({ tight: false, row: false });
     expect(screenFit('32px', 375, 560)).toEqual({ tight: true, row: false });
