@@ -83,7 +83,13 @@ fail() { printf '[ensaio-f0] FALHA: %s\n' "$*" >&2; exit 1; }
 
 # docker compose sempre com ambiente limpo: no Compose, uma variável exportada no shell (BACKUP_DIR, RCLONE_CONFIG_DIR,
 # COMPOSE_PROFILES...) vence o --env-file e poderia apontar o ensaio para os backups reais da produção.
-compose_clean() { env -i PATH="$PATH" HOME="${HOME:-/root}" docker compose "$@"; }
+# Só DOCKER_HOST e DOCKER_CONTEXT passam: dizem qual Docker usar (o mesmo das chamadas diretas a `docker`).
+DOCKER_ENV=()
+[ -z "${DOCKER_HOST:-}" ] || DOCKER_ENV+=("DOCKER_HOST=$DOCKER_HOST")
+[ -z "${DOCKER_CONTEXT:-}" ] || DOCKER_ENV+=("DOCKER_CONTEXT=$DOCKER_CONTEXT")
+compose_clean() {
+  env -i PATH="$PATH" HOME="${HOME:-/root}" ${DOCKER_ENV[@]+"${DOCKER_ENV[@]}"} docker compose "$@"
+}
 
 norm_project() {
   printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed -E 's/^[[:space:]]+|[[:space:]]+$//g'
@@ -95,6 +101,11 @@ canon_path() {
   else
     python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$1"
   fi
+}
+
+has_dotdot() {
+  case "/$1/" in */../*) return 0 ;; esac
+  return 1
 }
 
 is_same_or_inside() {
@@ -173,11 +184,12 @@ guard_not_production() {
   if [ -n "$WORK_DIR_ARG" ]; then
     local wcanon
     # O script apaga a pasta de trabalho no fim (rm -rf): só aceita uma pasta que ele mesmo cria, nunca uma existente.
-    if [ -e "$WORK_DIR_ARG" ] || [ -L "$WORK_DIR_ARG" ]; then
+    has_dotdot "$WORK_DIR_ARG" && block "work-dir não pode ter '..' no caminho"
+    wcanon="$(canon_path "$WORK_DIR_ARG")"
+    if [ -e "$WORK_DIR_ARG" ] || [ -L "$WORK_DIR_ARG" ] || [ -e "$wcanon" ]; then
       block "work-dir já existe; informe uma pasta nova (o script a apaga no fim)"
     fi
-    [ -d "$(dirname -- "$(canon_path "$WORK_DIR_ARG")")" ] || block "pasta pai do work-dir não existe"
-    wcanon="$(canon_path "$WORK_DIR_ARG")"
+    [ -d "$(dirname -- "$wcanon")" ] || block "pasta pai do work-dir não existe"
     case "$wcanon" in
       /|/opt|/opt/finah|/etc|/var|/root|/home)
         block "work-dir recusado por apontar para diretório do sistema/produção"
@@ -192,7 +204,10 @@ guard_not_production() {
   fi
 
   if [ -n "$ENS_BACKUP_DIR_ARG" ]; then
-    local prod_backup_dir
+    local prod_backup_dir bcanon
+    # Também apagada no fim (rm -rf): o teste de existência vale para o caminho já resolvido.
+    has_dotdot "$ENS_BACKUP_DIR_ARG" && block "pasta de backups do ensaio não pode ter '..' no caminho"
+    bcanon="$(canon_path "$ENS_BACKUP_DIR_ARG")"
     if is_same_or_inside "$ENS_BACKUP_DIR_ARG" "$prod_canon" || is_same_or_inside "$ENS_BACKUP_DIR_ARG" "/opt/finah"; then
       block "pasta de backups do ensaio não pode apontar para a produção"
     fi
@@ -200,9 +215,10 @@ guard_not_production() {
     if [ -n "$prod_backup_dir" ] && is_same_or_inside "$ENS_BACKUP_DIR_ARG" "$prod_backup_dir"; then
       block "pasta de backups do ensaio não pode ser nem ficar dentro do BACKUP_DIR da produção"
     fi
-    if [ -e "$ENS_BACKUP_DIR_ARG" ] || [ -L "$ENS_BACKUP_DIR_ARG" ]; then
+    if [ -e "$ENS_BACKUP_DIR_ARG" ] || [ -L "$ENS_BACKUP_DIR_ARG" ] || [ -e "$bcanon" ]; then
       block "pasta de backups do ensaio já existe; informe uma pasta nova"
     fi
+    [ -d "$(dirname -- "$bcanon")" ] || block "pasta pai da pasta de backups do ensaio não existe"
   fi
 
   # Etiquetas de imagem: o ensaio constrói e apaga imagens. Nunca pode tocar nas etiquetas da produção.
@@ -310,12 +326,15 @@ chmod 700 "$WORK_DIR"
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
-ENS_BACKUP_DIR="${ENS_BACKUP_DIR_ARG:-$WORK_DIR/backups}"
-[ -z "$ENS_BACKUP_DIR_ARG" ] || BACKUP_DIR_CUSTOM_CREATED="$(canon_path "$ENS_BACKUP_DIR_ARG")"
+ENS_BACKUP_DIR="$WORK_DIR/backups"
+[ -z "$ENS_BACKUP_DIR_ARG" ] || ENS_BACKUP_DIR="$(canon_path "$ENS_BACKUP_DIR_ARG")"
+# mkdir sem -p: nunca reaproveita pasta. A limpeza só apaga a pasta informada depois de o script a criar.
+mkdir "$ENS_BACKUP_DIR" || fail "não foi possível criar a pasta de backups do ensaio"
+[ -z "$ENS_BACKUP_DIR_ARG" ] || BACKUP_DIR_CUSTOM_CREATED="$ENS_BACKUP_DIR"
 # `live` faz o papel do /opt/finah (uma pasta só, onde o Compose é trocado a cada publicação); `estado`, o da guarda.
 LIVE="$WORK_DIR/live"
 STATE="$WORK_DIR/estado"
-mkdir -p "$ENS_BACKUP_DIR" "$WORK_DIR/rclone" "$WORK_DIR/compose-old" "$WORK_DIR/compose-new" "$LIVE"
+mkdir "$WORK_DIR/rclone" "$WORK_DIR/compose-old" "$WORK_DIR/compose-new" "$LIVE"
 chmod 700 "$ENS_BACKUP_DIR" "$WORK_DIR/rclone" "$WORK_DIR/compose-old" "$WORK_DIR/compose-new" "$LIVE"
 
 # Cópia do dump: o arquivo original da produção nunca é alterado.
@@ -349,9 +368,8 @@ fi
 
 # Procura as 3 senhas do ensaio num texto de logs lido da entrada padrão. Retorna 0 se achou alguma (nunca imprime).
 logs_expoem_senhas() {
-  local txt
-  txt="$(cat)"
-  grep -Fq -- "$ENS_PG_PASS" <<<"$txt" || grep -Fq -- "$ENS_APP_PASS" <<<"$txt" || grep -Fq -- "$ENS_PROV_PASS" <<<"$txt"
+  # Padrões por descritor (printf é do bash): senha em argumento apareceria no `ps`.
+  grep -Fqf <(printf '%s\n' "$ENS_PG_PASS" "$ENS_APP_PASS" "$ENS_PROV_PASS")
 }
 
 write_rehearsal_env() {
@@ -410,7 +428,7 @@ verify_rendered_isolation() {
   command -v python3 >/dev/null 2>&1 || fail "python3 ausente: necessário para conferir o Compose renderizado"
   if [ "$subdir" = live ]; then
     # Como o publicar.sh e o deploy-guard.sh enxergam: arquivos da pasta, sem -p nem -f.
-    cfg="$(cd "$LIVE" && env -i PATH="$PATH" HOME="${HOME:-/root}" COMPOSE_PROJECT_NAME="$PROJECT" \
+    cfg="$(cd "$LIVE" && env -i PATH="$PATH" HOME="${HOME:-/root}" ${DOCKER_ENV[@]+"${DOCKER_ENV[@]}"} COMPOSE_PROJECT_NAME="$PROJECT" \
       docker compose config --format json 2>/dev/null)" || fail "docker compose config falhou na pasta live"
   else
     cfg="$(dc "$subdir" config --format json 2>/dev/null)" || fail "docker compose config falhou em $subdir"
@@ -424,18 +442,29 @@ if cfg.get("name") != project:
     erros.append("projeto renderizado difere do ensaio")
 permitidos = {"db", "migrate", "app", "worker", "backup"}
 servicos = cfg.get("services") or {}
+# Volume ou rede externos, ou com name: fixo, poderiam ser os da produção (e o down -v apagaria o volume).
+for tipo, rotulo in (("volumes", "volume"), ("networks", "rede")):
+    for chave, item in (cfg.get(tipo) or {}).items():
+        item = item or {}
+        if item.get("external") or not str(item.get("name") or "").startswith(project + "_"):
+            erros.append(rotulo + " de fora do projeto do ensaio: " + chave)
+portas = {"app": p1, "db": p2}
 extras = sorted(set(servicos) - permitidos)
 if extras:
     erros.append("servicos fora do ensaio: " + ",".join(extras))
 raizes = [os.path.realpath(work), os.path.realpath(bk)]
 for nome, svc in servicos.items():
+    if svc.get("network_mode"):
+        erros.append(nome + ": network_mode não é permitido no ensaio")
+    if svc.get("privileged"):
+        erros.append(nome + ": privileged não é permitido no ensaio")
     for v in svc.get("volumes") or []:
         if v.get("type") == "bind":
             src = os.path.realpath(v.get("source") or "")
             if not any(src == r or src.startswith(r + os.sep) for r in raizes):
                 erros.append(nome + ": pasta montada fora da pasta do ensaio")
     for pt in svc.get("ports") or []:
-        if str(pt.get("host_ip", "")) != "127.0.0.1" or str(pt.get("published", "")) not in (p1, p2):
+        if str(pt.get("host_ip", "")) != "127.0.0.1" or str(pt.get("published", "")) != portas.get(nome):
             erros.append(nome + ": porta publicada fora das portas do ensaio em 127.0.0.1")
     if nome == "backup":
         remoto = (svc.get("environment") or {}).get("RCLONE_REMOTE")
@@ -566,7 +595,7 @@ container_running() {
 container_has_privileged_env() {
   local env_dump
   env_dump="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$1" 2>/dev/null || true)"
-  grep -Fq -- "$ENS_PG_PASS" <<<"$env_dump" || grep -Fq -- "$ENS_PROV_PASS" <<<"$env_dump"
+  grep -Fqf <(printf '%s\n' "$ENS_PG_PASS" "$ENS_PROV_PASS") <<<"$env_dump"
 }
 
 migrate_exit_code() {
@@ -591,6 +620,45 @@ counts_sem_audit() {
 }
 audit_log_count() {
   awk '$1 == "public.audit_log" { print $2 }' "$1"
+}
+
+# Mudanças esperadas da publicação (nomes escritos por extenso, nunca regra genérica de "tabela que sumiu"):
+# a tabela bot_messages (apagada pela migração 0013) e o controle do próprio migrator, que cresce a cada migração.
+# As duas saem da comparação de contagens e do hash e são conferidas à parte (confere_mudancas_esperadas).
+counts_sem_esperadas() {
+  grep -v -E '^(public\.bot_messages|drizzle\.__drizzle_migrations) ' "$1" > "$2" || true
+}
+count_de() {
+  awk -v t="$2" '$1 == t { print $2 }' "$1"
+}
+journal_entradas() {
+  local j="$NEW_DIR/drizzle/meta/_journal.json"
+  [ -f "$j" ] || fail "diário de migrações não encontrado em --new-dir (drizzle/meta/_journal.json)"
+  grep -c '"idx"' "$j" || true
+}
+# Lista fechada: só public.bot_messages pode sumir, e só pela migração 0013. Com a 0013 no diário da fase 0 ela tem de
+# estar AUSENTE depois (mesmo que tivesse linhas antes: a cópia real pode ter; só o número é mostrado). Sem a 0013 no
+# diário, a tabela tem de ficar com a mesma contagem. Outra tabela que some continua reprovando na comparação.
+# Controle do migrator: depois tem de ter UMA linha por entrada do diário da fase 0 (nem a menos, nem a mais: o migrator
+# do Drizzle pula sem erro uma migração com data menor que a última aplicada) e nunca menos do que tinha antes.
+confere_mudancas_esperadas() {
+  local antes="$1" depois="$2" n_diario mig_antes mig_depois bm_antes bm_depois
+  n_diario="$(journal_entradas)"
+  mig_antes="$(count_de "$antes" drizzle.__drizzle_migrations)"
+  mig_depois="$(count_de "$depois" drizzle.__drizzle_migrations)"
+  [ -n "$mig_depois" ] || fail "controle de migrações (drizzle.__drizzle_migrations) ausente depois da fase 0"
+  [ "$mig_depois" = "$n_diario" ] \
+    || fail "migrações aplicadas (${mig_depois}) diferem das entradas do diário da fase 0 (${n_diario})"
+  [ -z "$mig_antes" ] || [ "$mig_depois" -ge "$mig_antes" ] \
+    || fail "migrações aplicadas diminuíram (antes=${mig_antes} depois=${mig_depois})"
+  bm_antes="$(count_de "$antes" public.bot_messages)"
+  bm_depois="$(count_de "$depois" public.bot_messages)"
+  if grep -q '"tag": *"0013_' "$NEW_DIR/drizzle/meta/_journal.json"; then
+    [ -z "$bm_depois" ] || fail "public.bot_messages deveria ter sido apagada pela migração 0013 (depois=${bm_depois})"
+  elif [ -n "$bm_depois" ] && [ "$bm_depois" != "$bm_antes" ]; then
+    fail "public.bot_messages mudou de ${bm_antes:-ausente} para ${bm_depois} sem ser apagada"
+  fi
+  say "mudancas_esperadas: pass (migracoes=${mig_depois}/${n_diario}, bot_messages linhas_antes=${bm_antes:-ausente} depois=${bm_depois:-ausente})"
 }
 
 measure_counts() {
@@ -703,7 +771,7 @@ publica() {
   cp "$WORK_DIR/$1/docker-compose.yml" "$LIVE/docker-compose.yml"
   docker tag "$2" "$APP_TAG"
   : >"$MIGRATE_LOG_FILE"
-  (cd "$LIVE" && env -i PATH="$PATH" HOME="${HOME:-/root}" COMPOSE_PROJECT_NAME="$PROJECT" \
+  (cd "$LIVE" && env -i PATH="$PATH" HOME="${HOME:-/root}" ${DOCKER_ENV[@]+"${DOCKER_ENV[@]}"} COMPOSE_PROJECT_NAME="$PROJECT" \
     GUARD_ENSAIO=1 GUARD_PROJECT="$PROJECT" STATE_DIR="$STATE" \
     COMPOSE_FILE="docker-compose.yml:docker-compose.override.yml${3:+:$3}" MIGRATE_LOG="$MIGRATE_LOG_FILE" \
     bash "$NEW_SCRIPTS/publicar.sh" --no-build) >"$PUBLICA_LOG" 2>&1
@@ -712,7 +780,7 @@ publica_migrate_exit() { sed -n 's/^publicar: migrate exit=//p' "$PUBLICA_LOG" 2
 
 # guarda <comando>: o deploy-guard.sh da fase 0 sobre a pasta live, só com as etiquetas e o projeto do ensaio.
 guarda() {
-  env -i PATH="$PATH" HOME="${HOME:-/root}" COMPOSE_PROJECT_NAME="$PROJECT" \
+  env -i PATH="$PATH" HOME="${HOME:-/root}" ${DOCKER_ENV[@]+"${DOCKER_ENV[@]}"} COMPOSE_PROJECT_NAME="$PROJECT" \
     GUARD_ENSAIO=1 GUARD_PROJECT="$PROJECT" GUARD_IMAGE="$APP_TAG" GUARD_PREVIOUS_IMAGE="$PREV_TAG" \
     bash "$NEW_SCRIPTS/deploy-guard.sh" "$1" "$LIVE" "$STATE" >"$WORK_DIR/guarda.log" 2>&1
 }
@@ -781,7 +849,9 @@ PG_HBA_ANTES="$(dc compose-old exec -T db sh -ec 'sha256sum "$PGDATA/pg_hba.conf
 CUT_DATE="$(TZ=America/Sao_Paulo date +%F)"
 COUNTS_ANTES="$WORK_DIR/counts_antes"
 measure_counts compose-old "$COUNTS_ANTES"
-HASH_ANTES="$(measure_totals_hash compose-old "$CUT_DATE" "$COUNTS_ANTES")"
+COUNTS_ANTES_FILTRADO="$WORK_DIR/counts_antes_filtrado"
+counts_sem_esperadas "$COUNTS_ANTES" "$COUNTS_ANTES_FILTRADO"
+HASH_ANTES="$(measure_totals_hash compose-old "$CUT_DATE" "$COUNTS_ANTES_FILTRADO")"
 NUM_TABELAS_ANTES="$(wc -l < "$COUNTS_ANTES" | tr -d '[:space:]')"
 [ "${NUM_TABELAS_ANTES:-0}" -ge 1 ] || fail "nenhuma tabela medida na versão atual"
 say "passo 1 (versao atual): pass (tabelas=${NUM_TABELAS_ANTES})"
@@ -934,9 +1004,12 @@ say "  volta_ao_superusuario_recusada: pass"
 
 COUNTS_DEPOIS="$WORK_DIR/counts_depois"
 measure_counts compose-new "$COUNTS_DEPOIS"
-HASH_DEPOIS="$(measure_totals_hash compose-new "$CUT_DATE" "$COUNTS_DEPOIS")"
+COUNTS_DEPOIS_FILTRADO="$WORK_DIR/counts_depois_filtrado"
+counts_sem_esperadas "$COUNTS_DEPOIS" "$COUNTS_DEPOIS_FILTRADO"
+HASH_DEPOIS="$(measure_totals_hash compose-new "$CUT_DATE" "$COUNTS_DEPOIS_FILTRADO")"
+confere_mudancas_esperadas "$COUNTS_ANTES" "$COUNTS_DEPOIS"
 
-if diff -u "$COUNTS_ANTES" "$COUNTS_DEPOIS" >/dev/null 2>&1; then
+if diff -u "$COUNTS_ANTES_FILTRADO" "$COUNTS_DEPOIS_FILTRADO" >/dev/null 2>&1; then
   say "contagens_tabelas: igual (${NUM_TABELAS_ANTES} tabelas)"
 else
   say "contagens_tabelas: diferente"
@@ -947,7 +1020,7 @@ else
       for (t in a) if (!(t in b) || a[t] != b[t]) printf "[ensaio-f0]   dif %s antes=%s depois=%s\n", t, a[t], (t in b ? b[t] : "ausente")
       for (t in b) if (!(t in a)) printf "[ensaio-f0]   dif %s antes=ausente depois=%s\n", t, b[t]
     }
-  ' "$COUNTS_ANTES" "$COUNTS_DEPOIS"
+  ' "$COUNTS_ANTES_FILTRADO" "$COUNTS_DEPOIS_FILTRADO"
   fail "contagens diferiram após aplicar fase 0"
 fi
 
@@ -1012,15 +1085,15 @@ AUDIT_EXTRA_GRANTS="$(dc compose-new exec -T backup psql -X -q -tA -v ON_ERROR_S
 
 # Testes negativos reais como finah_app.
 app_sql_must_fail() {
-  local label="$1" sql="$2" err rc=0
+  local label="$1" sql="$2" recusa="$3" err rc=0
   err="$(dc compose-new exec -T -e PGUSER=finah_app -e PGPASSWORD="$ENS_APP_PASS" backup \
       psql -X -q -v ON_ERROR_STOP=1 -c "$sql" 2>&1 >/dev/null)" || rc=$?
   if [ "$rc" = 0 ]; then
     say "  negativo_${label}: fail (era esperado recusar)"
     return 1
   fi
-  # Só conta como recusa de permissão (42501); senha errada ou queda de conexão não provam nada.
-  if ! grep -Eqi 'permission denied|must be owner|42501' <<<"$err"; then
+  # Só conta a recusa do objeto testado; senha errada, queda de conexão ou recusa de outra coisa não provam nada.
+  if ! grep -Eq "ERROR: +${recusa}\b" <<<"$err"; then
     say "  negativo_${label}: fail (falhou por outro motivo, não por permissão)"
     return 1
   fi
@@ -1043,10 +1116,14 @@ DONOS_ERRADOS="$(dc compose-new exec -T backup psql -X -q -tA -v ON_ERROR_STOP=1
 [ "$DONOS_ERRADOS" = 0 ] || PROVA3_OK=0
 say "  donos_inesperados: ${DONOS_ERRADOS}"
 say "  donos_permissoes: finah_app_em_public_drizzle=${OWN_APP_PUB} pgboss_owner=${PGBOSS_OWNER} grants_public=${PUBLIC_GRANTS} grants_extras_app=${APP_EXTRA_GRANTS} grants_extras_audit=${AUDIT_EXTRA_GRANTS}"
-app_sql_must_fail create_table 'create table public._ensaio_f0_proibido (id int)' || PROVA3_OK=0
-app_sql_must_fail drop_transactions 'drop table public.transactions' || PROVA3_OK=0
-app_sql_must_fail update_audit_log 'update public.audit_log set action = action where false' || PROVA3_OK=0
-app_sql_must_fail delete_audit_log 'delete from public.audit_log where false' || PROVA3_OK=0
+app_sql_must_fail create_table 'create table public._ensaio_f0_proibido (id int)' \
+  'permission denied for schema public' || PROVA3_OK=0
+app_sql_must_fail drop_transactions 'drop table public.transactions' \
+  'must be owner of table transactions' || PROVA3_OK=0
+app_sql_must_fail update_audit_log 'update public.audit_log set action = action where false' \
+  'permission denied for table audit_log' || PROVA3_OK=0
+app_sql_must_fail delete_audit_log 'delete from public.audit_log where false' \
+  'permission denied for table audit_log' || PROVA3_OK=0
 [ "$PROVA3_OK" = 1 ] || fail "prova 3 (donos/permissões/recusas) falhou"
 say "prova_3_donos_permissoes: pass"
 
@@ -1057,7 +1134,7 @@ for svc in app worker; do
   cid="$(dc compose-new ps -q "$svc" 2>/dev/null | head -n 1 || true)"
   [ -n "$cid" ] || fail "container $svc não encontrado"
   env_dump="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$cid" 2>/dev/null)"
-  if grep -Fq -- "$ENS_PG_PASS" <<<"$env_dump" || grep -Fq -- "$ENS_PROV_PASS" <<<"$env_dump"; then
+  if grep -Fqf <(printf '%s\n' "$ENS_PG_PASS" "$ENS_PROV_PASS") <<<"$env_dump"; then
     say "  env_${svc}: fail (credencial privilegiada presente)"
     ENV_LEAK=1
   elif ! grep -Eq '^DATABASE_URL=postgres(ql)?://finah_app:' <<<"$env_dump"; then

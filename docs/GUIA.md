@@ -200,7 +200,7 @@ echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) volta-manual-superusuario-travada" >> "$E/h
 ```bash
 cp "$E/compose.previous.yml" /opt/finah/docker-compose.yml &&
   docker tag finah:previous finah:local &&
-  docker compose up -d --no-build --no-deps app worker backup &&
+  docker compose up -d --no-build --no-deps --remove-orphans app worker backup &&
   echo VOLTA-OK || echo VOLTA-FALHOU
 ```
 

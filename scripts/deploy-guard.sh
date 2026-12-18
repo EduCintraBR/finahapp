@@ -4,7 +4,7 @@
 #
 # Uso (o deploy.yml manda este arquivo pelo SSH com `bash -s -- <comando> <APP_DIR> <STATE_DIR>`):
 #   check-branch    <repo_dir>                 no runner: o ramo traz o roles.mjs (senão falha fechada)
-#   check-passwords <APP_DIR>                  senhas do .env: formato, tamanho e distintas
+#   check-passwords <APP_DIR> <STATE_DIR>      senhas como o Compose a publicar as resolve: formato, tamanho e distintas
 #   prepare-state   <APP_DIR> <STATE_DIR>      guarda cópia do Compose ao vivo + hash (antes do envio do código)
 #   start-publish   <APP_DIR> <STATE_DIR>      marca "publicação em andamento" (antes do envio do código)
 #   mark            <APP_DIR> <STATE_DIR>      depois de um deploy bom: grava a marca da fase 0 e fecha a publicação
@@ -29,6 +29,7 @@ LOCK_FILE="rollback-travado"
 PENDING_FILE="publicacao-pendente"
 COPY_FILE="compose.previous.yml"
 HASH_FILE="compose.previous.sha256"
+NEXT_FILE="compose.next.yml"
 HISTORY_FILE="historico.log"
 SWAP_FILE="troca-iniciada"
 MIN_PASSWORD_LENGTH=32
@@ -60,12 +61,6 @@ die() {
   exit 1
 }
 
-# Valor da última atribuição VAR=... do .env (sem aspas e sem CR). Nunca vai para o log.
-env_val() {
-  { grep -E "^[[:space:]]*$2=" "$1" || true; } | tail -n 1 | cut -d= -f2- | tr -d '\r' |
-    sed -E "s/^[[:space:]]+|[[:space:]]+\$//g; s/^(['\"])(.*)\1\$/\2/"
-}
-
 hash_of() { sha256sum "$1" | cut -d' ' -f1; }
 
 history_add() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" >>"$STATE/$HISTORY_FILE"; }
@@ -83,25 +78,54 @@ need_python() {
   command -v python3 >/dev/null 2>&1 || die "python3 ausente no servidor: a conferência do Compose não roda (falha fechada)."
 }
 
-# 0 se, no Compose renderizado de $1, app e worker entram como finah_app. Não imprime nada do Compose:
-# o JSON só passa por um pipe para o python3 (-I: sem sitecustomize nem diretório atual).
+# Compose $1 renderizado com o .env do servidor, em JSON. `docker compose config` mostra as senhas: só vai por pipe.
+render() {
+  # Só DOCKER_HOST e DOCKER_CONTEXT passam (qual Docker usar, o mesmo do ensaio); o resto do ambiente fica limpo.
+  local docker_env=()
+  [ -z "${DOCKER_HOST:-}" ] || docker_env+=("DOCKER_HOST=$DOCKER_HOST")
+  [ -z "${DOCKER_CONTEXT:-}" ] || docker_env+=("DOCKER_CONTEXT=$DOCKER_CONTEXT")
+  env -i PATH="$PATH" HOME="${HOME:-/}" ${docker_env[@]+"${docker_env[@]}"} docker compose ${GUARD_PROJECT:+-p "$GUARD_PROJECT"} --project-directory "$APP" --env-file "$APP/.env" \
+    -f "$1" config --format json 2>/dev/null </dev/null
+}
+
+# 0 se, no Compose renderizado de $1, app e worker só têm credencial do finah_app no banco; 3 se não; outro código se
+# não deu para conferir. Não imprime nada do Compose: o JSON só passa por um pipe para o python3 (-I: sem sitecustomize
+# nem diretório atual).
 compose_usa_finah_app() {
   need_python
   (
     set -o pipefail
-    env -i PATH="$PATH" HOME="${HOME:-/}" docker compose ${GUARD_PROJECT:+-p "$GUARD_PROJECT"} --project-directory "$APP" --env-file "$APP/.env" \
-      -f "$1" config --format json 2>/dev/null </dev/null |
-      python3 -I -c '
+    render "$1" | python3 -I -c '
 import json, sys
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
+
+PROIBIDAS = {"POSTGRES_PASSWORD", "ADMIN_DATABASE_URL", "PROVISIONER_DATABASE_URL", "FINAH_PROVISIONER_DB_PASSWORD",
+             "PGUSER", "PGPASSWORD", "PGPASSFILE", "PGSERVICE", "PGSERVICEFILE"}
+ESQUEMAS = ("postgres", "postgresql")
 try:
     services = json.load(sys.stdin)["services"]
+    segredos = {
+        (services.get(s, {}).get("environment") or {}).get(v)
+        for s, v in (("db", "POSTGRES_PASSWORD"), ("migrate", "FINAH_PROVISIONER_DB_PASSWORD"))
+    } - {None, ""}
     for name in ("app", "worker"):
-        url = services[name]["environment"]["DATABASE_URL"]
-        if urlsplit(url).username != "finah_app":
-            sys.exit(1)
+        env = services.get(name, {}).get("environment") or {}
+        if not env.get("DATABASE_URL"):
+            sys.exit(3)
+        for key, value in env.items():
+            if not value:
+                continue
+            if key in PROIBIDAS or value in segredos:
+                sys.exit(3)
+            if key.endswith("DATABASE_URL") or value.split("://")[0].lower() in ESQUEMAS:
+                url = urlsplit(value)
+                query = parse_qs(url.query)
+                if url.scheme not in ESQUEMAS or url.username != "finah_app" or url.password in segredos:
+                    sys.exit(3)
+                if "user" in query or "password" in query:
+                    sys.exit(3)
 except Exception:
-    sys.exit(1)
+    sys.exit(2)
 ' >/dev/null 2>&1
   )
 }
@@ -115,28 +139,43 @@ cmd_check_branch() {
 }
 
 cmd_check_passwords() {
-  local env_file="$APP/.env" var
-  [ -f "$env_file" ] || die "Arquivo .env não encontrado em $APP."
-  local pg app prov
-  pg="$(env_val "$env_file" POSTGRES_PASSWORD)"
-  app="$(env_val "$env_file" FINAH_APP_DB_PASSWORD)"
-  prov="$(env_val "$env_file" FINAH_PROVISIONER_DB_PASSWORD)"
-  [ -n "$pg" ] || die "Defina POSTGRES_PASSWORD no .env da VPS antes de publicar (ver docs/GUIA.md)."
-  local bad=""
-  for var in FINAH_APP_DB_PASSWORD FINAH_PROVISIONER_DB_PASSWORD; do
-    local val
-    if [ "$var" = FINAH_APP_DB_PASSWORD ]; then val="$app"; else val="$prov"; fi
-    if [ -z "$val" ]; then
-      die "Defina $var no .env da VPS antes de publicar (ver docs/GUIA.md)."
-    fi
-    # Só letras e números (a senha entra sem codificação em URL) e mínimo de $MIN_PASSWORD_LENGTH.
-    if ! printf '%s' "$val" | grep -Eq "^[A-Za-z0-9]{${MIN_PASSWORD_LENGTH},}\$"; then
-      bad="${bad:+$bad, }$var"
-    fi
-  done
-  [ -z "$bad" ] || die "$bad fora do formato exigido (só letras e números, tamanho mínimo; ver docs/GUIA.md). Nada foi alterado."
-  if [ "$pg" = "$app" ] || [ "$pg" = "$prov" ] || [ "$app" = "$prov" ]; then
-    die "As 3 senhas (POSTGRES_PASSWORD, FINAH_APP_DB_PASSWORD, FINAH_PROVISIONER_DB_PASSWORD) precisam ser diferentes entre si. Nada foi alterado."
+  state_ok
+  need_python
+  [ -f "$APP/.env" ] || die "Arquivo .env não encontrado em $APP."
+  # O deploy.yml grava aqui o Compose que vai publicar: as senhas conferidas são as que o migrate dele vai receber.
+  local next="$STATE/$NEXT_FILE" report status=0
+  [ -f "$next" ] || die "Compose a publicar não encontrado na pasta de estado (falha fechada)."
+  report="$(
+    set -o pipefail
+    render "$next" | MIN="$MIN_PASSWORD_LENGTH" python3 -I -c '
+import json, os, re, sys
+
+try:
+    services = json.load(sys.stdin)["services"]
+    migrate = services["migrate"]["environment"]
+    pg = services["db"]["environment"]["POSTGRES_PASSWORD"] or ""
+except Exception:
+    sys.exit(2)
+papeis = ("FINAH_APP_DB_PASSWORD", "FINAH_PROVISIONER_DB_PASSWORD")
+app, prov = (migrate.get(v) or "" for v in papeis)
+for nome, valor in zip(("POSTGRES_PASSWORD",) + papeis, (pg, app, prov)):
+    if not valor:
+        print(f"Defina {nome} no .env da VPS antes de publicar (ver docs/GUIA.md).")
+        sys.exit(1)
+formato = re.compile("[A-Za-z0-9]{%s,}" % os.environ["MIN"])
+ruins = [n for n, v in zip(papeis, (app, prov)) if not formato.fullmatch(v)]
+if ruins:
+    print(", ".join(ruins) + " fora do formato exigido (só letras e números, tamanho mínimo; ver docs/GUIA.md). Nada foi alterado.")
+    sys.exit(1)
+if len({pg, app, prov}) != 3:
+    print("As 3 senhas (POSTGRES_PASSWORD, FINAH_APP_DB_PASSWORD, FINAH_PROVISIONER_DB_PASSWORD) precisam ser diferentes entre si. Nada foi alterado.")
+    sys.exit(1)
+' 2>/dev/null
+  )" || status=$?
+  if [ "$status" != 0 ]; then
+    [ -n "$report" ] ||
+      report="Não consegui ler as senhas pelo Compose: confira no .env POSTGRES_PASSWORD, FINAH_APP_DB_PASSWORD e FINAH_PROVISIONER_DB_PASSWORD (ver docs/GUIA.md). Nada foi alterado."
+    die "$report"
   fi
   echo "Senhas dos papéis: passou."
 }
@@ -155,17 +194,16 @@ cmd_prepare_state() {
   if [ -f "$STATE/$MARK_FILE" ] && ! compose_usa_finah_app "$APP/docker-compose.yml"; then
     die "A marca da fase 0 existe, mas o Compose ao vivo não usa finah_app em app e worker. Deploy recusado."
   fi
-  local tmp="$STATE/.tmp.$$" live_hash copy_hash
+  local tmp="$STATE/.tmp.$$" live_hash
   trap "rm -f '$tmp' '$tmp.sha'" EXIT
   live_hash="$(hash_of "$APP/docker-compose.yml")"
   cp "$APP/docker-compose.yml" "$tmp"
-  copy_hash="$(hash_of "$tmp")"
-  [ "$live_hash" = "$copy_hash" ] || die "A cópia do Compose não bate com o original (hash diferente). Deploy recusado."
-  printf '%s\n' "$copy_hash" >"$tmp.sha"
+  # O hash é o do original: a volta confere a cópia contra ele.
+  printf '%s\n' "$live_hash" >"$tmp.sha"
   mv -f "$tmp" "$STATE/$COPY_FILE"
   mv -f "$tmp.sha" "$STATE/$HASH_FILE"
   history_add "compose-guardado"
-  echo "Compose ao vivo guardado para a volta (hash conferido)."
+  echo "Compose ao vivo guardado para a volta (com o hash do original)."
 }
 
 cmd_start_publish() {
@@ -179,7 +217,14 @@ cmd_start_publish() {
 cmd_mark() {
   state_ok
   need_python
-  if compose_usa_finah_app "$APP/docker-compose.yml"; then
+  local conf=0
+  compose_usa_finah_app "$APP/docker-compose.yml" || conf=$?
+  # Vermelho sem fechar a publicação: o próximo deploy só depois de o Eduardo conferir o servidor.
+  [ "$conf" = 0 ] || [ "$conf" = 3 ] ||
+    die "Não consegui conferir o Compose no ar. A publicação segue marcada como em andamento (ver docs/GUIA.md)."
+  [ "$conf" = 0 ] || [ ! -f "$STATE/$MARK_FILE" ] ||
+    die "A marca da fase 0 existe, mas o Compose no ar não usa só o finah_app em app e worker. A publicação segue marcada como em andamento (ver docs/GUIA.md)."
+  if [ "$conf" = 0 ]; then
     if [ -f "$STATE/$MARK_FILE" ]; then
       echo "Marca da fase 0 já existe."
     else
@@ -242,10 +287,13 @@ cmd_rollback() {
     history_add "volta-em-superusuario-travada"
     echo "::warning::A volta vai devolver um Compose anterior à fase 0. Deploys já travados: só o Eduardo libera."
   fi
-  docker tag "$PREVIOUS" "$IMAGE" </dev/null || die "Não consegui voltar a imagem. Nada foi alterado."
+  local nada="Nada foi alterado."
+  [ "$volta_super" = 0 ] ||
+    nada="Imagem e Compose não mudaram, mas a trava ($LOCK_FILE) já foi gravada: deploys parados até o Eduardo liberar."
+  docker tag "$PREVIOUS" "$IMAGE" </dev/null || die "Não consegui voltar a imagem. $nada"
   if ! mv -f "$staged" "$APP/docker-compose.yml"; then
     [ -z "$current_image" ] || docker tag "$current_image" "$IMAGE" </dev/null || true
-    die "Não consegui voltar o Compose; a imagem foi desfeita. Nada foi alterado."
+    die "Não consegui voltar o Compose; a imagem foi desfeita. $nada"
   fi
   [ "$(hash_of "$APP/docker-compose.yml")" = "$want" ] || die "O Compose restaurado não bate com a cópia guardada."
   history_add "volta-feita"
