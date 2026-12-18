@@ -350,6 +350,7 @@ const DOCKER_STUB = [
   '            mig=13; bm="public.bot_messages 0\\n"; usr="public.users 2\\n"',
   '            if [ "$fase" = compose-new ]; then',
   '              if [ "${STUB_FASE0_0013:-0}" = 1 ]; then mig=14; bm=""; fi',
+  '              if [ "${STUB_BOT_SOME_SEM_0013:-0}" = 1 ]; then bm=""; fi',
   '              if [ "${STUB_BOT_FICA:-0}" = 1 ]; then bm="public.bot_messages 0\\n"; fi',
   '              if [ "${STUB_MIG_PULADA:-0}" = 1 ]; then mig=13; fi',
   '              if [ "${STUB_OUTRA_SOME:-0}" = 1 ]; then usr=""; fi',
@@ -999,10 +1000,22 @@ describe('fluxo completo do ensaio, provas da Cibersecurity e higiene da saída'
     expect(r.stderr).toContain('migrações aplicadas (14) diferem das entradas do diário da fase 0 (13)');
   });
 
+  it('sem a 0013 no diário, bot_messages que some reprova (perda não esperada)', () => {
+    const r = runEnsaio([], { STUB_BOT_SOME_SEM_0013: '1' });
+    expect(r.code).toBe(1);
+    expect(r.stderr).toContain('public.bot_messages sem a 0013 no diário: antes=0 depois=ausente');
+  });
+
+  it('mostra o número de tabelas realmente comparadas', () => {
+    const r = runEnsaio();
+    expect(r.code).toBe(0);
+    expect(r.stdout).toContain('contagens_tabelas: igual (3 tabelas comparadas; fora da comparação:');
+  });
+
   it('reprova bot_messages que muda de contagem sem ser apagada (código sem a 0013)', () => {
     const r = runEnsaio([], { STUB_BOT_MUDA: '1' });
     expect(r.code).toBe(1);
-    expect(r.stderr).toContain('public.bot_messages mudou de 0 para 5 sem ser apagada');
+    expect(r.stderr).toContain('public.bot_messages sem a 0013 no diário: antes=0 depois=5');
   });
 
   it.each([

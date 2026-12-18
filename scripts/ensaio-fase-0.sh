@@ -655,8 +655,9 @@ confere_mudancas_esperadas() {
   bm_depois="$(count_de "$depois" public.bot_messages)"
   if grep -q '"tag": *"0013_' "$NEW_DIR/drizzle/meta/_journal.json"; then
     [ -z "$bm_depois" ] || fail "public.bot_messages deveria ter sido apagada pela migração 0013 (depois=${bm_depois})"
-  elif [ -n "$bm_depois" ] && [ "$bm_depois" != "$bm_antes" ]; then
-    fail "public.bot_messages mudou de ${bm_antes:-ausente} para ${bm_depois} sem ser apagada"
+  elif [ "$bm_depois" != "$bm_antes" ]; then
+    # Sem a 0013 no diário: se existia antes, tem de estar presente e com a mesma contagem (sumir seria perda não esperada).
+    fail "public.bot_messages sem a 0013 no diário: antes=${bm_antes:-ausente} depois=${bm_depois:-ausente}"
   fi
   say "mudancas_esperadas: pass (migracoes=${mig_depois}/${n_diario}, bot_messages linhas_antes=${bm_antes:-ausente} depois=${bm_depois:-ausente})"
 }
@@ -1010,7 +1011,7 @@ HASH_DEPOIS="$(measure_totals_hash compose-new "$CUT_DATE" "$COUNTS_DEPOIS_FILTR
 confere_mudancas_esperadas "$COUNTS_ANTES" "$COUNTS_DEPOIS"
 
 if diff -u "$COUNTS_ANTES_FILTRADO" "$COUNTS_DEPOIS_FILTRADO" >/dev/null 2>&1; then
-  say "contagens_tabelas: igual (${NUM_TABELAS_ANTES} tabelas)"
+  say "contagens_tabelas: igual ($(wc -l < "$COUNTS_ANTES_FILTRADO" | tr -d '[:space:]') tabelas comparadas; fora da comparação: bot_messages e controle de migrações)"
 else
   say "contagens_tabelas: diferente"
   awk '
