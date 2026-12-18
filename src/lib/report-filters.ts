@@ -2,7 +2,7 @@ import type { ReportFilters } from '@/db/queries/reports';
 import { beneficiaryFilter, type People, personFilter } from '@/domain/people';
 import { ACCOUNT_PAYMENT_METHODS } from '@/lib/labels';
 
-type SearchParams = Record<string, string | string[] | undefined>;
+export type SearchParams = Record<string, string | string[] | undefined>;
 
 export const str = (v: string | string[] | undefined) => (typeof v === 'string' && v !== '' ? v : undefined);
 export const uuidParam = (v: string | undefined) => (v && /^[0-9a-f-]{36}$/i.test(v) ? v : undefined);

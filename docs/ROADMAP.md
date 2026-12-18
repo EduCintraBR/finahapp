@@ -214,6 +214,6 @@ Pedido do usuário (25/11/2026): ao tocar no "Previsto no fim do mês", ver o c�
 ## Depois da v1 (backlog)
 
 - Migração para o NAS (Tailscale)
-- Exportação CSV dos relatórios
+- Exportação CSV dos relatórios (EDU-30: evolução de 12 meses, gasto por categoria e lançamentos do mês)
 - Casa: leitura de código de barras pela câmera (cadastro e baixa)
 - Casa: autonomia do estoque (ex.: quantos dias a água dura para 2 pessoas)
