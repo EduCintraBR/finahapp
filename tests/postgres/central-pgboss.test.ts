@@ -69,16 +69,22 @@ async function runQueueOnce(): Promise<void> {
   expect(errors).toEqual([]);
 }
 
-/** Donos e permissões gravados de tudo que existe em `pgboss`, mais os privilégios padrão do banco. */
+/**
+ * Donos e permissões de tudo que existe em `pgboss`, mais os privilégios padrão do banco. Permissão nula vale o padrão do
+ * Postgres: o primeiro REVOKE só a escreve por extenso, sem mudar quem tem acesso.
+ */
 async function queueSnapshot(sql: postgres.Sql): Promise<string[]> {
   const rows = await sql<{ entry: string }[]>`
-    SELECT format('schema %s %s %s', n.nspname, pg_get_userbyid(n.nspowner), n.nspacl) AS entry
+    SELECT format('schema %s %s %s', n.nspname, pg_get_userbyid(n.nspowner),
+                  COALESCE(n.nspacl, acldefault('n', n.nspowner))) AS entry
       FROM pg_namespace n WHERE n.nspname = 'pgboss'
     UNION ALL
-    SELECT format('class %s %s %s', c.relname, pg_get_userbyid(c.relowner), c.relacl)
+    SELECT format('class %s %s %s', c.relname, pg_get_userbyid(c.relowner),
+                  COALESCE(c.relacl, acldefault(CASE c.relkind WHEN 'S' THEN 's'::"char" ELSE 'r'::"char" END, c.relowner)))
       FROM pg_class c WHERE c.relnamespace = to_regnamespace('pgboss')
     UNION ALL
-    SELECT format('proc %s %s %s', p.oid::regprocedure, pg_get_userbyid(p.proowner), p.proacl)
+    SELECT format('proc %s %s %s', p.oid::regprocedure, pg_get_userbyid(p.proowner),
+                  COALESCE(p.proacl, acldefault('f', p.proowner)))
       FROM pg_proc p WHERE p.pronamespace = to_regnamespace('pgboss')
     UNION ALL
     SELECT format('default %s %s %s %s', pg_get_userbyid(d.defaclrole), d.defaclnamespace, d.defaclobjtype, d.defaclacl)

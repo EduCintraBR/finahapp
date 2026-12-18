@@ -111,7 +111,8 @@ describe('worker em bancos reais: versão do esquema (EDU-85)', () => {
       await createRestrictedDatabase(admin, db);
       await withDb(db, (sql) => applyRoles(sql, { appPassword: APP_PASS, provisionerPassword: PROV_PASS }));
     }
-    const provisionerUrl = urlFor('postgres', ROLES.provisioner, PROV_PASS);
+    // Como no deploy, pelo banco da Família: o `prepare` fecha o `postgres` para quem não é superusuário.
+    const provisionerUrl = urlFor(ACTIVE, ROLES.provisioner, PROV_PASS);
     await runCentralStep('prepare', urlFor('postgres'), { dbName: CENTRAL });
     await runCentralStep('migrate', provisionerUrl, { dbName: CENTRAL });
     await runCentralStep('grants', urlFor('postgres'), { dbName: CENTRAL });
