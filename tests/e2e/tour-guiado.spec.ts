@@ -3,7 +3,7 @@
  * tour até a 4ª, Esc pula; tocar fora não faz nada; a 200% de texto os botões quebram linha. Com o usuário do seed (já viu) o tour só abre por Ajustes, "Ver o
  * tour de novo", que não grava nada. O início automático e o "visto" (EDU-162) usam a Família nova da EDU-106.
  */
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Locator, type Page, test } from '@playwright/test';
 import { e2eEnv } from './env';
 import { waitHydrated } from './forms';
 import { login } from './login';
@@ -16,6 +16,17 @@ async function openTour(page: Page) {
   const card = page.getByTestId('tour-card');
   await expect(card.getByRole('heading', { name: 'Saldo e mês' })).toBeVisible();
   return card;
+}
+
+/** Linhas do texto da parada à vista dentro da rolagem do cartão. */
+async function visibleTextLines(card: Locator) {
+  return card.getByText(/^Aqui ficam o saldo da conta/).evaluate((p) => {
+    const scroller = p.parentElement!.parentElement!.getBoundingClientRect();
+    const bottom = Math.min(scroller.bottom, window.innerHeight);
+    return (
+      (bottom - p.getBoundingClientRect().top) / Number(getComputedStyle(p).lineHeight.replace('px', ''))
+    );
+  });
 }
 
 test.describe('usuário que já viu', () => {
@@ -110,49 +121,38 @@ test.describe('usuário que já viu', () => {
     await expect(card.getByRole('button', { name: 'Próximo' })).toBeInViewport({ ratio: 1 });
   });
 
-  test('texto a 200%: os botões quebram linha e Próximo fica inteiro na tela em todas as paradas', async ({
+  test('texto a 200%: os botões quebram linha e ficam inteiros na tela em todas as paradas', async ({
     page,
   }) => {
     const card = await openTour(page);
     await page.addStyleTag({ content: 'html { font-size: 200% }' });
     const next = card.getByRole('button', { name: 'Próximo' });
-    // parada 1: o cartão sobe por cima do saldo e mostra o texto; Próximo está no cartão (que rola se preciso)
-    await expect(card.getByText(/^Aqui ficam o saldo da conta/)).toBeInViewport();
-    await next.scrollIntoViewIfNeeded();
-    await expect(next).toBeInViewport({ ratio: 1 });
-    await next.click();
-    // paradas 2 a 4: três botões, que quebram linha dentro do cartão
-    for (const title of ['Novo lançamento', 'Lançamentos', 'Relatórios']) {
+    // parada 1: o cartão sobe por cima do saldo; pelo menos duas linhas do texto ficam à vista
+    await expect(async () => expect(await visibleTextLines(card)).toBeGreaterThanOrEqual(2)).toPass();
+    // os botões ficam fora da rolagem do texto: sempre inteiros na tela, sem rolar nada
+    for (const title of ['Saldo e mês', 'Novo lançamento', 'Lançamentos', 'Relatórios']) {
       await expect(card.getByRole('heading', { name: title })).toBeVisible();
       await expect(next).toBeInViewport({ ratio: 1 });
-      await expect(card.getByRole('button', { name: 'Voltar' })).toBeInViewport({ ratio: 1 });
+      if (title !== 'Saldo e mês') {
+        await expect(card.getByRole('button', { name: 'Voltar' })).toBeInViewport({ ratio: 1 });
+      }
       await next.click();
     }
     await expect(card.getByRole('heading', { name: 'Mais' })).toBeVisible();
     await expect(card.getByRole('button', { name: 'Concluir' })).toBeInViewport({ ratio: 1 });
   });
 
-  test('texto a 200% em tela baixa (375x560): a parada 1 mostra o texto e Próximo é alcançável', async ({
+  test('texto a 200% em tela baixa (375x560): Próximo à vista e o texto da parada 1 rola acima dele', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 375, height: 560 });
     const card = await openTour(page);
     await page.addStyleTag({ content: 'html { font-size: 200% }' });
-    const text = card.getByText(/^Aqui ficam o saldo da conta/);
-    // pelo menos duas linhas do texto à vista dentro do cartão (o resto rola)
-    await expect(async () => {
-      const [shown, line] = await text.evaluate((p) => {
-        const box = p.closest('[data-testid="tour-card"]')!.getBoundingClientRect();
-        const bottom = Math.min(box.bottom, window.innerHeight);
-        return [
-          bottom - p.getBoundingClientRect().top,
-          Number(getComputedStyle(p).lineHeight.replace('px', '')),
-        ];
-      });
-      expect(shown).toBeGreaterThanOrEqual(2 * line);
-    }).toPass();
     const next = card.getByRole('button', { name: 'Próximo' });
-    await next.scrollIntoViewIfNeeded();
+    await expect(next).toBeInViewport({ ratio: 1 });
+    const text = card.getByText(/^Aqui ficam o saldo da conta/);
+    await text.scrollIntoViewIfNeeded();
+    await expect(text).toBeInViewport();
     await expect(next).toBeInViewport({ ratio: 1 });
     await next.click();
     await expect(card.getByRole('heading', { name: 'Novo lançamento' })).toBeVisible();
