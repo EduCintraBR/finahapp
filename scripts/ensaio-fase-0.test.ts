@@ -347,10 +347,11 @@ const DOCKER_STUB = [
   '            if [ "$fase" = compose-new ] && [ "${STUB_COUNT_MISMATCH:-0}" = 1 ]; then tx=999; fi',
   '            if [ "${STUB_P6_COUNT_MISMATCH:-0}" = 1 ] && [ -f "$STUB_TMP/p6" ]; then tx=43; fi',
   '            if [ "${STUB_P6_AUDIT_DROP:-0}" = 1 ] && [ -f "$STUB_TMP/p6" ]; then audit=3; fi',
-  '            mig=13; bm="public.bot_messages 0\\n"; usr="public.users 2\\n"',
+  '            mig=13; bm="public.bot_messages ${STUB_BOT_LINHAS:-0}\\n"; usr="public.users 2\\n"',
   '            if [ "$fase" = compose-new ]; then',
   '              if [ "${STUB_FASE0_0013:-0}" = 1 ]; then mig=14; bm=""; fi',
-  '              if [ "${STUB_BOT_FICA:-0}" = 1 ]; then bm="public.bot_messages 0\\n"; fi',
+  '              if [ "${STUB_BOT_FICA:-0}" = 1 ]; then bm="public.bot_messages ${STUB_BOT_LINHAS:-0}\\n"; fi',
+  '              if [ "${STUB_BOT_SOME:-0}" = 1 ]; then bm=""; fi',
   '              if [ "${STUB_MIG_PULADA:-0}" = 1 ]; then mig=13; fi',
   '              if [ "${STUB_OUTRA_SOME:-0}" = 1 ]; then usr=""; fi',
   '              if [ "${STUB_BOT_MUDA:-0}" = 1 ]; then bm="public.bot_messages 5\\n"; fi',
@@ -953,27 +954,37 @@ describe('fluxo completo do ensaio, provas da Cibersecurity e higiene da saída'
 
   it('aceita as duas mudanças da migração 0013: bot_messages some e o controle de migrações cresce', () => {
     escreveDiario(14);
-    const r = runEnsaio([], { STUB_FASE0_0013: '1' });
+    const r = runEnsaio([], { STUB_FASE0_0013: '1', STUB_BOT_LINHAS: '37' });
     expect(r.code).toBe(0);
+    expect(r.stdout).toContain('bot_messages: linhas_antes=37 linhas_depois=ausente');
     expect(r.stdout).toContain(
-      'mudancas_esperadas: pass (migracoes=14/14, bot_messages linhas_antes=0 depois=ausente)',
+      'mudancas_esperadas: pass (migracoes=14/14, bot_messages linhas_antes=37 depois=ausente)',
     );
-    expect(r.stdout).toContain('contagens_tabelas: igual');
+    expect(r.stdout).toContain('contagens_tabelas: igual (3 tabelas)');
     expect(r.stdout).toContain('hash_totais: igual');
   });
 
   it('continua passando com código sem a 0013 (bot_messages igual, mesma contagem de migrações)', () => {
-    const r = runEnsaio();
+    const r = runEnsaio([], { STUB_BOT_LINHAS: '37' });
     expect(r.code).toBe(0);
     expect(r.stdout).toContain(
-      'mudancas_esperadas: pass (migracoes=13/13, bot_messages linhas_antes=0 depois=0)',
+      'mudancas_esperadas: pass (migracoes=13/13, bot_messages linhas_antes=37 depois=37)',
     );
+    expect(r.stdout).toContain('contagens_tabelas: igual (3 tabelas)');
+  });
+
+  it('sem a 0013 no diário, bot_messages que some reprova', () => {
+    const r = runEnsaio([], { STUB_BOT_SOME: '1', STUB_BOT_LINHAS: '37' });
+    expect(r.code).toBe(1);
+    expect(r.stdout).toContain('bot_messages: linhas_antes=37 linhas_depois=ausente');
+    expect(r.stderr).toContain('public.bot_messages sumiu sem a migração 0013 no diário (linhas_antes=37)');
   });
 
   it('com a 0013 no diário, bot_messages ainda presente reprova', () => {
     escreveDiario(14);
-    const r = runEnsaio([], { STUB_FASE0_0013: '1', STUB_BOT_FICA: '1' });
+    const r = runEnsaio([], { STUB_FASE0_0013: '1', STUB_BOT_FICA: '1', STUB_BOT_LINHAS: '37' });
     expect(r.code).toBe(1);
+    expect(r.stdout).toContain('bot_messages: linhas_antes=37 linhas_depois=37');
     expect(r.stderr).toContain('public.bot_messages deveria ter sido apagada pela migração 0013');
   });
 
@@ -988,8 +999,9 @@ describe('fluxo completo do ensaio, provas da Cibersecurity e higiene da saída'
 
   it('reprova migração que o migrator pulou (linhas menos que as entradas do diário)', () => {
     escreveDiario(14);
-    const r = runEnsaio([], { STUB_MIG_PULADA: '1' });
+    const r = runEnsaio([], { STUB_MIG_PULADA: '1', STUB_BOT_LINHAS: '37' });
     expect(r.code).toBe(1);
+    expect(r.stdout).toContain('bot_messages: linhas_antes=37 linhas_depois=37');
     expect(r.stderr).toContain('migrações aplicadas (13) diferem das entradas do diário da fase 0 (14)');
   });
 
