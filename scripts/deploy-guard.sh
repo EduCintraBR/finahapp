@@ -10,6 +10,12 @@
 #   mark            <APP_DIR> <STATE_DIR>      depois de um deploy bom: grava a marca da fase 0 e fecha a publicação
 #   rollback        <APP_DIR> <STATE_DIR>      volta imagem + Compose guardados, ou recusa e deixa tudo como está
 #
+# A volta só sobe serviços se o publicar.sh chegou a trocá-los (marca `troca-iniciada`), sem o migrate e com
+# --no-deps (EDU-151). Antes da troca, voltam só a etiqueta da imagem e o Compose: nenhum contêiner é tocado.
+#
+# Modo ensaio: GUARD_ENSAIO, GUARD_PROJECT, GUARD_IMAGE e GUARD_PREVIOUS_IMAGE. Exige projeto de ensaio e
+# etiquetas próprias, fora das pastas da produção, e recusa antes de qualquer comando docker.
+#
 # O log do Actions é público: este script NUNCA imprime valor de senha, tamanho de senha nem o Compose renderizado
 # (`docker compose config` mostra as senhas). Só passou/falhou e o nome da variável.
 #
@@ -24,7 +30,30 @@ PENDING_FILE="publicacao-pendente"
 COPY_FILE="compose.previous.yml"
 HASH_FILE="compose.previous.sha256"
 HISTORY_FILE="historico.log"
+SWAP_FILE="troca-iniciada"
 MIN_PASSWORD_LENGTH=32
+# Projeto e etiquetas da imagem. Só o ensaio da fase 0 troca, para nunca tocar na produção (ver ensaio_ok).
+IMAGE="${GUARD_IMAGE:-finah:local}"
+PREVIOUS="${GUARD_PREVIOUS_IMAGE:-finah:previous}"
+
+dc() { docker compose ${GUARD_PROJECT:+-p "$GUARD_PROJECT"} "$@"; }
+
+# Sem nenhuma GUARD_*, é o deploy de verdade. Com qualquer uma, só passa um ensaio completo.
+ensaio_ok() {
+  [ -n "${GUARD_ENSAIO:-}${GUARD_PROJECT:-}${GUARD_IMAGE:-}${GUARD_PREVIOUS_IMAGE:-}" ] || return 0
+  local project="${GUARD_PROJECT:-}" dir
+  [[ "$project" =~ ^[a-z0-9][a-z0-9_-]*$ ]] && [[ "$project" == *ensaio* ]] ||
+    die "Ensaio recusado: GUARD_PROJECT ausente ou sem 'ensaio' no nome."
+  [[ "${GUARD_IMAGE:-}" == "$project"-* ]] && [[ "${GUARD_PREVIOUS_IMAGE:-}" == "$project"-* ]] ||
+    die "Ensaio recusado: GUARD_IMAGE e GUARD_PREVIOUS_IMAGE precisam começar com o nome do projeto do ensaio."
+  for dir in "$@"; do
+    # sem realpath a conferência falha fechada
+    dir="$(realpath -m -- "$dir")" && [ -n "$dir" ] || die "Ensaio recusado: pasta da produção ou da dev."
+    case "$dir/" in
+      /opt/finah/* | /opt/finah-dev/* | /var/lib/finah-deploy/*) die "Ensaio recusado: pasta da produção ou da dev." ;;
+    esac
+  done
+}
 
 die() {
   echo "::error::$*"
@@ -60,7 +89,7 @@ compose_usa_finah_app() {
   need_python
   (
     set -o pipefail
-    env -i PATH="$PATH" HOME="${HOME:-/}" docker compose --project-directory "$APP" --env-file "$APP/.env" \
+    env -i PATH="$PATH" HOME="${HOME:-/}" docker compose ${GUARD_PROJECT:+-p "$GUARD_PROJECT"} --project-directory "$APP" --env-file "$APP/.env" \
       -f "$1" config --format json 2>/dev/null </dev/null |
       python3 -I -c '
 import json, sys
@@ -141,6 +170,7 @@ cmd_prepare_state() {
 
 cmd_start_publish() {
   state_ok
+  rm -f "$STATE/$SWAP_FILE"
   date -u +%Y-%m-%dT%H:%M:%SZ >"$STATE/$PENDING_FILE"
   history_add "publicacao-iniciada"
   echo "Publicação marcada como em andamento."
@@ -163,6 +193,24 @@ cmd_mark() {
   rm -f "$STATE/$PENDING_FILE"
 }
 
+# Sobe a versão que voltou, como o publicar.sh: lista explícita sem o migrate (o banco só anda para frente).
+volta_up() {
+  local list s app=0 worker=0 services=()
+  list="$(cd "$APP" && dc config --services </dev/null)" || return 1
+  while IFS= read -r s; do
+    case "$s" in
+      '' | migrate) ;;
+      *)
+        services+=("$s")
+        [ "$s" != app ] || app=1
+        [ "$s" != worker ] || worker=1
+        ;;
+    esac
+  done <<<"$list"
+  [ "$app$worker" = 11 ] || return 1
+  (cd "$APP" && dc up -d --no-build --no-deps --remove-orphans "${services[@]}" </dev/null)
+}
+
 cmd_rollback() {
   state_ok
   local copy="$STATE/$COPY_FILE" want got
@@ -170,7 +218,7 @@ cmd_rollback() {
   want="$(cut -d' ' -f1 <"$STATE/$HASH_FILE")"
   got="$(hash_of "$copy")"
   [ "$want" = "$got" ] || die "A cópia guardada do Compose não bate com o hash. Volta recusada, nada foi alterado."
-  docker image inspect finah:previous >/dev/null 2>&1 </dev/null || die "Sem imagem anterior para restaurar. Volta recusada, nada foi alterado."
+  docker image inspect "$PREVIOUS" >/dev/null 2>&1 </dev/null || die "Sem imagem anterior para restaurar. Volta recusada, nada foi alterado."
   need_python
   local volta_super=0
   if ! compose_usa_finah_app "$copy"; then
@@ -187,22 +235,27 @@ cmd_rollback() {
   trap "rm -f '$staged'" EXIT
   cp "$copy" "$staged"
   [ "$(hash_of "$staged")" = "$want" ] || die "A cópia do Compose mudou ao ser preparada. Volta recusada, nada foi alterado."
-  current_image="$(docker image inspect -f '{{.Id}}' finah:local 2>/dev/null </dev/null || true)"
+  current_image="$(docker image inspect -f '{{.Id}}' "$IMAGE" 2>/dev/null </dev/null || true)"
   # A trava vem antes de qualquer alteração: se um passo daqui em diante falhar, ela já existe.
   if [ "$volta_super" = 1 ]; then
     date -u +%Y-%m-%dT%H:%M:%SZ >"$STATE/$LOCK_FILE"
     history_add "volta-em-superusuario-travada"
     echo "::warning::A volta vai devolver um Compose anterior à fase 0. Deploys já travados: só o Eduardo libera."
   fi
-  docker tag finah:previous finah:local </dev/null || die "Não consegui voltar a imagem. Nada foi alterado."
+  docker tag "$PREVIOUS" "$IMAGE" </dev/null || die "Não consegui voltar a imagem. Nada foi alterado."
   if ! mv -f "$staged" "$APP/docker-compose.yml"; then
-    [ -z "$current_image" ] || docker tag "$current_image" finah:local || true
+    [ -z "$current_image" ] || docker tag "$current_image" "$IMAGE" </dev/null || true
     die "Não consegui voltar o Compose; a imagem foi desfeita. Nada foi alterado."
   fi
   [ "$(hash_of "$APP/docker-compose.yml")" = "$want" ] || die "O Compose restaurado não bate com a cópia guardada."
   history_add "volta-feita"
   local up=0
-  (cd "$APP" && docker compose up -d --no-build </dev/null) || up=$?
+  if [ -f "$STATE/$SWAP_FILE" ]; then
+    volta_up || up=$?
+  else
+    history_add "volta-sem-troca"
+    echo "Os serviços não chegaram a ser trocados: voltaram só a etiqueta da imagem e o Compose, sem tocar nos contêineres."
+  fi
   if [ "$up" = 0 ]; then
     rm -f "$STATE/$PENDING_FILE"
   else
@@ -230,6 +283,7 @@ case "$command" in
     APP="${2:?APP_DIR}"
     STATE="${3:-}"
     [ "$command" = check-passwords ] || [ -n "$STATE" ] || die "STATE_DIR ausente."
+    ensaio_ok "$APP" ${STATE:+"$STATE"}
     "cmd_${command//-/_}"
     ;;
   *)
