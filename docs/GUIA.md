@@ -306,7 +306,7 @@ Para usar a imagem publicada pelo workflow `Imagem` (amd64 + arm64): `FINAH_IMAG
 
 Cada execução grava o resultado em `/ops-status/backup/backup-status.json` (volume `ops_status`), que o app expõe em `GET /api/health/ops` para a monitoria. Alertas de backup falho, worker parado e app fora do ar: [MONITORAMENTO.md](MONITORAMENTO.md).
 
-O serviço `backup` roda `pg_dump` todo dia às 03:00 (America/Sao_Paulo) em `./backups/daily`, copia o de domingo para `./backups/weekly` e mantém 14 diários + 8 semanais (ajustável no `.env`).
+O serviço `backup` roda `pg_dump` todo dia às 03:00 (America/Sao_Paulo) em `./backups/daily` para o banco central (`finah_central`, quando existir) e cada Família (`finah` e as registradas em `households`), copia o de domingo para `./backups/weekly` e mantém 14 diários + 8 semanais por banco (ajustável no `.env`).
 Cópia off-site opcional: coloque um `rclone.conf` em `docker/backup/rclone/` e defina `RCLONE_REMOTE` (ex.: `b2:finah-backups`). A cópia é um `rclone copy`: um disco local vazio nunca apaga o que já está na nuvem.
 
 **A cópia off-site sai cifrada** (age) para a chave pública `BACKUP_AGE_RECIPIENT` do `.env`: o Drive só guarda arquivos `.dump.age`, ilegíveis sem a chave privada (`AGE-SECRET-KEY-...`), que fica **só com você** (gerenciador de senhas + cópia offline), nunca na VPS. Com `RCLONE_REMOTE` e sem a chave pública, o backup não envia nada (falha avisando). Os dumps locais da VPS (`./backups/daily`) ficam sem cifra, para restaurar rápido.
@@ -361,14 +361,16 @@ O ensaio da VPS não prova que a cópia do Drive abre com a sua chave. A cada 3 
 
 ### Restaurar
 
-O `restore.sh` nunca toca no banco em uso. **Restaurar de verdade** (desastre):
+O `restore.sh` nunca toca em nenhum banco em uso (Família ou `finah_central`). Para testar o último backup do central num banco novo: `docker compose exec backup restore.sh latest:finah_central finah_central_restore`. O banco que ele cria (e o do ensaio) nasce do `template0` e fechado para `PUBLIC`; o nome do destino aceita só letras minúsculas, números e `_`. **Restaurar de verdade** (desastre; o `up -d` do fim roda o `migrate`, que libera o app no banco novo):
 
 ```bash
 docker compose stop app worker
-docker compose exec backup psql -d postgres -c 'drop database finah' -c 'create database finah'
+docker compose exec backup psql -d postgres -v ON_ERROR_STOP=1 -c 'drop database finah' -c 'create database finah template template0' -c 'revoke all on database finah from public'
 docker compose exec backup pg_restore --no-owner --no-privileges --exit-on-error -d finah /backups/daily/<arquivo>.dump
 docker compose up -d
 ```
+
+Em desastre total com o banco central ativo (fase 1), restaure primeiro o `finah_central` com o mesmo padrão (trocando `finah` por `finah_central` e o dump correspondente), depois cada banco de Família, e só então rode `docker compose up -d` para o `migrate` reaplicar papéis e conferências.
 
 ## Estrutura
 

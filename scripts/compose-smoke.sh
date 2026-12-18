@@ -232,11 +232,27 @@ done
 grep -q -- "$marker" <<<"$dblog" && fail "o log do banco deveria estar no formato enxuto (o marcador apareceu)"
 echo "✓ log do banco enxuto: só a regra recusada (terse)"
 
-step "Backup e restore num banco limpo"
+step "Backup e restore num banco limpo (Família 1 e central)"
+docker compose exec -T backup psql -d finah_central -v ON_ERROR_STOP=1 -qc \
+  "insert into households (db_name, status) values ('$PG_DB', 'active') on conflict (db_name) do nothing"
 docker compose exec -T backup backup.sh
+docker compose exec -T backup sh -c 'ls -1 /backups/daily/finah_central-*.dump >/dev/null && ls -1 /backups/daily/finah_central-*.retrato >/dev/null' \
+  || fail "backup.sh não gerou dump e retrato do finah_central"
 docker compose exec -T backup restore.sh latest finah_restore_check
-docker compose exec -T backup psql -d postgres -qc 'drop database finah_restore_check'
-echo "✓ backup restaurado com as mesmas contagens"
+docker compose exec -T backup restore.sh latest:finah_central finah_central_restore_check
+fechado() { # fechado <banco>: PUBLIC não entra nem cria temporária
+  [ "$(docker compose exec -T backup psql -d postgres -tAc "select has_database_privilege('public', '$1', 'CONNECT') or has_database_privilege('public', '$1', 'TEMPORARY')")" = f ] \
+    || fail "o banco $1 ficou aberto para PUBLIC"
+}
+fechado finah_restore_check
+fechado finah_central_restore_check
+central_hh="$(docker compose exec -T backup psql -d finah_central_restore_check -tAc 'select count(*) from households')"
+[ "$central_hh" = 1 ] || fail "households não voltou no restore do finah_central (esperado 1, veio: $central_hh)"
+for alvo in postgres template1 finah_central 'Nome-Errado' 'x" y'; do
+  docker compose exec -T backup restore.sh latest "$alvo" >/dev/null 2>&1 && fail "o restore aceitou o destino '$alvo'"
+done
+docker compose exec -T backup psql -d postgres -qc 'drop database finah_restore_check' -qc 'drop database finah_central_restore_check'
+echo "✓ backup da Família 1 e do finah_central restaurados com as mesmas contagens e fechados para PUBLIC"
 
 step "Status do backup para a monitoria (volume ops_status)"
 status="$(docker compose exec -T app cat /ops-status/backup/backup-status.json)" || fail "app não lê /ops-status/backup/backup-status.json"
@@ -268,9 +284,12 @@ docker compose exec -T backup grep -q 'ensaio.sh' /etc/crontabs/root || fail "o 
 sql "insert into bank_accounts (name, opening_balance_cents, opening_balance_date) values ('Conta do ensaio', 987654321, '2026-01-01')"
 docker compose exec -T backup backup.sh
 dump="$(docker compose exec -T backup sh -c 'ls -1t /backups/daily/finah-*.dump | head -n 1')"
+central_dump="$(docker compose exec -T backup sh -c 'ls -1t /backups/daily/finah_central-*.dump | head -n 1')"
+[ -n "$central_dump" ] || fail "nenhum dump do finah_central encontrado para o ensaio"
 sql "update bank_accounts set opening_balance_cents = 987654326 where name = 'Conta do ensaio'" # depois do backup
 saida="$(ensaio)" || fail "o ensaio de um backup bom deveria passar: $saida"
 echo "$saida"
+grep -q 'finah_central tabelas: [1-9][0-9]* conferidas, passou' <<<"$saida" || fail "o ensaio deveria conferir as tabelas do finah_central"
 grep -q 'saldos: [1-9][0-9]* conferidos, passou' <<<"$saida" || fail "o ensaio deveria conferir saldos"
 grep -q 98765432 <<<"$saida" && fail "o log do ensaio mostrou saldo"
 sem_banco
@@ -279,13 +298,15 @@ grep -Eq '^\{"status":"ok","timestamp":[0-9]+\}$' <<<"$status" || fail "restore-
 r="$(ops_health "$OPS_HEALTH_TOKEN")"
 grep -q '"restore":{"ok":true,"status":"ok"' <<<"$r" || fail "a monitoria deveria ver o ensaio ok: $r"
 
-# Arquivos ruins, cada um ao lado do retrato bom.
+# Arquivos ruins, cada um ao lado do retrato bom (Família 1 e central).
 docker compose exec -T backup sh -ec "
   mkdir -p /tmp/ruins
   for n in corrompido semtabela saldo; do cp '${dump%.dump}.retrato' /tmp/ruins/\$n.retrato; done
+  cp '${central_dump%.dump}.retrato' /tmp/ruins/central_semtabela.retrato
   head -c 4000 '$dump' > /tmp/ruins/corrompido.dump
   pg_dump -Fc --exclude-table=public.audit_log -f /tmp/ruins/semtabela.dump
   pg_dump -Fc -f /tmp/ruins/saldo.dump
+  pg_dump -d finah_central -Fc --exclude-table=public.admin_audit -f /tmp/ruins/central_semtabela.dump
 "
 falha() { # falha <arquivo> <trecho esperado no log>
   saida="$(ensaio "$1")" && fail "o ensaio de $1 deveria falhar: $saida"
@@ -296,6 +317,7 @@ falha() { # falha <arquivo> <trecho esperado no log>
 falha /tmp/ruins/corrompido.dump 'não restaurou'
 falha /tmp/ruins/semtabela.dump 'public.audit_log: .*tabela ausente'
 falha /tmp/ruins/saldo.dump 'saldos: .* 1 diferentes'
+falha /tmp/ruins/central_semtabela.dump 'public.admin_audit: .*tabela ausente'
 r="$(ops_health "$OPS_HEALTH_TOKEN")"
 [ "${r%% *}" = 503 ] || fail "ensaio com falha deveria dar 503: $r"
 grep -q '"restore":{"ok":false,"status":"failed"' <<<"$r" || fail "a monitoria deveria ver o ensaio com falha: $r"
@@ -317,20 +339,27 @@ docker compose exec -T backup sh -c 'umask 077; age-keygen -o /tmp/chave-teste 2
 key="$(docker compose exec -T backup age-keygen -y /tmp/chave-teste)"
 offsite_backup() { docker compose exec -T -e BACKUP_AGE_RECIPIENT="$key" -e RCLONE_REMOTE="$1" backup backup.sh; }
 offsite_backup /tmp/offsite-smoke || fail "o backup com cópia off-site deveria terminar bem"
-enc="$(docker compose exec -T backup sh -c 'ls /tmp/offsite-smoke/daily/finah-*.dump.age')" || fail "a cópia cifrada não chegou ao destino"
+enc="$(docker compose exec -T backup sh -c 'ls -1t /tmp/offsite-smoke/daily/finah-*.dump.age | head -n 1')" || fail "a cópia cifrada não chegou ao destino"
+enc_central="$(docker compose exec -T backup sh -c 'ls -1t /tmp/offsite-smoke/daily/finah_central-*.dump.age | head -n 1')" || fail "a cópia cifrada do finah_central não chegou ao destino"
 
-# Restaura o arquivo que chegou ao destino, com o mesmo restore.sh do uso real.
+# Restaura os arquivos que chegaram ao destino, com o mesmo restore.sh do uso real.
 restore_cifrado() { docker compose exec -T -e AGE_IDENTITY="$1" backup restore.sh "$enc" finah_restore_cifrado; }
 saida="$(restore_cifrado /tmp/chave-errada 2>&1)" && fail "a cópia cifrada abriu com a chave errada"
 echo "$saida" | grep -q 'no identity matched' || fail "com a chave errada o restore falhou por outro motivo: $saida"
 bancos="$(docker compose exec -T backup psql -d postgres -tAc "select count(*) from pg_database where datname = 'finah_restore_cifrado'")"
 [ "$bancos" = 0 ] || fail "com a chave errada nenhum banco deveria ser criado"
 restore_cifrado /tmp/chave-teste || fail "a cópia cifrada não restaurou com as mesmas contagens"
+fechado finah_restore_cifrado
 usuarios="$(docker compose exec -T backup psql -d finah_restore_cifrado -tAc 'select count(*) from users')"
 [ "$usuarios" = 2 ] || fail "os dados do seed não voltaram da cópia cifrada"
-docker compose exec -T backup psql -d postgres -qc 'drop database finah_restore_cifrado'
+docker compose exec -T -e AGE_IDENTITY=/tmp/chave-teste backup restore.sh "$enc_central" finah_central_restore_cifrado \
+  || fail "a cópia cifrada do finah_central não restaurou com as mesmas contagens"
+fechado finah_central_restore_cifrado
+central_hh="$(docker compose exec -T backup psql -d finah_central_restore_cifrado -tAc 'select count(*) from households')"
+[ "$central_hh" = 1 ] || fail "households não voltou da cópia cifrada do finah_central (esperado 1, veio: $central_hh)"
+docker compose exec -T backup psql -d postgres -qc 'drop database finah_restore_cifrado' -qc 'drop database finah_central_restore_cifrado'
 docker compose exec -T backup rm -f /tmp/chave-teste /tmp/chave-errada
-echo "✓ cópia cifrada restaurada com as mesmas contagens; chave errada não abre"
+echo "✓ cópias cifradas da Família 1 e do finah_central restauradas com as mesmas contagens; chave errada não abre"
 
 code=0; offsite_backup remoto-inexistente:backups || code=$?
 [ "$code" = 75 ] || fail "falha só no envio deveria sair com 75 (o deploy depende disso): $code"
