@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { ESLint } from 'eslint';
 import { describe, expect, it } from 'vitest';
 import {
+  DB_FACTORY_FILES,
   DIRECT_DB_CLIENT_FILES,
   DIRECT_DB_DRIVER_FILES,
   FINANCE_FILES,
@@ -24,6 +25,7 @@ const LAYER_RULES = [
   '@typescript-eslint/no-restricted-imports',
   'finah/no-dynamic-import',
   'finah/no-direct-db',
+  'finah/no-db-factory',
 ];
 
 /** Regras que recusaram o código, sem as que não têm a ver com import (variável sem uso etc.). */
@@ -287,8 +289,42 @@ describe('camadas no ESLint', { timeout: 60_000 }, () => {
       expect(DIRECT_DB_DRIVER_FILES).not.toContain('src/worker/index.ts');
     });
 
+    it.each([
+      ['src/server/session.ts', "import { createCentralDb } from '@/db/central-client';"],
+      ['src/server/session.ts', "import { createCentralDb as c } from '../db/central-client';"],
+      ['src/app/(app)/ajustes/page.tsx', "import * as central from '@/db/central-client';"],
+      ['src/auth.ts', "export const m = () => import('@/db/central-client');"],
+      ['src/auth.ts', "const m = require('./db/central-client');\nexport const n = m;"],
+      ['src/server/session.ts', "import { createHouseholdResolver } from '@/db/household-db';"],
+      ['src/worker/index.ts', "import { createHouseholdResolver } from '@/db/household-db';"],
+      ['src/db/household-db.ts', "import { createCentralDb } from './central-client';"],
+      ['scripts/other-fake.ts', "import { createCentralDb } from '../src/db/central-client';"],
+      // Reexportação: nem quem está na lista serve de atalho.
+      ['src/db/seed.ts', "export { createCentralDb } from './central-client';"],
+      ['src/db/seed.ts', "export * from './central-client';"],
+      ['src/db/seed.ts', "import { createCentralDb } from './central-client';\nexport { createCentralDb };"],
+    ])('conexão própria com o central ou com as Famílias: recusa %s: %s', (file, code) =>
+      expectRefused(file, code, 'finah/no-db-factory'),
+    );
+
+    it.each([
+      [
+        'src/server/session.ts',
+        "import { getCentralDb } from '@/db/central-client';\nexport const f = getCentralDb;",
+      ],
+      [
+        'src/server/session.ts',
+        "import type { createCentralDb } from '@/db/central-client';\nexport type T = typeof createCentralDb;",
+      ],
+      [
+        'src/worker/index.ts',
+        "import { createCentralDb } from '@/db/central-client';\nexport const run = () => createCentralDb('');",
+      ],
+    ])('conexão própria com o central: permite %s', (file, code) => expectAllowed(file, code));
+
     it('listas fechadas: só arquivos exatos existentes, sem curinga nem src/app/', () => {
-      for (const list of [DIRECT_DB_CLIENT_FILES, DIRECT_DB_DRIVER_FILES]) {
+      const factories = Object.values(DB_FACTORY_FILES).map((f) => f.files);
+      for (const list of [DIRECT_DB_CLIENT_FILES, DIRECT_DB_DRIVER_FILES, ...factories]) {
         for (const f of list) {
           expect(f, f).not.toContain('*');
           expect(f.startsWith('src/app/'), f).toBe(false);

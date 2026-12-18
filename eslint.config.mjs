@@ -23,6 +23,8 @@ const DIRECT_DB_MESSAGE =
   'Acesso direto a getDb/createDb ou ao driver Postgres é proibido fora da lista fechada (EDU-84): use ctx.db / getServiceCtx().';
 const WORKER_DB_MESSAGE =
   'Os bancos das Famílias por id são só do worker (EDU-85, H3): o app chega ao banco da Família pela sessão (ctx.db).';
+const DB_FACTORY_MESSAGE =
+  'createCentralDb e createHouseholdResolver só nos arquivos da lista fechada (EDU-85): use getCentralDb / getHouseholdDb.';
 const REEXPORT_DB_MESSAGE =
   'Não reexporte getDb, createDb nem o driver Postgres (EDU-84): o acesso fica restrito à lista fechada.';
 
@@ -44,7 +46,20 @@ export const DIRECT_DB_DRIVER_FILES = [
   'src/db/roles.ts',
   'src/db/central-setup.ts',
   'src/worker/household-dbs.ts',
+  'src/db/household-migrate.ts',
+  'src/db/migrate-lock.ts',
+  'src/db/provision-household.ts',
 ];
+
+// Lista fechada (EDU-85): quem pode criar conexão própria com o central ou um resolvedor de Famílias. O app usa os
+// prontos (`getCentralDb`, `getHouseholdDb`), que têm teto de conexões.
+export const DB_FACTORY_FILES = {
+  createCentralDb: {
+    module: 'src/db/central-client',
+    files: ['src/db/central-client.ts', 'src/db/seed.ts', 'src/worker/index.ts', 'scripts/ui-shots.ts'],
+  },
+  createHouseholdResolver: { module: 'src/db/household-db', files: ['src/db/household-db.ts'] },
+};
 
 const DIRECT_DB_CLIENT_SET = new Set(DIRECT_DB_CLIENT_FILES);
 const DIRECT_DB_DRIVER_SET = new Set(DIRECT_DB_DRIVER_FILES);
@@ -194,7 +209,70 @@ const noDirectDb = {
   },
 };
 
-const FINAH_PLUGIN = { rules: { 'no-dynamic-import': noDynamicImport, 'no-direct-db': noDirectDb } };
+/**
+ * EDU-85: `createCentralDb` e `createHouseholdResolver` só nos arquivos de `DB_FACTORY_FILES`. Fora deles, o módulo só
+ * entra por import nomeado sem a fábrica: `import *`, `import()`, `require()` e `export *` a levariam escondida. Nem
+ * quem está na lista reexporta.
+ */
+const noDbFactory = {
+  meta: { type: 'problem', schema: [] },
+  create(context) {
+    const rel = path.relative(ROOT_DIR, context.filename).replaceAll('\\', '/');
+    const dir = path.dirname(context.filename);
+    const factoryOf = (src) => {
+      if (typeof src !== 'string') return undefined;
+      const clean = src.replace(/\.[cm]?[jt]sx?$/, '');
+      const target = clean.startsWith('@/')
+        ? `src/${clean.slice(2)}`
+        : path.relative(ROOT_DIR, path.resolve(dir, clean)).replaceAll('\\', '/');
+      const entry = Object.entries(DB_FACTORY_FILES).find(([, f]) => f.module === target);
+      return entry && { name: entry[0], allowed: entry[1].files.includes(rel) };
+    };
+    const nameOf = (id) => (id.type === 'Literal' ? id.value : id.name);
+    const bindings = new Set();
+    const report = (node) => context.report({ node, message: DB_FACTORY_MESSAGE });
+    const checkDynamic = (node, arg) => {
+      const factory = factoryOf(staticString(arg));
+      if (factory && !factory.allowed) report(node);
+    };
+    return {
+      ImportDeclaration(node) {
+        const factory = node.importKind !== 'type' && factoryOf(node.source.value);
+        if (!factory) return;
+        for (const s of node.specifiers) {
+          if (s.importKind === 'type') continue;
+          if (s.type === 'ImportSpecifier' && nameOf(s.imported) !== factory.name) continue;
+          bindings.add(s.local.name);
+          if (!factory.allowed) report(node);
+        }
+      },
+      ExportNamedDeclaration(node) {
+        if (node.exportKind === 'type') return;
+        const factory = node.source && factoryOf(node.source.value);
+        for (const s of node.specifiers) {
+          if (s.exportKind === 'type') continue;
+          if (node.source ? factory && nameOf(s.local) === factory.name : bindings.has(s.local.name)) {
+            report(node);
+          }
+        }
+      },
+      ExportAllDeclaration(node) {
+        if (node.exportKind !== 'type' && factoryOf(node.source.value)) report(node);
+      },
+      ImportExpression: (node) => checkDynamic(node, node.source),
+      "CallExpression[callee.type='Identifier'][callee.name='require']": (node) =>
+        checkDynamic(node, node.arguments[0]),
+    };
+  },
+};
+
+const FINAH_PLUGIN = {
+  rules: {
+    'no-dynamic-import': noDynamicImport,
+    'no-direct-db': noDirectDb,
+    'no-db-factory': noDbFactory,
+  },
+};
 
 // Classificação dos módulos (o teste de aceitação lê o disco e cobra que cada um esteja numa lista).
 // Código do estoque.
@@ -428,7 +506,7 @@ export default defineConfig([
     files: ['src/**/*.{ts,tsx}', 'scripts/**/*.{ts,tsx,mjs}'],
     ignores: ['**/*.test.{ts,tsx}', '**/*.spec.{ts,tsx}'],
     plugins: { finah: FINAH_PLUGIN },
-    rules: { 'finah/no-direct-db': 'error' },
+    rules: { 'finah/no-direct-db': 'error', 'finah/no-db-factory': 'error' },
   },
   {
     files: ['src/lib/utils.ts'],
