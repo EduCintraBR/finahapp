@@ -57,6 +57,7 @@ function createSandbox() {
     writeFileSync(path.join(dir, sql), readFileSync(path.join('docker/backup', sql), 'utf8'));
   }
 
+  const realDate = execFileSync('sh', ['-c', 'command -v date'], { encoding: 'utf8' }).trim();
   const stub = (name: string, body: string) => {
     writeFileSync(path.join(dir, 'bin', name), `#!/bin/sh\n${body}\n`);
     chmodSync(path.join(dir, 'bin', name), 0o755);
@@ -191,10 +192,16 @@ fi`,
   stub(
     'age',
     `echo "age $*" >> "$LOG"
+if [ -n "\${FAIL_AGE_DB:-}" ]; then
+  case "$*" in *"/$FAIL_AGE_DB-"*) falha=1 ;; esac
+fi
 while [ "$1" != --output ]; do shift; done
-echo cifrado > "$2"`,
+echo cifrado > "$2" # na falha, o arquivo fica pela metade
+[ -z "\${falha:-}" ]`,
   );
-  stub('rclone', 'echo "rclone $*" >> "$LOG"');
+  stub('rclone', 'echo "rclone $*" >> "$LOG"; exit "${RCLONE_EXIT:-0}"');
+  // Dia da semana fixo (quarta), para a cópia semanal não depender do dia em que o teste roda.
+  stub('date', `[ "$1" != +%u ] || { echo "\${DOW:-3}"; exit 0; }\nexec ${realDate} "$@"`);
 
   const run = (script: string, args: string[] = [], env: Record<string, string> = {}) => {
     const log = path.join(dir, 'calls.log');
@@ -347,17 +354,151 @@ describe('backup e ensaio por Família em pastas separadas (EDU-88 e EDU-92)', (
     expect(readFileSync(path.join(dir, 'status/backup-status.json'), 'utf8')).toContain('"status":"error"');
   });
 
-  it('off-site exige BACKUP_AGE_RECIPIENT, espelha central/ e households/<uuid>/ só com .dump.age e usa só rclone copy (F3, F4, F7)', () => {
-    const { dir, run } = createSandbox();
+  it.each([
+    [
+      'sem BACKUP_AGE_RECIPIENT',
+      { BACKUP_AGE_RECIPIENT: '' },
+      'RCLONE_REMOTE definido sem BACKUP_AGE_RECIPIENT',
+      0,
+    ],
+    // O central é o primeiro alvo: chave inválida falha logo nele.
+    [
+      'com chave inválida',
+      { BACKUP_AGE_RECIPIENT: 'invalida', FAIL_AGE_DB: 'finah_central' },
+      'a cifra de finah_central falhou',
+      0,
+    ],
+    [
+      'com falha na cifra só do 2º banco',
+      { BACKUP_AGE_RECIPIENT: 'age1teste', FAIL_AGE_DB: 'finah' },
+      'a cifra de finah falhou',
+      1,
+    ],
+  ])(
+    'off-site %s: faz todas as cópias locais, não envia nada e sai com erro (EDU-182)',
+    (_label, env, erro, cifradas) => {
+      const { dir, run } = createSandbox();
+      const statusFile = path.join(dir, 'status/backup-status.json');
+      writeFileSync(
+        statusFile,
+        '{"status":"ok","timestamp":1700000000,"offsite":"ok","last_ok":1700000000}\n',
+      );
 
-    // Sem chave pública falha fechado sem enviar nada.
+      const { status, stdout, calls } = run('backup.sh', [], {
+        RCLONE_REMOTE: 'gdrive:finah-backups',
+        ...env,
+      });
+
+      // 1 e não 75: o deploy para em vez de só avisar.
+      expect(status).toBe(1);
+      expect(stdout).toContain(erro);
+      for (const [pasta, db] of [
+        ['central', 'finah_central'],
+        [`households/${HH_1}`, 'finah'],
+        [`households/${HH_A}`, 'hh_familia_a'],
+        [`households/${HH_B}`, 'hh_familia_b'],
+      ]) {
+        expect(readdirSync(path.join(dir, 'backups', pasta!, 'daily')).sort()).toEqual([
+          expect.stringMatching(new RegExp(`^${db}-\\d{8}-\\d{6}\\.dump$`)),
+          expect.stringMatching(new RegExp(`^${db}-\\d{8}-\\d{6}\\.retrato$`)),
+        ]);
+      }
+
+      // Nada enviado, nada sem cifra na pasta de envio e nenhuma sobra pela metade.
+      const preparadas = walkFiles(path.join(dir, 'backups/offsite'));
+      expect(preparadas).toHaveLength(cifradas);
+      expect(preparadas.every((f) => f.endsWith('.dump.age'))).toBe(true);
+      expect(walkFiles(path.join(dir, 'backups')).filter((f) => f.includes('.partial'))).toEqual([]);
+      expect(calls).not.toMatch(/^rclone /m);
+
+      // O alarme toca e o último sucesso não avança.
+      expect(JSON.parse(readFileSync(statusFile, 'utf8'))).toMatchObject({
+        status: 'error',
+        offsite: 'error',
+        last_ok: 1700000000,
+      });
+    },
+  );
+
+  it('retenção das cópias cifradas só roda depois da cifra nova do mesmo banco (EDU-182)', () => {
+    const { dir, run } = createSandbox();
+    const offsite = path.join(dir, 'backups/offsite');
+    const antigas = (pasta: string, db: string) => {
+      const daily = path.join(offsite, pasta, 'daily');
+      mkdirSync(daily, { recursive: true });
+      const nomes = ['20260101', '20260102'].map((d) => `${db}-${d}-030000.dump.age`);
+      for (const nome of nomes) writeFileSync(path.join(daily, nome), 'old');
+      return { daily, nomes };
+    };
+    const central = antigas('central', 'finah_central');
+    const hh1 = antigas(`households/${HH_1}`, 'finah');
+    const hhA = antigas(`households/${HH_A}`, 'hh_familia_a');
+
+    const { status, calls } = run('backup.sh', [], {
+      BACKUP_KEEP_DAILY: '1',
+      RCLONE_REMOTE: 'gdrive:finah-backups',
+      BACKUP_AGE_RECIPIENT: 'age1teste',
+      FAIL_AGE_DB: 'finah',
+    });
+    expect(status).toBe(1);
+    expect(calls).not.toMatch(/^rclone /m);
+    // Central cifrou: fica só a nova. Os outros não têm cifra nova: as antigas continuam.
+    const novas = readdirSync(central.daily);
+    expect(novas).toHaveLength(1);
+    expect(central.nomes).not.toContain(novas[0]);
+    expect(readdirSync(hh1.daily).sort()).toEqual(hh1.nomes);
+    expect(readdirSync(hhA.daily).sort()).toEqual(hhA.nomes);
+  });
+
+  it('com a chave certa, falha só no envio sai com 75 e mantém as cópias locais e cifradas (EDU-182)', () => {
+    const { dir, run } = createSandbox();
+    const { status, calls } = run('backup.sh', [], {
+      RCLONE_REMOTE: 'gdrive:finah-backups',
+      BACKUP_AGE_RECIPIENT: 'age1teste',
+      RCLONE_EXIT: '1',
+    });
+    expect(status).toBe(75);
+    expect(calls.match(/^rclone copy /gm)).toHaveLength(1);
+    const arquivos = walkFiles(path.join(dir, 'backups'));
+    expect(arquivos.filter((f) => f.endsWith('.dump'))).toHaveLength(4);
+    expect(arquivos.filter((f) => f.endsWith('.dump.age'))).toHaveLength(4);
+    expect(JSON.parse(readFileSync(path.join(dir, 'status/backup-status.json'), 'utf8'))).toMatchObject({
+      status: 'error',
+      offsite: 'error',
+      last_ok: null,
+    });
+  });
+
+  it('domingo mantém a cópia semanal de cada banco, local e cifrada (EDU-182)', () => {
+    const { dir, run } = createSandbox();
+    const semanais = (raiz: string) => walkFiles(path.join(dir, raiz)).filter((f) => f.includes('/weekly/'));
+
     const semChave = run('backup.sh', [], {
+      DOW: '7',
       RCLONE_REMOTE: 'gdrive:finah-backups',
       BACKUP_AGE_RECIPIENT: '',
     });
-    expect(semChave.status).not.toBe(0);
-    expect(semChave.calls).not.toContain('rclone');
-    expect(readFileSync(path.join(dir, 'status/backup-status.json'), 'utf8')).toContain('"status":"error"');
+    expect(semChave.status).toBe(1);
+    expect(semanais('backups/offsite')).toEqual([]);
+    expect(semanais('backups')).toHaveLength(4);
+    rmSync(path.join(dir, 'backups'), { recursive: true });
+
+    const ok = run('backup.sh', [], {
+      DOW: '7',
+      RCLONE_REMOTE: 'gdrive:finah-backups',
+      BACKUP_AGE_RECIPIENT: 'age1teste',
+    });
+    expect(ok.status).toBe(0);
+    const cifradas = semanais('backups/offsite');
+    expect(cifradas).toHaveLength(4);
+    expect(cifradas.every((f) => f.endsWith('.dump.age'))).toBe(true);
+    const locais = semanais('backups').filter((f) => !cifradas.includes(f));
+    expect(locais).toHaveLength(4);
+    expect(locais.every((f) => f.endsWith('.dump'))).toBe(true);
+  });
+
+  it('off-site espelha central/ e households/<uuid>/ só com .dump.age e usa só rclone copy (F3, F4, F7)', () => {
+    const { dir, run } = createSandbox();
 
     // Com chave pública: espelha pastas e só .dump.age entra em offsite/.
     const { status, calls } = run('backup.sh', [], {
