@@ -18,14 +18,16 @@ async function openTour(page: Page) {
   return card;
 }
 
-/** Linhas do texto da parada à vista dentro da rolagem do cartão. */
+/** Linhas do 1º parágrafo da parada inteiras à vista na faixa do texto do cartão. */
 async function visibleTextLines(card: Locator) {
-  return card.getByText(/^Aqui ficam o saldo da conta/).evaluate((p) => {
-    const scroller = p.parentElement!.parentElement!.getBoundingClientRect();
-    const bottom = Math.min(scroller.bottom, window.innerHeight);
-    return (
-      (bottom - p.getBoundingClientRect().top) / Number(getComputedStyle(p).lineHeight.replace('px', ''))
-    );
+  return card.getByTestId('tour-text').evaluate((scroller) => {
+    const range = document.createRange();
+    range.selectNodeContents(scroller.querySelector('p')!);
+    const box = scroller.getBoundingClientRect();
+    const bottom = Math.min(box.bottom, window.innerHeight);
+    const lines = new Map<number, number>();
+    for (const r of range.getClientRects()) lines.set(Math.round(r.top), r.bottom);
+    return [...lines].filter(([top, end]) => top >= box.top - 1 && end <= bottom + 1).length;
   });
 }
 
@@ -142,20 +144,42 @@ test.describe('usuário que já viu', () => {
     await expect(card.getByRole('button', { name: 'Concluir' })).toBeInViewport({ ratio: 1 });
   });
 
-  test('texto a 200% em tela baixa (375x560): Próximo à vista e o texto da parada 1 rola acima dele', async ({
+  test('texto a 200% em tela baixa (375x560): o texto aparece em todas as paradas, com Próximo à vista', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 375, height: 560 });
     const card = await openTour(page);
     await page.addStyleTag({ content: 'html { font-size: 200% }' });
-    const next = card.getByRole('button', { name: 'Próximo' });
-    await expect(next).toBeInViewport({ ratio: 1 });
-    const text = card.getByText(/^Aqui ficam o saldo da conta/);
-    await text.scrollIntoViewIfNeeded();
-    await expect(text).toBeInViewport();
-    await expect(next).toBeInViewport({ ratio: 1 });
-    await next.click();
-    await expect(card.getByRole('heading', { name: 'Novo lançamento' })).toBeVisible();
+    for (const title of ['Saldo e mês', 'Novo lançamento', 'Lançamentos', 'Relatórios', 'Mais']) {
+      const main = card.getByRole('button', { name: title === 'Mais' ? 'Concluir' : 'Próximo' });
+      await expect(card.getByRole('heading', { name: title })).toBeInViewport({ ratio: 1 });
+      await expect(async () => expect(await visibleTextLines(card)).toBeGreaterThanOrEqual(1)).toPass();
+      await expect(main).toBeInViewport({ ratio: 1 });
+      if (title !== 'Mais') await main.click();
+    }
+    // Voltar rola com o texto: continua ao alcance, e a parada seguinte começa do alto com o foco em Próximo
+    await card.getByRole('button', { name: 'Voltar' }).click();
+    await expect(card.getByRole('heading', { name: 'Relatórios' })).toBeInViewport({ ratio: 1 });
+    await expect(card.getByRole('button', { name: 'Próximo' })).toBeFocused();
+  });
+
+  test('texto a 200% em tela baixa: quem usa só o teclado rola o texto até o fim', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 560 });
+    const card = await openTour(page);
+    await page.addStyleTag({ content: 'html { font-size: 200% }' });
+    const text = card.getByRole('region', { name: 'Saldo e mês' });
+    await expect(text).toBeVisible();
+    await expect(card.getByRole('button', { name: 'Próximo' })).toBeFocused();
+    await page.keyboard.press('Tab'); // do último volta ao primeiro: a faixa do texto
+    await expect(text).toBeFocused();
+    await expect(async () => {
+      await page.keyboard.press('PageDown');
+      expect(await text.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(2);
+    }).toPass();
+    await page.keyboard.press('Tab');
+    await expect(card.getByRole('button', { name: 'Pular tour' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(card).toHaveCount(0);
   });
 });
 
