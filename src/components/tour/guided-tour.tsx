@@ -211,6 +211,8 @@ export function GuidedTour({
   const [{ tight, row }, setFit] = useState<ScreenFit>({ tight: false, row: false });
   /** O texto não cabe inteiro: a rolagem entra no Tab, para as setas e PageDown funcionarem nela. */
   const [scrolls, setScrolls] = useState(false);
+  /** Há texto abaixo da borda: mostra o degradê (o iPhone esconde a barra de rolagem). */
+  const [more, setMore] = useState(false);
   const [tick, setTick] = useState(0);
   const mark = useRef(false);
   const seen = useRef<'no' | 'saving' | 'ok'>('no');
@@ -354,6 +356,11 @@ export function GuidedTour({
   }, [tour, tick, textEl]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
+  const readMore = useCallback(() => {
+    const body = scrollRef.current;
+    setMore(body !== null && body.scrollHeight - body.clientHeight - body.scrollTop > 1);
+  }, []);
+
   // o cartão apareceu ou mudou de altura: refaz a conta da parada 1 com a altura real dele
   const cardShown = tour !== null && frame !== null;
   useEffect(() => {
@@ -362,6 +369,7 @@ export function GuidedTour({
     const ro = new ResizeObserver(() => {
       const body = scrollRef.current;
       setScrolls(body !== null && body.scrollHeight > body.clientHeight + 1);
+      readMore();
       setTick((t) => t + 1);
     });
     ro.observe(card);
@@ -369,7 +377,7 @@ export function GuidedTour({
     if (scrollRef.current) ro.observe(scrollRef.current);
     if (textEl) ro.observe(textEl);
     return () => ro.disconnect();
-  }, [cardShown, cardEl, textEl]);
+  }, [cardShown, cardEl, textEl, readMore]);
 
   // parada nova começa do alto do texto, mesmo se a anterior foi rolada
   useEffect(() => {
@@ -520,11 +528,12 @@ export function GuidedTour({
                 <div
                   ref={scrollRef}
                   data-testid="tour-text"
+                  onScroll={readMore}
                   {...(scrolls && { role: 'region', 'aria-labelledby': titleId, tabIndex: 0 })}
                   className={cn(
-                    'flex min-h-0 min-w-0 flex-col gap-2 overflow-y-auto rounded-t-lg focus-visible:-outline-offset-2',
+                    'flex min-h-0 min-w-0 flex-col gap-2 overflow-y-auto focus-visible:-outline-offset-2',
                     tight ? 'px-3 pt-2' : 'px-4 pt-4',
-                    row && 'flex-1',
+                    row ? 'flex-1 rounded-l-lg' : 'rounded-t-lg',
                   )}
                 >
                   {/* título e texto numa região viva: ao trocar de parada, o leitor de tela lê a nova */}
@@ -559,6 +568,16 @@ export function GuidedTour({
                       {backButton}
                     </div>
                   )}
+                  {/* há mais texto abaixo; presa à borda e com margem negativa: não ocupa espaço no texto */}
+                  <div
+                    aria-hidden
+                    data-testid="tour-more"
+                    className={cn(
+                      'pointer-events-none sticky bottom-0 -mt-[calc(16px+0.5rem)] h-[16px] shrink-0 bg-linear-to-t from-card to-transparent',
+                      tight ? '-mx-3' : '-mx-4',
+                      !more && 'invisible',
+                    )}
+                  />
                 </div>
                 <div
                   className={cn(
