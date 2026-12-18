@@ -84,6 +84,7 @@ export interface CentralGrant {
   columns?: readonly string[];
 }
 
+/** Colunas de login que o app atualiza. `status` fica só com o painel (`finah_admin`), EDU-134. */
 const ACCOUNT_LOGIN_UPDATE = [
   'name',
   'password_hash',
@@ -94,7 +95,6 @@ const ACCOUNT_LOGIN_UPDATE = [
   'recovery_code_hashes',
   'pending_recovery_code_hashes',
   'session_version',
-  'status',
   'last_seen_at',
   'updated_at',
 ] as const;
@@ -140,6 +140,7 @@ export const CENTRAL_GRANTS: readonly CentralGrant[] = [
   { table: 'accounts', role: app, privilege: 'UPDATE', columns: ACCOUNT_LOGIN_UPDATE },
   { table: 'accounts', role: app, privilege: 'DELETE' },
   { table: 'households', role: app, privilege: 'SELECT' },
+  { table: 'central_meta', role: app, privilege: 'SELECT' },
   { table: 'memberships', role: app, privilege: 'SELECT' },
   { table: 'memberships', role: app, privilege: 'INSERT' },
   { table: 'memberships', role: app, privilege: 'UPDATE', columns: ['left_at'] },

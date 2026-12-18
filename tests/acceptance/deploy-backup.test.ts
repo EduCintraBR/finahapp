@@ -477,9 +477,130 @@ describe('contrato de menor privilégio no Compose e worker (EDU-77)', () => {
     expect(body.indexOf(grants)).toBeGreaterThan(body.indexOf(migrateStep));
   });
 
-  it('a imagem leva drizzle-central/ e o build gera dist/central.mjs', () => {
+  it('a imagem leva drizzle-central/ e o build gera dist/central.mjs e dist/backfill-central.mjs', () => {
     expect(readFileSync('Dockerfile', 'utf8')).toContain('/app/drizzle-central ./drizzle-central');
-    expect(readFileSync('scripts/build-scripts.mjs', 'utf8')).toContain("central: 'src/db/central-setup.ts'");
+    const buildScripts = readFileSync('scripts/build-scripts.mjs', 'utf8');
+    expect(buildScripts).toContain("central: 'src/db/central-setup.ts'");
+    expect(buildScripts).toContain("'backfill-central': 'src/db/backfill-central.ts'");
+  });
+
+  it('backfill (EDU-81) fica em perfil próprio fora do migrate, sem POSTGRES_PASSWORD nem AUTH_SECRET', () => {
+    const migrateBody = section('migrate');
+    expect(migrateBody).not.toContain('backfill-central');
+
+    const body = section('backfill');
+    expect(body).toContain('profiles: [backfill]');
+    expect(body).toContain("restart: 'no'");
+    expect(body).toContain('command: []');
+    expect(body).toContain('APP_DATABASE_URL: postgres://finah_app:${FINAH_APP_DB_PASSWORD}@');
+    expect(body).toContain(
+      'PROVISIONER_DATABASE_URL: postgres://finah_provisioner:${FINAH_PROVISIONER_DB_PASSWORD}@',
+    );
+    expect(body).not.toContain('POSTGRES_PASSWORD');
+    expect(body).not.toContain('AUTH_SECRET');
+
+    const lines = body.split('\n');
+    const stepLine = (arg: string) => {
+      const found = lines.filter((l) => l.includes(`node dist/backfill-central.mjs ${arg}`));
+      expect(found).toHaveLength(1);
+      return found[0]!;
+    };
+    const household = stepLine('household');
+    const accounts = stepLine('accounts');
+    const conferir = stepLine('--conferir');
+    expect(household).toContain('DATABASE_URL="$$PROVISIONER_DATABASE_URL"');
+    expect(household).toMatch(/unset [^;]*APP_DATABASE_URL/);
+    expect(accounts).toContain('DATABASE_URL="$$APP_DATABASE_URL"');
+    expect(accounts).toMatch(/unset [^;]*PROVISIONER_DATABASE_URL/);
+    expect(conferir).toContain('DATABASE_URL="$$APP_DATABASE_URL"');
+    expect(conferir).toMatch(/unset [^;]*PROVISIONER_DATABASE_URL/);
+  });
+
+  describe('entrada do serviço backfill com --titular (EDU-148)', () => {
+    /** Roda o `entrypoint` de verdade com `sh`, trocando só o `node` por um que anota argumentos e credencial. */
+    const run = (...args: string[]) => {
+      const script = section('backfill')
+        .split(/^ {6}- \|\n/m)[1]!
+        .split(/^ {6}- --$/m)[0]!
+        .replace(/^ {8}/gm, '')
+        .replaceAll('$$', '$');
+      const dir = mkdtempSync(join(tmpdir(), 'finah-backfill-'));
+      try {
+        const log = join(dir, 'calls');
+        writeFileSync(
+          join(dir, 'node'),
+          `#!/bin/sh\n{ printf '%s|' "$DATABASE_URL" "\${APP_DATABASE_URL-}" "\${PROVISIONER_DATABASE_URL-}"; printf '[%s]' "$@"; echo; } >> "${log}"\n`,
+        );
+        chmodSync(join(dir, 'node'), 0o755);
+        const r = spawnSync('sh', ['-ec', script, '--', ...args], {
+          cwd: dir,
+          encoding: 'utf8',
+          env: {
+            NODE_ENV: 'test',
+            PATH: `${dir}:${process.env.PATH}`,
+            APP_DATABASE_URL: 'url-app',
+            PROVISIONER_DATABASE_URL: 'url-prov',
+          },
+        });
+        const calls = existsSync(log) ? readFileSync(log, 'utf8').trimEnd().split('\n') : [];
+        return { status: r.status, out: r.stdout + r.stderr, calls, files: readdirSync(dir).sort() };
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    };
+    const household = 'url-prov|||[dist/backfill-central.mjs][household]';
+    const accounts = 'url-app|||[dist/backfill-central.mjs][accounts]';
+    const conferir = 'url-app|||[dist/backfill-central.mjs][--conferir]';
+
+    it('sem argumento e só com --conferir: como antes', () => {
+      expect(run()).toMatchObject({ status: 0, calls: [household, accounts] });
+      expect(run('--conferir')).toMatchObject({ status: 0, calls: [conferir] });
+    });
+
+    it('--titular vai para accounts e --conferir, nunca para household', () => {
+      const email = 'Bia@Exemplo.test';
+      expect(run('--titular', email)).toMatchObject({
+        status: 0,
+        out: '',
+        calls: [household, `${accounts}[--titular][${email}]`],
+      });
+      expect(run('--conferir', '--titular', email)).toMatchObject({
+        status: 0,
+        out: '',
+        calls: [`${conferir}[--titular][${email}]`],
+      });
+    });
+
+    it('o valor chega inteiro, sem o shell interpretar espaço, curinga nem comando', () => {
+      const value = 'a b*;touch x;$(touch y)`touch z`"\'@exemplo.test';
+      for (const prefix of [[], ['--conferir']]) {
+        const r = run(...prefix, '--titular', value);
+        expect(r.status).toBe(0);
+        expect(r.calls.at(-1)).toMatch(/\[--titular\]/);
+        expect(r.calls.at(-1)!.endsWith(`[${value}]`)).toBe(true);
+        expect(r.files).toEqual(['calls', 'node']);
+      }
+    });
+
+    it.each([
+      [['--titular']],
+      [['--titular', '']],
+      [['--titular', ' ']],
+      [['--titular', '--conferir']],
+      [['--titular', 'bia@exemplo.test', '--conferir']],
+      [['--titular', 'bia@exemplo.test', 'ana@exemplo.test']],
+      [['--titular=bia@exemplo.test']],
+      [['bia@exemplo.test']],
+      [['--conferir', 'bia@exemplo.test']],
+      [['--conferir', '--titular']],
+      [['--conferir', '--titular', '']],
+      [['household', '--titular', 'bia@exemplo.test']],
+    ])('uso errado %j: sai com 64, não roda passo nenhum e não repete o e-mail', (args) => {
+      const r = run(...args);
+      expect(r.status).toBe(64);
+      expect(r.calls).toEqual([]);
+      expect(r.out).toBe('[backfill] uso: backfill [--conferir] [--titular <e-mail do titular>]\n');
+    });
   });
 
   it('worker inicializa PgBoss com createSchema: false', () => {
