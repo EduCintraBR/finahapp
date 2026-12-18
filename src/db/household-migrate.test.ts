@@ -91,6 +91,45 @@ describe('formatHouseholdError (E5)', () => {
     expect(formatted.message).not.toContain('v@x.com');
     expect(formatted.message).not.toContain('Failed query');
   });
+
+  it('classes 22 e 23: sem message (pode trazer valor da linha), só código, migração e restrição', () => {
+    const invalid = Object.assign(new Error('invalid input syntax for type integer: "valor-da-linha-22"'), {
+      code: '22P02',
+    });
+    expect(formatHouseholdError(new MigrationStepError('0014_dados', invalid))).toEqual({
+      migration: '0014_dados',
+      code: '22P02',
+      message: 'mensagem omitida',
+    });
+
+    const check = Object.assign(new Error('new row for relation "t" violates check constraint "t_x_check"'), {
+      code: '23514',
+      constraint_name: 't_x_check',
+      detail: 'Failing row contains (valor-da-linha-23).',
+    });
+    expect(formatHouseholdError(new MigrationStepError('0015_dados', check))).toEqual({
+      migration: '0015_dados',
+      code: '23514',
+      message: 'mensagem omitida, restrição t_x_check',
+    });
+
+    // Nome de restrição fora do formato de identificador simples também fica de fora.
+    const odd = Object.assign(new Error('x'), { code: '23505', constraint_name: 'a b"c' });
+    expect(formatHouseholdError(odd).message).toBe('mensagem omitida');
+  });
+
+  it('db_name não é segredo: nome de papel e de banco ficam no log; senha e URL continuam fora', () => {
+    const err = Object.assign(
+      new Error(
+        'permission denied for database hh_privado (finah_provisioner) postgres://finah_provisioner:segredo99@db:5432/hh_privado',
+      ),
+      { code: '42501' },
+    );
+    const formatted = formatHouseholdError(err, ['segredo99']);
+    expect(formatted.message).toBe(
+      'permission denied for database hh_privado (finah_provisioner) [REDACTED_URL]',
+    );
+  });
 });
 
 describe('migrateHouseholds (EDU-86a)', () => {
@@ -110,7 +149,7 @@ describe('migrateHouseholds (EDU-86a)', () => {
         dbName: 'hh_bbbbbbbbbbbb',
         migration: '0012_nova',
         code: '42P07',
-        error: 'relation "users" already exists em [REDACTED]',
+        error: 'relation "users" already exists em hh_bbbbbbbbbbbb',
       },
     ]);
     // A que falhou não ganha a versão nova: o app a vê fora da versão e mostra "Em manutenção".
@@ -118,13 +157,14 @@ describe('migrateHouseholds (EDU-86a)', () => {
       'id-hh_aaaaaaaaaaaa': '0012_nova',
       'id-hh_cccccccccccc': '0012_nova',
     });
-    // E5: log tem id, migration e code, sem detail nem db_name solto.
+    // E5: log tem id, migration e code, sem detail. O db_name não é segredo: fica como veio na mensagem.
     const logText = lines.join('\n');
     expect(logText).toContain('household=id-hh_bbbbbbbbbbbb');
     expect(logText).toContain('migration=0012_nova');
     expect(logText).toContain('code=42P07');
     expect(logText).not.toContain('segredo-linha@example.com');
-    expect(logText).not.toContain(' em hh_bbbbbbbbbbbb');
+    expect(logText).toContain(' em hh_bbbbbbbbbbbb');
+    expect(logText).not.toContain('[REDACTED]');
   });
 
   it('a 1ª Família falhar não impede a última', async () => {

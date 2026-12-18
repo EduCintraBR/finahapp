@@ -18,12 +18,14 @@ import { runCentralStep } from '@/db/central-setup';
 import {
   applyAllHouseholdGrants,
   applyHouseholdDatabasePrivileges,
+  applyHouseholdMigrations,
   buildHouseholdCatalogSpec,
   HOUSEHOLD_MIGRATE_LOCK_KEY,
   HouseholdMigrationLockError,
   migrateAllHouseholds,
   runHouseholdsCli,
 } from '@/db/household-migrate';
+import { runMigrate } from '@/db/migrate';
 import { applyRoles, ROLES } from '@/db/roles';
 import { EXPECTED_SCHEMA_VERSION, householdNeedsMaintenance } from '@/db/schema-version';
 import { forbiddenPrivilegeCommands, UNICODE_IDENTIFIER } from '../../scripts/migration-guard';
@@ -82,6 +84,21 @@ const versions = () =>
       ).map((r) => [r.db_name, r.schema_version]),
     ),
   );
+
+/** `when` da migração extra criada por `makeTempMigrationsWithExtra` (último `when` de `drizzle/` + 10 s). */
+function extraMigrationWhen(dir: string): number {
+  const journal = JSON.parse(readFileSync(join(dir, 'meta', '_journal.json'), 'utf8')) as {
+    entries: { when: number }[];
+  };
+  return journal.entries.at(-1)!.when;
+}
+
+/** Tira das Famílias o registro de uma migração extra de teste, para os testes seguintes verem `drizzle/` puro. */
+async function forgetExtraMigration(when: number): Promise<void> {
+  for (const db of FAMILIES) {
+    await withDb(db, (sql) => sql`DELETE FROM drizzle.__drizzle_migrations WHERE created_at = ${when}`);
+  }
+}
 
 /** Cria uma cópia de `drizzle/` em `/tmp` com uma migração adicional no fim do journal. */
 function makeTempMigrationsWithExtra(tag: string, sqlBody: string): string {
@@ -544,6 +561,157 @@ describe('migrate em N bancos, Postgres real (EDU-86a · E1–E5)', () => {
     // Depois que a trava é liberada, volta a rodar normalmente.
     const ok = await migrateAllHouseholds(provisionerUrl(), { centralDb: CENTRAL });
     expect(ok.failed).toEqual([]);
+  });
+
+  it('E4: o passo antigo (migrate.mjs) pega a mesma trava do central e, sem central, roda sem ela', async () => {
+    const familyUrl = urlFor(OK_A, ROLES.provisioner, PROV_PASS);
+    const locker = postgres(urlFor(CENTRAL, ROLES.provisioner, PROV_PASS), { max: 1, onnotice: () => {} });
+    const reserved = await locker.reserve();
+    try {
+      await reserved.unsafe(`SELECT pg_advisory_lock($1::int4, $2::int4)`, [
+        HOUSEHOLD_MIGRATE_LOCK_KEY[0],
+        HOUSEHOLD_MIGRATE_LOCK_KEY[1],
+      ]);
+      await expect(runMigrate(familyUrl, { centralDb: CENTRAL })).rejects.toBeInstanceOf(
+        HouseholdMigrationLockError,
+      );
+    } finally {
+      await reserved
+        .unsafe(`SELECT pg_advisory_unlock($1::int4, $2::int4)`, [
+          HOUSEHOLD_MIGRATE_LOCK_KEY[0],
+          HOUSEHOLD_MIGRATE_LOCK_KEY[1],
+        ])
+        .catch(() => {});
+      reserved.release();
+      await locker.end();
+    }
+
+    await runMigrate(familyUrl, { centralDb: CENTRAL });
+    const lines: string[] = [];
+    await runMigrate(familyUrl, { centralDb: 'finah_hhm_sem_central', log: (l) => lines.push(l) });
+    expect(lines).toEqual(['[migrate] banco central ausente: seguindo sem a trava das Famílias.']);
+    expect(await appliedCount(OK_A)).toBe(MIGRATIONS);
+  });
+
+  it('E4: duas rodadas no mesmo banco ao mesmo tempo aplicam a migração de dados uma vez só', async () => {
+    await withDb(OK_A, (sql) =>
+      sql.unsafe(
+        `CREATE TABLE "public"."lw_probe" (x int);
+         ALTER TABLE "public"."lw_probe" OWNER TO ${ROLES.provisioner};`,
+      ),
+    );
+    const tempDir = makeTempMigrationsWithExtra(
+      '0099_dados_uma_vez',
+      `SELECT pg_sleep(0.5);\n--> statement-breakpoint\nINSERT INTO "public"."lw_probe" VALUES (1);`,
+    );
+    const when = extraMigrationWhen(tempDir);
+    const a = postgres(urlFor(OK_A, ROLES.provisioner, PROV_PASS), { max: 1, onnotice: () => {} });
+    const b = postgres(urlFor(OK_A, ROLES.provisioner, PROV_PASS), { max: 1, onnotice: () => {} });
+    try {
+      await Promise.all([applyHouseholdMigrations(a, tempDir), applyHouseholdMigrations(b, tempDir)]);
+      const [row] = await withDb(
+        OK_A,
+        (sql) => sql<{ rows: number; regs: number }[]>`
+          SELECT (SELECT count(*)::int FROM public.lw_probe) AS rows,
+                 (SELECT count(*)::int FROM drizzle.__drizzle_migrations WHERE created_at = ${when}) AS regs`,
+      );
+      expect(row).toEqual({ rows: 1, regs: 1 });
+    } finally {
+      await a.end();
+      await b.end();
+      rmSync(tempDir, { recursive: true, force: true });
+      await forgetExtraMigration(when);
+      await withDb(OK_A, (sql) => sql.unsafe(`DROP TABLE IF EXISTS "public"."lw_probe"`));
+    }
+  });
+
+  it('lock_timeout: tabela presa numa Família falha só ela (55P03) e o laço segue nas outras', async () => {
+    const tempDir = makeTempMigrationsWithExtra(
+      '0099_trava_tabela',
+      `LOCK TABLE "public"."users" IN SHARE MODE;`,
+    );
+    const when = extraMigrationWhen(tempDir);
+    const holder = postgres(urlFor(OK_A), { max: 1, onnotice: () => {} });
+    const reserved = await holder.reserve();
+    try {
+      await reserved.unsafe('BEGIN');
+      await reserved.unsafe(`LOCK TABLE "public"."users" IN ACCESS EXCLUSIVE MODE`);
+      const lines: string[] = [];
+      const started = Date.now();
+      const report = await migrateAllHouseholds(provisionerUrl(), {
+        centralDb: CENTRAL,
+        migrationsFolder: tempDir,
+        lockTimeoutMs: 300,
+        log: (l) => lines.push(l),
+      });
+      expect(Date.now() - started).toBeLessThan(10_000);
+      expect(report.failed.map((f) => [f.dbName, f.migration, f.code])).toEqual([
+        [OK_A, '0099_trava_tabela', '55P03'],
+      ]);
+      expect(report.migrated.map((m) => m.dbName)).toEqual([BROKEN, BLOCKED]);
+      expect(lines.join('\n')).toContain('code=55P03');
+    } finally {
+      await reserved.unsafe('ROLLBACK').catch(() => {});
+      reserved.release();
+      await holder.end();
+      rmSync(tempDir, { recursive: true, force: true });
+      await forgetExtraMigration(when);
+    }
+  });
+
+  it('grants com imagem mais antiga que o banco não rebaixa schema_version (comparação pelo journal)', async () => {
+    const tempDir = makeTempMigrationsWithExtra('0099_versao_nova', `SELECT 1;`);
+    const when = extraMigrationWhen(tempDir);
+    try {
+      const migrated = await migrateAllHouseholds(provisionerUrl(), {
+        centralDb: CENTRAL,
+        migrationsFolder: tempDir,
+      });
+      expect(migrated.failed).toEqual([]);
+      const newer = await applyAllHouseholdGrants(adminUrl(), {
+        centralDb: CENTRAL,
+        migrationsFolder: tempDir,
+      });
+      expect(newer.failed).toEqual([]);
+      for (const db of FAMILIES) expect((await versions())[db]).toBe('0099_versao_nova');
+
+      // Rollback só de imagem: a pasta da imagem para em `drizzle/`, o banco já tem a 0099.
+      const lines: string[] = [];
+      const older = await applyAllHouseholdGrants(adminUrl(), {
+        centralDb: CENTRAL,
+        log: (l) => lines.push(l),
+      });
+      expect(older.failed).toEqual([]);
+      for (const db of FAMILIES) expect((await versions())[db]).toBe('0099_versao_nova');
+      expect(lines.filter((l) => l.includes('manteve schema_version'))).toHaveLength(FAMILIES.length);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+      await forgetExtraMigration(when);
+    }
+
+    // Banco de volta em `drizzle/`: a mesma imagem grava a versão dela de novo.
+    const back = await applyAllHouseholdGrants(adminUrl(), { centralDb: CENTRAL });
+    expect(back.failed).toEqual([]);
+    for (const db of FAMILIES) expect((await versions())[db]).toBe(EXPECTED_SCHEMA_VERSION);
+  });
+
+  it('E5: classe 22 (valor inválido) não leva a mensagem com o valor da linha ao log', async () => {
+    const sensitiveValue = 'valor-linha-22p02';
+    const tempDir = makeTempMigrationsWithExtra('0099_erro_tipo', `SELECT '${sensitiveValue}'::int;`);
+    const lines: string[] = [];
+    try {
+      const report = await migrateAllHouseholds(provisionerUrl(), {
+        centralDb: CENTRAL,
+        migrationsFolder: tempDir,
+        log: (l) => lines.push(l),
+      });
+      expect(report.failed.map((f) => [f.migration, f.code, f.error])).toEqual(
+        FAMILIES.map(() => ['0099_erro_tipo', '22P02', 'mensagem omitida']),
+      );
+      expect(lines.join('\n')).not.toContain(sensitiveValue);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
   });
 
   it('E5: erro de migração de dados com detail (valor de linha) não vaza valor, senha nem URL no log', async () => {
