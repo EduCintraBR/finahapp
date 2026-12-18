@@ -1,6 +1,6 @@
 /**
  * Tour guiado (EDU-163) no celular. Cinco paradas na barra inferior; Próximo/Concluir, Voltar a partir da 2ª, Pular
- * tour até a 4ª, Esc pula; tocar fora não faz nada. Com o usuário do seed (já viu) o tour só abre por Ajustes, "Ver o
+ * tour até a 4ª, Esc pula; tocar fora não faz nada; a 200% de texto os botões quebram linha. Com o usuário do seed (já viu) o tour só abre por Ajustes, "Ver o
  * tour de novo", que não grava nada. O início automático e o "visto" (EDU-162) usam a Família nova da EDU-106.
  */
 import { expect, type Page, test } from '@playwright/test';
@@ -109,6 +109,44 @@ test.describe('usuário que já viu', () => {
     }).toPass();
     await expect(card.getByRole('button', { name: 'Próximo' })).toBeInViewport({ ratio: 1 });
   });
+
+  test('texto a 200%: os botões quebram linha e Próximo fica inteiro na tela em todas as paradas', async ({
+    page,
+  }) => {
+    const card = await openTour(page);
+    await page.addStyleTag({ content: 'html { font-size: 200% }' });
+    const next = card.getByRole('button', { name: 'Próximo' });
+    for (const title of ['Saldo e mês', 'Novo lançamento', 'Lançamentos', 'Relatórios']) {
+      await expect(card.getByRole('heading', { name: title })).toBeVisible();
+      await expect(next).toBeInViewport({ ratio: 1 });
+      await next.click();
+    }
+    await expect(card.getByRole('heading', { name: 'Mais' })).toBeVisible();
+    await expect(card.getByRole('button', { name: 'Concluir' })).toBeInViewport({ ratio: 1 });
+  });
+
+  test('texto a 200% em tela baixa (375x560): a parada 1 mostra o texto e Próximo é alcançável', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 375, height: 560 });
+    const card = await openTour(page);
+    await page.addStyleTag({ content: 'html { font-size: 200% }' });
+    const text = card.getByText(/^Aqui ficam o saldo da conta/);
+    await expect(text).toBeVisible();
+    // pelo menos duas linhas do texto ficam à vista (o resto rola dentro do cartão)
+    await expect(async () => {
+      const [shown, line] = await text.evaluate((p) => [
+        p.parentElement!.clientHeight,
+        Number(getComputedStyle(p).lineHeight.replace('px', '')),
+      ]);
+      expect(shown).toBeGreaterThanOrEqual(2 * line - 1);
+    }).toPass();
+    const next = card.getByRole('button', { name: 'Próximo' });
+    await next.scrollIntoViewIfNeeded();
+    await expect(next).toBeInViewport({ ratio: 1 });
+    await next.click();
+    await expect(card.getByRole('heading', { name: 'Novo lançamento' })).toBeVisible();
+  });
 });
 
 test.describe('pessoa nova', () => {
@@ -129,6 +167,22 @@ test.describe('pessoa nova', () => {
     await expect(card.getByRole('heading', { name: 'Saldo e mês' })).toBeVisible();
     await expect(page.getByRole('region', { name: 'Primeiros passos' })).toBeHidden();
     await card.getByRole('button', { name: 'Pular tour' }).click();
+    await expect(page.getByRole('region', { name: 'Primeiros passos' })).toBeVisible();
+
+    // o Voltar do navegador reaproveita a tela guardada (que ainda diz "abrir"): o tour não abre de novo
+    await page.locator('[data-nav-form="bar"] [data-tour="lancamentos"]').click();
+    await page.waitForURL((url) => url.pathname === '/lancamentos');
+    await page.goBack();
+    await page.waitForURL((url) => url.pathname === '/');
+    await expect(page.getByRole('region', { name: 'Primeiros passos' })).toBeVisible();
+    // o tour abriria no quadro seguinte à tela; espera alguns quadros antes de conferir
+    await page.evaluate(
+      () =>
+        new Promise((done) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 300))),
+        ),
+    );
+    await expect(page.getByTestId('tour-card')).toHaveCount(0);
     await expect(page.getByRole('region', { name: 'Primeiros passos' })).toBeVisible();
 
     // pular conta como visto: ao voltar ao Início, não abre de novo

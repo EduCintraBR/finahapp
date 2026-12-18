@@ -42,6 +42,8 @@ const BAR_GAP = 4;
 // ───────────── estado compartilhado: "Ver o tour de novo" e quem se esconde durante o tour ─────────────
 
 let replayRequested = false;
+/** O início automático já rodou nesta aba: o Início guardado pelo "Voltar" do navegador não reabre o tour. */
+let autoStartDone = false;
 let tourOpen = false;
 const openListeners = new Set<() => void>();
 
@@ -53,10 +55,14 @@ export function requestTourReplay() {
   replayRequested = true;
 }
 
+function notifyOpen() {
+  openListeners.forEach((l) => l());
+}
+
 function setTourOpen(open: boolean) {
   if (tourOpen === open) return;
   tourOpen = open;
-  openListeners.forEach((l) => l());
+  notifyOpen();
 }
 
 function subscribeOpen(cb: () => void) {
@@ -66,14 +72,23 @@ function subscribeOpen(cb: () => void) {
   };
 }
 
-/** Prioridade no Início (UX-EDU-160): o tour vem antes dos "Primeiros passos", que esperam o tour acabar. */
-export function HideWhileTour({ children }: { children: React.ReactNode }) {
-  const open = useSyncExternalStore(
+/**
+ * Prioridade no Início (UX-EDU-160): o tour vem antes dos "Primeiros passos", que esperam o tour acabar. Com o tour
+ * pendente (`pending`, do servidor) já nasce escondido, para não piscar até o tour abrir.
+ */
+export function HideWhileTour({
+  pending = false,
+  children,
+}: {
+  pending?: boolean;
+  children: React.ReactNode;
+}) {
+  const hidden = useSyncExternalStore(
     subscribeOpen,
-    () => tourOpen,
-    () => false,
+    () => tourOpen || (pending && !autoStartDone),
+    () => pending,
   );
-  return open ? null : children;
+  return hidden ? null : children;
 }
 
 // ───────────── leitura da tela ─────────────
@@ -145,24 +160,31 @@ export function GuidedTour({
     cardRef.current = el;
     setCardEl(el);
   }, []);
-  const bodyRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const primaryRef = useRef<HTMLButtonElement>(null);
   const titleId = useId();
   const textId = useId();
 
   // abre sozinho (pessoa nova) ou por "Ver o tour de novo"
   useEffect(() => {
-    if (!replayRequested && !autoStart) return;
+    if (!replayRequested && !(autoStart && !autoStartDone)) return;
     // o pedido só é consumido no quadro seguinte: no modo estrito o efeito roda duas vezes e o 1º é desfeito
     const id = requestAnimationFrame(() => {
       const replay = replayRequested;
       replayRequested = false;
-      mark.current = autoStart && !replay;
+      const auto = autoStart && !autoStartDone && !replay;
+      if (autoStart) autoStartDone = true;
+      mark.current = auto;
       const form = currentForm();
       const first = form && stopsNow(form)[0];
-      // nenhuma parada na tela: não abre e não marca "visto"
-      if (!form || !first) return;
+      // nenhuma parada na tela: não abre e não marca "visto" (os "Primeiros passos" aparecem)
+      if (!form || !first) {
+        notifyOpen();
+        return;
+      }
       window.scrollTo({ top: 0 });
+      // já aberto para quem se esconde: sem um quadro de "Primeiros passos" entre o fim da espera e o tour
+      setTourOpen(true);
       setTour({ stop: first, form });
     });
     return () => cancelAnimationFrame(id);
@@ -226,7 +248,7 @@ export function GuidedTour({
     if (tour.stop === 'saldo') {
       // tela baixa: o saldo inteiro mais o cartão não cabem acima da barra → destaca só o topo (medida real, não px fixo)
       const card = cardRef.current;
-      const body = bodyRef.current;
+      const body = scrollRef.current;
       const cardH = card && body ? card.offsetHeight - body.clientHeight + body.scrollHeight : 0;
       const bar = tour.form === 'bar' ? document.querySelector('[data-nav-form="bar"]') : null;
       const limit = bar ? bar.getBoundingClientRect().top - BAR_GAP : window.innerHeight - 16;
@@ -278,7 +300,8 @@ export function GuidedTour({
   );
   const skip = useCallback(() => {
     setTour(null);
-    setNotice(true);
+    // o texto chega depois que o resto da página deixou de estar escondido (modal): o leitor de tela lê o aviso
+    requestAnimationFrame(() => requestAnimationFrame(() => setNotice(true)));
   }, []);
 
   const available = tour ? stopsNow(tour.form) : [];
@@ -364,17 +387,19 @@ export function GuidedTour({
               }
             }}
             className={cn(
-              'z-50 flex max-h-[var(--radix-popover-content-available-height)] w-[min(calc(100vw-2rem),21.5rem)] animate-in flex-col gap-3 rounded-lg border bg-card p-4 text-card-foreground shadow-overlay fade-in-0 outline-none dark:border-rule-strong',
+              'z-50 flex max-h-[var(--radix-popover-content-available-height)] w-[min(calc(100vw-2rem),21.5rem)] animate-in flex-col rounded-lg border bg-card text-card-foreground shadow-overlay fade-in-0 outline-none dark:border-rule-strong',
               // celular deitado: mais largo, menos linhas
               'landscape:[@media(max-height:30rem)]:w-[min(calc(100vw-2rem),30rem)]',
             )}
           >
             {content && counter && buttons && (
-              <>
+              // texto a 200% ou tela muito baixa: primeiro rola o texto (mínimo de 2 linhas), depois o cartão inteiro;
+              // os botões nunca ficam fora do alcance. O espaçamento fica aqui dentro para não cortar o anel de foco.
+              <div ref={scrollRef} className="flex min-h-0 flex-col gap-3 overflow-y-auto p-4">
                 {/* título e texto numa região viva: ao trocar de parada, o leitor de tela lê a nova */}
                 <div aria-live="polite" className="flex min-h-0 flex-col gap-2">
-                  <div className="flex items-baseline justify-between gap-3">
-                    <h2 id={titleId} className="text-lg font-semibold">
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                    <h2 id={titleId} className="min-w-0 text-lg font-semibold break-words">
                       {content.title}
                     </h2>
                     <span className="shrink-0 text-meta text-muted-foreground tabular-nums">
@@ -386,25 +411,23 @@ export function GuidedTour({
                       </span>
                     </span>
                   </div>
-                  {/* rola só o texto, como último recurso (texto a 200% ou tela muito baixa) */}
                   <div
-                    ref={bodyRef}
                     id={textId}
                     key={tour?.stop}
-                    className="min-h-0 animate-in space-y-1.5 overflow-y-auto text-sm duration-120 fade-in-0"
+                    className="min-h-[2lh] animate-in space-y-1.5 overflow-y-auto text-sm duration-120 fade-in-0"
                   >
                     {content.lines.map((line) => (
                       <p key={line}>{line}</p>
                     ))}
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   {buttons.skip && (
                     <Button variant="ghost" className="-ml-3 px-3" onClick={skip}>
                       Pular tour
                     </Button>
                   )}
-                  <div className="ml-auto flex gap-2">
+                  <div className="ml-auto flex flex-wrap justify-end gap-2">
                     {buttons.back && (
                       <Button variant="outline" onClick={() => go(-1)}>
                         Voltar
@@ -415,7 +438,7 @@ export function GuidedTour({
                     </Button>
                   </div>
                 </div>
-              </>
+              </div>
             )}
             <PopoverPrimitive.Arrow asChild>
               <svg width={20} height={ARROW_H} viewBox="0 0 20 10" className="-translate-y-px" aria-hidden>

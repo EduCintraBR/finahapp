@@ -239,7 +239,7 @@ export default async function HomePage({ searchParams }: PageProps<'/'>) {
             <>
               <Reminders groups={reminderGroups(reminderItems, hoje)} today={hoje} />
               {firstStep && firstStepShown?.steps && (
-                <HideWhileTour>
+                <HideWhileTour pending={tourShown}>
                   <FirstSteps facts={firstStep} />
                 </HideWhileTour>
               )}
