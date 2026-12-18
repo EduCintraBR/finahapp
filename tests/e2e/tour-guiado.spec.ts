@@ -116,9 +116,16 @@ test.describe('usuário que já viu', () => {
     const card = await openTour(page);
     await page.addStyleTag({ content: 'html { font-size: 200% }' });
     const next = card.getByRole('button', { name: 'Próximo' });
-    for (const title of ['Saldo e mês', 'Novo lançamento', 'Lançamentos', 'Relatórios']) {
+    // parada 1: o cartão sobe por cima do saldo e mostra o texto; Próximo está no cartão (que rola se preciso)
+    await expect(card.getByText(/^Aqui ficam o saldo da conta/)).toBeInViewport();
+    await next.scrollIntoViewIfNeeded();
+    await expect(next).toBeInViewport({ ratio: 1 });
+    await next.click();
+    // paradas 2 a 4: três botões, que quebram linha dentro do cartão
+    for (const title of ['Novo lançamento', 'Lançamentos', 'Relatórios']) {
       await expect(card.getByRole('heading', { name: title })).toBeVisible();
       await expect(next).toBeInViewport({ ratio: 1 });
+      await expect(card.getByRole('button', { name: 'Voltar' })).toBeInViewport({ ratio: 1 });
       await next.click();
     }
     await expect(card.getByRole('heading', { name: 'Mais' })).toBeVisible();
@@ -132,14 +139,17 @@ test.describe('usuário que já viu', () => {
     const card = await openTour(page);
     await page.addStyleTag({ content: 'html { font-size: 200% }' });
     const text = card.getByText(/^Aqui ficam o saldo da conta/);
-    await expect(text).toBeVisible();
-    // pelo menos duas linhas do texto ficam à vista (o resto rola dentro do cartão)
+    // pelo menos duas linhas do texto à vista dentro do cartão (o resto rola)
     await expect(async () => {
-      const [shown, line] = await text.evaluate((p) => [
-        p.parentElement!.clientHeight,
-        Number(getComputedStyle(p).lineHeight.replace('px', '')),
-      ]);
-      expect(shown).toBeGreaterThanOrEqual(2 * line - 1);
+      const [shown, line] = await text.evaluate((p) => {
+        const box = p.closest('[data-testid="tour-card"]')!.getBoundingClientRect();
+        const bottom = Math.min(box.bottom, window.innerHeight);
+        return [
+          bottom - p.getBoundingClientRect().top,
+          Number(getComputedStyle(p).lineHeight.replace('px', '')),
+        ];
+      });
+      expect(shown).toBeGreaterThanOrEqual(2 * line);
     }).toPass();
     const next = card.getByRole('button', { name: 'Próximo' });
     await next.scrollIntoViewIfNeeded();
