@@ -143,7 +143,7 @@ export type ScreenFit = { tight: boolean; row: boolean };
  * `row`: celular deitado com texto grande (667x375 a 200%), sem altura nem para isso: o principal vai ao lado do texto.
  */
 export function screenFit(fontSize: string, width: number, height: number): ScreenFit {
-  const rem = parseInt(fontSize, 10);
+  const rem = Number(fontSize.replace('px', ''));
   const tight = height < 22 * rem && width < 30 * rem;
   return { tight, row: tight && height < 15 * rem && width >= 18 * rem };
 }
