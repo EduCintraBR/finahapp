@@ -152,11 +152,12 @@ export function GuidedTour({
 
   // abre sozinho (pessoa nova) ou por "Ver o tour de novo"
   useEffect(() => {
-    const replay = replayRequested;
-    replayRequested = false;
-    if (!replay && !autoStart) return;
-    mark.current = autoStart && !replay;
+    if (!replayRequested && !autoStart) return;
+    // o pedido só é consumido no quadro seguinte: no modo estrito o efeito roda duas vezes e o 1º é desfeito
     const id = requestAnimationFrame(() => {
+      const replay = replayRequested;
+      replayRequested = false;
+      mark.current = autoStart && !replay;
       const form = currentForm();
       const first = form && stopsNow(form)[0];
       // nenhuma parada na tela: não abre e não marca "visto"
