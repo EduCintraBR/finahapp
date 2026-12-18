@@ -140,6 +140,7 @@ export const CENTRAL_GRANTS: readonly CentralGrant[] = [
   { table: 'accounts', role: app, privilege: 'UPDATE', columns: ACCOUNT_LOGIN_UPDATE },
   { table: 'accounts', role: app, privilege: 'DELETE' },
   { table: 'households', role: app, privilege: 'SELECT' },
+  { table: 'central_meta', role: app, privilege: 'SELECT' },
   { table: 'memberships', role: app, privilege: 'SELECT' },
   { table: 'memberships', role: app, privilege: 'INSERT' },
   { table: 'memberships', role: app, privilege: 'UPDATE', columns: ['left_at'] },

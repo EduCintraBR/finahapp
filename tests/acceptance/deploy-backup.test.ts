@@ -477,9 +477,43 @@ describe('contrato de menor privilégio no Compose e worker (EDU-77)', () => {
     expect(body.indexOf(grants)).toBeGreaterThan(body.indexOf(migrateStep));
   });
 
-  it('a imagem leva drizzle-central/ e o build gera dist/central.mjs', () => {
+  it('a imagem leva drizzle-central/ e o build gera dist/central.mjs e dist/backfill-central.mjs', () => {
     expect(readFileSync('Dockerfile', 'utf8')).toContain('/app/drizzle-central ./drizzle-central');
-    expect(readFileSync('scripts/build-scripts.mjs', 'utf8')).toContain("central: 'src/db/central-setup.ts'");
+    const buildScripts = readFileSync('scripts/build-scripts.mjs', 'utf8');
+    expect(buildScripts).toContain("central: 'src/db/central-setup.ts'");
+    expect(buildScripts).toContain("'backfill-central': 'src/db/backfill-central.ts'");
+  });
+
+  it('backfill (EDU-81) fica em perfil próprio fora do migrate, sem POSTGRES_PASSWORD nem AUTH_SECRET', () => {
+    const migrateBody = section('migrate');
+    expect(migrateBody).not.toContain('backfill-central');
+
+    const body = section('backfill');
+    expect(body).toContain('profiles: [backfill]');
+    expect(body).toContain("restart: 'no'");
+    expect(body).toContain('command: []');
+    expect(body).toContain('APP_DATABASE_URL: postgres://finah_app:${FINAH_APP_DB_PASSWORD}@');
+    expect(body).toContain(
+      'PROVISIONER_DATABASE_URL: postgres://finah_provisioner:${FINAH_PROVISIONER_DB_PASSWORD}@',
+    );
+    expect(body).not.toContain('POSTGRES_PASSWORD');
+    expect(body).not.toContain('AUTH_SECRET');
+
+    const lines = body.split('\n');
+    const stepLine = (arg: string) => {
+      const found = lines.filter((l) => l.includes(`node dist/backfill-central.mjs ${arg}`));
+      expect(found).toHaveLength(1);
+      return found[0]!;
+    };
+    const household = stepLine('household');
+    const accounts = stepLine('accounts');
+    const conferir = stepLine('--conferir');
+    expect(household).toContain('DATABASE_URL="$$PROVISIONER_DATABASE_URL"');
+    expect(household).toMatch(/unset [^;]*APP_DATABASE_URL/);
+    expect(accounts).toContain('DATABASE_URL="$$APP_DATABASE_URL"');
+    expect(accounts).toMatch(/unset [^;]*PROVISIONER_DATABASE_URL/);
+    expect(conferir).toContain('DATABASE_URL="$$APP_DATABASE_URL"');
+    expect(conferir).toMatch(/unset [^;]*PROVISIONER_DATABASE_URL/);
   });
 
   it('worker inicializa PgBoss com createSchema: false', () => {

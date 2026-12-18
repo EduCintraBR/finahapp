@@ -104,6 +104,41 @@ services:
       db:
         condition: service_healthy
 
+  # Cópia manual das contas de users para o banco central (EDU-81, Fase A: não apaga nem muda users).
+  # Perfil próprio (`profiles: [backfill]`): nunca roda no `up` nem no `migrate` (A1).
+  # Recebe só as URLs de finah_provisioner e finah_app (nunca POSTGRES_PASSWORD nem AUTH_SECRET); cada passo
+  # limpa a credencial do outro na subshell (A5/A6). Uso manual:
+  #   docker compose --profile backfill run --rm backfill
+  #   docker compose --profile backfill run --rm backfill --conferir
+  backfill:
+    <<: *app
+    profiles: [backfill]
+    restart: 'no'
+    environment:
+      APP_DATABASE_URL: postgres://finah_app:${FINAH_APP_DB_PASSWORD}@db:5432/${POSTGRES_DB:-finah}
+      PROVISIONER_DATABASE_URL: postgres://finah_provisioner:${FINAH_PROVISIONER_DB_PASSWORD}@db:5432/${POSTGRES_DB:-finah}
+      TZ: America/Sao_Paulo
+    entrypoint:
+      - sh
+      - -ec
+      - |
+        if [ "$${1:-}" = "--conferir" ] && [ "$$#" -eq 1 ]; then
+          (export DATABASE_URL="$$APP_DATABASE_URL"; unset APP_DATABASE_URL PROVISIONER_DATABASE_URL; exec node dist/backfill-central.mjs --conferir)
+        elif [ "$$#" -eq 0 ]; then
+          (export DATABASE_URL="$$PROVISIONER_DATABASE_URL"; unset APP_DATABASE_URL PROVISIONER_DATABASE_URL; exec node dist/backfill-central.mjs household)
+          (export DATABASE_URL="$$APP_DATABASE_URL"; unset APP_DATABASE_URL PROVISIONER_DATABASE_URL; exec node dist/backfill-central.mjs accounts)
+        else
+          echo "[backfill] uso: backfill [--conferir]" >&2
+          exit 64
+        fi
+      - --
+    command: []
+    healthcheck:
+      disable: true
+    depends_on:
+      db:
+        condition: service_healthy
+
   app:
     <<: *app
     # Ambiente enxuto: recebe apenas finah_app e variáveis do app (nunca POSTGRES_PASSWORD nem FINAH_PROVISIONER_DB_PASSWORD).

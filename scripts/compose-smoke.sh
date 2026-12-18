@@ -179,6 +179,22 @@ if docker compose exec -T -e CHECK_DB_URL="${app_url%/*}/postgres" backup sh -c 
 fi
 echo "✓ central com $central_applied migrações e sem TEMP; PUBLIC sem CONNECT em banco nenhum; finah_admin só no central; finah_app sem o banco postgres"
 
+step "Serviço backfill em perfil próprio (EDU-81): fora do up, sem POSTGRES_PASSWORD nem AUTH_SECRET"
+docker compose config --services | grep -qx backfill && fail "serviço backfill não deveria aparecer sem --profile backfill"
+docker compose --profile backfill config --services | grep -qx backfill || fail "serviço backfill ausente com --profile backfill"
+backfill_env="$(docker compose --profile backfill run --rm --no-deps --entrypoint env backfill)"
+grep -q '^POSTGRES_PASSWORD=' <<<"$backfill_env" && fail "backfill não deveria ter POSTGRES_PASSWORD no ambiente"
+grep -q '^AUTH_SECRET=' <<<"$backfill_env" && fail "backfill não deveria ter AUTH_SECRET no ambiente"
+grep -Fq -- "$PG_PASS" <<<"$backfill_env" && fail "backfill não deveria ter a senha do superusuário no ambiente"
+conferir_rc=0
+conferir_out="$(docker compose --profile backfill run --rm --no-deps backfill --conferir 2>&1)" || conferir_rc=$?
+[ "$conferir_rc" = 1 ] || fail "backfill --conferir antes da cópia deveria sair com 1 (saiu com $conferir_rc): $conferir_out"
+grep -q 'DIFERENTE' <<<"$conferir_out" || fail "backfill --conferir antes da cópia deveria imprimir DIFERENTE: $conferir_out"
+for secret in "$SEED_USER1_EMAIL" "$SEED_USER2_EMAIL" "$PG_PASS" "$APP_DB_PASS" "$PROV_DB_PASS"; do
+  grep -Fq -- "$secret" <<<"$conferir_out" && fail "backfill --conferir vazou valor sensível na saída"
+done
+echo "✓ backfill fora do up, sem POSTGRES_PASSWORD/AUTH_SECRET, --conferir operacional sem vazar valores"
+
 # ops_health <token|-> → imprime "<código HTTP> <corpo>"; "-" = sem cabeçalho Authorization
 ops_health() {
   local out

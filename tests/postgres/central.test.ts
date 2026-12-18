@@ -166,6 +166,7 @@ const EXPECTED_PRIVILEGES = [
   'finah_app INSERT invites',
   'finah_app INSERT memberships',
   'finah_app SELECT accounts',
+  'finah_app SELECT central_meta',
   'finah_app SELECT deletion_requests',
   'finah_app SELECT households',
   'finah_app SELECT invites',
@@ -279,7 +280,7 @@ describe('banco central e permissões C1 (EDU-80)', () => {
     }
   });
 
-  it('cria as 7 tabelas, com finah_provisioner como dono', async () => {
+  it('cria as 8 tabelas, com finah_provisioner como dono', async () => {
     const tables = await central<{ relname: string; owner: string }[]>`
       SELECT c.relname, pg_get_userbyid(c.relowner) AS owner
         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -291,6 +292,7 @@ describe('banco central e permissões C1 (EDU-80)', () => {
         'accounts',
         'admin_audit',
         'admin_users',
+        'central_meta',
         'deletion_requests',
         'households',
         'invites',
@@ -438,6 +440,10 @@ describe('banco central e permissões C1 (EDU-80)', () => {
       () => appDb`UPDATE households SET db_name = 'outro_banco' WHERE id = ${householdId}`,
     );
     await expectInsufficientPrivilege(() => appDb`INSERT INTO households (status) VALUES ('active')`);
+    await expect(appDb`SELECT key FROM central_meta`).resolves.toEqual([]);
+    await expectInsufficientPrivilege(() => appDb`INSERT INTO central_meta (key) VALUES ('backfill_closed')`);
+    await expectInsufficientPrivilege(() => appDb`UPDATE central_meta SET set_at = now()`);
+    await expectInsufficientPrivilege(() => appDb`DELETE FROM central_meta`);
     await expectInsufficientPrivilege(() => appDb`UPDATE accounts SET email = 'x@y.invalid'`);
     await expectInsufficientPrivilege(() => appDb`CREATE TABLE public.tabela_indevida (id int)`);
     await expectInsufficientPrivilege(() => appDb`DROP TABLE accounts`);
@@ -461,6 +467,10 @@ describe('banco central e permissões C1 (EDU-80)', () => {
     await expectInsufficientPrivilege(() => asAdmin(central, (tx) => tx`SELECT token_hash FROM invites`));
     await expectInsufficientPrivilege(() =>
       asAdmin(central, (tx) => tx`UPDATE households SET db_name = 'outro_banco'`),
+    );
+    await expectInsufficientPrivilege(() => asAdmin(central, (tx) => tx`SELECT key FROM central_meta`));
+    await expectInsufficientPrivilege(() =>
+      asAdmin(central, (tx) => tx`INSERT INTO central_meta (key) VALUES ('backfill_closed')`),
     );
   });
 
