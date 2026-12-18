@@ -373,7 +373,7 @@ describe('backup e ensaio por Família em pastas separadas (EDU-88 e EDU-92)', (
     // O central é o primeiro alvo: chave inválida falha logo nele.
     [
       'com chave inválida',
-      { BACKUP_AGE_RECIPIENT: 'invalida', FAIL_AGE_DB: 'finah_central' },
+      { BACKUP_AGE_RECIPIENT: 'age1invalida', FAIL_AGE_DB: 'finah_central' },
       'a cifra de finah_central falhou',
       0,
     ],
@@ -425,6 +425,38 @@ describe('backup e ensaio por Família em pastas separadas (EDU-88 e EDU-92)', (
         status: 'error',
         offsite: 'error',
         last_ok: 1700000000,
+      });
+    },
+  );
+
+  it.each([
+    ['outro começo', 'valorinventado188'],
+    ['começo certo no meio', 'xage1valorinventado188'],
+    ['letra maiúscula', 'age1ValorInventado188'],
+    ['começo em maiúsculas', 'AGE1VALORINVENTADO188'],
+    ['hífen', 'age1valor-inventado188'],
+    ['espaço no fim', 'age1valorinventado188 '],
+    ['quebra de linha', 'age1valorinventado188\nage1outroinventado188'],
+    ['letra com acento', 'age1valorinventádo188'],
+    ['só o começo', 'age1'],
+  ])(
+    'chave fora do formato (%s): copia todos os bancos, não cifra nem envia, sai com 1 e não mostra o valor (EDU-188)',
+    (_label, chave) => {
+      const { dir, run } = createSandbox();
+      const { status, stdout, stderr, calls } = run('backup.sh', [], {
+        RCLONE_REMOTE: 'gdrive:finah-backups',
+        BACKUP_AGE_RECIPIENT: chave,
+      });
+      expect(status).toBe(1);
+      expect(stdout).toContain('BACKUP_AGE_RECIPIENT fora do formato');
+      // "age1" sozinho faz parte da própria mensagem de ajuda; os outros valores não podem aparecer nem em parte.
+      expect(`${stdout}${stderr}`).not.toMatch(/inventa|inventá/i);
+      expect(calls).not.toMatch(/^(age|rclone) /m);
+      expect(walkFiles(path.join(dir, 'backups')).filter((f) => f.endsWith('.dump'))).toHaveLength(4);
+      expect(walkFiles(path.join(dir, 'backups/offsite'))).toEqual([]);
+      expect(JSON.parse(readFileSync(path.join(dir, 'status/backup-status.json'), 'utf8'))).toMatchObject({
+        status: 'error',
+        offsite: 'error',
       });
     },
   );
@@ -637,6 +669,7 @@ describe('backup e ensaio por Família em pastas separadas (EDU-88 e EDU-92)', (
     ['o envio também falha', { RCLONE_EXIT: '1' }, 1],
     ['a cifra de outro banco falha', { FAIL_AGE_DB: 'finah' }, 0],
     ['falta a chave de cifra', { BACKUP_AGE_RECIPIENT: '' }, 0],
+    ['a chave de cifra está fora do formato', { BACKUP_AGE_RECIPIENT: 'valor-inventado' }, 0],
   ])('falha no dump do central e %s: sai com 1, nunca 75 (EDU-184)', (_label, env, envios) => {
     const { dir, run } = createSandbox();
     const { status, calls } = run('backup.sh', [], {

@@ -320,6 +320,16 @@ if [ -n "${RCLONE_REMOTE:-}" ] && [ "$ok_count" -gt 0 ]; then
     echo "[backup] ERRO: RCLONE_REMOTE definido sem BACKUP_AGE_RECIPIENT; nada foi enviado (backup sem cifra não sai da VPS). Os backups locais estão preservados em $DIR"
     exit 1
   fi
+  # Conferência só do formato; se a chave existe de verdade, quem diz é o age. O valor nunca vai para o log.
+  case "$BACKUP_AGE_RECIPIENT" in
+    age1 | *[!a-z0-9]*) formato_ok=0 ;;
+    age1*) formato_ok=1 ;;
+    *) formato_ok=0 ;;
+  esac
+  if [ "$formato_ok" = 0 ]; then
+    echo "[backup] ERRO: BACKUP_AGE_RECIPIENT fora do formato (age1 seguido só de letras minúsculas e números); nada foi enviado. Os backups locais estão preservados em $DIR"
+    exit 1
+  fi
   para_cada_alvo "$alvos_ok" cifrar_banco
   # copy (nunca sync/delete/purge): um disco local vazio nunca apaga os backups remotos. Só .dump.age sai.
   if rclone copy "$DIR/offsite" "$RCLONE_REMOTE" --config /config/rclone/rclone.conf; then
