@@ -347,17 +347,45 @@ describe('backup e ensaio por Família em pastas separadas (EDU-88 e EDU-92)', (
     expect(readFileSync(path.join(dir, 'status/backup-status.json'), 'utf8')).toContain('"status":"error"');
   });
 
-  it('off-site exige BACKUP_AGE_RECIPIENT, espelha central/ e households/<uuid>/ só com .dump.age e usa só rclone copy (F3, F4, F7)', () => {
+  it('off-site sem BACKUP_AGE_RECIPIENT: faz todas as cópias locais, não envia nada e sai com erro (EDU-182)', () => {
     const { dir, run } = createSandbox();
+    const statusFile = path.join(dir, 'status/backup-status.json');
+    writeFileSync(statusFile, '{"status":"ok","timestamp":1700000000,"offsite":"ok","last_ok":1700000000}\n');
 
-    // Sem chave pública falha fechado sem enviar nada.
-    const semChave = run('backup.sh', [], {
+    const { status, stdout, calls } = run('backup.sh', [], {
       RCLONE_REMOTE: 'gdrive:finah-backups',
       BACKUP_AGE_RECIPIENT: '',
     });
-    expect(semChave.status).not.toBe(0);
-    expect(semChave.calls).not.toContain('rclone');
-    expect(readFileSync(path.join(dir, 'status/backup-status.json'), 'utf8')).toContain('"status":"error"');
+
+    // 1 e não 75: é erro de configuração, o deploy para em vez de só avisar.
+    expect(status).toBe(1);
+    expect(stdout).toContain('RCLONE_REMOTE definido sem BACKUP_AGE_RECIPIENT');
+    for (const [pasta, db] of [
+      ['central', 'finah_central'],
+      [`households/${HH_1}`, 'finah'],
+      [`households/${HH_A}`, 'hh_familia_a'],
+      [`households/${HH_B}`, 'hh_familia_b'],
+    ]) {
+      expect(readdirSync(path.join(dir, 'backups', pasta!, 'daily')).sort()).toEqual([
+        expect.stringMatching(new RegExp(`^${db}-\\d{8}-\\d{6}\\.dump$`)),
+        expect.stringMatching(new RegExp(`^${db}-\\d{8}-\\d{6}\\.retrato$`)),
+      ]);
+    }
+
+    // Nada preparado para envio nem enviado.
+    expect(walkFiles(path.join(dir, 'backups/offsite'))).toEqual([]);
+    expect(calls).not.toMatch(/^(age|rclone) /m);
+
+    // O alarme toca e o último sucesso não avança.
+    expect(JSON.parse(readFileSync(statusFile, 'utf8'))).toMatchObject({
+      status: 'error',
+      offsite: 'error',
+      last_ok: 1700000000,
+    });
+  });
+
+  it('off-site espelha central/ e households/<uuid>/ só com .dump.age e usa só rclone copy (F3, F4, F7)', () => {
+    const { dir, run } = createSandbox();
 
     // Com chave pública: espelha pastas e só .dump.age entra em offsite/.
     const { status, calls } = run('backup.sh', [], {

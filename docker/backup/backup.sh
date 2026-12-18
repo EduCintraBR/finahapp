@@ -7,7 +7,8 @@
 # Retenção local por pasta de BACKUP_KEEP_DAILY diários e BACKUP_KEEP_WEEKLY semanais (somente após dump validado),
 # e cópia off-site opcional via rclone copy (nunca sync/delete/purge).
 # A cópia off-site é SEMPRE cifrada com age para a chave pública BACKUP_AGE_RECIPIENT: o Drive/B2 só vê
-# arquivos .dump.age. A chave privada fica com o dono (fora da VPS). Sem a chave pública, nada é enviado.
+# arquivos .dump.age. A chave privada fica com o dono (fora da VPS). Sem a chave pública, nada é enviado:
+# as cópias locais são feitas e o backup termina com erro.
 # Rodar na mão: docker compose exec backup backup.sh
 #
 # Cada dump ganha ao lado um .retrato (contagens — e saldos para bancos de Família — do mesmo instante, 0600),
@@ -20,7 +21,7 @@
 # grava "error". last_ok guarda o último sucesso.
 #
 # Código de saída: 0 = tudo certo; 75 = dumps locais gerados, validados e cifrados, mas o envio off-site falhou (o deploy
-# avisa e segue); qualquer outro = sem backup confiável (o deploy para).
+# avisa e segue); qualquer outro = sem backup confiável ou configuração errada (o deploy para).
 set -eu
 # Dumps, cópias cifradas e temporários só para o root (0600); o status é liberado para leitura logo abaixo.
 umask 077
@@ -68,11 +69,6 @@ on_exit() {
 }
 trap on_exit EXIT
 trap 'exit 130' INT TERM
-
-if [ -n "${RCLONE_REMOTE:-}" ] && [ -z "${BACKUP_AGE_RECIPIENT:-}" ]; then
-  echo "[backup] ERRO: RCLONE_REMOTE definido sem BACKUP_AGE_RECIPIENT; nada foi enviado (backup sem cifra não sai da VPS)"
-  exit 1
-fi
 
 KEEP_DAILY="${BACKUP_KEEP_DAILY:-14}"
 KEEP_WEEKLY="${BACKUP_KEEP_WEEKLY:-8}"
@@ -227,7 +223,8 @@ SQL
   prune "$daily_dir" "$db" "$KEEP_DAILY"
   prune "$weekly_dir" "$db" "$KEEP_WEEKLY"
 
-  if [ -n "${RCLONE_REMOTE:-}" ]; then
+  # Sem a chave pública não há o que preparar para envio: a recusa vem no fim, com as cópias locais já prontas.
+  if [ -n "${RCLONE_REMOTE:-}" ] && [ -n "${BACKUP_AGE_RECIPIENT:-}" ]; then
     garantir_pastas "$DIR/offsite" "$subpasta"
     base_offsite="$(alvo_caminho "$DIR/offsite" "$subpasta")"
     offsite_daily="$base_offsite/daily"
@@ -277,6 +274,11 @@ set +f
 IFS="$_old_ifs"
 
 if [ -n "${RCLONE_REMOTE:-}" ]; then
+  # Erro de configuração, não falha de envio: sai com 1 (o deploy para), nunca com 75.
+  if [ -z "${BACKUP_AGE_RECIPIENT:-}" ]; then
+    echo "[backup] ERRO: RCLONE_REMOTE definido sem BACKUP_AGE_RECIPIENT; nada foi enviado (backup sem cifra não sai da VPS). Os backups locais estão preservados em $DIR"
+    exit 1
+  fi
   # copy (nunca sync/delete/purge): um disco local vazio nunca apaga os backups remotos. Só .dump.age sai.
   # 75 (EX_TEMPFAIL) é fixo: os códigos do próprio rclone (1 a 10) se confundiriam com os dos outros comandos.
   if ! rclone copy "$DIR/offsite" "$RCLONE_REMOTE" --config /config/rclone/rclone.conf; then
