@@ -18,6 +18,9 @@ ANTES_SHA=bcce7557503f124aadd7091043adf5231f058c55 # release/fase-0 antes da EDU
 # linha e rode de novo antes do ensaio no servidor.
 FASE0_SHA=0a20b17b0c86d05f687578c1534bc0c3b6326ee8 # main com a fase 0
 NEW_DIR="$PWD"
+# Só avisa: a main pode andar por um motivo que não tem a ver com o PR em teste.
+[ "$(git rev-parse -q --verify origin/main || true)" = "$FASE0_SHA" ] ||
+  echo "::warning file=scripts/ci-ensaio-fase-0.sh::FASE0_SHA não é a main de agora: atualize a linha antes do próximo ensaio no servidor."
 ROOT="$(mktemp -d)"
 git worktree add -q --detach "$ROOT/prod" "$PROD_SHA"
 git worktree add -q --detach "$ROOT/antes" "$ANTES_SHA"
@@ -60,6 +63,7 @@ echo "ci-ensaio: construindo as imagens"
 quieto "imagem de produção" docker build -t finah:local "$ROOT/prod"
 quieto "imagem anterior à correção" docker build -t finah-ci-antes:fase0 "$ROOT/antes"
 quieto "imagem da correção" docker build -t finah-ci-nova:fase0 "$NEW_DIR"
+quieto "imagem da main com a fase 0" docker build -t finah-ci-fase0:local "$ROOT/fase0"
 quieto "imagem do backup" docker build -t finah-backup:local "$ROOT/prod/docker/backup"
 
 # ── banco inventado: migrações e seed da versão de produção ──
@@ -71,6 +75,32 @@ quieto "migrações" dados run --rm -T migrate
 quieto "seed" dados run --rm --no-deps -T app node dist/seed.mjs
 dados exec -T db pg_dump -U finah -d finah -Fc >"$DUMP" 2>/dev/null || die "falhou: dump"
 quieto "limpeza do banco inventado" dados down -v --remove-orphans
+
+# ── o mesmo banco depois de rodar a main com a fase 0: dump tirado com app e worker no ar, filas do worker incluídas ──
+dados_fase0() {
+  FINAH_IMAGE=finah-ci-fase0:local docker compose -p finah-ci-dados-fase0 --project-directory "$ROOT/fase0" \
+    -f "$ROOT/fase0/docker-compose.yml" "$@"
+}
+# restaura_inicial: põe o primeiro dump no banco vazio (o seed não vai na imagem de produção).
+restaura_inicial() { dados_fase0 exec -T db pg_restore -U finah -d finah --no-owner --no-privileges --exit-on-error <"$DUMP"; }
+worker_saudavel() {
+  local i
+  for i in $(seq 1 90); do
+    [ "$(docker inspect -f '{{.State.Health.Status}}' "$(dados_fase0 ps -q worker)" 2>/dev/null)" != healthy ] || return 0
+    sleep 2
+  done
+  return 1
+}
+mkdir -p "$ROOT/fase0/backups/daily"
+DUMP_FASE0="$ROOT/fase0/backups/daily/finah-ci.dump"
+quieto "banco vazio (fase 0)" dados_fase0 up -d --wait db
+quieto "dados iniciais (fase 0)" restaura_inicial
+quieto "app e worker (fase 0)" dados_fase0 up -d --no-build app worker
+quieto "worker saudável (fase 0)" worker_saudavel
+[ "$(dados_fase0 exec -T db psql -U finah -d finah -tAc "select to_regclass('pgboss.job') is not null" 2>/dev/null)" = t ] ||
+  die "o worker não criou as filas; o dump da fase 0 não provaria nada."
+dados_fase0 exec -T db pg_dump -U finah -d finah -Fc >"$DUMP_FASE0" 2>/dev/null || die "falhou: dump (fase 0)"
+quieto "limpeza do banco inventado (fase 0)" dados_fase0 down -v --remove-orphans
 
 # ── publicação com o migrate quebrado: os serviços no ar têm que continuar os mesmos ──
 # cena <nome> <código da fase 0> <imagem> <antes|depois>
@@ -136,20 +166,19 @@ echo "ci-ensaio: publicação corrigida, serviços $r"
 [ "$r" = mantidos ] || die "a publicação corrigida não manteve os serviços."
 
 # ── ensaio inteiro, como será rodado no servidor, uma vez de cada partida ──
-# ensaio_de <partida> <pasta da versão atual> <imagem da versão atual>
+# ensaio_de <partida> <pasta da versão atual> <imagem da versão atual> <dump>
 # A partida é descoberta pelo próprio ensaio; aqui só se confere que foi a esperada, senão a rodada não provou nada.
 ensaio_de() {
-  local partida="$1" atual="$2" image="$3" log="$ROOT/ensaio-$1.log"
+  local partida="$1" atual="$2" image="$3" dump="$4" log="$ROOT/ensaio-$1.log"
   echo "ci-ensaio: ensaio da fase 0 partindo de $partida"
   # O ensaio usa finah-backup:local como imagem de backup da versão atual.
   quieto "imagem do backup ($partida)" docker build -t finah-backup:local "$atual/docker/backup"
   sudo bash "$NEW_DIR/scripts/ensaio-fase-0.sh" --prod-dir "$atual" --new-dir "$NEW_DIR" \
-    --dump "$DUMP" --old-image "$image" --new-image finah-ci-nova:fase0 | tee "$log"
+    --dump "$dump" --old-image "$image" --new-image finah-ci-nova:fase0 | tee "$log"
   grep -Fq "] partida: $partida (" "$log" || die "o ensaio não partiu de $partida; a rodada não prova nada."
   grep -Fq '] RESULTADO: PASS' "$log" || die "ensaio partindo de $partida sem RESULTADO: PASS"
 }
 
-ensaio_de antes-da-fase-0 "$ROOT/prod" finah:local
-quieto "imagem da main com a fase 0" docker build -t finah-ci-fase0:local "$ROOT/fase0"
-ensaio_de fase-0 "$ROOT/fase0" finah-ci-fase0:local
+ensaio_de antes-da-fase-0 "$ROOT/prod" finah:local "$DUMP"
+ensaio_de fase-0 "$ROOT/fase0" finah-ci-fase0:local "$DUMP_FASE0"
 echo "ci-ensaio: pass"

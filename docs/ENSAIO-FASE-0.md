@@ -17,8 +17,13 @@ Os sinais têm de concordar. Qualquer outra combinação é estado misto ou desc
 
 Partindo da fase 0, nada é pulado; o que muda é a prova:
 
-- logo depois do passo 1, o ensaio tira um retrato de quem existe no banco e do que cada um pode (atributos e membros dos papéis, donos, permissões e permissões padrão, por nome) e o compara depois de cada falha e de cada volta. Só saem da comparação a tabela `bot_messages` e os seus dois tipos, apagados pela migração 0013;
+- logo depois do passo 1, o ensaio tira um retrato de quem existe no banco e do que cada um pode (atributos e membros dos papéis, donos, permissões e permissões padrão, por nome) e o compara depois de cada falha, de cada volta e da reaplicação. Só saem da comparação a tabela `bot_messages` e os seus dois tipos, apagados pela migração 0013;
 - a volta para a versão atual não é recusada, então ela acontece de verdade, e depois a publicação é refeita (etapa 2).
+
+Dois limites desta partida:
+
+- A cópia do banco é feita e restaurada **sem donos nem permissões**: quem os põe na cópia é o código da versão atual, não o servidor. Uma permissão mudada à mão em produção não aparece no ensaio.
+- A recusa da volta ao superusuário não é exercitada, porque a versão atual já não o usa. Ela só é provada na rodada `antes-da-fase-0` da CI, que por isso não pode ser retirada.
 
 **Marca de texto.** O `scripts/ensaio-fase-0.sh` traz, perto do topo, na variável `MARCA_PARTIDAS`, este texto exato:
 
@@ -28,7 +33,7 @@ ensaio-fase-0: partidas aceitas = antes-da-fase-0, fase-0; conhece a migracao 00
 
 Antes de rodar, `grep -F` por ele mostra se a cópia do script é nova o bastante. A marca só evita usar um script velho; a prova é a CI. Não mude o texto sem avisar quem opera o roteiro de publicação.
 
-**CI.** O `scripts/ci-ensaio-fase-0.sh` roda o ensaio inteiro duas vezes, uma de cada partida, e falha se o ensaio não partiu de onde devia. A versão atual da segunda rodada é o commit `FASE0_SHA`, no topo do script. Quando a `main` mudar (por exemplo, ao receber a migração 0013), troque esse commit pelo novo e deixe a CI passar antes do próximo ensaio na VPS.
+**CI.** O `scripts/ci-ensaio-fase-0.sh` roda o ensaio inteiro duas vezes, uma de cada partida, e falha se o ensaio não partiu de onde devia. A segunda usa um dump próprio, tirado com `app` e `worker` da fase 0 no ar. A versão atual da segunda rodada é o commit `FASE0_SHA`, no topo do script. Quando a `main` mudar (por exemplo, ao receber a migração 0013), troque esse commit pelo novo e deixe a CI passar antes do próximo ensaio na VPS. A CI avisa, sem reprovar, quando esse commit não é a `main` do momento.
 
 ## Pré-requisitos antes do ensaio
 
@@ -96,7 +101,7 @@ A saída imprime apenas `igual`/`diferente`, contagens por tabela, tempos da vol
    - **4b.4** deixa o `migrate` passar e quebra o `app` novo: a volta sobe a versão anterior sem rodar o `migrate` de novo; mede `tempo_volta_apos_troca_s`.
    - **Partindo da fase 0**, o critério fica mais apertado: em vez de "papéis ausentes", papéis e permissões têm de ficar **iguais** aos do passo 1 em 4b.1, 4b.2, 4b.3 e 4b.4; a guarda só pode sair com `0` (a saída `3` reprova); e o tempo do 4b.2 sai como `tempo_volta_sem_troca_s`.
 5. **Volta completa (imagem e Compose anteriores):** sobe a imagem anterior com o Compose anterior (voltando à conexão da versão anterior), mede `tempo_volta_completa_s` e roda o smoke de login + saúde. Partindo da fase 0, confere também a imagem, as conexões e o mesmo acesso ao banco do passo 1. Os passos 4 e 5 provam que a imagem antiga funciona com o esquema já migrado pela fase 0 (`imagem_antiga_com_esquema_migrado: pass` e `imagem_antiga_com_esquema_migrado_compose_antigo: pass`).
-6. **Reaplicação da fase 0:** publica novamente a fase 0 (prova de idempotência do `roles.mjs` e das migrações), confere `migrate` com exit `0`, reconfere `pg_stat_activity`, roda o smoke de login + saúde e compara contagens por tabela e hash dos saldos/totais com o retrato tirado ao fim do passo 3 (`contagens_tabelas: igual`, `hash_totais: igual`). `audit_log` fica **fora** da igualdade, porque cada login grava uma linha; ele só pode crescer (`audit_log: pass (nao diminuiu)`).
+6. **Reaplicação da fase 0:** publica novamente a fase 0 (prova de idempotência do `roles.mjs` e das migrações), confere `migrate` com exit `0`, reconfere `pg_stat_activity`, roda o smoke de login + saúde e compara contagens por tabela e hash dos saldos/totais com o retrato tirado ao fim do passo 3 (`contagens_tabelas: igual`, `hash_totais: igual`). `audit_log` fica **fora** da igualdade, porque cada login grava uma linha; ele só pode crescer (`audit_log: pass (nao diminuiu)`). Partindo da fase 0, confere também o mesmo acesso ao banco do passo 1.
 7. **Limpeza garantida:** derruba o projeto separado com `down -v --remove-orphans`, remove apenas imagens efêmeras criadas pelo ensaio, apaga a pasta temporária e confirma `containers=0 volumes=0` (inclusive se algum passo anterior falhar).
 
 Se o script morrer de forma abrupta (`kill -9`, queda da sessão SSH sem `tmux`), a limpeza automática pode não rodar. Limpeza manual, só do ensaio:

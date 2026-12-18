@@ -1649,6 +1649,7 @@ else
   say "  audit_log: fail"
   fail "passo 6: audit_log diminuiu ou não foi medido"
 fi
+[ "$PARTIDA" != fase-0 ] || confere_acesso "passo 6" compose-new migrado
 say "passo 6 (reaplicacao fase 0): pass"
 
 RESULT_OK=1

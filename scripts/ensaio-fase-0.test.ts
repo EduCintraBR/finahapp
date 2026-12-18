@@ -187,6 +187,8 @@ const DOCKER_STUB = [
   '          dbuser="$usuario"',
   '          if [ "${STUB_GUARD_ACEITA:-0}" = 1 ]; then dbuser=finah_app; fi',
   '          if [ "${STUB_GUARD_RECUSA_P2:-0}" = 1 ] && [ "$voltas" = 3 ] && [[ "$base" == *previous* ]]; then dbuser=finah; fi',
+  '          # A cópia guardada passa, mas o Compose que ficou depois da 1ª volta não usa o finah_app: a guarda sai com 3.',
+  '          if [ "${STUB_GUARD_SAIDA_3:-0}" = 1 ] && [ "$voltas" = 1 ] && [[ "$base" != *previous* ]]; then dbuser=finah; fi',
   '          dbenv="\\"environment\\":{\\"DATABASE_URL\\":\\"postgres://$dbuser:x@db:5432/finah\\"}"',
   '          # Como o Compose real: variável do ambiente do processo vence o --env-file.',
   '          bdir="${BACKUP_DIR:-$(grep -E "^BACKUP_DIR=" "$envf" | cut -d= -f2-)}"',
@@ -384,6 +386,9 @@ const DOCKER_STUB = [
   '            # STUB_ACESSO_MUDA=<voltas da guarda já feitas>: daí em diante o banco tem uma permissão a mais.',
   '            if [ -n "${STUB_ACESSO_MUDA:-}" ] && [ "$voltas" -ge "$STUB_ACESSO_MUDA" ] && { [ "$voltas" -gt 0 ] || [ -f "$STUB_TMP/falha_up" ]; }; then',
   '              echo "permissao relacao public.audit_log r finah_app DELETE repassa=false"',
+  '            fi',
+  '            if [ "${STUB_P6_ACESSO_MUDA:-0}" = 1 ] && [ -f "$STUB_TMP/p6" ]; then',
+  '              echo "permissao relacao public.audit_log r finah_app UPDATE repassa=false"',
   '            fi',
   '            exit 0',
   '          fi',
@@ -1098,6 +1103,7 @@ describe('fluxo completo do ensaio, provas da Cibersecurity e higiene da saída'
       expect(r.stdout).toContain('publicacao_refeita: pass (migrate_exit=0)');
       expect(r.stdout).not.toContain('volta_ao_superusuario_recusada');
       expect(r.stdout).toContain('papeis_e_permissoes (passo 5): igual');
+      expect(r.stdout).toContain('papeis_e_permissoes (passo 6): igual (2 itens)');
       expect(r.stdout).toContain('mudancas_esperadas: pass (migracoes=14/14, bot_messages linhas_antes=37');
       expect(r.stdout).toContain('passo 6 (reaplicacao fase 0): pass');
       // 4 voltas da guarda: 4b.2, 4b.3, 4b.4 e passo 2.
@@ -1120,7 +1126,13 @@ describe('fluxo completo do ensaio, provas da Cibersecurity e higiene da saída'
       ['papéis no banco mudados pela volta', { STUB_ACESSO_MUDA: '1' }, 'passo 4b.2: papéis'],
       ['papéis no banco mudados na volta depois da troca', { STUB_ACESSO_MUDA: '3' }, 'passo 4b.4: papéis'],
       ['papéis no banco mudados na volta do passo 2', { STUB_ACESSO_MUDA: '4' }, 'passo 2: papéis'],
+      ['papéis no banco mudados na reaplicação', { STUB_P6_ACESSO_MUDA: '1' }, 'passo 6: papéis'],
       ['tipo do bot que fica depois da 0013', { STUB_BOT_TIPO_FICA: '1' }, 'passo 4b.4: papéis'],
+      [
+        'volta com saída 3 (Compose sem finah_app)',
+        { STUB_GUARD_SAIDA_3: '1' },
+        'passo 4b.2: a volta do deploy-guard falhou (saida=3)',
+      ],
       [
         'volta recusada pela guarda',
         { STUB_GUARD_RECUSA_P2: '1' },
