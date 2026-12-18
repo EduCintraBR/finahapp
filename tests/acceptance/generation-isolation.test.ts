@@ -16,7 +16,7 @@ import type { ServiceCtx } from '@/server/context';
 import { createTemplate, generateOccurrences } from '@/server/recurring';
 import type { TemplateInput } from '@/server/schemas';
 import { runGenerationJob } from '@/worker/jobs-status';
-import { freshDb } from './helpers';
+import { freshDb, TEST_HOUSEHOLD_ID } from './helpers';
 
 // Fixos começam em outubro; criados em setembro, nada é gerado no cadastro.
 const CREATED_ON = '2026-09-20';
@@ -86,7 +86,7 @@ beforeEach(async () => {
   );
   mercado = (await q<{ id: string }>(`select id from categories where name = 'Mercado'`))[0]!.id;
   const userId = (await q<{ id: string }>(`select id from users where name = 'Pessoa Um'`))[0]!.id;
-  ctx = { db, userId, today: CREATED_ON };
+  ctx = { db, userId, householdId: TEST_HOUSEHOLD_ID, today: CREATED_ON };
   for (const d of ['Fixo A', 'Fixo B', 'Fixo C']) await createTemplate(ctx, template(d));
   await createBenefitCard(ctx, {
     name: 'Cartão Fictício',

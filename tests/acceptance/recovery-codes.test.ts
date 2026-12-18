@@ -5,7 +5,7 @@
  */
 import type { PGlite } from '@electric-sql/pglite';
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { AnyDB } from '@/db/client';
+import type { AnyCentralDB } from '@/db/central-client';
 import { seed, seedConfigFromEnv } from '@/db/seed';
 import { regenerateRecoveryCodes } from '@/server/auth/account-security';
 import { authenticate, beginLogin } from '@/server/auth/authenticate';
@@ -14,7 +14,7 @@ import { LoginRateLimiter } from '@/server/auth/rate-limit';
 import { legacyRecoveryCodeHash } from '@/server/auth/recovery-codes';
 import { deriveKeys, seal } from '@/server/auth/secret-box';
 import { generateTotpSecret, totpCode, totpStep } from '@/server/auth/totp';
-import { freshDb } from './helpers';
+import { copyUsersToCentral, freshCentralDb, freshDb } from './helpers';
 
 const keys = deriveKeys('auth-secret-de-teste');
 const T0 = 1_800_000_000_000;
@@ -29,7 +29,7 @@ const ROD = { email: 'rodrigo@example.com', password: 'senha-do-rodrigo' };
 const TATI = { email: 'tatiane@example.com', password: 'senha-da-tatiane' };
 
 let pg: PGlite;
-let db: AnyDB;
+let db: AnyCentralDB;
 let rodId: string;
 let rodSecret: string;
 let rodCodes: string[];
@@ -45,21 +45,22 @@ const login = (
 const stored = async (id: string) =>
   (
     await pg.query<{ active: string[]; pending: string[] }>(
-      `select recovery_code_hashes active, pending_recovery_code_hashes pending from users where id = $1`,
+      `select recovery_code_hashes active, pending_recovery_code_hashes pending from accounts where id = $1`,
       [id],
     )
   ).rows[0]!;
 
 const putOldCodes = (id: string) =>
-  pg.query(`update users set recovery_code_hashes = $2 where id = $1`, [
+  pg.query(`update accounts set recovery_code_hashes = $2 where id = $1`, [
     id,
     OLD_CODES.map(legacyRecoveryCodeHash),
   ]);
 
 beforeEach(async () => {
-  ({ pg, db } = await freshDb());
+  const family = await freshDb();
+  ({ pg, db } = await freshCentralDb());
   await seed(
-    db,
+    family.db,
     seedConfigFromEnv({
       SEED_USER1_NAME: 'Rodrigo',
       SEED_USER1_EMAIL: ROD.email,
@@ -71,7 +72,9 @@ beforeEach(async () => {
       SEED_OPENING_BALANCE_DATE: '2026-10-01',
     }),
   );
-  rodId = (await pg.query<{ id: string }>(`select id from users where email = $1`, [ROD.email])).rows[0]!.id;
+  await copyUsersToCentral(family.db, db);
+  rodId = (await pg.query<{ id: string }>(`select id from accounts where email = $1`, [ROD.email])).rows[0]!
+    .id;
   const begin = await beginLogin(db, new LoginRateLimiter(), { ...ROD, ip: 'x' }, keys);
   if (!begin.ok || begin.step !== 'enroll') throw new Error('esperava cadastro');
   ({ secret: rodSecret, recoveryCodes: rodCodes } = begin.enrollment);
@@ -117,11 +120,11 @@ describe('formato anterior', () => {
   });
 
   it('cadastro começado no formato anterior e terminado agora: o código antigo entra uma vez', async () => {
-    const tatiId = (await pg.query<{ id: string }>(`select id from users where email = $1`, [TATI.email]))
+    const tatiId = (await pg.query<{ id: string }>(`select id from accounts where email = $1`, [TATI.email]))
       .rows[0]!.id;
     const secret = generateTotpSecret();
     await pg.query(
-      `update users set totp_pending_secret = $2, pending_recovery_code_hashes = $3 where id = $1`,
+      `update accounts set totp_pending_secret = $2, pending_recovery_code_hashes = $3 where id = $1`,
       [tatiId, seal(secret, keys.key), OLD_CODES.map(legacyRecoveryCodeHash)],
     );
     expect((await login(TATI, totpAt(secret, at(1)), at(1))).ok).toBe(true); // confirma o autenticador
@@ -142,7 +145,7 @@ describe('uso simultâneo', () => {
     const results = await Promise.all([login(ROD, c, at(1)), login(ROD, c, at(1))]);
     expect(results.filter((r) => r.ok)).toHaveLength(1);
     const used = await pg.query(
-      `select 1 from audit_log where entity = 'users' and after->>'mfa' = 'recovery_code_used'`,
+      `select 1 from account_audit where action = 'UPDATE' and after->>'mfa' = 'recovery_code_used'`,
     );
     expect(used.rows).toHaveLength(1);
   });
@@ -151,7 +154,7 @@ describe('uso simultâneo', () => {
 describe('gerar novos códigos', () => {
   it('invalida todos os anteriores (dos dois formatos) e o aviso de Ajustes some', async () => {
     await pg.query(
-      `update users set recovery_code_hashes = recovery_code_hashes || $2::text[] where id = $1`,
+      `update accounts set recovery_code_hashes = recovery_code_hashes || $2::text[] where id = $1`,
       [rodId, OLD_CODES.map(legacyRecoveryCodeHash)],
     );
     expect(await recoveryCodesSummary(db, rodId)).toEqual({
@@ -180,7 +183,7 @@ describe('gerar novos códigos', () => {
       startEnrollment(db, { id: rodId, email: ROD.email }, { key: keys.key, recoveryKey: noKey }, true),
     ).rejects.toThrow('inválida');
     expect(await stored(rodId)).toEqual(before);
-    const pending = await pg.query(`select totp_pending_secret from users where id = $1`, [rodId]);
+    const pending = await pg.query(`select totp_pending_secret from accounts where id = $1`, [rodId]);
     expect(pending.rows).toEqual([{ totp_pending_secret: null }]);
   });
 });
@@ -191,9 +194,7 @@ it('nenhum código nem valor guardado aparece na auditoria', async () => {
   const fresh = await regenerateRecoveryCodes(db, rodId, totpAt(rodSecret, at(2)), deps(at(2)));
   await login(ROD, fresh[0]!, at(3));
   const values = (await stored(rodId)).active;
-  const audit = (
-    await pg.query<{ t: string }>(`select coalesce(before::text, '') || after::text t from audit_log`)
-  ).rows
+  const audit = (await pg.query<{ t: string }>(`select coalesce(after::text, '') t from account_audit`)).rows
     .map((r) => r.t)
     .join('\n');
   const secrets = [...OLD_CODES, ...fresh, ...rodCodes, ...values, ...OLD_CODES.map(legacyRecoveryCodeHash)];

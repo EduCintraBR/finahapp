@@ -26,7 +26,7 @@ Leia antes de qualquer tarefa de domínio: `docs/SPEC.md` (regras e decisões) e
 - `TEST_DATABASE_URL=postgres://… pnpm test:roles` (Postgres real, `tests/postgres/`; rode `pnpm build:scripts` antes; só aceita Postgres local de teste, sem parâmetros, com um superusuário; não lê o `.env`)
 - `pnpm test:e2e` (Playwright/Chromium em 375px contra `next dev :3100` com `NEXT_DIST_DIR=.next-e2e`, que roda ao lado do `pnpm dev` do dia a dia, e o banco **separado** `finah_e2e`; precisa de `docker compose up -d db`)
 - `pnpm ui:shots [nome] [filtro]` (capturas de todas as telas no celular (375, 390, 430), no iPad (820×1180, 1180×820) e no desktop (1280, 1440) em `tmp/ui-shots/<nome>/<tamanho>/`; `UI_SHOTS_SIZES=375,820,1180,1440` limita os tamanhos; contra o banco **separado** `finah_shots` com dados fictícios e `next dev :3200`; o filtro também vale para os painéis abertos; `UI_SHOTS_THEME=light` captura no tema claro; `UI_SHOTS_HIDE=1` captura com os valores ocultos; precisa de `docker compose up -d db`)
-- `pnpm db:generate` (drizzle-kit generate) · `pnpm db:generate:central` (migrações do banco central em `drizzle-central/`, EDU-80) · `pnpm db:migrate` · `pnpm db:migrate:households` (aplica `drizzle/` em cada Família do central e grava a `schema_version`; uma Família que falha fica "Em manutenção" e as outras seguem, EDU-86) · `pnpm db:seed` · `pnpm worker` (lêem o `.env`)
+- `pnpm db:generate` (drizzle-kit generate) · `pnpm db:generate:central` (migrações do banco central em `drizzle-central/`, EDU-80) · `pnpm db:migrate` (banco da Família → `db:roles` → `db:central prepare`, `migrate` e `grants`; só para o banco local) · `pnpm db:migrate:households` (aplica `drizzle/` em cada Família do central e grava a `schema_version`; uma Família que falha fica "Em manutenção" e as outras seguem, EDU-86) · `pnpm db:seed` · `pnpm worker` (lêem o `.env`)
 - `pnpm db:backfill:central` (`household | accounts | --conferir`: cópia manual das contas de `users` para o central, EDU-81; no Compose, `docker compose --profile backfill run --rm backfill [--conferir]`, fora do `up` e do `migrate`)
 - `pnpm check:migrations [base]` (compara `drizzle/` e `drizzle-central/` com o ponto em que a branch saiu da base (`git merge-base`), padrão `origin/dev`: migração existente editada/apagada, migração nova destrutiva sem `-- destrutiva-aprovada: EDU-NN`, ou abertura de permissão como `GRANT ... TO PUBLIC`, `SECURITY DEFINER` e `ALTER ROLE` fora da lista revisada pela Cibersecurity falha; roda no CI em todo PR)
 - `docker compose up -d --build` (db, migrate one-shot, app, worker, backup; caddy com `--profile vps`; só em máquina local ou instalação nova)
@@ -35,7 +35,7 @@ Leia antes de qualquer tarefa de domínio: `docs/SPEC.md` (regras e decisões) e
 - `docker compose exec backup backup.sh` · `docker compose exec backup restore.sh latest`
 - `bash scripts/compose-smoke.sh` (stack do zero → seed → 2 logins → PWA → worker → backup/restore; roda no CI)
 - `pnpm tsx scripts/generate-icons.tsx` (regera os PNGs do PWA em `public/icons/`)
-- `VPS=root@<ip> bash scripts/sync-db-to-vps.sh` (copia o banco local para a VPS; ver docs/GUIA.md, só para a carga inicial)
+- `VPS=root@<ip> bash scripts/sync-db-to-vps.sh` (copia o banco local para a VPS; recusa se a VPS já tiver o banco central, ver docs/GUIA.md)
 
 Notas do Next 16: middleware agora é `src/proxy.ts`; `next lint` não existe (use `pnpm lint`); docs da versão instalada em `node_modules/next/dist/docs/`.
 

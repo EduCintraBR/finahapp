@@ -1,13 +1,13 @@
 /**
  * Segurança da conta, em Ajustes (D64): trocar senha, sair de todos os aparelhos, novos códigos de recuperação
- * e trocar de autenticador. Tudo que é sensível pede a senha atual ou um 2º fator, e grava audit_log.
+ * e trocar de autenticador. Tudo que é sensível pede a senha atual ou um 2º fator, e grava account_audit no central.
  */
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import type { AnyDB } from '@/db/client';
-import { users } from '@/db/schema';
-import { audit } from '../audit';
+import type { AnyCentralDB } from '@/db/central-client';
+import { accounts } from '@/db/central-schema';
 import { UserError } from '../context';
+import { recordAccountAudit } from './account-audit';
 import {
   confirmEnrollment,
   type Enrollment,
@@ -42,16 +42,21 @@ export const changePasswordInput = z
   });
 export type ChangePasswordInput = z.output<typeof changePasswordInput>;
 
-async function bumpSessionVersion(db: AnyDB, userId: string, reason: string, passwordHash?: string) {
+async function bumpSessionVersion(
+  db: AnyCentralDB,
+  userId: string,
+  reason: 'password_changed' | 'logout_everywhere',
+  passwordHash?: string,
+) {
   await db.transaction(async (tx) => {
-    await tx
-      .update(users)
-      .set({ sessionVersion: sql`${users.sessionVersion} + 1`, ...(passwordHash ? { passwordHash } : {}) })
-      .where(eq(users.id, userId));
-    await audit(tx, {
-      userId,
-      entity: 'users',
-      entityId: userId,
+    const updated = await tx
+      .update(accounts)
+      .set({ sessionVersion: sql`${accounts.sessionVersion} + 1`, ...(passwordHash ? { passwordHash } : {}) })
+      .where(and(eq(accounts.id, userId), eq(accounts.status, 'active')))
+      .returning({ id: accounts.id });
+    if (updated.length === 0) throw new UserError('Sua sessão expirou. Entre de novo.');
+    await recordAccountAudit(tx, {
+      accountId: userId,
       action: 'UPDATE',
       after: { security: reason },
     });
@@ -59,18 +64,23 @@ async function bumpSessionVersion(db: AnyDB, userId: string, reason: string, pas
 }
 
 /** Troca a senha e derruba todas as sessões (inclusive esta: entra de novo com a senha nova). */
-export async function changePassword(db: AnyDB, userId: string, input: ChangePasswordInput) {
-  const [u] = await db.select({ hash: users.passwordHash }).from(users).where(eq(users.id, userId));
-  if (!u || !(await verifyPassword(u.hash, input.current))) throw new UserError('Senha atual incorreta.');
+export async function changePassword(db: AnyCentralDB, userId: string, input: ChangePasswordInput) {
+  const [u] = await db
+    .select({ hash: accounts.passwordHash, status: accounts.status })
+    .from(accounts)
+    .where(eq(accounts.id, userId));
+  if (!u || u.status !== 'active' || !(await verifyPassword(u.hash, input.current))) {
+    throw new UserError('Senha atual incorreta.');
+  }
   await bumpSessionVersion(db, userId, 'password_changed', await hashPassword(input.next));
 }
 
 /** Derruba todas as sessões abertas (celular perdido, aparelho de outra pessoa). */
-export async function logoutEverywhere(db: AnyDB, userId: string) {
+export async function logoutEverywhere(db: AnyCentralDB, userId: string) {
   await bumpSessionVersion(db, userId, 'logout_everywhere');
 }
 
-async function requireFactor(db: AnyDB, userId: string, code: string, deps: MfaDeps) {
+async function requireFactor(db: AnyCentralDB, userId: string, code: string, deps: MfaDeps) {
   const state = await loadMfaState(db, userId);
   if (!state || !(await verifyActiveFactor(db, state, code.trim(), deps))) {
     throw new UserError('Código inválido ou já usado.');
@@ -79,14 +89,14 @@ async function requireFactor(db: AnyDB, userId: string, code: string, deps: MfaD
 }
 
 /** Novos códigos de recuperação (pede um código do app ou de recuperação); os antigos deixam de valer. */
-export async function regenerateRecoveryCodes(db: AnyDB, userId: string, code: string, deps: MfaDeps) {
+export async function regenerateRecoveryCodes(db: AnyCentralDB, userId: string, code: string, deps: MfaDeps) {
   await requireFactor(db, userId, code, deps);
   return replaceRecoveryCodes(db, userId, deps.recoveryKey);
 }
 
 /** Trocar de autenticador, etapa 1: confere o fator atual e prepara o novo (QR). */
 export async function startAuthenticatorChange(
-  db: AnyDB,
+  db: AnyCentralDB,
   userId: string,
   code: string,
   deps: MfaDeps,
@@ -96,7 +106,12 @@ export async function startAuthenticatorChange(
 }
 
 /** Trocar de autenticador, etapa 2: o 1º código do app novo confirma a troca. */
-export async function confirmAuthenticatorChange(db: AnyDB, userId: string, code: string, deps: MfaDeps) {
+export async function confirmAuthenticatorChange(
+  db: AnyCentralDB,
+  userId: string,
+  code: string,
+  deps: MfaDeps,
+) {
   const state = await loadMfaState(db, userId);
   if (!state?.totpPendingSecret) throw new UserError('Comece a troca de novo.');
   if (!(await confirmEnrollment(db, state, code.trim(), deps))) {

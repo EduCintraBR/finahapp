@@ -7,6 +7,9 @@ import { randomBytes } from 'node:crypto';
 import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { eq } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/postgres-js';
+import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { verifyDatabaseCatalog } from '@/db/catalog-audit';
@@ -20,8 +23,18 @@ import {
   restrictSystemDatabases,
   SYSTEM_DATABASES,
 } from '@/db/central';
+import * as centralSchema from '@/db/central-schema';
 import { runCentralStep } from '@/db/central-setup';
+import * as familySchema from '@/db/schema';
 import { applyRoles, ROLES } from '@/db/roles';
+import { seed, seedConfigFromEnv, seedHousehold } from '@/db/seed';
+import { changePassword, logoutEverywhere, regenerateRecoveryCodes } from '@/server/auth/account-security';
+import { authenticate, beginLogin } from '@/server/auth/authenticate';
+import { hashPassword } from '@/server/auth/password';
+import { LoginRateLimiter } from '@/server/auth/rate-limit';
+import { deriveKeys } from '@/server/auth/secret-box';
+import { validSession } from '@/server/auth/session-check';
+import { totpCode, totpStep } from '@/server/auth/totp';
 
 if (existsSync('.env')) process.loadEnvFile('.env');
 
@@ -34,7 +47,9 @@ const CENTRAL = 'finah_central_test';
 const FAMILY = 'finah_central_family_test';
 const NEW_FAMILY = 'hh_central_test_new';
 const PLAIN = 'finah_central_plain_test';
-const TEST_DBS = [CENTRAL, FAMILY, NEW_FAMILY, PLAIN];
+const GUARD_FAMILY = 'finah_central_guard_fam_test';
+const GUARD_CENTRAL = 'finah_central_guard_cen_test';
+const TEST_DBS = [CENTRAL, FAMILY, NEW_FAMILY, PLAIN, GUARD_FAMILY, GUARD_CENTRAL];
 const APP_PASS = randomBytes(16).toString('hex');
 const PROV_PASS = randomBytes(16).toString('hex');
 
@@ -158,6 +173,9 @@ const EXPECTED_PRIVILEGES = [
   'finah_admin UPDATE invites(revoked_at)',
   'finah_app DELETE accounts',
   'finah_app DELETE memberships',
+  'finah_app INSERT account_audit(account_id)',
+  'finah_app INSERT account_audit(action)',
+  'finah_app INSERT account_audit(after)',
   'finah_app INSERT accounts',
   'finah_app INSERT deletion_requests(execute_after)',
   'finah_app INSERT deletion_requests(household_id)',
@@ -165,6 +183,7 @@ const EXPECTED_PRIVILEGES = [
   'finah_app INSERT deletion_requests(requested_by_account_id)',
   'finah_app INSERT invites',
   'finah_app INSERT memberships',
+  'finah_app SELECT account_audit',
   'finah_app SELECT accounts',
   'finah_app SELECT central_meta',
   'finah_app SELECT deletion_requests',
@@ -262,7 +281,7 @@ describe('banco central e permissões C1 (EDU-80)', () => {
     `;
     householdId = hh!.id;
 
-    appDb = postgres(urlFor(CENTRAL, ROLES.app, APP_PASS), { max: 2, onnotice: () => {} });
+    appDb = postgres(urlFor(CENTRAL, ROLES.app, APP_PASS), { max: 4, onnotice: () => {} });
   });
 
   afterAll(async () => {
@@ -279,7 +298,7 @@ describe('banco central e permissões C1 (EDU-80)', () => {
     }
   });
 
-  it('cria as 8 tabelas, com finah_provisioner como dono', async () => {
+  it('cria as 9 tabelas, com finah_provisioner como dono', async () => {
     const tables = await central<{ relname: string; owner: string }[]>`
       SELECT c.relname, pg_get_userbyid(c.relowner) AS owner
         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -288,6 +307,7 @@ describe('banco central e permissões C1 (EDU-80)', () => {
     `;
     expect(tables).toEqual(
       [
+        'account_audit',
         'accounts',
         'admin_audit',
         'admin_users',
@@ -354,7 +374,7 @@ describe('banco central e permissões C1 (EDU-80)', () => {
       expect(pubAfter[0]?.pub).toBe(false);
       // 2ª passada sem as tabelas do central: falha em vez de pular os GRANTs em silêncio.
       await expect(applyCentralGrants(plain, { requireAllTables: true })).rejects.toThrow(
-        'Tabelas ou colunas do central ausentes: accounts',
+        'Tabelas ou colunas do central ausentes: account_audit, accounts',
       );
       // O passo `grants` do deploy é essa 2ª passada.
       await expect(runCentralStep('grants', urlFor(FAMILY), { dbName: PLAIN })).rejects.toThrow(
@@ -439,8 +459,8 @@ describe('banco central e permissões C1 (EDU-80)', () => {
       () => appDb`UPDATE households SET db_name = 'outro_banco' WHERE id = ${householdId}`,
     );
     await expectInsufficientPrivilege(() => appDb`INSERT INTO households (status) VALUES ('active')`);
-    await expect(appDb`SELECT key FROM central_meta`).resolves.toEqual([]);
-    await expectInsufficientPrivilege(() => appDb`INSERT INTO central_meta (key) VALUES ('backfill_closed')`);
+    await expect(appDb`SELECT key FROM central_meta`).resolves.toEqual([{ key: 'backfill_closed' }]);
+    await expectInsufficientPrivilege(() => appDb`INSERT INTO central_meta (key) VALUES ('outra_chave')`);
     await expectInsufficientPrivilege(() => appDb`UPDATE central_meta SET set_at = now()`);
     await expectInsufficientPrivilege(() => appDb`DELETE FROM central_meta`);
     await expectInsufficientPrivilege(() => appDb`UPDATE accounts SET email = 'x@y.invalid'`);
@@ -469,8 +489,163 @@ describe('banco central e permissões C1 (EDU-80)', () => {
     );
     await expectInsufficientPrivilege(() => asAdmin(central, (tx) => tx`SELECT key FROM central_meta`));
     await expectInsufficientPrivilege(() =>
-      asAdmin(central, (tx) => tx`INSERT INTO central_meta (key) VALUES ('backfill_closed')`),
+      asAdmin(central, (tx) => tx`INSERT INTO central_meta (key) VALUES ('outra_chave')`),
     );
+    await expectInsufficientPrivilege(() => asAdmin(central, (tx) => tx`SELECT id FROM account_audit`));
+    await expectInsufficientPrivilege(() =>
+      asAdmin(
+        central,
+        (tx) => tx`INSERT INTO account_audit (account_id, action) VALUES (gen_random_uuid(), 'UPDATE')`,
+      ),
+    );
+    await expectInsufficientPrivilege(() =>
+      asAdmin(central, (tx) => tx`UPDATE account_audit SET action = 'x'`),
+    );
+    await expectInsufficientPrivilege(() => asAdmin(central, (tx) => tx`DELETE FROM account_audit`));
+    await expectInsufficientPrivilege(() => asAdmin(central, (tx) => tx`TRUNCATE account_audit`));
+  });
+
+  it('account_audit (EDU-82): app só faz SELECT e INSERT de account_id/action/after; sem FK (exclusão de conta funciona)', async () => {
+    const [acc] = await appDb<{ id: string }[]>`
+      INSERT INTO accounts (email, name, password_hash)
+      VALUES ('audit-conta@central.invalid', 'Audit Conta', 'hash-ficticio')
+      RETURNING id
+    `;
+    const id = acc!.id;
+
+    await appDb`
+      INSERT INTO account_audit (account_id, action, after)
+      VALUES (${id}, 'UPDATE', ${appDb.json({ security: 'logout_everywhere' })})
+    `;
+    const rows = await appDb<{ account_id: string; action: string; after: unknown }[]>`
+      SELECT account_id, action, after FROM account_audit WHERE account_id = ${id}
+    `;
+    expect(rows).toEqual([{ account_id: id, action: 'UPDATE', after: { security: 'logout_everywhere' } }]);
+
+    // Sem INSERT em created_at nem id; sem UPDATE, DELETE nem TRUNCATE.
+    await expectInsufficientPrivilege(
+      () => appDb`
+        INSERT INTO account_audit (account_id, action, created_at)
+        VALUES (${id}, 'UPDATE', '2000-01-01T00:00:00Z')
+      `,
+    );
+    await expectPgError(
+      '428C9',
+      () => appDb`INSERT INTO account_audit (id, account_id, action) VALUES (999, ${id}, 'UPDATE')`,
+    );
+    await expectInsufficientPrivilege(
+      () => appDb`UPDATE account_audit SET action = 'x' WHERE account_id = ${id}`,
+    );
+    await expectInsufficientPrivilege(() => appDb`DELETE FROM account_audit WHERE account_id = ${id}`);
+    await expectInsufficientPrivilege(() => appDb`TRUNCATE account_audit`);
+
+    // Excluir a conta com auditoria existente funciona (account_id sem FK) e preserva a auditoria.
+    await appDb`DELETE FROM accounts WHERE id = ${id}`;
+    const kept = await appDb<{ n: number }[]>`
+      SELECT count(*)::int AS n FROM account_audit WHERE account_id = ${id}
+    `;
+    expect(kept[0]?.n).toBe(1);
+  });
+
+  it('EDU-82 como finah_app em Postgres real: fluxo completo de login/2FA/ajustes e corrida paralela (B4)', async () => {
+    const appCentral = drizzle(appDb, { schema: centralSchema });
+    const email = 'corrida-edu82@central.invalid';
+    const pass = 'senha-corrida-edu82';
+    const keys = deriveKeys('segredo-corrida-edu82-test');
+    const T0 = 1_800_000_000_000;
+    const at = (m: number) => T0 + m * 60_000;
+    const code = (s: string, ms: number) => totpCode(s, totpStep(ms));
+
+    const [created] = await appCentral
+      .insert(centralSchema.accounts)
+      .values({ email, name: 'Corrida', passwordHash: await hashPassword(pass) })
+      .returning({ id: centralSchema.accounts.id });
+    const id = created!.id;
+    await appCentral.insert(centralSchema.memberships).values({
+      accountId: id,
+      householdId,
+      role: 'titular',
+    });
+
+    const begin = await beginLogin(
+      appCentral,
+      new LoginRateLimiter(),
+      { email, password: pass, ip: '127.0.0.1' },
+      keys,
+    );
+    if (!begin.ok || begin.step !== 'enroll') throw new Error('esperava enroll');
+    const { secret, recoveryCodes } = begin.enrollment;
+    const confirmed = await authenticate(
+      appCentral,
+      new LoginRateLimiter(),
+      { email, password: pass, code: code(secret, at(0)), ip: '127.0.0.1' },
+      { ...keys, nowMs: at(0) },
+    );
+    expect(confirmed.ok).toBe(true);
+    expect(await validSession(appCentral, id, 1)).toMatchObject({
+      id,
+      householdId,
+      householdStatus: 'active',
+    });
+
+    // B4 real (2 conexões paralelas do pool finah_app): mesmo TOTP só entra 1 vez.
+    const tCode = code(secret, at(1));
+    const totpRace = await Promise.all([
+      authenticate(
+        appCentral,
+        new LoginRateLimiter(),
+        { email, password: pass, code: tCode, ip: '10.0.0.1' },
+        { ...keys, nowMs: at(1) },
+      ),
+      authenticate(
+        appCentral,
+        new LoginRateLimiter(),
+        { email, password: pass, code: tCode, ip: '10.0.0.2' },
+        { ...keys, nowMs: at(1) },
+      ),
+    ]);
+    expect(totpRace.filter((r) => r.ok)).toHaveLength(1);
+
+    // B4 real: mesmo código de recuperação em paralelo só entra 1 vez e gera 1 auditoria.
+    const rec = recoveryCodes[0]!;
+    const recRace = await Promise.all([
+      authenticate(
+        appCentral,
+        new LoginRateLimiter(),
+        { email, password: pass, code: rec, ip: '10.0.0.1' },
+        { ...keys, nowMs: at(2) },
+      ),
+      authenticate(
+        appCentral,
+        new LoginRateLimiter(),
+        { email, password: pass, code: rec, ip: '10.0.0.2' },
+        { ...keys, nowMs: at(2) },
+      ),
+    ]);
+    expect(recRace.filter((r) => r.ok)).toHaveLength(1);
+
+    // Ajustes como finah_app: regenerar códigos, trocar senha e logout global gravam account_audit.
+    await regenerateRecoveryCodes(appCentral, id, code(secret, at(3)), { ...keys, nowMs: at(3) });
+    await changePassword(appCentral, id, {
+      current: pass,
+      next: 'nova-senha-corrida-82',
+      confirm: 'nova-senha-corrida-82',
+    });
+    await logoutEverywhere(appCentral, id);
+
+    const audits = await appCentral
+      .select({ action: centralSchema.accountAudit.action, after: centralSchema.accountAudit.after })
+      .from(centralSchema.accountAudit)
+      .where(eq(centralSchema.accountAudit.accountId, id));
+    expect(audits.map((a) => a.after)).toEqual([
+      { mfa: 'enabled' },
+      { mfa: 'recovery_code_used', remaining: 9 },
+      { mfa: 'recovery_codes_regenerated' },
+      { security: 'password_changed' },
+      { security: 'logout_everywhere' },
+    ]);
+
+    await appCentral.delete(centralSchema.accounts).where(eq(centralSchema.accounts.id, id));
   });
 
   it('admin_audit: o painel não grava created_at nem id; a hora é a do banco', async () => {
@@ -1099,6 +1274,186 @@ describe('banco central e permissões C1 (EDU-80)', () => {
       ).rejects.toMatchObject({ migration: tag, cause: { code: '42601' } });
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  describe('P2-3 · trava fail-closed do migrate central contra 0003 sem backfill', () => {
+    async function resetGuardDbs() {
+      await admin.unsafe(`DROP DATABASE IF EXISTS ${GUARD_FAMILY} WITH (FORCE)`);
+      await admin.unsafe(`DROP DATABASE IF EXISTS ${GUARD_CENTRAL} WITH (FORCE)`);
+      await admin.unsafe(`CREATE DATABASE ${GUARD_FAMILY}`);
+      const fam = postgres(urlFor(GUARD_FAMILY), { max: 1, onnotice: () => {} });
+      try {
+        await applyRoles(fam, { appPassword: APP_PASS, provisionerPassword: PROV_PASS });
+        await migrate(drizzle(fam), { migrationsFolder: 'drizzle' });
+        await applyRoles(fam, { appPassword: APP_PASS, provisionerPassword: PROV_PASS });
+      } finally {
+        await fam.end();
+      }
+      await runCentralStep('prepare', urlFor(GUARD_FAMILY), { dbName: GUARD_CENTRAL });
+    }
+
+    it('cenário 1 (bloqueado): users >= 1 e accounts vazia/ausente sem backfill_closed recusa sem aplicar 0003', async () => {
+      await resetGuardDbs();
+      const fam = postgres(urlFor(GUARD_FAMILY), { max: 1, onnotice: () => {} });
+      try {
+        await fam`INSERT INTO users (name, email, password_hash) VALUES ('Rodrigo', 'guard1@central.invalid', 'hash-ficticio')`;
+      } finally {
+        await fam.end();
+      }
+      await expect(
+        runCentralStep('migrate', urlFor(GUARD_FAMILY, ROLES.provisioner, PROV_PASS), {
+          dbName: GUARD_CENTRAL,
+        }),
+      ).rejects.toThrow(/public\.users.*public\.accounts.*backfill_closed/);
+
+      const cen = postgres(urlFor(GUARD_CENTRAL), { max: 1, onnotice: () => {} });
+      try {
+        const [meta] = await cen<
+          { exists: boolean }[]
+        >`SELECT to_regclass('public.central_meta') IS NOT NULL AS exists`;
+        expect(meta?.exists).toBe(false);
+      } finally {
+        await cen.end();
+      }
+    });
+
+    it('cenário 2 (banco novo/vazio): users = 0 passa normalmente e aplica a 0003', async () => {
+      await resetGuardDbs();
+      await runCentralStep('migrate', urlFor(GUARD_FAMILY, ROLES.provisioner, PROV_PASS), {
+        dbName: GUARD_CENTRAL,
+      });
+      const cen = postgres(urlFor(GUARD_CENTRAL), { max: 1, onnotice: () => {} });
+      try {
+        const [closed] = await cen<{ ok: boolean }[]>`
+          SELECT EXISTS (SELECT 1 FROM central_meta WHERE key = 'backfill_closed') AS ok
+        `;
+        expect(closed?.ok).toBe(true);
+      } finally {
+        await cen.end();
+      }
+    });
+
+    it('cenário 3 (pós-backfill / já migrado): accounts >= 1 passa e grava backfill_closed; reexecução passa mesmo com accounts vazia', async () => {
+      await resetGuardDbs();
+      const fam = postgres(urlFor(GUARD_FAMILY), { max: 1, onnotice: () => {} });
+      let uid: string;
+      try {
+        const [u] = await fam<{ id: string }[]>`
+          INSERT INTO users (name, email, password_hash)
+          VALUES ('Rodrigo', 'guard3b@central.invalid', 'hash-ficticio')
+          RETURNING id
+        `;
+        uid = u!.id;
+      } finally {
+        await fam.end();
+      }
+      const cenSuper = postgres(urlFor(GUARD_CENTRAL), { max: 1, onnotice: () => {} });
+      try {
+        await migrate(drizzle(cenSuper), { migrationsFolder: 'drizzle-central' });
+        await applyCentralGrants(cenSuper, { requireAllTables: true });
+        await cenSuper`DELETE FROM central_meta WHERE key = 'backfill_closed'`;
+        // Sem backfill_closed e sem accounts, mas com users >= 1 -> DEVE recusar!
+        await expect(
+          runCentralStep('migrate', urlFor(GUARD_FAMILY, ROLES.provisioner, PROV_PASS), {
+            dbName: GUARD_CENTRAL,
+          }),
+        ).rejects.toThrow(/public\.users.*public\.accounts.*backfill_closed/);
+        // Com accounts >= 1 (pós-backfill) e sem backfill_closed -> passa!
+        await cenSuper`
+          INSERT INTO accounts (id, email, name, password_hash)
+          VALUES (${uid}, 'guard3b@central.invalid', 'Rodrigo', 'hash-ficticio')
+        `;
+        await runCentralStep('migrate', urlFor(GUARD_FAMILY, ROLES.provisioner, PROV_PASS), {
+          dbName: GUARD_CENTRAL,
+        });
+        // Com backfill_closed presente, mesmo se accounts fosse esvaziada -> passa!
+        await cenSuper`INSERT INTO central_meta (key) VALUES ('backfill_closed') ON CONFLICT DO NOTHING`;
+        await cenSuper`DELETE FROM accounts`;
+        await runCentralStep('migrate', urlFor(GUARD_FAMILY, ROLES.provisioner, PROV_PASS), {
+          dbName: GUARD_CENTRAL,
+        });
+      } finally {
+        await cenSuper.end();
+      }
+    });
+  });
+
+  it('P2-2 · seed com papéis mínimos (provisioner para households, finah_app para users/accounts/memberships) → login sem cópia manual', async () => {
+    await admin.unsafe(`DROP DATABASE IF EXISTS ${GUARD_FAMILY} WITH (FORCE)`);
+    await admin.unsafe(`DROP DATABASE IF EXISTS ${GUARD_CENTRAL} WITH (FORCE)`);
+    await admin.unsafe(`CREATE DATABASE ${GUARD_FAMILY}`);
+    const famSuper = postgres(urlFor(GUARD_FAMILY), { max: 1, onnotice: () => {} });
+    try {
+      await applyRoles(famSuper, { appPassword: APP_PASS, provisionerPassword: PROV_PASS });
+      await migrate(drizzle(famSuper), { migrationsFolder: 'drizzle' });
+      await applyRoles(famSuper, { appPassword: APP_PASS, provisionerPassword: PROV_PASS });
+    } finally {
+      await famSuper.end();
+    }
+    await runCentralStep('prepare', urlFor(GUARD_FAMILY), { dbName: GUARD_CENTRAL });
+    await runCentralStep('migrate', urlFor(GUARD_FAMILY, ROLES.provisioner, PROV_PASS), {
+      dbName: GUARD_CENTRAL,
+    });
+    await runCentralStep('grants', urlFor(GUARD_FAMILY), { dbName: GUARD_CENTRAL });
+
+    const provCen = postgres(urlFor(GUARD_CENTRAL, ROLES.provisioner, PROV_PASS), {
+      max: 1,
+      onnotice: () => {},
+    });
+    const famApp = postgres(urlFor(GUARD_FAMILY, ROLES.app, APP_PASS), { max: 1, onnotice: () => {} });
+    const cenApp = postgres(urlFor(GUARD_CENTRAL, ROLES.app, APP_PASS), { max: 1, onnotice: () => {} });
+    try {
+      // finah_app continua sem INSERT em households
+      await expectInsufficientPrivilege(
+        () => cenApp`INSERT INTO households (db_name, status) VALUES ('hh_proibido', 'active')`,
+      );
+      // Passo 1: finah_provisioner registra a Família em households
+      await seedHousehold(drizzle(provCen, { schema: centralSchema }), GUARD_FAMILY);
+      // Passo 2: finah_app roda o seed (Família + accounts/memberships no central) sem superusuário
+      const cfg = seedConfigFromEnv({
+        SEED_USER1_NAME: 'Rodrigo',
+        SEED_USER1_EMAIL: 'seed.rodrigo@central.invalid',
+        SEED_USER1_PASSWORD: 'senha-seed-ficticia-1',
+        SEED_USER2_NAME: 'Esposa',
+        SEED_USER2_EMAIL: 'seed.esposa@central.invalid',
+        SEED_USER2_PASSWORD: 'senha-seed-ficticia-2',
+        SEED_OPENING_BALANCE: '1.000,00',
+        SEED_OPENING_BALANCE_DATE: '2026-10-01',
+      });
+      const cdbApp = drizzle(cenApp, { schema: centralSchema });
+      const fdbApp = drizzle(famApp, { schema: familySchema });
+      await seed(fdbApp, cfg, { db: cdbApp, ensureHousehold: false });
+      // 2ª rodada idempotente como finah_app
+      await seed(fdbApp, cfg, { db: cdbApp, ensureHousehold: false });
+
+      // Login real como finah_app no central, sem cópia manual
+      const keys = deriveKeys('auth-secret-seed-min-roles');
+      const nowMs = 1_800_000_000_000;
+      const limiter = new LoginRateLimiter();
+      const begin = await beginLogin(
+        cdbApp,
+        limiter,
+        { email: 'seed.rodrigo@central.invalid', password: 'senha-seed-ficticia-1', ip: '127.0.0.1' },
+        keys,
+      );
+      expect(begin.ok && begin.step).toBe('enroll');
+      if (!begin.ok || begin.step !== 'enroll') return;
+      const code = totpCode(begin.enrollment.secret, totpStep(nowMs));
+      const authRes = await authenticate(
+        cdbApp,
+        limiter,
+        { email: 'seed.rodrigo@central.invalid', password: 'senha-seed-ficticia-1', code, ip: '127.0.0.1' },
+        { ...keys, nowMs },
+      );
+      expect(authRes.ok).toBe(true);
+      if (authRes.ok) {
+        expect(await validSession(cdbApp, authRes.user.id, authRes.user.sessionVersion)).toEqual(
+          expect.objectContaining({ dbName: GUARD_FAMILY, householdStatus: 'active' }),
+        );
+      }
+    } finally {
+      await Promise.all([provCen.end(), famApp.end(), cenApp.end()]);
     }
   });
 });

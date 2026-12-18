@@ -121,10 +121,11 @@ Dados financeiros de duas pessoas, na internet: o Finah é fechado por padrão.
 Precisa de Node 24+, pnpm (`corepack enable`) e Docker.
 
 ```bash
-cp .env.example .env        # preencha as senhas, o AUTH_SECRET e os usuários do seed
+cp .env.example .env        # preencha as senhas (inclusive as duas FINAH_*_DB_PASSWORD), o AUTH_SECRET e os usuários do seed
 docker compose up -d db     # só o Postgres
 pnpm install
-pnpm db:migrate && pnpm db:seed
+pnpm db:migrate             # banco da Família, papéis e banco central (finah_central)
+pnpm db:seed
 pnpm dev                    # http://localhost:3000
 ```
 

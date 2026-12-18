@@ -7,6 +7,7 @@
  */
 import { expect, test, type Page } from '@playwright/test';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { FOUNDING_HOUSEHOLD_ID } from '../../src/db/backfill-central';
 import { createDb } from '../../src/db/client';
 import { bankAccounts, categories, transactions, users } from '../../src/db/schema';
 import { addMonths, monthStart, today, type ISODate } from '../../src/domain/dates';
@@ -27,12 +28,17 @@ let page: Page;
 let opening: { id: string; date: ISODate } | null = null;
 
 async function service<T>(
-  fn: (ctx: { db: ReturnType<typeof createDb>['db']; userId: string; today: ISODate }) => Promise<T>,
+  fn: (ctx: {
+    db: ReturnType<typeof createDb>['db'];
+    userId: string;
+    householdId: string;
+    today: ISODate;
+  }) => Promise<T>,
 ) {
   const { db, client } = createDb(e2eEnv.databaseUrl, { max: 1 });
   try {
     const [user] = await db.select().from(users).where(eq(users.email, e2eEnv.users.rodrigo.email));
-    return await fn({ db, userId: user!.id, today: today() });
+    return await fn({ db, userId: user!.id, householdId: FOUNDING_HOUSEHOLD_ID, today: today() });
   } finally {
     await client.end();
   }

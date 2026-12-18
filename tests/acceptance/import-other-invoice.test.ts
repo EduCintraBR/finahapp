@@ -11,7 +11,7 @@ import { createCardPurchase } from '@/server/card-purchases';
 import { createCard, updateInvoiceDates } from '@/server/cards';
 import { type ServiceCtx, UserError } from '@/server/context';
 import { acceptMatch, createAllNew, createFromLine, importCardStatement } from '@/server/imports';
-import { freshDb } from './helpers';
+import { freshDb, TEST_HOUSEHOLD_ID } from './helpers';
 
 const enc = (s: string) => new TextEncoder().encode(s);
 
@@ -130,7 +130,7 @@ beforeEach(async () => {
   category = (
     await q<{ id: string }>(`select id from categories where name = 'A classificar' and kind = 'EXPENSE'`)
   )[0]!.id;
-  ctx = { db, userId, today: '2026-11-12' }; // a fatura de novembro fechou em 09/11
+  ctx = { db, userId, householdId: TEST_HOUSEHOLD_ID, today: '2026-11-12' }; // a fatura de novembro fechou em 09/11
   card = (
     await createCard(ctx, {
       name: 'Cartão Exemplo',

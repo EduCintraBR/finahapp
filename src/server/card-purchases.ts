@@ -81,7 +81,7 @@ type PlanSpec = {
 /** Grava transaction + plano + parcelas. As faturas já vêm resolvidas. */
 async function insertPlan(
   tx: Tx,
-  ctx: ServiceCtx,
+  ctx: Pick<ServiceCtx, 'db' | 'userId' | 'today'>,
   s: PlanSpec,
 ): Promise<{ transactionId: string; planId: string; invoiceId: string }> {
   const lines = buildInstallments(s.total, s.count, s.firstTracked);
@@ -225,7 +225,7 @@ async function checkExpectedInvoice(
 /** Assinatura no cartão (D33): compra à vista ligada ao template e ao mês. */
 export async function createSubscriptionCharge(
   tx: Tx,
-  ctx: ServiceCtx,
+  ctx: Pick<ServiceCtx, 'db' | 'userId' | 'today'>,
   p: {
     card: CardRow;
     templateId: string;
