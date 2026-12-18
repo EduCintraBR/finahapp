@@ -31,7 +31,7 @@ test('Família atrasada ou sem versão: só o aviso em qualquer tela, sem detalh
   page,
 }) => {
   const old = '0000_versao_antiga';
-  await login(page, e2eEnv.users.eduardo);
+  await login(page, e2eEnv.users.rodrigo);
   for (const version of [null, old]) {
     await setSchemaVersion(version);
     for (const path of ['/', '/ajustes', '/lancamentos']) {
@@ -49,7 +49,7 @@ test('Família atrasada ou sem versão: só o aviso em qualquer tela, sem detalh
 test('Família que fica atrasada com o app aberto vê o aviso ao ir para Ajustes; atualizada, volta ao normal', async ({
   page,
 }) => {
-  await login(page, e2eEnv.users.eduardo);
+  await login(page, e2eEnv.users.rodrigo);
   await setSchemaVersion(null);
   await page
     .getByRole('link', { name: /ajustes$/ })
