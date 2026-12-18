@@ -5,8 +5,8 @@ import { e2eEnv } from './tests/e2e/env';
  * E2E no navegador contra `next dev` na porta 3100 e um banco SEPARADO (finah_e2e), recriado a cada execução.
  * Precisa do Postgres do Compose no ar: `docker compose up -d db`.
  * Projetos: `celular` (a suíte principal, Chromium 375px) e os smokes `@dispositivos` do shell (`ipad-webkit` e
- * `desktop-chromium`, em tests/e2e/dispositivos/), que só navegam e rodam depois. A varredura do "Ocultar valores"
- * roda também em `iphone-webkit` e `varredura-1280`.
+ * `desktop-chromium`, em tests/e2e/dispositivos/, com o tour guiado em cada um), que só navegam e rodam depois. A
+ * varredura do "Ocultar valores" roda também em `iphone-webkit` e `varredura-1280`.
  */
 export default defineConfig({
   testDir: 'tests/e2e',
@@ -36,7 +36,7 @@ export default defineConfig({
       // @dispositivos (R0c): smoke do shell no iPad, em WebKit (o motor do Safari), retrato e paisagem. Toque e sem
       // ponteiro fino: as regras `pointer-fine:` ficam desligadas, como no aparelho.
       name: 'ipad-webkit',
-      testMatch: 'dispositivos/ipad.spec.ts',
+      testMatch: ['dispositivos/ipad.spec.ts', 'dispositivos/tour-ipad.spec.ts'],
       use: {
         ...devices['iPad Pro 11'],
         browserName: 'webkit',
@@ -53,7 +53,7 @@ export default defineConfig({
     {
       // @dispositivos (R0c): smoke do shell no desktop em Chromium 1440×900, com mouse e teclado
       name: 'desktop-chromium',
-      testMatch: 'dispositivos/desktop.spec.ts',
+      testMatch: ['dispositivos/desktop.spec.ts', 'dispositivos/tour-desktop.spec.ts'],
       use: { ...devices['Desktop Chrome'], browserName: 'chromium', viewport: { width: 1440, height: 900 } },
     },
     {
