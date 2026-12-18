@@ -17,11 +17,13 @@ import { cn } from '@/lib/utils';
 import {
   availableStops,
   mapStop,
+  screenFit,
   stepFrom,
   stopButtons,
   stopContent,
   stopCounter,
   type NavForm,
+  type ScreenFit,
   type StopId,
   type TourAnchor,
 } from './tour-steps';
@@ -38,25 +40,23 @@ const ARROW_H = 10;
 /** Parada 1: a seta fica a 40px da borda do cartão (a moldura é larga e o radix esconderia a seta). */
 const SALDO_ARROW_AT = 40;
 const BAR_GAP = 4;
-/** Parada 1 sem espaço nem para o topo (texto grande): o cartão sobe por cima da moldura, deixando à vista esta altura dela. */
-const FRAME_PEEK = 48;
+/** Distância mínima do cartão à borda da tela (a mesma do `collisionPadding`). */
+const EDGE = 16;
 /**
- * Tela baixa e estreita para o tamanho do texto (em rem; ex.: 375x560 a 200%): os três botões, um por linha, tomariam
- * o lugar do texto. Nesse caso só o principal fica fixo; `Pular tour` e `Voltar` rolam depois do texto.
+ * Parada 1 sem espaço nem para o topo (texto grande): o cartão sobe por cima da moldura e fica logo abaixo do rótulo do
+ * saldo. O rótulo perde linhas inteiras, nunca meia linha, e só para o texto do cartão mostrar estas linhas.
  */
-const TIGHT_MAX_H = 22;
-const TIGHT_MAX_W = 30;
-
-function isTight(): boolean {
-  const rem = parseInt(getComputedStyle(document.documentElement).fontSize, 10);
-  return window.innerHeight < TIGHT_MAX_H * rem && window.innerWidth < TIGHT_MAX_W * rem;
-}
+const MIN_TEXT_LINES = 2;
 
 // ───────────── estado compartilhado: "Ver o tour de novo" e quem se esconde durante o tour ─────────────
 
-let replayRequested = false;
-/** O início automático já rodou nesta aba: o Início guardado pelo "Voltar" do navegador não reabre o tour. */
-let autoStartDone = false;
+/**
+ * Os dois pedidos são da PESSOA, não da aba: Sair e Entrar não recarrega a página e esta memória continua. Guardam a
+ * chave dela (`personKey`, do servidor), para quem entra depois na mesma aba ter o próprio tour.
+ */
+let replayRequestedFor: string | null = null;
+/** Para quem o início automático já rodou: o Início guardado pelo "Voltar" do navegador não reabre o tour. */
+let autoStartDoneFor: string | null = null;
 let tourOpen = false;
 const openListeners = new Set<() => void>();
 
@@ -64,8 +64,8 @@ const openListeners = new Set<() => void>();
  * "Ver o tour de novo" (Ajustes): pede o tour para o próximo Início desta aba. Fica só na memória: recarregar a página
  * não repete o tour, e nada vai para a barra de endereço.
  */
-export function requestTourReplay() {
-  replayRequested = true;
+export function requestTourReplay(personKey: string) {
+  replayRequestedFor = personKey;
 }
 
 function notifyOpen() {
@@ -90,15 +90,17 @@ function subscribeOpen(cb: () => void) {
  * pendente (`pending`, do servidor) já nasce escondido, para não piscar até o tour abrir.
  */
 export function HideWhileTour({
+  personKey,
   pending = false,
   children,
 }: {
+  personKey: string;
   pending?: boolean;
   children: React.ReactNode;
 }) {
   const hidden = useSyncExternalStore(
     subscribeOpen,
-    () => tourOpen || (pending && !autoStartDone),
+    () => tourOpen || (pending && autoStartDoneFor !== personKey),
     () => pending,
   );
   return hidden ? null : children;
@@ -142,6 +144,43 @@ function frameRect(el: HTMLElement): Rect {
   return { left, top, width: right - left, height: bottom - top };
 }
 
+/**
+ * Menu mais alto que a tela (texto grande, janela baixa): rola o menu até o item da parada, com a folga da moldura.
+ * Grupo maior que a tela começa do alto. Só o trilho e o menu lateral rolam; a barra nunca.
+ */
+function revealInMenu(el: HTMLElement) {
+  const menu = el.closest<HTMLElement>('#app-nav');
+  if (!menu || menu.scrollHeight <= menu.clientHeight) return;
+  const item = el.getBoundingClientRect();
+  const box = menu.getBoundingClientRect();
+  const above = item.top - FRAME_OUT - box.top;
+  const below = item.bottom + FRAME_OUT - box.bottom;
+  if (above < 0) menu.scrollTop += above;
+  else if (below > 0) menu.scrollTop += Math.min(below, above);
+}
+
+const px = (value: string) => Number(value.replace('px', ''));
+
+/**
+ * Onde o cartão da parada 1 pode começar quando cobre a moldura: na linha do rótulo do saldo (a primeira do topo) em
+ * que o rótulo cabe inteiro ou, sem espaço, na mais baixa que ainda deixa `MIN_TEXT_LINES` do texto à vista.
+ */
+function lowestLabelCut(top: HTMLElement, card: HTMLElement, body: HTMLElement, text: HTMLElement | null) {
+  const label = top.querySelector('p');
+  if (!label) return top.getBoundingClientRect().top;
+  const { top: labelTop, height } = label.getBoundingClientRect();
+  const line = px(getComputedStyle(label).lineHeight) || height;
+  const all = Math.max(1, Math.round(height / line));
+  const textLine = text ? px(getComputedStyle(text).lineHeight) || 0 : 0;
+  const toText = text
+    ? text.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop
+    : 0;
+  const need = card.offsetHeight - body.clientHeight + toText + MIN_TEXT_LINES * textLine;
+  const room = window.innerHeight - EDGE - need - BAR_GAP - labelTop;
+  const lines = Math.min(all, Math.max(1, Math.floor(room / line)));
+  return labelTop + lines * line + BAR_GAP;
+}
+
 type Tour = { stop: StopId; form: NavForm };
 
 /**
@@ -151,9 +190,12 @@ type Tour = { stop: StopId; form: NavForm };
  * primeira parada aparece, e só no tour automático. Se ela falhar, segue sem mensagem e tenta na parada seguinte.
  */
 export function GuidedTour({
+  personKey,
   autoStart = false,
   onSeen,
 }: {
+  /** quem está na sessão (chave do servidor): o tour automático e o "ver de novo" valem só para ela */
+  personKey: string;
   /** pessoa que ainda não viu o tour (o Início decide no servidor) */
   autoStart?: boolean;
   /** grava o "visto" da pessoa da sessão; não recebe id */
@@ -165,7 +207,8 @@ export function GuidedTour({
   const [compact, setCompact] = useState(false);
   /** Parada 1: altura da âncora do cartão quando ele precisa subir por cima da moldura (null = a moldura toda). */
   const [anchorH, setAnchorH] = useState<number | null>(null);
-  const [tight, setTight] = useState(false);
+  /** Botões em tela baixa para o tamanho do texto (`screenFit`). */
+  const [{ tight, row }, setFit] = useState<ScreenFit>({ tight: false, row: false });
   /** O texto não cabe inteiro: a rolagem entra no Tab, para as setas e PageDown funcionarem nela. */
   const [scrolls, setScrolls] = useState(false);
   const [tick, setTick] = useState(0);
@@ -187,13 +230,14 @@ export function GuidedTour({
 
   // abre sozinho (pessoa nova) ou por "Ver o tour de novo"
   useEffect(() => {
-    if (!replayRequested && !(autoStart && !autoStartDone)) return;
+    const autoPending = () => autoStart && autoStartDoneFor !== personKey;
+    if (replayRequestedFor !== personKey && !autoPending()) return;
     // o pedido só é consumido no quadro seguinte: no modo estrito o efeito roda duas vezes e o 1º é desfeito
     const id = requestAnimationFrame(() => {
-      const replay = replayRequested;
-      replayRequested = false;
-      const auto = autoStart && !autoStartDone && !replay;
-      if (autoStart) autoStartDone = true;
+      const replay = replayRequestedFor === personKey;
+      replayRequestedFor = null;
+      const auto = autoPending() && !replay;
+      if (autoStart) autoStartDoneFor = personKey;
       mark.current = auto;
       const form = currentForm();
       const first = form && stopsNow(form)[0];
@@ -208,7 +252,7 @@ export function GuidedTour({
       setTour({ stop: first, form });
     });
     return () => cancelAnimationFrame(id);
-  }, [autoStart]);
+  }, [autoStart, personKey]);
 
   useEffect(() => {
     setTourOpen(tour !== null);
@@ -244,6 +288,17 @@ export function GuidedTour({
     };
   }, [tour]);
 
+  // o menu pode rolar durante o tour (`revealInMenu`): ao fechar, volta para onde estava
+  const open = tour !== null;
+  useLayoutEffect(() => {
+    const menu = open ? document.getElementById('app-nav') : null;
+    if (!menu) return;
+    const before = menu.scrollTop;
+    return () => {
+      menu.scrollTop = before;
+    };
+  }, [open]);
+
   /* eslint-disable react-hooks/set-state-in-effect -- medida do DOM (caixa da âncora, forma do menu) antes da pintura; o estado depende do que está na tela */
   useLayoutEffect(() => {
     // sem tour o cartão e a moldura nem renderizam; a moldura velha é trocada antes da pintura ao reabrir
@@ -258,7 +313,12 @@ export function GuidedTour({
       setTour(stop ? { stop, form } : null);
       return;
     }
-    setTight(isTight());
+    const fit = screenFit(
+      getComputedStyle(document.documentElement).fontSize,
+      window.innerWidth,
+      window.innerHeight,
+    );
+    setFit((old) => (old.tight === fit.tight && old.row === fit.row ? old : fit));
     const el = visibleAnchor(tour.stop);
     if (!el) {
       const av = form ? stopsNow(form) : [];
@@ -272,26 +332,26 @@ export function GuidedTour({
       const body = scrollRef.current;
       const cardH = card && body ? card.offsetHeight - body.clientHeight + body.scrollHeight : 0;
       const bar = tour.form === 'bar' ? document.querySelector('[data-nav-form="bar"]') : null;
-      const limit = bar ? bar.getBoundingClientRect().top - BAR_GAP : window.innerHeight - 16;
+      const limit = bar ? bar.getBoundingClientRect().top - BAR_GAP : window.innerHeight - EDGE;
       const fits = el.getBoundingClientRect().bottom + FRAME_OUT + CARD_GAP + cardH <= limit;
       const top = visibleAnchor('saldo-topo');
       const useTop = !fits && top !== null;
       const rect = frameRect(useTop ? top : el);
       // nem o topo cabe (texto a 200%): o cartão sobe por cima da parte de baixo da moldura, em vez de virar uma tira
       const room = limit - (rect.top + rect.height) - CARD_GAP;
+      const cut = card && body && top ? lowestLabelCut(top, card, body, textEl) : rect.top + rect.height;
       setAnchorH(
-        cardH > room
-          ? Math.min(rect.height, Math.max(FRAME_PEEK, limit - CARD_GAP - cardH - rect.top))
-          : null,
+        cardH > room ? Math.min(rect.height, Math.max(cut, limit - cardH) - CARD_GAP - rect.top) : null,
       );
       setCompact(useTop);
       setFrame(rect);
       return;
     }
+    revealInMenu(el);
     setAnchorH(null);
     setCompact(false);
     setFrame(frameRect(el));
-  }, [tour, tick]);
+  }, [tour, tick, textEl]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
   // o cartão apareceu ou mudou de altura: refaz a conta da parada 1 com a altura real dele
@@ -421,7 +481,7 @@ export function GuidedTour({
             side={side}
             align={tour?.stop === 'saldo' ? 'start' : 'center'}
             sideOffset={CARD_GAP - ARROW_H}
-            collisionPadding={16}
+            collisionPadding={EDGE}
             updatePositionStrategy="always"
             onOpenAutoFocus={(e) => {
               e.preventDefault();
@@ -446,9 +506,10 @@ export function GuidedTour({
               }
             }}
             className={cn(
-              'z-50 flex max-h-[var(--radix-popover-content-available-height)] w-[min(calc(100vw-2rem),21.5rem)] animate-in flex-col rounded-lg border bg-card text-card-foreground shadow-overlay fade-in-0 outline-none dark:border-rule-strong',
+              'z-50 flex max-h-[var(--radix-popover-content-available-height)] w-[min(calc(100vw-32px),21.5rem)] max-w-[var(--radix-popover-content-available-width)] animate-in rounded-lg border bg-card text-card-foreground shadow-overlay fade-in-0 outline-none dark:border-rule-strong',
               // celular deitado: mais largo, menos linhas
-              'landscape:[@media(max-height:30rem)]:w-[min(calc(100vw-2rem),30rem)]',
+              'landscape:[@media(max-height:30rem)]:w-[min(calc(100vw-32px),30rem)]',
+              !row && 'flex-col',
             )}
           >
             {content && counter && buttons && (
@@ -461,8 +522,9 @@ export function GuidedTour({
                   data-testid="tour-text"
                   {...(scrolls && { role: 'region', 'aria-labelledby': titleId, tabIndex: 0 })}
                   className={cn(
-                    'flex min-h-0 flex-col gap-2 overflow-y-auto rounded-t-lg px-4 focus-visible:-outline-offset-2',
-                    tight ? 'pt-2' : 'pt-4',
+                    'flex min-h-0 min-w-0 flex-col gap-2 overflow-y-auto rounded-t-lg focus-visible:-outline-offset-2',
+                    tight ? 'px-3 pt-2' : 'px-4 pt-4',
+                    row && 'flex-1',
                   )}
                 >
                   {/* título e texto numa região viva: ao trocar de parada, o leitor de tela lê a nova */}
@@ -500,8 +562,8 @@ export function GuidedTour({
                 </div>
                 <div
                   className={cn(
-                    'flex shrink-0 flex-wrap items-center gap-2 px-4',
-                    tight ? 'border-t py-2' : 'pt-3 pb-4',
+                    'flex shrink-0 flex-wrap items-center gap-2',
+                    tight ? cn('px-3 py-2', row ? 'border-l' : 'border-t') : 'px-4 pt-3 pb-4',
                   )}
                 >
                   {!tight && skipButton}

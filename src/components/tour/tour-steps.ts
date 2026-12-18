@@ -134,3 +134,16 @@ export function stopButtons(stop: StopId, available: readonly StopId[]) {
   const last = i === available.length - 1;
   return { back: i > 0, skip: !last, finish: last };
 }
+
+export type ScreenFit = { tight: boolean; row: boolean };
+
+/**
+ * Tela baixa e estreita para o tamanho do texto (medidas em rem; ex.: 375x560 a 200%): os três botões, um por linha,
+ * tomariam o lugar do texto. `tight`: só o principal fica fixo; `Pular tour` e `Voltar` rolam depois do texto.
+ * `row`: celular deitado com texto grande (667x375 a 200%), sem altura nem para isso: o principal vai ao lado do texto.
+ */
+export function screenFit(fontSize: string, width: number, height: number): ScreenFit {
+  const rem = parseInt(fontSize, 10);
+  const tight = height < 22 * rem && width < 30 * rem;
+  return { tight, row: tight && height < 15 * rem && width >= 18 * rem };
+}
