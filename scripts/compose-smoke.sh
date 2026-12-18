@@ -411,6 +411,19 @@ docker compose exec -T backup psql -d postgres -qc 'drop database finah_restore_
 docker compose exec -T backup rm -f /tmp/chave-teste /tmp/chave-errada
 echo "✓ cópias cifradas da Família 1 e do finah_central restauradas com as mesmas contagens; chave errada não abre"
 
+# Chave pública com um caractere trocado: as cópias locais saem, nada é cifrado nem enviado e o código é 1 (o deploy para).
+case "$key" in *q) chave_ruim="${key%?}p" ;; *) chave_ruim="${key%?}q" ;; esac
+docker compose exec -T backup sh -c 'touch /tmp/antes; sleep 1' # o find do busybox compara por segundo
+code=0; saida="$(key="$chave_ruim" offsite_backup /tmp/offsite-chave-ruim 2>&1)" || code=$?
+[ "$code" = 1 ] || fail "chave pública inválida deveria sair com 1 (o deploy depende disso): $code"
+grep -q 'ERRO: a cifra de .* falhou' <<<"$saida" || fail "com a chave pública inválida, falhou por outro motivo: $saida"
+docker compose exec -T backup sh -ec "
+  [ \"\$(find /backups/central/daily /backups/households/'$hh1_id'/daily -name '*.dump' -newer /tmp/antes | wc -l)\" = 2 ]
+  [ -z \"\$(find /backups/offsite -type f -newer /tmp/antes)\" ]
+  [ ! -e /tmp/offsite-chave-ruim ]
+" || fail "com a chave pública inválida, deveria haver cópia local dos dois bancos e nenhuma cópia cifrada ou enviada"
+echo "✓ chave pública inválida = 1, com as cópias locais prontas e nada enviado"
+
 code=0; offsite_backup remoto-inexistente:backups || code=$?
 [ "$code" = 75 ] || fail "falha só no envio deveria sair com 75 (o deploy depende disso): $code"
 r="$(ops_health "$OPS_HEALTH_TOKEN")"
