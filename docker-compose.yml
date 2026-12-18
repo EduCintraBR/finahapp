@@ -53,10 +53,12 @@ services:
   # e reaplica roles.mjs após as migrações para travar tabelas novas (ex.: audit_log em banco limpo).
   # Depois prepara o banco central finah_central (dist/central.mjs, EDU-80): prepare e grants como superusuário,
   # migrate de drizzle-central/ como finah_provisioner. Nenhum serviço usa o central ainda.
-  # Por último, o migrate das Famílias (dist/households.mjs, EDU-86a): aplica drizzle/ em cada Família do central
-  # como finah_provisioner (nunca superusuário) gravando schema_version, e depois reaplica e confere fechado os
-  # GRANTs em cada Família como superusuário (cada passo em subshell com só a credencial que precisa). Uma Família
-  # que falha não para as outras; no fim o migrate sai com erro e a publicação para.
+  # Por último, o migrate das Famílias (dist/households.mjs, EDU-86a): `prepare` devolve CONNECT e donos ao
+  # finah_provisioner em cada Família como superusuário, sem exigir todas as tabelas (Família restaurada de dump
+  # antigo, EDU-136); `migrate` aplica drizzle/ como finah_provisioner (nunca superusuário) gravando schema_version;
+  # `grants` reaplica e confere fechado os GRANTs como superusuário (cada passo em subshell com só a credencial que
+  # precisa). Uma Família que falha não para as outras; no fim o migrate sai com erro e a publicação para.
+  # Imagem anterior sem o passo `prepare` responde 64 (passo inválido): segue sem ele.
   # Os checks `-f dist/roles.mjs`, `-f dist/central.mjs` e `-f dist/households.mjs` preservam o rollback rápido só de imagem (`finah:previous`).
   migrate:
     <<: *app
@@ -89,6 +91,7 @@ services:
         fi
         if [ -f dist/households.mjs ]; then
           hh_rc=0
+          (unset PROVISIONER_DATABASE_URL FINAH_APP_DB_PASSWORD FINAH_PROVISIONER_DB_PASSWORD; export DATABASE_URL="$$ADMIN_DATABASE_URL"; exec node dist/households.mjs prepare) || { rc=$$?; [ "$$rc" -eq 64 ] || hh_rc=$$rc; }
           (unset ADMIN_DATABASE_URL FINAH_APP_DB_PASSWORD FINAH_PROVISIONER_DB_PASSWORD; export DATABASE_URL="$$PROVISIONER_DATABASE_URL"; exec node dist/households.mjs migrate) || hh_rc=$$?
           (unset PROVISIONER_DATABASE_URL FINAH_APP_DB_PASSWORD FINAH_PROVISIONER_DB_PASSWORD; export DATABASE_URL="$$ADMIN_DATABASE_URL"; exec node dist/households.mjs grants)
           [ "$$hh_rc" -eq 0 ] || exit "$$hh_rc"

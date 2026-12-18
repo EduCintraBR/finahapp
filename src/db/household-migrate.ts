@@ -3,8 +3,9 @@
  * reaplica os privilégios mínimos, confere o catálogo fechado e grava a versão aplicada em
  * `households.schema_version` no central.
  *
- * Docker: últimos dois passos do serviço one-shot `migrate`, cada um em subshell com só a credencial que precisa:
+ * Docker: últimos três passos do serviço one-shot `migrate`, cada um em subshell com só a credencial que precisa:
  *
+ *   node dist/households.mjs prepare   superusuário: devolve CONNECT e donos; não confere o catálogo nem grava a versão
  *   node dist/households.mjs migrate   finah_provisioner (nunca superusuário): aplica `drizzle/` em cada Família
  *   node dist/households.mjs grants    superusuário: reaplica donos/GRANTs, confere fechado e grava `schema_version`
  *
@@ -50,7 +51,7 @@ import { readSchemaVersion } from './schema-version';
 
 export { HOUSEHOLD_MIGRATE_LOCK_KEY, HouseholdMigrationLockError, MigrationStepError };
 
-export const HOUSEHOLD_STEPS = ['migrate', 'grants'] as const;
+export const HOUSEHOLD_STEPS = ['prepare', 'migrate', 'grants'] as const;
 export type HouseholdStep = (typeof HOUSEHOLD_STEPS)[number];
 
 export function isHouseholdStep(value: string | undefined): value is HouseholdStep {
@@ -449,6 +450,8 @@ export interface HouseholdGrantsOptions {
   appExecuteFunctions?: ReadonlySet<string>;
   allowedExtensions?: ReadonlySet<string>;
   allowedTriggers?: ReadonlyMap<string, ExpectedTrigger>;
+  /** `false` (só no `prepare`): não confere o catálogo e, sem conferência, nunca grava `schema_version`. Padrão: sim. */
+  verifyCatalog?: boolean;
   /** `lock_timeout` das conexões de Família, em ms. Padrão: `HOUSEHOLD_LOCK_TIMEOUT_MS`. */
   lockTimeoutMs?: number;
   log?: (line: string) => void;
@@ -472,6 +475,7 @@ export async function applyAllHouseholdGrants(
   const centralDb = options.centralDb ?? CENTRAL_DB;
   const expected = readExpectedMigration(migrationsFolder);
   const log = options.log ?? (() => {});
+  const verifyCatalog = options.verifyCatalog ?? true;
   const open = (dbName: string) =>
     postgres(centralDatabaseUrl(databaseUrl, dbName), { max: 1, onnotice: () => {} });
   const password = URL.canParse(databaseUrl) ? new URL(databaseUrl).password : '';
@@ -511,11 +515,14 @@ export async function applyAllHouseholdGrants(
               appExecuteFunctions: options.appExecuteFunctions,
               allowedExtensions: options.allowedExtensions,
               allowedTriggers: options.allowedTriggers,
+              verifyCatalog,
             });
           } finally {
             await hhConn.end();
           }
-          if (lastWhen !== null && lastWhen > expected.when) {
+          if (!verifyCatalog) {
+            // `prepare`: a versão só avança no `grants`, depois da conferência.
+          } else if (lastWhen !== null && lastWhen > expected.when) {
             // Imagem mais antiga que o banco (rollback só de imagem): não rebaixa a versão gravada.
             log(
               `[households] grants manteve schema_version household=${household.id}: banco à frente de ${expected.version}.`,
@@ -551,12 +558,26 @@ export async function applyAllHouseholdGrants(
   }
 }
 
+/**
+ * Passo `prepare`: o mesmo `grants`, antes do `migrate`, sem exigir todas as tabelas. Devolve o CONNECT e os
+ * donos ao `finah_provisioner` numa Família restaurada de um dump antigo (inclusive `--no-owner`), para o `migrate`
+ * conseguir entrar e criar o que falta. Não confere o catálogo (o `migrate` ainda pode trocar o que a versão anterior
+ * deixou) nem grava `schema_version`: os dois ficam só com o `grants`, depois do `migrate`.
+ */
+export function prepareAllHouseholds(
+  databaseUrl: string,
+  options: Omit<HouseholdGrantsOptions, 'requireAllTables' | 'verifyCatalog'> = {},
+): Promise<HouseholdGrantsReport> {
+  return applyAllHouseholdGrants(databaseUrl, { ...options, requireAllTables: false, verifyCatalog: false });
+}
+
 export interface HouseholdsCliRunners {
+  prepare?: typeof prepareAllHouseholds;
   migrate?: typeof migrateAllHouseholds;
   grants?: typeof applyAllHouseholdGrants;
 }
 
-/** Ponto de entrada do CLI (`migrate` | `grants`); devolve o código de saída. */
+/** Ponto de entrada do CLI (`prepare` | `migrate` | `grants`); devolve o código de saída. */
 export async function runHouseholdsCli(
   step: string | undefined = process.argv[2],
   env: Record<string, string | undefined> = process.env,
@@ -587,16 +608,18 @@ export async function runHouseholdsCli(
       return 0;
     }
 
-    const report = await (runners.grants ?? applyAllHouseholdGrants)(url, {
-      log: (line) => console.log(line),
-    });
+    const run =
+      step === 'prepare'
+        ? (runners.prepare ?? prepareAllHouseholds)
+        : (runners.grants ?? applyAllHouseholdGrants);
+    const report = await run(url, { log: (line) => console.log(line) });
     if (report.failed.length > 0) {
       console.error(
-        `[households] grants falhou em ${report.failed.length} Família(s): ${report.failed.map((f) => f.householdId).join(', ')}.`,
+        `[households] ${step} falhou em ${report.failed.length} Família(s): ${report.failed.map((f) => f.householdId).join(', ')}.`,
       );
       return 1;
     }
-    console.log(`[households] grants aplicados em ${report.applied.length} Família(s).`);
+    console.log(`[households] ${step}: privilégios aplicados em ${report.applied.length} Família(s).`);
     return 0;
   } catch (err) {
     const formatted = formatHouseholdError(err, [password]);
