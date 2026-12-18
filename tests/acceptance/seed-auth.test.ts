@@ -264,7 +264,11 @@ describe('login com 2FA obrigatório pelo central (D64, EDU-82)', () => {
     expect(login.ok).toBe(true);
     if (login.ok) {
       expect(await validSession(cdb, login.user.id, login.user.sessionVersion)).toEqual(
-        expect.objectContaining({ id: familyUsers[0]!.id, dbName: 'finah_dev', householdStatus: 'active' }),
+        expect.objectContaining({
+          id: familyUsers.find((u) => u.email === 'rodrigo@example.com')!.id,
+          dbName: 'finah_dev',
+          householdStatus: 'active',
+        }),
       );
     }
 
