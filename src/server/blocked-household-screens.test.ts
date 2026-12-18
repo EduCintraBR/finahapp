@@ -4,6 +4,7 @@
  * são falsos. Nenhuma conexão é aberta e nenhuma consulta ou serviço da Família roda.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { EXPECTED_SCHEMA_VERSION } from '@/db/schema-version';
 import type { ValidSession } from '@/server/auth/session-check';
 
 const spies = vi.hoisted(() => ({
@@ -43,7 +44,7 @@ function blockedSession(status: ValidSession['householdStatus']): ValidSession {
     householdId: '00000000-0000-4000-8000-0000000000b2',
     dbName: 'hh_bloqueada_teste',
     householdStatus: status,
-    schemaVersion: null,
+    schemaVersion: EXPECTED_SCHEMA_VERSION,
   };
 }
 
