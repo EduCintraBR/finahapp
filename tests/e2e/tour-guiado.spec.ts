@@ -275,10 +275,11 @@ test.describe('pessoa nova', () => {
 
   test('nenhuma parada na tela: o tour não abre e não grava o "visto"', async ({ page }) => {
     await makeTourPending();
+    // sem caixa para o tour, mas com o conteúdo à vista: "Primeiros passos" mora dentro da marca do saldo
     await page.addInitScript(() =>
       document.addEventListener('DOMContentLoaded', () => {
         const style = document.createElement('style');
-        style.textContent = '[data-tour] { display: none !important }';
+        style.textContent = '[data-tour] { display: contents !important }';
         document.head.append(style);
       }),
     );
