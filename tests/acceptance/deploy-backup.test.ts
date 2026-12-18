@@ -41,17 +41,31 @@ function deploySteps(): Step[] {
 const STUBS: Record<string, string> = {
   // o "servidor" é a própria pasta temporária
   ssh: '[ "$1" = vps ] || exit 99\nexec bash -c "$2"',
-  rsync: 'echo rsync >> "$T/calls"; exit "${RSYNC_EXIT:-0}"',
+  // o envio do código troca o Compose ao vivo pelo da versão nova, se o teste preparou um
+  rsync:
+    'echo rsync >> "$T/calls"\n[ ! -f "$T/new-compose.yml" ] || cp "$T/new-compose.yml" "$APP_DIR/docker-compose.yml"\nexit "${RSYNC_EXIT:-0}"',
   curl: 'case "$*" in *http_code*) printf "%s" "${HTTP_CODE:-200}";; *) echo Finah;; esac',
   sleep: 'exit 0',
   docker: `
+case "$*" in
+  # renderização do Compose (conferência do deploy-guard, sem log): usuário do banco conforme o arquivo -f
+  *" config --format json"*)
+    for a; do [ "$prev" = -f ] && f="$a"; prev="$a"; done
+    if grep -q 'finah_app:' "$f"; then u=finah_app; else u=finah; fi
+    printf '{"services":{"app":{"environment":{"DATABASE_URL":"postgres://%s:x@db/f"}},"worker":{"environment":{"DATABASE_URL":"postgres://%s:x@db/f"}}}}' "$u" "$u"
+    exit 0 ;;
+esac
 echo "docker $*" >> "$T/calls"
 case "$*" in
+  "image inspect -f "*) echo sha256:atual ;;
   "compose exec -T backup backup.sh") exec sh "$T/backup.sh" ;;
   "image inspect finah:"*) [ -f "$T/images/\${3#finah:}" ] ;;
   "tag finah:"*) [ -z "\${TAG_FAILS:-}" ] && cp "$T/images/\${2#finah:}" "$T/images/\${3#finah:}" ;;
-  "compose up -d --build"*) [ -z "\${BUILD_FAILS:-}" ] && echo nova > "$T/images/local" && echo nova > "$T/running" ;;
-  "compose up -d --no-build") cp "$T/images/local" "$T/running" ;;
+  "compose build") [ -z "\${BUILD_FAILS:-}" ] && echo nova > "$T/images/local" ;;
+  "compose up -d --no-build --no-recreate --no-deps --wait --wait-timeout 180 db") ;;
+  "compose run --rm --no-deps -T migrate") echo saida-do-migrate; [ -z "\${MIGRATE_FAILS:-}" ] ;;
+  "compose config --services") printf '%s\\n' db migrate app worker backup ;;
+  "compose up -d --no-build --no-deps --remove-orphans db app worker backup") cp "$T/images/local" "$T/running" ;;
   "compose ps"*) echo "app running healthy" ;;
   *) echo "docker: não esperado: $*" >&2; exit 98 ;;
 esac`,
@@ -67,9 +81,29 @@ esac`,
 let T: string;
 const read = (f: string) => (existsSync(join(T, f)) ? readFileSync(join(T, f), 'utf8').trim() : null);
 
+// Valores fictícios montados em memória para não disparar falso positivo em scanner de segredos.
+const FAKE_ROLE_VALS = {
+  pg: ['Super', 'x'.repeat(30)].join(''),
+  app: ['App', 'y'.repeat(30)].join(''),
+  prov: ['Prov', 'z'.repeat(30)].join(''),
+};
+const formatEnvFile = (entries: Record<string, string>) =>
+  `${Object.entries(entries)
+    .map(([k, v]) => `${k}=${v}`)
+    .join('\n')}\n`;
+
+const composeOf = (user: string, pass: string) =>
+  `services:\n  app:\n    environment:\n      DATABASE_URL: postgres://${user}:\${${pass}}@db/f\n  worker:\n    environment:\n      DATABASE_URL: postgres://${user}:\${${pass}}@db/f\n`;
+const COMPOSE_FASE0 = composeOf('finah_app', 'FINAH_APP_DB_PASSWORD');
+const COMPOSE_ANTIGO = composeOf('finah', 'POSTGRES_PASSWORD');
+
 beforeEach(() => {
   T = mkdtempSync(join(tmpdir(), 'finah-deploy-'));
   for (const d of ['bin', 'images', 'app', 'backups', 'status']) mkdirSync(join(T, d));
+  // pasta de estado do deploy (fora de app/, só do usuário, modo 700) e o Compose que está no ar
+  mkdirSync(join(T, 'state'), { mode: 0o700 });
+  chmodSync(join(T, 'state'), 0o700);
+  writeFileSync(join(T, 'app/docker-compose.yml'), COMPOSE_FASE0);
   for (const [name, body] of Object.entries(STUBS)) {
     writeFileSync(join(T, 'bin', name), `#!/usr/bin/env bash\n${body}\n`);
     chmodSync(join(T, 'bin', name), 0o755);
@@ -81,6 +115,14 @@ beforeEach(() => {
   writeFileSync(join(T, 'images/local'), 'atual\n');
   writeFileSync(join(T, 'running'), 'atual\n');
   writeFileSync(join(T, 'images/previous'), 'antiga\n');
+  writeFileSync(
+    join(T, 'app/.env'),
+    formatEnvFile({
+      POSTGRES_PASSWORD: FAKE_ROLE_VALS.pg,
+      FINAH_APP_DB_PASSWORD: FAKE_ROLE_VALS.app,
+      FINAH_PROVISIONER_DB_PASSWORD: FAKE_ROLE_VALS.prov,
+    }),
+  );
 });
 afterEach(() => rmSync(T, { recursive: true, force: true }));
 
@@ -118,6 +160,7 @@ function deploy(env: Record<string, string> = {}) {
           HOME: T,
           T,
           APP_DIR: `${T}/app`,
+          STATE_DIR: `${T}/state`,
           HEALTH_URL: 'https://finah.example.com/api/health',
           GITHUB_OUTPUT: output,
           GITHUB_STEP_SUMMARY: `${T}/summary`,
@@ -145,6 +188,7 @@ function deploy(env: Record<string, string> = {}) {
     log,
     rolledBack: ran.some((n) => n.startsWith('Volta para a versão anterior')),
     running: read('running'),
+    compose: read('app/docker-compose.yml'),
     previous: read('images/previous'),
     sentCode: (read('calls') ?? '').includes('rsync'),
     status: JSON.parse(read('status/backup-status.json') ?? 'null') as Record<string, unknown> | null,
@@ -204,18 +248,202 @@ describe('deploy de produção e backup', () => {
     expect(deploy({ BUILD_FAILS: '1' })).toMatchObject({ ok: false, rolledBack: true, running: 'atual' });
   });
 
-  it.each([
-    ['guardar a imagem atual', { TAG_FAILS: '1' }, false],
-    ['enviar o código', { RSYNC_EXIT: '12' }, true],
-  ])('falha ao %s: para sem recriar os containers', (_, env, sentCode) => {
-    const r = deploy(env);
-    expect(r).toMatchObject({ ok: false, rolledBack: false, running: 'atual', sentCode });
+  it('migrate falha: a versão nova não entra e nenhum serviço é recriado, nem na volta', () => {
+    const r = deploy({ MIGRATE_FAILS: '1' });
+    expect(r).toMatchObject({ ok: false, rolledBack: true, running: 'atual', previous: 'atual' });
+    expect(read('calls')).not.toContain('remove-orphans');
+    expect(read('state/troca-iniciada')).toBeNull();
+    expect(r.log).toContain('banco não atualizado');
+    // a saída do migrate fica no servidor, nunca no log público
+    expect(r.log).not.toContain('saida-do-migrate');
+    expect(read('finah-migrate.log')).toBe('saida-do-migrate');
+  });
+
+  it('falha ao guardar a imagem atual: para sem recriar os containers', () => {
+    const r = deploy({ TAG_FAILS: '1' });
+    expect(r).toMatchObject({ ok: false, rolledBack: false, running: 'atual', sentCode: false });
+    expect(read('calls')).not.toContain('compose up');
+  });
+
+  it('falha ao enviar o código (rsync pela metade): devolve o Compose guardado, sem recriar os containers', () => {
+    writeFileSync(join(T, 'new-compose.yml'), `${COMPOSE_FASE0}# metade do envio\n`);
+    const r = deploy({ RSYNC_EXIT: '12' });
+    expect(r).toMatchObject({ ok: false, rolledBack: true, running: 'atual', sentCode: true });
+    expect(r.compose).toBe(COMPOSE_FASE0.trim());
     expect(read('calls')).not.toContain('compose up');
   });
 
   it('sem imagem atual para guardar, uma falha não traz de volta uma imagem antiga', () => {
     rmSync(join(T, 'images/local'));
     expect(deploy({ HTTP_CODE: '502' })).toMatchObject({ ok: false, rolledBack: false, previous: 'antiga' });
+  });
+
+  it.each([
+    ['sem arquivo .env', null, '.env'],
+    [
+      'sem FINAH_APP_DB_PASSWORD',
+      { POSTGRES_PASSWORD: FAKE_ROLE_VALS.pg, FINAH_PROVISIONER_DB_PASSWORD: FAKE_ROLE_VALS.prov },
+      'FINAH_APP_DB_PASSWORD',
+    ],
+    [
+      'com FINAH_APP_DB_PASSWORD vazia',
+      {
+        POSTGRES_PASSWORD: FAKE_ROLE_VALS.pg,
+        FINAH_APP_DB_PASSWORD: '',
+        FINAH_PROVISIONER_DB_PASSWORD: FAKE_ROLE_VALS.prov,
+      },
+      'FINAH_APP_DB_PASSWORD',
+    ],
+    [
+      'sem FINAH_PROVISIONER_DB_PASSWORD',
+      { POSTGRES_PASSWORD: FAKE_ROLE_VALS.pg, FINAH_APP_DB_PASSWORD: FAKE_ROLE_VALS.app },
+      'FINAH_PROVISIONER_DB_PASSWORD',
+    ],
+    [
+      'com FINAH_PROVISIONER_DB_PASSWORD vazia',
+      {
+        POSTGRES_PASSWORD: FAKE_ROLE_VALS.pg,
+        FINAH_APP_DB_PASSWORD: FAKE_ROLE_VALS.app,
+        FINAH_PROVISIONER_DB_PASSWORD: '',
+      },
+      'FINAH_PROVISIONER_DB_PASSWORD',
+    ],
+  ])(
+    'trava da fase 0 (%s): para antes do backup e nunca imprime senhas',
+    (_, envEntries, expectedMissing) => {
+      if (envEntries === null) rmSync(join(T, 'app/.env'));
+      else writeFileSync(join(T, 'app/.env'), formatEnvFile(envEntries));
+
+      const r = deploy();
+      expect(r).toMatchObject({
+        ok: false,
+        rolledBack: false,
+        running: 'atual',
+        previous: 'antiga',
+        sentCode: false,
+      });
+      expect(read('calls')).toBeNull();
+      expect(r.log).toContain(expectedMissing);
+      expect(r.log).not.toContain(FAKE_ROLE_VALS.app);
+      expect(r.log).not.toContain(FAKE_ROLE_VALS.prov);
+    },
+  );
+
+  describe('trava de senhas, cópia do Compose, marca e volta completa (EDU-114)', () => {
+    const stateFile = (f: string) => read(`state/${f}`);
+
+    it('deploy bom: guarda a cópia do Compose com hash e grava a marca da fase 0', () => {
+      writeFileSync(join(T, 'new-compose.yml'), COMPOSE_FASE0 + '# nova\n');
+      const r = deploy();
+      expect(r).toMatchObject({ ok: true, rolledBack: false, running: 'nova' });
+      expect(stateFile('compose.previous.yml')).toBe(COMPOSE_FASE0.trim());
+      expect(stateFile('compose.previous.sha256')).toMatch(/^[0-9a-f]{64}$/);
+      expect(stateFile('fase0-aplicada')).toMatch(/^\d{4}-/);
+      expect(r.log).not.toContain(FAKE_ROLE_VALS.app);
+    });
+
+    it('1ª publicação que falha: devolve o Compose antigo, termina vermelha, registra e trava', () => {
+      writeFileSync(join(T, 'app/docker-compose.yml'), COMPOSE_ANTIGO);
+      writeFileSync(join(T, 'new-compose.yml'), COMPOSE_FASE0);
+      const r = deploy({ HTTP_CODE: '502' });
+      expect(r).toMatchObject({ ok: false, rolledBack: true, running: 'atual' });
+      expect(r.compose).toBe(COMPOSE_ANTIGO.trim());
+      expect(r.log).toContain('Eduardo');
+      expect(stateFile('rollback-travado')).not.toBeNull();
+      expect(stateFile('fase0-aplicada')).toBeNull();
+      // o deploy seguinte é recusado antes do backup
+      rmSync(join(T, 'calls'), { force: true });
+      writeFileSync(join(T, 'app/docker-compose.yml'), COMPOSE_FASE0);
+      expect(deploy()).toMatchObject({ ok: false, sentCode: false, running: 'atual' });
+      expect(read('calls')).toBeNull();
+    });
+
+    it('com a marca, falha na publicação: Compose e imagem anteriores voltam juntos', () => {
+      writeFileSync(join(T, 'state/fase0-aplicada'), '2026-12-16T00:00:00Z\n');
+      writeFileSync(join(T, 'new-compose.yml'), COMPOSE_FASE0 + '# nova\n');
+      const r = deploy({ HTTP_CODE: '502' });
+      expect(r).toMatchObject({ ok: false, rolledBack: true, running: 'atual' });
+      expect(r.compose).toBe(COMPOSE_FASE0.trim());
+      expect(stateFile('fase0-aplicada')).toBe('2026-12-16T00:00:00Z');
+    });
+
+    it('com a marca e Compose ao vivo com superusuário: recusa o deploy antes do backup', () => {
+      writeFileSync(join(T, 'state/fase0-aplicada'), 'marca\n');
+      writeFileSync(join(T, 'app/docker-compose.yml'), COMPOSE_ANTIGO);
+      writeFileSync(join(T, 'new-compose.yml'), COMPOSE_FASE0);
+      const r = deploy();
+      expect(r).toMatchObject({ ok: false, rolledBack: false, sentCode: false, running: 'atual' });
+      expect(read('calls')).toBeNull();
+    });
+
+    it('pasta de estado ausente: para antes do backup, sem enviar código', () => {
+      rmSync(join(T, 'state'), { recursive: true });
+      const r = deploy();
+      expect(r).toMatchObject({ ok: false, rolledBack: false, running: 'atual', sentCode: false });
+      expect(read('calls')).toBeNull();
+    });
+
+    it.each([
+      ['senha do app curta', { FINAH_APP_DB_PASSWORD: 'curta1' }],
+      ['senha do provisioner com símbolo', { FINAH_PROVISIONER_DB_PASSWORD: `${FAKE_ROLE_VALS.prov}-x` }],
+      ['senha do app igual à do provisioner', { FINAH_APP_DB_PASSWORD: FAKE_ROLE_VALS.prov }],
+      ['senha do app igual à do superusuário', { FINAH_APP_DB_PASSWORD: FAKE_ROLE_VALS.pg }],
+    ])('%s: para antes do backup e nunca imprime senhas', (_, override) => {
+      writeFileSync(
+        join(T, 'app/.env'),
+        formatEnvFile({
+          POSTGRES_PASSWORD: FAKE_ROLE_VALS.pg,
+          FINAH_APP_DB_PASSWORD: FAKE_ROLE_VALS.app,
+          FINAH_PROVISIONER_DB_PASSWORD: FAKE_ROLE_VALS.prov,
+          ...override,
+        }),
+      );
+      const r = deploy();
+      expect(r).toMatchObject({ ok: false, rolledBack: false, sentCode: false, running: 'atual' });
+      expect(read('calls')).toBeNull();
+      for (const v of Object.values(FAKE_ROLE_VALS)) expect(r.log).not.toContain(v);
+    });
+  });
+});
+
+describe('contrato de menor privilégio no Compose e worker (EDU-77)', () => {
+  const compose = readFileSync('docker-compose.yml', 'utf8');
+  const section = (name: string) => {
+    const start = compose.indexOf(`\n  ${name}:\n`);
+    expect(start, `seção ${name} não encontrada no docker-compose.yml`).toBeGreaterThan(-1);
+    const rest = compose.slice(start + `\n  ${name}:\n`.length);
+    const end = rest.search(/\n(?:  [a-z]+:|networks:|volumes:)/);
+    const raw = end === -1 ? rest : rest.slice(0, end);
+    return raw.replace(/^\s*#.*$/gm, '');
+  };
+
+  it('app e worker usam finah_app e não herdam .env nem senhas privilegiadas', () => {
+    expect(compose).not.toContain('env_file:');
+    for (const svc of ['app', 'worker']) {
+      const body = section(svc);
+      expect(body).toContain('postgres://finah_app:${FINAH_APP_DB_PASSWORD}@');
+      expect(body).not.toContain('POSTGRES_PASSWORD');
+      expect(body).not.toContain('FINAH_PROVISIONER_DB_PASSWORD');
+    }
+  });
+
+  it('migrate roda roles -> migrate -> roles com compatibilidade para imagem anterior sem dist/roles.mjs', () => {
+    const body = section('migrate');
+    expect(body).toContain('postgres://finah_provisioner:${FINAH_PROVISIONER_DB_PASSWORD}@');
+    expect(body).toContain('FINAH_APP_DB_PASSWORD: ${FINAH_APP_DB_PASSWORD:?}');
+    expect(body).toContain('FINAH_PROVISIONER_DB_PASSWORD: ${FINAH_PROVISIONER_DB_PASSWORD:?}');
+    expect(body).toContain('if [ -f dist/roles.mjs ]');
+    const firstRoles = body.indexOf('node dist/roles.mjs');
+    const migrateCall = body.indexOf('node dist/migrate.mjs');
+    const secondRoles = body.lastIndexOf('node dist/roles.mjs');
+    expect(firstRoles).toBeGreaterThan(-1);
+    expect(migrateCall).toBeGreaterThan(firstRoles);
+    expect(secondRoles).toBeGreaterThan(migrateCall);
+  });
+
+  it('worker inicializa PgBoss com createSchema: false', () => {
+    const workerSrc = readFileSync('src/worker/index.ts', 'utf8');
+    expect(workerSrc).toMatch(/new PgBoss\(\{[^}]*createSchema:\s*false[^}]*\}\)/);
   });
 });
 

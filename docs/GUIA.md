@@ -8,7 +8,7 @@ Regras de negócio em [docs/SPEC.md](SPEC.md), fases em [docs/ROADMAP.md](ROADMA
 Requisitos: Node 24+, pnpm (via `corepack enable`) e Docker (para o Postgres).
 
 ```bash
-cp .env.example .env          # preencha POSTGRES_PASSWORD, DATABASE_URL, AUTH_SECRET e os SEED_*
+cp .env.example .env          # preencha POSTGRES_PASSWORD, FINAH_APP_DB_PASSWORD, FINAH_PROVISIONER_DB_PASSWORD, DATABASE_URL, AUTH_SECRET e os SEED_*
 docker compose up -d db       # só o Postgres, em 127.0.0.1:5432
 pnpm install
 pnpm db:migrate
@@ -91,17 +91,153 @@ Testes de navegador (Playwright, tela de celular): `docker compose up -d db` e d
 ## Produção (VPS)
 
 1. DNS do domínio apontando para a VPS; portas 80 e 443 liberadas.
-2. `cp .env.example .env` e preencha **tudo**, incluindo `DOMAIN`, `AUTH_SECRET` (`openssl rand -base64 33`) e uma senha forte só com letras e números em `POSTGRES_PASSWORD`.
+2. `cp .env.example .env` e preencha **tudo**, incluindo `DOMAIN`, `AUTH_SECRET` (`openssl rand -base64 33`) e senhas fortes só com letras e números em `POSTGRES_PASSWORD`, `FINAH_APP_DB_PASSWORD` e `FINAH_PROVISIONER_DB_PASSWORD` (distintas entre si).
 3. Suba a stack:
    ```bash
    docker compose --profile vps up -d --build
-   docker compose run --rm app node dist/seed.mjs
    ```
-4. Acesse `https://<DOMAIN>` e entre com cada um dos dois usuários.
+4. Crie os usuários pela cópia do banco. Uma produção nova sobe **sem usuários**: o seed não vai para a produção e ainda não há cadastro nem convite (o seed sai de vez com os convites do painel, nas fases 4 e 5 do plano de várias Famílias). Até lá, o único caminho é copiar o banco da sua máquina, que já tem os dois usuários:
+   1. Na sua máquina, com o Docker local ligado e o banco local com os dois usuários: `VPS=deploy@<ip-da-vps> bash scripts/sync-db-to-vps.sh` (detalhes em "Copiar os dados do banco local para a VPS", abaixo). O script substitui o banco da VPS pelo local e confere as contagens.
+   2. O script termina com `docker compose up -d` na VPS: o `migrate` recria os papéis do banco e troca os donos a cada subida. Se ele parar no meio, rode na VPS `cd /opt/finah && docker compose up -d` antes de testar.
+5. Acesse `https://<DOMAIN>` e entre com cada um dos dois usuários. O 2FA copiado só vale se o `AUTH_SECRET` da VPS for o mesmo da sua máquina; se for diferente, zere o 2FA dos dois (comando em "Segurança") e cada um cadastra o autenticador de novo no 1º login.
 
-O serviço `migrate` aplica as migrações a cada `up`, antes de `app` e `worker` subirem.
+O seed (`pnpm db:seed`) é só para desenvolvimento e testes: ele fica fora da imagem de produção e só roda com `NODE_ENV=development` ou `NODE_ENV=test` (qualquer outro valor, inclusive vazio, é recusado). O `pnpm db:seed` usa `development` por padrão (`scripts/seed-dev.env`); um `NODE_ENV` do ambiente ou do `.env` vence esse padrão.
+
+O serviço `migrate` garante os papéis do banco (`dist/roles.mjs` com o superusuário), aplica as migrações como `finah_provisioner` e reaplica as permissões.
+
+**Ordem da publicação** (`scripts/publicar.sh`): build, banco no ar, `migrate` com a versão anterior ainda atendendo e, só se ele sair com `0`, a troca de `app` e `worker`. Se o banco não for atualizado, a versão nova não entra. Num servidor que já está no ar, **nunca** publique com `docker compose up -d --build` puro: ele recria `app` e `worker` antes de esperar o `migrate`. A saída do `migrate` fica só no servidor, em `~/finah-migrate.log`.
+
+`app` e `worker` conectam como `finah_app` (sem superusuário nem `FINAH_PROVISIONER_DB_PASSWORD` no ambiente); o superusuário fica restrito a `db`, `migrate` e `backup`. O workflow `deploy.yml` (travas em `scripts/deploy-guard.sh`) para antes do backup e de qualquer alteração se: o ramo não gera o `dist/roles.mjs`; faltar `POSTGRES_PASSWORD`, `FINAH_APP_DB_PASSWORD` ou `FINAH_PROVISIONER_DB_PASSWORD` no `.env` da VPS; `FINAH_APP_DB_PASSWORD` ou `FINAH_PROVISIONER_DB_PASSWORD` não forem só letras e números com pelo menos 32 caracteres; ou as 3 senhas não forem diferentes entre si. O log do Actions é público: ele diz só passou ou falhou e o nome da variável, nunca o valor nem o tamanho.
+
+**Volta automática completa.** Antes de enviar o código, o deploy guarda, no próprio servidor, uma cópia fiel do `docker-compose.yml` que está no ar, com o hash conferido, numa **pasta de estado fora de `/opt/finah`** (o `rsync --delete` não alcança) e só do usuário de deploy (modo 700). Se o deploy falhar depois do envio, a volta devolve **a imagem anterior e o Compose guardado juntos**, ou não muda nada (cópia ausente, hash diferente ou imagem anterior ausente = falha fechada). Ela só sobe serviços se eles chegaram a ser trocados (marca `troca-iniciada` na pasta de estado); falha no build, no banco ou no `migrate` repõe só a etiqueta e o Compose, sem tocar nos contêineres. Depois do primeiro deploy bom da fase 0 o deploy grava ali a **marca da fase 0**; com a marca, a volta **recusa** (e deixa tudo como está) qualquer Compose guardado em que `app` e `worker` não entrem como `finah_app`: o superusuário nunca volta para eles. Só na 1ª publicação da fase 0 (sem marca) a volta pode devolver o Compose antigo; ela **trava os próximos deploys antes de mexer** (a trava vale mesmo se a subida falhar), termina **vermelha** e registra o fato, até o Eduardo conferir o servidor e liberar (nova tentativa só com ele presente). Nenhuma automação apaga a marca nem a trava. A conferência do Compose usa `python3` no servidor.
+
+**Publicação em andamento.** Antes de enviar o código o deploy grava o arquivo `publicacao-pendente` na pasta de estado; ele só some com deploy bom ou volta que subiu. Se sobrar (job cancelado, SSH caído, volta que falhou ou foi recusada), o próximo deploy é recusado, porque o Compose no servidor pode nunca ter subido.
+
+**Liberar um deploy recusado:** nunca apagar o arquivo sem conferir antes. Passo a passo em [Liberar um deploy recusado](#liberar-um-deploy-recusado-só-o-eduardo).
+
+**Pasta de estado (uma vez, à mão, antes da 1ª publicação da fase 0).** Pasta padrão `/var/lib/finah-deploy` (a variável do repositório `DEPLOY_STATE_DIR` troca o caminho): criada como root, com dono o usuário de deploy e modo 700. Sem a pasta, ou com outro dono/modo, o deploy é recusado antes de mexer em qualquer coisa; pasta ausente nunca vale como 1ª publicação. Comandos exatos: ver o passo a passo entregue ao Eduardo.
 Os logs de todos os containers têm rotação (`x-logging` no Compose: até 5 arquivos de 10 MB por container); vale a partir do próximo `up`, que recria os containers.
 Para conferir tudo de uma vez numa máquina com Docker: `bash scripts/compose-smoke.sh` (sobe do zero, faz seed, testa os dois logins, o PWA, o worker e um backup/restore, e derruba tudo no final; **use um `.env` de teste**, porque o script apaga os volumes).
+
+### Liberar um deploy recusado (só o Eduardo)
+
+O deploy se recusa a rodar quando sobra um destes arquivos na pasta de estado (`/var/lib/finah-deploy`). Os dois podem existir juntos.
+
+| Arquivo               | O que quer dizer                                                                                               |
+| --------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `publicacao-pendente` | A última publicação não terminou. O que está no servidor pode nunca ter funcionado.                            |
+| `rollback-travado`    | A volta (automática ou a do passo 3) devolveu o Compose de antes da fase 0. Os próximos deploys estão parados. |
+
+**O arquivo `fase0-aplicada` nunca é apagado**, em nenhum caso.
+
+Regras para não vazar senha:
+
+- **Não** rode `docker compose config`, **não** rode `docker inspect` sem o `-f` escrito aqui e **não** abra o `.env`. Os três mostram senhas na tela.
+- Nada que aparecer na tela vai para o Linear, o GitHub ou o chat. Para pedir ajuda, diga em que passo parou e o que veio diferente, com suas palavras.
+
+Antes de começar, abra a aba **Actions** no GitHub e confirme que **nenhum "Deploy" está rodando**: durante uma publicação normal o `publicacao-pendente` existe e está certo.
+
+**Passo 1. Olhar o que está no ar** (só leitura, pode repetir). No servidor, como root. Faça todos os passos **no mesmo terminal**: os blocos seguintes usam o `cd` e o `E=` daqui. Se fechar, rode de novo essas duas linhas.
+
+```bash
+cd /opt/finah
+E=/var/lib/finah-deploy
+ls "$E"
+cat "$E/publicacao-pendente" 2>/dev/null   # hora (UTC) em que a publicação começou
+docker compose ps -a
+docker inspect -f '{{.Name}} {{.State.Status}} {{.State.Health.Status}} criado={{.Created}} imagem={{.Image}}' finah-app-1 finah-worker-1
+echo "local    $(docker image inspect -f '{{.Id}}' finah:local)"
+echo "previous $(docker image inspect -f '{{.Id}}' finah:previous)"
+curl -fsS https://finahapp.com/api/health; echo
+curl -fsS https://finahapp.com/login | grep -q Finah && echo LOGIN-OK
+```
+
+"No ar e saudável" quer dizer: `app` e `worker` com `running healthy`; o `docker compose ps -a` sem nenhum serviço parado, reiniciando ou `unhealthy` (só o `migrate` aparece parado, com `Exited (0)`, e isso é normal); o health respondendo `{"ok":true}`; e a última linha mostrando `LOGIN-OK`.
+
+Se existir `publicacao-pendente`, siga o passo 2. Se existir **só** `rollback-travado`, vá direto para [a volta travada](#volta-travada-rollback-travado).
+
+**Passo 2. Decidir pelo que está no ar, não pelo arquivo.** Compare a hora do `publicacao-pendente` com o `criado=` de `app` e `worker` (as duas em UTC):
+
+| `app` e `worker`, os dois iguais                                                                                 | O que está no ar      | O que fazer                                              |
+| ---------------------------------------------------------------------------------------------------------------- | --------------------- | -------------------------------------------------------- |
+| No ar e saudável, criados **depois** da hora do arquivo, `imagem=` igual à `local` e **diferente** da `previous` | A versão **nova**     | Manter o `docker-compose.yml`. Não mexer: vá ao passo 4. |
+| No ar e saudável, criados **antes** da hora do arquivo, `imagem=` igual à `previous`                             | A versão **anterior** | Devolver a cópia: passo 3.                               |
+| Qualquer outra coisa (um novo e outro velho, algo parado, imagem que não bate, contêiner que não existe)         | **Mistura** ou dúvida | **Pare. Não apague nada.** Chame o DevOps e o PM.        |
+
+**Passo 3. Devolver a versão anterior** (só nesse caso). Compose e imagem voltam juntos, nunca um sem o outro.
+
+3a. A cópia tem de estar intacta:
+
+```bash
+printf '%s  %s\n' "$(cat "$E/compose.previous.sha256")" "$E/compose.previous.yml" | sha256sum -c --strict --status - && echo BATE || echo NAO-BATE
+```
+
+`NAO-BATE` (arquivo alterado ou faltando): **pare** e chame o DevOps.
+
+3b. Veja com que usuário a cópia entra no banco. Vale com e sem a marca:
+
+```bash
+grep -E '^  (app|worker):$|^      DATABASE_URL:' "$E/compose.previous.yml"
+```
+
+Aparecem só nomes de variáveis, sem senha. "As 2 linhas certas" quer dizer: uma linha `DATABASE_URL` debaixo de `app:` **e** outra debaixo de `worker:`, as duas começando com `postgres://finah_app:`. Veja no `ls "$E"` se existe `fase0-aplicada` e siga a tabela:
+
+| O `grep` mostrou            | **Com** `fase0-aplicada`         | **Sem** `fase0-aplicada`       |
+| --------------------------- | -------------------------------- | ------------------------------ |
+| As 2 linhas certas          | Siga para o 3c                   | Siga para o 3c                 |
+| Linha faltando ou diferente | **Não devolva**. Chame o DevOps. | Grave a trava e siga para o 3c |
+
+Sem a marca, não aparecer nenhuma linha `DATABASE_URL` é o esperado: no Compose de antes da fase 0 o valor vem de um bloco comum, e `app` e `worker` entram no banco como superusuário (o usuário que manda em tudo). Nesse caso (sem a marca e sem as 2 linhas certas), grave a trava **antes do 3c**, como a volta automática faz:
+
+```bash
+date -u +%Y-%m-%dT%H:%M:%SZ > "$E/rollback-travado"
+echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) volta-manual-superusuario-travada" >> "$E/historico.log"
+```
+
+3c. Devolver e subir. Os comandos vão ligados: se um falhar, os seguintes não rodam.
+
+```bash
+cp "$E/compose.previous.yml" /opt/finah/docker-compose.yml &&
+  docker tag finah:previous finah:local &&
+  docker compose up -d --no-build --no-deps app worker backup &&
+  echo VOLTA-OK || echo VOLTA-FALHOU
+```
+
+`VOLTA-FALHOU`: **não repita e não apague nada**, chame o DevOps. A volta pode ter ficado pela metade: se o `docker tag` falhar depois do `cp`, o Compose já voltou, mas a imagem não.
+
+**Passo 4. Conferir e só então liberar.** Espere 2 minutos e repita o passo 1. Está certo se tudo estiver "no ar e saudável" (como no passo 1) e o `imagem=` de `app` e `worker` for igual à `local`. Se não estiver, não apague nada e chame o time.
+
+Se você veio do passo 3, o 3c tem de ter dado `VOLTA-OK` e o comando abaixo tem de responder `IGUAL`. `DIFERENTE`: não apague nada.
+
+```bash
+cmp /opt/finah/docker-compose.yml "$E/compose.previous.yml" && echo IGUAL || echo DIFERENTE
+```
+
+Com tudo certo, libere:
+
+```bash
+rm "$E/publicacao-pendente"
+echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) liberado-manual" >> "$E/historico.log"
+```
+
+Se também existir `rollback-travado`, continue abaixo.
+
+#### Volta travada (`rollback-travado`)
+
+O Compose anterior já foi devolvido (pela volta automática ou por você no passo 3), então **não há nada para copiar**. Só confira que é ele que está no ar (rode antes o passo 1):
+
+```bash
+cmp /opt/finah/docker-compose.yml "$E/compose.previous.yml" && echo IGUAL || echo DIFERENTE
+```
+
+Está certo se saiu `IGUAL`, `app` e `worker` estão no ar e saudáveis e as três imagens (`app`/`worker`, `local` e `previous`) são a mesma. `DIFERENTE` ou qualquer item faltando: **não apague** e chame o time.
+
+Mesmo estando certo, o arquivo fica. Apague **só na hora da nova tentativa, com o Eduardo presente**:
+
+```bash
+rm "$E/rollback-travado"
+echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) liberado-manual" >> "$E/historico.log"
+```
 
 ### Produção atual: finahapp.com (Ubuntu 24.04 + nginx)
 
@@ -120,7 +256,15 @@ Na VPS de dev: código em `/opt/finah-dev` (checkout git da `dev`; dono: usuári
 
 - **Deploy**: todo push na `dev` roda o CI e publica aqui (`deploy-dev.yml`) a partir de um runner da GitHub, que entra na tailnet como nó efêmero `tag:ci` (a ACL só libera a porta 22 deste servidor) e manda por SSH só o SHA do commit. A chave de deploy tem _forced command_: só roda `/usr/local/bin/finah-dev-deploy` (cópia de `scripts/deploy-dev-remote.sh`), que confere o SHA contra a `origin/dev`, faz checkout, build, espera os healthchecks e volta para a versão anterior se falhar, sem backup prévio (ambiente descartável). Não há runner self-hosted (repo público). Configuração, segredos e remoção do runner antigo: [DEPLOY-DEV.md](DEPLOY-DEV.md).
 
-- **Dados**: só **dados fictícios** (seed com usuários e senhas de teste, diferentes da produção). Nunca copie o banco de produção para cá: o dev existe para testar, não para guardar dados reais. Para zerar: `docker compose -p finah-dev down -v`, `up -d` e rode o seed (`docker compose -p finah-dev run --rm app node dist/seed.mjs`). O login também pede 2FA: cada um cadastra um autenticador de dev no 1º login.
+- **Dados**: só **dados fictícios** (seed com usuários e senhas de teste, diferentes da produção). Nunca copie o banco de produção para cá: o dev existe para testar, não para guardar dados reais. Para zerar (o servidor de dev só tem Docker, sem Node nem pnpm), em `/opt/finah-dev`:
+
+  ```bash
+  docker compose -p finah-dev down -v
+  docker compose -p finah-dev up -d --build
+  bash scripts/seed-dev.sh finah-dev
+  ```
+
+  O `seed-dev.sh` faz o build do estágio `build` do Dockerfile (o seed não vai na imagem final) e roda o seed com `NODE_ENV=development`, como `finah_app`, com os `SEED_*` do `.env` de dev (o mesmo caminho do `compose-smoke.sh`). Ele recusa o projeto `finah` (produção), um `.env` com `NODE_ENV=production` e um projeto sem o app no ar. O login também pede 2FA: cada um cadastra um autenticador de dev no 1º login.
 
 **Atualizar a produção** (na sua máquina, na raiz do projeto):
 
@@ -129,7 +273,7 @@ tar --exclude=./node_modules --exclude=./.next --exclude=./.next-e2e --exclude=.
     --exclude=./test-results --exclude=./tmp --exclude=./backups --exclude=./.env \
     --exclude=./.env.bak --exclude=./docker/backup/rclone \
     -czf - . | ssh deploy@<ip-da-vps> 'tar -xzf - -C /opt/finah'
-ssh deploy@<ip-da-vps> 'cd /opt/finah && docker compose up -d --build'
+ssh deploy@<ip-da-vps> 'cd /opt/finah && docker image tag finah:local finah:previous && STATE_DIR=/var/lib/finah-deploy bash scripts/publicar.sh'
 ```
 
 **Copiar os dados do banco local para a VPS** (uma vez, ou para refazer a produção a partir do local): `VPS=deploy@<ip-da-vps> bash scripts/sync-db-to-vps.sh`. Só funciona com o Docker local ligado. O script faz um backup de segurança da VPS, substitui o banco da VPS pelo local e confere as contagens. Ele recusa se a VPS já tiver lançamentos (use `--force` só se for isso mesmo que você quer). Depois que a produção passa a ser a fonte dos dados, **não rode mais**: ele apagaria o que foi lançado só na VPS.
@@ -227,4 +371,4 @@ docker compose up -d
 
 ## Estrutura
 
-Veja a seção "Estrutura" do [CLAUDE.md](../CLAUDE.md). Pontos de entrada fora do Next (`src/worker`, `src/db/migrate.ts`, `src/db/seed.ts`) são empacotados com esbuild em `dist/*.mjs` e rodam na mesma imagem do app.
+Veja a seção "Estrutura" do [CLAUDE.md](../CLAUDE.md). Pontos de entrada fora do Next (`src/worker`, `src/db/migrate.ts`) são empacotados com esbuild em `dist/*.mjs` e rodam na mesma imagem do app (`src/db/seed.ts` fica fora da imagem de produção e é usado só em desenvolvimento e testes).

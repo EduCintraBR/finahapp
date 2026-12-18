@@ -25,6 +25,17 @@ export default defineConfig({
           hookTimeout: 60_000,
         },
       },
+      {
+        resolve: { alias },
+        test: {
+          name: 'roles',
+          environment: 'node',
+          include: ['tests/postgres/**/*.test.ts'],
+          // Roda contra um Postgres real (DATABASE_URL) num banco temporário isolado.
+          testTimeout: 60_000,
+          hookTimeout: 60_000,
+        },
+      },
     ],
   },
 });

@@ -6,7 +6,9 @@
  *  - conta principal: criada uma única vez. O saldo inicial NUNCA é alterado por um novo seed,
  *    porque mudaria o saldo derivado de todo o histórico.
  *
- * Dev: `pnpm db:seed`. Docker: `docker compose run --rm app node dist/seed.mjs`.
+ * Uso apenas em desenvolvimento e testes: `pnpm db:seed` (só roda com `NODE_ENV=development` ou `test` e fica fora da
+ * imagem de produção). O `pnpm db:seed` usa `development` por padrão (`scripts/seed-dev.env`), mas um `NODE_ENV` do
+ * ambiente ou do `.env` vence esse padrão.
  */
 import { pathToFileURL } from 'node:url';
 import { eq, sql } from 'drizzle-orm';
@@ -93,7 +95,20 @@ export type SeedReport = {
   accountCreated: boolean;
 };
 
+/** Lista de permissão (EDU-113): qualquer outro valor, inclusive NODE_ENV ausente ou vazio, é recusado. */
+const SEED_ALLOWED_NODE_ENVS = new Set(['development', 'test']);
+
+export function assertSeedAllowed(env: Record<string, string | undefined> = process.env): void {
+  const raw = env.NODE_ENV;
+  if (raw !== undefined && SEED_ALLOWED_NODE_ENVS.has(raw.trim().toLowerCase())) return;
+  const received = raw === undefined ? 'NODE_ENV ausente' : `NODE_ENV=${JSON.stringify(raw)}`;
+  throw new Error(
+    `O seed só roda com NODE_ENV=development ou NODE_ENV=test (recebido: ${received}). Ele sobrescreve senhas de usuários.`,
+  );
+}
+
 export async function seed(db: AnyDB, config: SeedConfig): Promise<SeedReport> {
+  assertSeedAllowed();
   const hashes = await Promise.all(config.users.map((u) => hashPassword(u.password)));
 
   return db.transaction(async (tx) => {
@@ -171,22 +186,42 @@ export async function seed(db: AnyDB, config: SeedConfig): Promise<SeedReport> {
   });
 }
 
-const isMain = process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
-if (isMain) {
-  const url = process.env.DATABASE_URL;
-  if (!url) {
-    console.error('[seed] DATABASE_URL não definida.');
-    process.exit(1);
-  }
-  const { db, client } = createDb(url, { max: 1 });
+export async function runSeedCli(
+  env: Record<string, string | undefined> = process.env,
+  deps: {
+    createDb?: typeof createDb;
+    log?: (...args: unknown[]) => void;
+    error?: (...args: unknown[]) => void;
+  } = {},
+): Promise<number> {
+  const log = deps.log ?? console.log;
+  const error = deps.error ?? console.error;
   try {
-    const report = await seed(db, seedConfigFromEnv(process.env));
-    console.log('[seed] ok:', report);
-    if (!report.accountCreated) console.log('[seed] conta principal já existia: saldo inicial mantido.');
+    assertSeedAllowed(env);
   } catch (err) {
-    console.error(`[seed] falhou: ${err instanceof Error ? err.message : String(err)}`);
-    process.exitCode = 1;
+    error(`[seed] ${err instanceof Error ? err.message : String(err)}`);
+    return 1;
+  }
+  const url = env.DATABASE_URL;
+  if (!url) {
+    error('[seed] DATABASE_URL não definida.');
+    return 1;
+  }
+  const { db, client } = (deps.createDb ?? createDb)(url, { max: 1 });
+  try {
+    const report = await seed(db, seedConfigFromEnv(env));
+    log('[seed] ok:', report);
+    if (!report.accountCreated) log('[seed] conta principal já existia: saldo inicial mantido.');
+    return 0;
+  } catch (err) {
+    error(`[seed] falhou: ${err instanceof Error ? err.message : String(err)}`);
+    return 1;
   } finally {
     await client.end();
   }
+}
+
+const isMain = process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
+if (isMain) {
+  process.exitCode = await runSeedCli();
 }

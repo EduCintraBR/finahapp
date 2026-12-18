@@ -23,6 +23,8 @@ export default async function globalSetup() {
   try {
     await migrate(db, { migrationsFolder: 'drizzle' });
     const { eduardo, viviane } = e2eEnv.users;
+    // O Playwright não define NODE_ENV, e o seed só roda com development ou test (EDU-113).
+    Object.assign(process.env, { NODE_ENV: process.env.NODE_ENV ?? 'test' });
     await seed(
       db,
       seedConfigFromEnv({

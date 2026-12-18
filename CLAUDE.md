@@ -27,8 +27,10 @@ Leia antes de qualquer tarefa de domínio: `docs/SPEC.md` (regras e decisões) e
 - `pnpm ui:shots [nome] [filtro]` (capturas de todas as telas no celular (375, 390, 430), no iPad (820×1180, 1180×820) e no desktop (1280, 1440) em `tmp/ui-shots/<nome>/<tamanho>/`; `UI_SHOTS_SIZES=375,820,1180,1440` limita os tamanhos; contra o banco **separado** `finah_shots` com dados fictícios e `next dev :3200`; o filtro também vale para os painéis abertos; `UI_SHOTS_THEME=light` captura no tema claro; `UI_SHOTS_HIDE=1` captura com os valores ocultos; precisa de `docker compose up -d db`)
 - `pnpm db:generate` (drizzle-kit generate) · `pnpm db:migrate` · `pnpm db:seed` · `pnpm worker` (lêem o `.env`)
 - `pnpm check:migrations [base]` (compara `drizzle/` com o ponto em que a branch saiu da base (`git merge-base`), padrão `origin/dev`: migração existente editada/apagada ou migração nova destrutiva sem `-- destrutiva-aprovada: EDU-NN` falha; roda no CI em todo PR)
-- `docker compose up -d --build` (db, migrate one-shot, app, worker, backup; caddy com `--profile vps`)
-- `docker compose run --rm app node dist/seed.mjs` · `docker compose exec backup backup.sh` · `docker compose exec backup restore.sh latest`
+- `docker compose up -d --build` (db, migrate one-shot, app, worker, backup; caddy com `--profile vps`; só em máquina local ou instalação nova)
+- `STATE_DIR=<pasta> bash scripts/publicar.sh` (atualizar servidor no ar: build → migrate → só então troca app e worker)
+- `bash scripts/ci-ensaio-fase-0.sh` (publicação e ensaio da fase 0 em Docker real com dados inventados; só roda no GitHub Actions)
+- `docker compose exec backup backup.sh` · `docker compose exec backup restore.sh latest`
 - `bash scripts/compose-smoke.sh` (stack do zero → seed → 2 logins → PWA → worker → backup/restore; roda no CI)
 - `pnpm tsx scripts/generate-icons.tsx` (regera os PNGs do PWA em `public/icons/`)
 - `VPS=root@<ip> bash scripts/sync-db-to-vps.sh` (copia o banco local para a VPS; ver docs/GUIA.md, só para a carga inicial)
@@ -63,7 +65,7 @@ tests/acceptance/      cenários de ponta a ponta contra Postgres real (PGlite)
 4. **Toda compra no cartão = 1 transaction (EXPENSE) + 1 installment_plan + N invoice_items.** À vista é plano de 1 parcela. Σ parcelas = total; o resto do arredondamento vai na **1ª parcela**.
 5. **Alocação de fatura:** a compra vai para a fatura do cartão com a **menor `closing_date` > data da compra**. Faturas são materializadas com datas reais e editáveis; se não existir, crie a partir de `closingDay/dueDay` (dia inexistente no mês → último dia do mês).
 6. **`INVOICE_PAYMENT` não é gasto.** Ele só mexe no saldo e no limite. Gasto vem das transactions EXPENSE (bruto) e dos invoice_items (mensal). Contar os dois = contagem dupla.
-7. **Lançamentos financeiros não são apagados fisicamente**: `deleted_at` (transactions) ou `status = CANCELLED/ANTICIPATED` (invoice_items). Toda mutação relevante grava `audit_log`.
+7. **Lançamentos financeiros não são apagados fisicamente**: `deleted_at` (transactions) ou `status = CANCELLED/ANTICIPATED` (invoice_items). Toda mutação relevante grava `audit_log`. **Exceção (D100):** excluir uma Família, a pedido do titular, apaga os dados dela de verdade.
 8. **Toda operação de escrita multi-tabela roda em `db.transaction()`** (compra parcelada, antecipação, estorno, baixa, conciliação).
 9. Valores em `transactions` são sempre > 0 (direção vem de `kind`). Valores em `invoice_items` são assinados (crédito/estorno < 0).
 10. Constraints do banco são a última linha de defesa, não a validação: valide com Zod e regras de domínio antes, com mensagens em pt-BR.
@@ -92,6 +94,13 @@ Implementações de referência em SQL em `tests/acceptance/card-ledger.test.ts`
 - Server Actions retornam `{ ok: true, data } | { ok: false, error }` — nunca lançam para o cliente.
 - Identidade: `createdByUserId` = quem lançou (sessão). `beneficiaryUserId` = de quem é o gasto (null = casal).
 
+### Glossário
+
+| No código   | Na tela     | Significado                                                                   |
+| ----------- | ----------- | ----------------------------------------------------------------------------- |
+| `household` | **Família** | Espaço compartilhado de um casal/grupo de usuários (D100).                    |
+| `stock`     | **Casa**    | Módulo de estoque doméstico (`/casa`, D81). Nunca usar "Casa" para a Família. |
+
 ## Fluxo de trabalho
 
 - **Regra de domínio nova ou alterada → teste primeiro em `src/domain/`**. Para dinheiro, inclua property test (fast-check) do invariante de soma.
@@ -105,4 +114,4 @@ Implementações de referência em SQL em `tests/acceptance/card-ledger.test.ts`
 
 ## Fora do escopo (v1)
 
-Divisão de gastos entre o casal, conta PJ, investimentos/poupança (metas de economia), bots/mensageria (Telegram, WhatsApp), multi-tenant. (Orçamento por categoria e teto do mês entraram depois, na D79.)
+Divisão de gastos entre o casal, conta PJ, investimentos/poupança (metas de economia), bots/mensageria (Telegram, WhatsApp). Várias Famílias (multi-tenant) saiu desta lista: está em planejamento (D100), fora da produção até o CEO liberar o piloto. (Orçamento por categoria e teto do mês entraram depois, na D79.)

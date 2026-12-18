@@ -236,6 +236,7 @@ Dados: só o que o Início já carrega (`monthlySpend` e `grossSpend` por catego
 - "A pagar" / "A receber" no lugar de "Pendente" nas linhas e nos rótulos ("A pagar, vence 10/12"; a situação só aparece quando é exceção). "Pendentes" continua como nome da seção do Início.
 - UX-8: conta paga antes do vencimento: "Paga antes do vencimento" na linha do pagamento e "Substituída pelo pagamento de dd/mm" na original, no lugar de "Antecipado" / "Pago antes". Só para contas; parcelas continuam com "Antecipar".
 - Intocáveis: "Adiantar fatura", "Adiantado", "Falta pagar (até agora)", "Paguei", "Previsto", "Saiu" × "Saídas", "A pagar" / "A receber".
+- Glossário (D100): na tela, o espaço de cada casal chama-se **"Família"** (no código, `household`); **"Casa"** continua sendo o módulo de estoque (`/casa`), nunca o espaço do casal.
 
 ## 12. Proibido (vale para todo PR)
 

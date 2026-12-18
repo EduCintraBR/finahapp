@@ -72,7 +72,10 @@ export default async function HomePage({ searchParams }: PageProps<'/'>) {
       <Card>
         <CardHeader>
           <CardTitle>Conta principal não configurada</CardTitle>
-          <CardDescription>Rode o seed (pnpm db:seed) com o saldo inicial no .env.</CardDescription>
+          <CardDescription>
+            A conta principal ainda não foi criada. Quem cuida do servidor configura: em desenvolvimento, com
+            o seed (pnpm db:seed); em produção, com a cópia do banco (docs/GUIA.md).
+          </CardDescription>
         </CardHeader>
       </Card>
     );
