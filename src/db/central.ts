@@ -37,6 +37,61 @@ export function assertDatabaseName(name: string): string {
   return name;
 }
 
+/** Parâmetros de query aceitos numa URL de conexão Postgres (transporte apenas). */
+const ALLOWED_DB_QUERY_PARAMS = new Set(['sslmode', 'connect_timeout']);
+/** Parâmetros de query que podem sobrescrever banco, credencial, destino ou sessão no driver (postgres.js). */
+const FORBIDDEN_DB_QUERY_PARAMS = new Set([
+  'database',
+  'dbname',
+  'db',
+  'user',
+  'username',
+  'password',
+  'pass',
+  'host',
+  'hostname',
+  'port',
+  'options',
+  'role',
+  'search_path',
+]);
+
+/**
+ * Monta e valida uma URL de conexão Postgres:
+ * - aceita só `postgres:` / `postgresql:`;
+ * - recusa query params que podem sobrescrever path, credencial, host ou opções de sessão (`?dbname`, `?user`,
+ *   `?password`, `?options`, etc. — postgres 4.3.0 #1389);
+ * - remove qualquer outro parâmetro fora da lista segura (`sslmode`, `connect_timeout`) e o `#hash`;
+ * - quando `dbName` é informado, troca só o caminho (`url.pathname = '/' + dbName`).
+ */
+export function sanitizeDatabaseUrl(rawUrl: string, dbName?: string): string {
+  let u: URL;
+  try {
+    u = new URL(rawUrl);
+  } catch {
+    throw new Error('URL de banco inválida.');
+  }
+  if (u.protocol !== 'postgres:' && u.protocol !== 'postgresql:') {
+    throw new Error('Protocolo de URL de banco inválido.');
+  }
+  const kept = new URLSearchParams();
+  for (const [k, v] of u.searchParams.entries()) {
+    const lower = k.toLowerCase();
+    if (FORBIDDEN_DB_QUERY_PARAMS.has(lower)) {
+      throw new Error('Parâmetro de conexão não permitido na URL do banco.');
+    }
+    if (ALLOWED_DB_QUERY_PARAMS.has(lower)) {
+      kept.set(lower, v);
+    }
+  }
+  u.search = kept.toString();
+  u.hash = '';
+  if (dbName !== undefined) {
+    u.pathname = `/${assertDatabaseName(dbName)}`;
+  }
+  return u.toString();
+}
+
 /**
  * Cria um banco a partir do `template0` e tira o CONNECT de PUBLIC logo em seguida (C3). Vale para o central e
  * para todo banco novo (Família, restauração e ensaio). Se o banco já existe, só reaplica o REVOKE.
