@@ -475,7 +475,9 @@ describe.skipIf(!hasDocker)('rollback', () => {
     mkdirSync(join(dir, 'sem-mv'));
     write(join(dir, 'sem-mv', 'mv'), '#!/usr/bin/env bash\nexit 1\n');
     chmodSync(join(dir, 'sem-mv', 'mv'), 0o755);
-    const r = guard(['rollback', app, state], `${join(dir, 'sem-mv')}:`);
+    const r = guard(['rollback', app, state], {
+      PATH: `${join(dir, 'sem-mv')}:${join(dir, 'bin')}:${process.env.PATH}`,
+    });
     expect(r.status).toBe(1);
     expect(out(r)).toContain('a imagem foi desfeita');
     noSecrets(out(r));
