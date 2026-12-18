@@ -13,6 +13,8 @@ if (!url) {
 
 const { db, client } = createDb(url, { max: 1 });
 try {
+  // A versão anterior segue no ar durante o migrate (EDU-151): sem trava livre em 5s, falha e nada é trocado.
+  await client.unsafe("SET lock_timeout = '5s'");
   await migrate(db, { migrationsFolder: process.env.MIGRATIONS_DIR ?? 'drizzle' });
   console.log('[migrate] migrações aplicadas.');
 } catch (err) {
