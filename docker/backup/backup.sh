@@ -9,6 +9,8 @@
 # A cópia off-site é SEMPRE cifrada com age para a chave pública BACKUP_AGE_RECIPIENT: o Drive/B2 só vê
 # arquivos .dump.age. A chave privada fica com o dono (fora da VPS). Sem a chave pública, ou com ela
 # inválida, nada é enviado: as cópias locais de todos os bancos são feitas e o backup termina com erro.
+# Se a cópia local de um banco falhar, os outros seguem (cópia, cifra e envio), as cópias anteriores dele ficam
+# intactas e o backup termina com erro.
 # Rodar na mão: docker compose exec backup backup.sh
 #
 # Cada dump ganha ao lado um .retrato (contagens — e saldos para bancos de Família — do mesmo instante, 0600),
@@ -21,7 +23,7 @@
 # grava "error". last_ok guarda o último sucesso.
 #
 # Código de saída: 0 = tudo certo; 75 = dumps locais gerados, validados e cifrados, mas o envio off-site falhou (o deploy
-# avisa e segue); qualquer outro = sem backup confiável, ou chave de cifra ausente/inválida (o deploy para).
+# avisa e segue); qualquer outro = falta a cópia de algum banco, ou chave de cifra ausente/inválida (o deploy para).
 set -eu
 # Dumps, cópias cifradas e temporários só para o root (0600); o status é liberado para leitura logo abaixo.
 umask 077
@@ -115,22 +117,20 @@ dow="$(date +%u)"
 garantir_pastas() { # garantir_pastas <base> <subpasta>
   _base="$1"
   _sub="$2"
-  mkdir -p "$_base"
-  chmod 700 "$_base"
+  mkdir -p "$_base" && chmod 700 "$_base" || return 1
   case "$_sub" in
     .)
-      mkdir -p "$_base/daily" "$_base/weekly"
-      chmod 700 "$_base/daily" "$_base/weekly"
+      mkdir -p "$_base/daily" "$_base/weekly" && chmod 700 "$_base/daily" "$_base/weekly"
       ;;
     central)
-      mkdir -p "$_base/central/daily" "$_base/central/weekly"
-      chmod 700 "$_base/central" "$_base/central/daily" "$_base/central/weekly"
+      mkdir -p "$_base/central/daily" "$_base/central/weekly" &&
+        chmod 700 "$_base/central" "$_base/central/daily" "$_base/central/weekly"
       ;;
     households/*)
       _hh="${_sub#households/}"
       uuid_valido "$_hh" || { echo "[backup] ERRO: household_id inválido: $_hh"; return 1; }
-      mkdir -p "$_base/$_sub/daily" "$_base/$_sub/weekly"
-      chmod 700 "$_base/households" "$_base/$_sub" "$_base/$_sub/daily" "$_base/$_sub/weekly"
+      mkdir -p "$_base/$_sub/daily" "$_base/$_sub/weekly" &&
+        chmod 700 "$_base/households" "$_base/$_sub" "$_base/$_sub/daily" "$_base/$_sub/weekly"
       ;;
     *)
       echo "[backup] ERRO: subpasta inválida: $_sub"
@@ -141,7 +141,7 @@ garantir_pastas() { # garantir_pastas <base> <subpasta>
 
 prune() { # prune <dir> <prefixo_banco> <quantos manter>
   ls -1t "$1"/"$2"-*.dump 2>/dev/null | tail -n "+$(($3 + 1))" | while read -r old; do
-    rm -f "$old" "${old%.dump}.retrato"
+    rm -f "$old" "${old%.dump}.retrato" || exit 1 # sai só deste laço (pipe): a função devolve 1
     echo "[backup] removido $old"
   done
 }
@@ -152,12 +152,13 @@ pruneage() { # pruneage <dir> <prefixo_banco> <quantos manter>
   done
 }
 
+# Chamada dentro de um "if", onde o set -e não vale: cada passo que pode falhar precisa do próprio "return 1".
 backup_banco() { # backup_banco <tipo_alvo> <db> <subpasta>
   alvo_tipo="$1"
   db="$2"
   subpasta="$3"
 
-  garantir_pastas "$DIR" "$subpasta"
+  garantir_pastas "$DIR" "$subpasta" || { echo "[backup] ERRO: preparo de pastas falhou ($db)"; return 1; }
   base_local="$(alvo_caminho "$DIR" "$subpasta")"
   daily_dir="$base_local/daily"
   weekly_dir="$base_local/weekly"
@@ -200,28 +201,47 @@ SQL
   else
     rm -f "$retrato.partial"
     CUR_RETRATO_PARTIAL=""
-    pg_dump --dbname="$db" --format=custom --no-owner --no-privileges --file="$file.partial"
+    if ! pg_dump --dbname="$db" --format=custom --no-owner --no-privileges --file="$file.partial"; then
+      cleanup_partials
+      echo "[backup] ERRO: pg_dump falhou ($db); dumps anteriores preservados"
+      return 1
+    fi
   fi
   # Garante que o arquivo é legível pelo pg_restore antes de considerá-lo válido (retenção só roda depois).
-  pg_restore --list "$file.partial" > /dev/null
+  if ! pg_restore --list "$file.partial" > /dev/null; then
+    cleanup_partials
+    echo "[backup] ERRO: validação do dump falhou ($db); dumps anteriores preservados"
+    return 1
+  fi
   # O retrato entra antes: o ensaio.sh nunca vê um dump novo ainda sem o retrato dele.
   if [ -f "$retrato.partial" ]; then
-    chmod 600 "$retrato.partial"
-    mv "$retrato.partial" "$retrato"
+    if ! chmod 600 "$retrato.partial" || ! mv "$retrato.partial" "$retrato"; then
+      cleanup_partials
+      echo "[backup] ERRO: não consegui gravar o retrato ($db)"
+      return 1
+    fi
     CUR_RETRATO_PARTIAL=""
   fi
-  mv "$file.partial" "$file"
+  if ! mv "$file.partial" "$file" || ! chmod 600 "$file"; then
+    cleanup_partials
+    echo "[backup] ERRO: não consegui finalizar o dump ($db)"
+    return 1
+  fi
   CUR_DUMP_PARTIAL=""
-  chmod 600 "$file"
 
   if [ "$dow" = "7" ]; then
-    cp "$file" "$weekly_dir/"
-    chmod 600 "$weekly_dir/$(basename "$file")"
+    if ! cp "$file" "$weekly_dir/" || ! chmod 600 "$weekly_dir/$(basename "$file")"; then
+      rm -f "$weekly_dir/$(basename "$file")" # cópia pela metade não pode contar como semanal
+      echo "[backup] ERRO: cópia semanal falhou ($db)"
+      return 1
+    fi
     echo "[backup] cópia semanal criada ($db)"
   fi
 
-  prune "$daily_dir" "$db" "$KEEP_DAILY"
-  prune "$weekly_dir" "$db" "$KEEP_WEEKLY"
+  if ! prune "$daily_dir" "$db" "$KEEP_DAILY" || ! prune "$weekly_dir" "$db" "$KEEP_WEEKLY"; then
+    echo "[backup] ERRO: não consegui remover cópias antigas ($db)"
+    return 1
+  fi
 
   echo "[backup] ok $db ($(du -h "$file" | cut -f1))"
 }
@@ -252,18 +272,24 @@ cifrar_banco() { # cifrar_banco <tipo_alvo> <db> <subpasta>: prepara a cópia of
   pruneage "$offsite_weekly" "$db" "$KEEP_WEEKLY"
 }
 
-para_cada_alvo() { # para_cada_alvo <função>: chama <função> <tipo_alvo> <db> <subpasta> e conta os bancos em $count
-  count=0
+copiar_banco() { # copiar_banco <tipo_alvo> <db> <subpasta>: cópia local; a falha de um banco não para os outros
+  if backup_banco "$@"; then
+    alvos_ok="${alvos_ok:+$alvos_ok$_nl}$1 $2 $3"
+    ok_count=$((ok_count + 1))
+  else
+    local_failed=$((local_failed + 1))
+  fi
+}
+
+para_cada_alvo() { # para_cada_alvo <lista> <função>: chama <função> <tipo_alvo> <db> <subpasta> para cada linha da lista
   _old_ifs="$IFS"
-  IFS='
-'
+  IFS="$_nl"
   set -f
-  for linha in $alvos; do
+  for linha in $1; do
     set +f
     IFS="$_old_ifs"
     [ -n "$linha" ] || {
-      IFS='
-'
+      IFS="$_nl"
       set -f
       continue
     }
@@ -271,35 +297,46 @@ para_cada_alvo() { # para_cada_alvo <função>: chama <função> <tipo_alvo> <db
     _l_resto="${linha#* }"
     _l_db="${_l_resto%% *}"
     _l_sub="${_l_resto#* }"
-    "$1" "$_l_tipo" "$_l_db" "$_l_sub"
-    count=$((count + 1))
-    IFS='
-'
+    "$2" "$_l_tipo" "$_l_db" "$_l_sub"
+    IFS="$_nl"
     set -f
   done
   set +f
   IFS="$_old_ifs"
 }
 
-# Primeiro as cópias locais de todos os bancos; só depois cifra e envia. Problema no off-site nunca tira a cópia local.
-para_cada_alvo backup_banco
+_nl='
+'
+ok_count=0
+local_failed=0
+alvos_ok=""
 
-if [ -n "${RCLONE_REMOTE:-}" ]; then
+# Primeiro as cópias locais de todos os bancos; só depois cifra e envia. Problema no off-site nunca tira a cópia local.
+para_cada_alvo "$alvos" copiar_banco
+
+if [ -n "${RCLONE_REMOTE:-}" ] && [ "$ok_count" -gt 0 ]; then
   # Erro de configuração, não falha de envio: sai com 1 (o deploy para), nunca com 75.
   if [ -z "${BACKUP_AGE_RECIPIENT:-}" ]; then
     echo "[backup] ERRO: RCLONE_REMOTE definido sem BACKUP_AGE_RECIPIENT; nada foi enviado (backup sem cifra não sai da VPS). Os backups locais estão preservados em $DIR"
     exit 1
   fi
-  para_cada_alvo cifrar_banco
+  para_cada_alvo "$alvos_ok" cifrar_banco
   # copy (nunca sync/delete/purge): um disco local vazio nunca apaga os backups remotos. Só .dump.age sai.
-  # 75 (EX_TEMPFAIL) é fixo: os códigos do próprio rclone (1 a 10) se confundiriam com os dos outros comandos.
-  if ! rclone copy "$DIR/offsite" "$RCLONE_REMOTE" --config /config/rclone/rclone.conf; then
+  if rclone copy "$DIR/offsite" "$RCLONE_REMOTE" --config /config/rclone/rclone.conf; then
+    echo "[backup] cópias cifradas enviadas para $RCLONE_REMOTE ($ok_count banco(s))"
+    offsite=ok
+  else
     echo "[backup] ERRO: o envio off-site falhou; os backups locais estão preservados em $DIR"
-    exit 75
   fi
-  echo "[backup] cópias cifradas enviadas para $RCLONE_REMOTE ($count banco(s))"
-  offsite=ok
 fi
 
+# Vem antes do 75: com banco sem cópia, o deploy tem de parar mesmo se o envio também falhou.
+if [ "$local_failed" -gt 0 ]; then
+  echo "[backup] ERRO: $local_failed banco(s) falharam ($ok_count concluído(s))"
+  exit 1
+fi
+# 75 (EX_TEMPFAIL) é fixo: os códigos do próprio rclone (1 a 10) se confundiriam com os dos outros comandos.
+[ "$offsite" != error ] || exit 75
+
 write_status ok
-echo "[backup] ok ($count banco(s))"
+echo "[backup] ok ($ok_count banco(s))"
