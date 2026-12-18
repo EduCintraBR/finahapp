@@ -8,10 +8,10 @@ const BOM = '\uFEFF';
 
 /**
  * Planilha lê como fórmula o texto que começa com `=`, `+`, `-` ou `@` (inclusive os de largura cheia, ou depois de
- * espaço), tabulação ou quebra de linha. Descrição vem de importação e de texto livre: um apóstrofo na frente a mantém
- * como texto.
+ * espaço e de caractere invisível), tabulação ou quebra de linha. Descrição vem de importação e de texto livre: um
+ * apóstrofo na frente a mantém como texto.
  */
-const FORMULA = /^(?:[\t\r\n]|\s*[=+\-@＝＋－＠])/;
+const FORMULA = /^(?:[\t\r\n]|[\s\p{Cf}\p{Cc}]*[=+\-@＝＋－＠])/u;
 const safeText = (s: string) => (FORMULA.test(s) ? `'${s}` : s);
 
 function cellText(cell: CsvCell): string {

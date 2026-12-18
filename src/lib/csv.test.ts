@@ -29,6 +29,14 @@ describe('toCsv', () => {
     ' =1',
     '\u00a0=1',
     '＝1',
+    '\u200b=1',
+    '\u200e+1',
+    '\u202a-1',
+    '\ufeff@SUM(A1)',
+    '\u00ad=1',
+    '\u0000=1',
+    '\u001f=1',
+    ' \u200b\u0000 ＝1',
     '=HYPERLINK("x";"y")',
   ])('texto que viraria fórmula ganha apóstrofo: %j', (text) => {
     expect(readCsv(toCsv(['x'], [[text]]))[1]).toEqual([`'${text}`]);
@@ -37,6 +45,7 @@ describe('toCsv', () => {
   it('a proteção vale também para o cabeçalho e não mexe em texto comum', () => {
     expect(toCsv(['=a'], [])).toBe('\uFEFF"\'=a"\r\n');
     expect(one('Conta - luz')).toBe('"Conta - luz"');
+    expect(one('\u200bLuz - casa')).toBe('"\u200bLuz - casa"');
   });
 
   it('dinheiro sai com vírgula, sem milhar, e o negativo não ganha apóstrofo', () => {
@@ -67,11 +76,15 @@ describe('toCsv', () => {
   });
 
   it('qualquer texto volta igual, e nenhum começa como fórmula', () => {
+    const start = fc.string({
+      unit: fc.constantFrom(' ', '\t', '\u200b', '\u202e', '\ufeff', '\u0000', '=', '-', 'a'),
+    });
+    const cell = fc.tuple(start, fc.string({ unit: 'grapheme' })).map((parts) => parts.join(''));
     fc.assert(
-      fc.property(fc.array(fc.string({ unit: 'grapheme' }), { minLength: 1, maxLength: 5 }), (texts) => {
+      fc.property(fc.array(cell, { minLength: 1, maxLength: 5 }), (texts) => {
         const [, row] = readCsv(toCsv(['x'], [texts]));
         expect(row!.map((t, i) => (t === `'${texts[i]}` ? texts[i] : t))).toEqual(texts);
-        for (const t of row!) expect(t).not.toMatch(/^\s*[=+\-@]/);
+        for (const t of row!) expect(t).not.toMatch(/^[\s\p{Cf}\p{Cc}]*[=+\-@＝＋－＠]/u);
       }),
     );
   });
