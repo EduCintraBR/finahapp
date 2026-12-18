@@ -347,11 +347,11 @@ const DOCKER_STUB = [
   '            if [ "$fase" = compose-new ] && [ "${STUB_COUNT_MISMATCH:-0}" = 1 ]; then tx=999; fi',
   '            if [ "${STUB_P6_COUNT_MISMATCH:-0}" = 1 ] && [ -f "$STUB_TMP/p6" ]; then tx=43; fi',
   '            if [ "${STUB_P6_AUDIT_DROP:-0}" = 1 ] && [ -f "$STUB_TMP/p6" ]; then audit=3; fi',
-  '            mig=13; bm="public.bot_messages 0\\n"; usr="public.users 2\\n"',
+  '            mig=13; bm="public.bot_messages ${STUB_BOT_ANTES:-0}\\n"; usr="public.users 2\\n"',
   '            if [ "$fase" = compose-new ]; then',
   '              if [ "${STUB_FASE0_0013:-0}" = 1 ]; then mig=14; bm=""; fi',
   '              if [ "${STUB_BOT_SOME_SEM_0013:-0}" = 1 ]; then bm=""; fi',
-  '              if [ "${STUB_BOT_FICA:-0}" = 1 ]; then bm="public.bot_messages 0\\n"; fi',
+  '              if [ "${STUB_BOT_FICA:-0}" = 1 ]; then bm="public.bot_messages ${STUB_BOT_ANTES:-0}\\n"; fi',
   '              if [ "${STUB_MIG_PULADA:-0}" = 1 ]; then mig=13; fi',
   '              if [ "${STUB_OUTRA_SOME:-0}" = 1 ]; then usr=""; fi',
   '              if [ "${STUB_BOT_MUDA:-0}" = 1 ]; then bm="public.bot_messages 5\\n"; fi',
@@ -1004,6 +1004,17 @@ describe('fluxo completo do ensaio, provas da Cibersecurity e higiene da saída'
     const r = runEnsaio([], { STUB_BOT_SOME_SEM_0013: '1' });
     expect(r.code).toBe(1);
     expect(r.stderr).toContain('public.bot_messages sem a 0013 no diário: antes=0 depois=ausente');
+  });
+
+  it('mostra as linhas de bot_messages antes, mesmo com número diferente de zero e antes de reprovar', () => {
+    escreveDiario(14);
+    const ok = runEnsaio([], { STUB_FASE0_0013: '1', STUB_BOT_ANTES: '37' });
+    expect(ok.code).toBe(0);
+    expect(ok.stdout).toContain('bot_messages: linhas_antes=37 depois=ausente');
+    expect(ok.stdout).toContain('bot_messages linhas_antes=37 depois=ausente)');
+    const ruim = runEnsaio([], { STUB_FASE0_0013: '1', STUB_BOT_FICA: '1', STUB_BOT_ANTES: '37' });
+    expect(ruim.code).toBe(1);
+    expect(ruim.stdout).toContain('bot_messages: linhas_antes=37 depois=37');
   });
 
   it('mostra o número de tabelas realmente comparadas', () => {

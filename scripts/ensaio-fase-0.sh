@@ -643,6 +643,10 @@ journal_entradas() {
 # do Drizzle pula sem erro uma migração com data menor que a última aplicada) e nunca menos do que tinha antes.
 confere_mudancas_esperadas() {
   local antes="$1" depois="$2" n_diario mig_antes mig_depois bm_antes bm_depois
+  # Primeiro o número, depois as conferências que podem reprovar: uma perda de linhas nunca passa sem ele no relatório.
+  bm_antes="$(count_de "$antes" public.bot_messages)"
+  bm_depois="$(count_de "$depois" public.bot_messages)"
+  say "bot_messages: linhas_antes=${bm_antes:-ausente} depois=${bm_depois:-ausente}"
   n_diario="$(journal_entradas)"
   mig_antes="$(count_de "$antes" drizzle.__drizzle_migrations)"
   mig_depois="$(count_de "$depois" drizzle.__drizzle_migrations)"
@@ -651,8 +655,6 @@ confere_mudancas_esperadas() {
     || fail "migrações aplicadas (${mig_depois}) diferem das entradas do diário da fase 0 (${n_diario})"
   [ -z "$mig_antes" ] || [ "$mig_depois" -ge "$mig_antes" ] \
     || fail "migrações aplicadas diminuíram (antes=${mig_antes} depois=${mig_depois})"
-  bm_antes="$(count_de "$antes" public.bot_messages)"
-  bm_depois="$(count_de "$depois" public.bot_messages)"
   if grep -q '"tag": *"0013_' "$NEW_DIR/drizzle/meta/_journal.json"; then
     [ -z "$bm_depois" ] || fail "public.bot_messages deveria ter sido apagada pela migração 0013 (depois=${bm_depois})"
   elif [ "$bm_depois" != "$bm_antes" ]; then
