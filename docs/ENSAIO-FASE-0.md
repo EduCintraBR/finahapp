@@ -29,8 +29,8 @@ Opções úteis:
 - `--old-image <img:tag>`: imagem da versão atual em produção (padrão: `finah:local`).
 - `--new-image <img:tag>`: usa uma imagem já construída da fase 0 em vez de fazer build durante o ensaio. Sem essa opção, o script sempre constrói `<projeto>-app:new` e **falha** se essa etiqueta já existir (sobra de execução morta): remova com `docker rmi` e rode de novo.
 - `--project <nome>`: nome do projeto Compose separado (padrão: `finah-ensaio-f0`).
-- `--work-dir <pasta>`: pasta temporária do ensaio. Tem que **não existir** e a pasta pai tem que existir; o script a cria e só ele a apaga no fim. Pasta existente é recusada, para a limpeza nunca apagar dados de outra pessoa.
-- `ENS_BACKUP_DIR=<pasta>` (variável de ambiente): pasta dos backups do ensaio. Também tem que não existir, e não pode ser nem ficar dentro do `BACKUP_DIR` real do `.env` de produção.
+- `--work-dir <pasta>`: pasta temporária do ensaio. Tem que **não existir**, a pasta pai tem que existir e o caminho não pode ter `..`; o script a cria e só ele a apaga no fim. Pasta existente é recusada, para a limpeza nunca apagar dados de outra pessoa.
+- `ENS_BACKUP_DIR=<pasta>` (variável de ambiente): pasta dos backups do ensaio. Também tem que não existir, a pasta pai tem que existir, o caminho não pode ter `..`, e não pode ser nem ficar dentro do `BACKUP_DIR` real do `.env` de produção.
 - `ENS_OLD_BACKUP_IMAGE` e `ENS_NEW_BACKUP_IMAGE` (variáveis de ambiente): etiquetas das imagens de backup do ensaio. Têm que começar com `<projeto>-` (ex.: `finah-ensaio-f0-backup-old`).
 - `--app-port <porta>` e `--db-port <porta>`: portas `127.0.0.1` usadas pelo ensaio (padrões: `13000` e `15432`).
 
@@ -47,7 +47,7 @@ Antes de criar qualquer pasta, arquivo, volume ou contêiner, o script recusa a 
 - portas colidindo com `80`, `443`, `3000`, `3001`, `5432`, `5433` ou com `APP_PORT`/`DB_PORT` do `.env` de produção;
 - `--new-image` ou as imagens de backup do ensaio com etiqueta igual a `finah:local`, `finah:previous`, `finah-backup:local` ou à `FINAH_IMAGE` do `.env` de produção (o ensaio nunca reetiqueta nem apaga imagem de produção);
 - `--work-dir` ou pasta de backups que já existe, ou pasta de backups igual ou dentro do `BACKUP_DIR` real da produção;
-- Compose renderizado (`docker compose config --format json`) com projeto diferente do `--project` isolado, serviço fora de `db`, `migrate`, `app`, `worker`, `backup`, pasta montada fora da pasta do ensaio, porta publicada fora de `127.0.0.1` ou fora das duas portas do ensaio, ou `RCLONE_REMOTE` não vazio.
+- Compose renderizado (`docker compose config --format json`) com projeto diferente do `--project` isolado, serviço fora de `db`, `migrate`, `app`, `worker`, `backup`, pasta montada fora da pasta do ensaio, porta publicada fora de `127.0.0.1` ou diferente da porta do ensaio daquele serviço (só `app` e `db` publicam), volume ou rede `external` ou com nome que não começa com `<projeto>_`, `network_mode` ou `privileged`, ou `RCLONE_REMOTE` não vazio.
 
 O Compose roda sempre com ambiente limpo (`env -i`): variáveis exportadas no shell do operador (`BACKUP_DIR`, `RCLONE_CONFIG_DIR`, `COMPOSE_PROFILES`) não vencem o arquivo de ambiente do ensaio.
 
@@ -80,7 +80,16 @@ docker ps -a --filter label=com.docker.compose.project=finah-ensaio-f0 -q | wc -
 docker volume ls --filter label=com.docker.compose.project=finah-ensaio-f0 -q | wc -l   # deve dar 0
 ```
 
-Se usou outro `--project`, troque o nome. Nunca rode isso com o projeto de produção.
+Pastas informadas à mão e imagens do ensaio também ficam para trás. As pastas guardam a cópia do dump real:
+
+```bash
+rm -rf <pasta usada em --work-dir>        # só se usou a opção; conferir que é a do ensaio
+rm -rf <pasta usada em ENS_BACKUP_DIR>    # só se usou a variável; conferir que é a do ensaio
+docker images --filter 'reference=finah-ensaio-f0-*'   # conferir a lista
+docker rmi finah-ensaio-f0-app:new finah-ensaio-f0-backup:old finah-ensaio-f0-backup:new
+```
+
+Se usou outro `--project`, troque o nome (inclusive no prefixo das imagens). Nunca rode isso com o projeto de produção.
 
 ## Matriz das 10 provas obrigatórias
 

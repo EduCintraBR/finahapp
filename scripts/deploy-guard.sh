@@ -80,7 +80,11 @@ need_python() {
 
 # Compose $1 renderizado com o .env do servidor, em JSON. `docker compose config` mostra as senhas: só vai por pipe.
 render() {
-  env -i PATH="$PATH" HOME="${HOME:-/}" docker compose ${GUARD_PROJECT:+-p "$GUARD_PROJECT"} --project-directory "$APP" --env-file "$APP/.env" \
+  # Só DOCKER_HOST e DOCKER_CONTEXT passam (qual Docker usar, o mesmo do ensaio); o resto do ambiente fica limpo.
+  local docker_env=()
+  [ -z "${DOCKER_HOST:-}" ] || docker_env+=("DOCKER_HOST=$DOCKER_HOST")
+  [ -z "${DOCKER_CONTEXT:-}" ] || docker_env+=("DOCKER_CONTEXT=$DOCKER_CONTEXT")
+  env -i PATH="$PATH" HOME="${HOME:-/}" ${docker_env[@]+"${docker_env[@]}"} docker compose ${GUARD_PROJECT:+-p "$GUARD_PROJECT"} --project-directory "$APP" --env-file "$APP/.env" \
     -f "$1" config --format json 2>/dev/null </dev/null
 }
 
