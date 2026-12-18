@@ -6,6 +6,7 @@
 # é descartada, porque pode trazer linha de dados. No volume de status vão só o resultado e o horário.
 set -eu
 umask 077
+. "$(dirname "$0")/banco-novo.sh"
 
 STATUS_FILE="${DRILL_STATUS_FILE:-/ops-status/backup/restore-drill.json}"
 TMPDB=finah_ensaio
@@ -14,6 +15,7 @@ WORK=""
 say() { echo "[ensaio] $*"; }
 fail() { say "$*"; exit 1; }
 
+nome_de_banco_valido "$TMPDB" || fail "nome de banco temporário inválido"
 [ "$TMPDB" != "${PGDATABASE:-}" ] || fail "o banco em uso não pode se chamar $TMPDB"
 # Um por vez (o backup.sh usa a mesma trava antes de apagar sobra de ensaio).
 exec 9>/tmp/ensaio.lock
@@ -21,7 +23,7 @@ flock -n 9 || fail "já existe um ensaio em andamento"
 
 drop_db() {
   PGOPTIONS='-c client_min_messages=warning' \
-    psql -X -q -d postgres -c "drop database if exists $TMPDB with (force)" >/dev/null 2>&1
+    psql -X -q -d postgres -c "drop database if exists \"$TMPDB\" with (force)" >/dev/null 2>&1
 }
 
 write_status() { # write_status <ok|error>
@@ -62,11 +64,12 @@ free_mb=$(($(df -Pk /backups | awk 'NR == 2 { print $4 }') / 1024))
 [ "$free_mb" -ge "$need_mb" ] || fail "sem espaço em disco: livre ${free_mb} MB, preciso de ${need_mb} MB"
 
 drop_db || fail "não consegui apagar a sobra de um ensaio anterior"
-psql -X -q -d postgres -c "create database $TMPDB" >/dev/null 2>&1 || fail "não consegui criar o banco temporário"
+criar_banco_fechado "$TMPDB" >/dev/null 2>&1 || fail "não consegui criar o banco temporário"
 # panic: o servidor também não registra o erro desta restauração (a mensagem pode citar um valor da linha).
 PGOPTIONS='-c log_min_messages=panic -c log_min_error_statement=panic' \
   pg_restore --no-owner --no-privileges --exit-on-error --dbname="$TMPDB" "$file" >/dev/null 2>&1 ||
   fail "o arquivo não restaurou"
+banco_fechado "$TMPDB" 2>/dev/null || fail "o banco temporário ficou aberto para PUBLIC"
 
 WORK="$(mktemp -d)"
 {

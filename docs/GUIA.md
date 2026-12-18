@@ -361,11 +361,11 @@ O ensaio da VPS não prova que a cópia do Drive abre com a sua chave. A cada 3 
 
 ### Restaurar
 
-O `restore.sh` nunca toca no banco em uso. **Restaurar de verdade** (desastre):
+O `restore.sh` nunca toca no banco em uso. O banco que ele cria (e o do ensaio) nasce do `template0` e fechado para `PUBLIC`; o nome do destino aceita só letras minúsculas, números e `_`. **Restaurar de verdade** (desastre; o `up -d` do fim roda o `migrate`, que libera o app no banco novo):
 
 ```bash
 docker compose stop app worker
-docker compose exec backup psql -d postgres -c 'drop database finah' -c 'create database finah'
+docker compose exec backup psql -d postgres -v ON_ERROR_STOP=1 -c 'drop database finah' -c 'create database finah template template0' -c 'revoke all on database finah from public'
 docker compose exec backup pg_restore --no-owner --no-privileges --exit-on-error -d finah /backups/daily/<arquivo>.dump
 docker compose up -d
 ```

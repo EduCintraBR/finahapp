@@ -11,6 +11,12 @@ set -eu
 
 src="${1:?uso: restore.sh <arquivo.dump|latest> [banco_destino]}"
 target="${2:-finah_restore}"
+. "$(dirname "$0")/banco-novo.sh"
+nome_de_banco_valido "$target" || { echo "[restore] nome de banco inválido: use letras minúsculas, números e _ (até 63)"; exit 1; }
+case "$target" in
+  postgres | template0 | template1) echo "[restore] o destino não pode ser um banco do próprio Postgres"; exit 1 ;;
+esac
+[ "$target" != "${PGDATABASE:-}" ] || { echo "[restore] o destino não pode ser o banco em uso ($PGDATABASE)"; exit 1; }
 
 if [ "$src" = "latest" ]; then
   src="$(ls -1t /backups/daily/finah-*.dump 2>/dev/null | head -n 1)"
@@ -26,12 +32,16 @@ case "$src" in
     src="$plain"
     ;;
 esac
-[ "$target" != "$PGDATABASE" ] || { echo "[restore] o destino não pode ser o banco em uso ($PGDATABASE)"; exit 1; }
 
 echo "[restore] $src → banco limpo \"$target\""
 psql -v ON_ERROR_STOP=1 -d postgres -qc "drop database if exists \"$target\""
-psql -v ON_ERROR_STOP=1 -d postgres -qc "create database \"$target\""
+criar_banco_fechado "$target"
 pg_restore --no-owner --no-privileges --exit-on-error -d "$target" "$src"
+if ! banco_fechado "$target"; then
+  psql -v ON_ERROR_STOP=1 -d postgres -qc "drop database if exists \"$target\" with (force)"
+  echo "[restore] falhou: o banco \"$target\" ficou aberto para PUBLIC e foi apagado"
+  exit 1
+fi
 
 TABLES="users bank_accounts categories credit_cards benefit_cards benefit_wallets loans invoices transactions installment_plans invoice_items anticipation_records refund_records recurring_templates balance_checkpoints audit_log"
 status=0
