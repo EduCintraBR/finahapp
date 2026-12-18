@@ -1,6 +1,7 @@
-# Auxiliares dos scripts de backup, restauração e ensaio (EDU-116 e EDU-88):
-# - todo banco novo nasce do template0 e fechado, sem CONNECT nem TEMPORARY para PUBLIC (C3);
-# - listar_bancos devolve o central (se existir), o banco principal ($PGDATABASE) e cada Família ativa/bloqueada.
+# Auxiliares dos scripts de backup, restauração e ensaio (EDU-116, EDU-88 e EDU-92):
+# - todo banco novo nasce do template0 e fechado, sem CONNECT/TEMPORARY/CREATE para PUBLIC nem finah_admin (C3);
+# - listar_alvos devolve central (se existir) e cada Família em pastas separadas (/backups/central e /backups/households/<id>);
+# - listar_bancos devolve só os nomes de banco (mantido para conferências de proteção e colisão).
 # Carregado com "." por backup.sh, restore.sh e ensaio.sh. Quem libera o app é o script de papéis, no migrate.
 
 CENTRAL_DB="${CENTRAL_DB:-finah_central}"
@@ -10,28 +11,63 @@ nome_de_banco_valido() { # letras minúsculas, números e "_", até 63, sem come
   [ "${#1}" -le 63 ]
 }
 
+uuid_valido() { # UUID estrito minúsculo (8-4-4-4-12 hex), independente de locale, sem "/" nem ".."
+  case "$1" in
+    ????????-????-????-????-????????????) ;;
+    *) return 1 ;;
+  esac
+  _u_ifs="$IFS"
+  IFS='-'
+  set -f
+  # shellcheck disable=SC2086
+  set -- $1
+  set +f
+  IFS="$_u_ifs"
+  [ "$#" -eq 5 ] || return 1
+  [ "${#1}" -eq 8 ] && [ "${#2}" -eq 4 ] && [ "${#3}" -eq 4 ] && [ "${#4}" -eq 4 ] && [ "${#5}" -eq 12 ] || return 1
+  case "$1$2$3$4$5" in
+    *[!0123456789abcdef]*) return 1 ;;
+  esac
+  return 0
+}
+
 banco_reservado() {
   case "$1" in postgres | template0 | template1) return 0 ;; esac
   return 1
+}
+
+alvo_caminho() { # alvo_caminho <base> <subpasta>
+  if [ "$2" = "." ]; then
+    printf '%s\n' "$1"
+  else
+    printf '%s/%s\n' "$1" "$2"
+  fi
 }
 
 criar_banco_fechado() { # criar_banco_fechado <nome>
   nome_de_banco_valido "$1" || return 1
   banco_reservado "$1" && return 1
   psql -X -q -v ON_ERROR_STOP=1 -d postgres \
-    -c "create database \"$1\" template template0" \
-    -c "revoke all on database \"$1\" from public"
+    -c "create database \"$1\" template template0" || return 1
+  if ! psql -X -q -v ON_ERROR_STOP=1 -d postgres \
+    -c "revoke all on database \"$1\" from public" \
+    -c "do \$\$ begin if exists (select 1 from pg_catalog.pg_roles where rolname = 'finah_admin') then execute 'revoke all on database \"$1\" from finah_admin'; end if; end \$\$"; then
+    psql -X -q -d postgres -c "drop database if exists \"$1\" with (force)" >/dev/null 2>&1 || true
+    return 1
+  fi
 }
 
-banco_fechado() { # falso se PUBLIC ainda entra ou cria temporária (ou se não der para conferir)
+banco_fechado() { # falso se PUBLIC ou finah_admin ainda entram/criam no banco (ou se não der para conferir)
   nome_de_banco_valido "$1" || return 1
-  [ "$(psql -X -tAq -v ON_ERROR_STOP=1 -d postgres -c "select has_database_privilege('public', '$1', 'CONNECT') or has_database_privilege('public', '$1', 'TEMPORARY')")" = f ]
+  [ "$(psql -X -tAq -v ON_ERROR_STOP=1 -d postgres -c "select has_database_privilege('public', '$1', 'CONNECT') or has_database_privilege('public', '$1', 'TEMPORARY') or has_database_privilege('public', '$1', 'CREATE') or coalesce((select has_database_privilege(rolname, '$1', 'CONNECT') or has_database_privilege(rolname, '$1', 'TEMPORARY') or has_database_privilege(rolname, '$1', 'CREATE') from pg_catalog.pg_roles where rolname = 'finah_admin'), false)")" = f ]
 }
 
-# Lista os bancos a proteger, um por linha: central (se existir), principal ($PGDATABASE) e cada Família
-# registrada em finah_central.households (active ou blocked; com "todos", qualquer status <> 'deleted'),
-# sem duplicar. Falha fechada se o Postgres ou o catálogo de Famílias falhar, ou se algum nome for inválido/reservado.
-listar_bancos() {
+# Lista os alvos a proteger, um por linha no formato "<tipo> <banco> <subpasta>":
+# - central <CENTRAL_DB> central (se existir)
+# - familia <db_name> households/<uuid> para cada linha de finah_central.households (active/blocked; com "todos", status <> 'deleted')
+# - legado <PGDATABASE> . quando o banco principal ainda não está em households (pré-fase 1)
+# Falha fechada se o Postgres ou o catálogo falhar, ou se algum household_id/db_name for inválido, reservado ou duplicado.
+listar_alvos() {
   if [ "${1:-}" = "todos" ]; then
     _filtro="status <> 'deleted'"
   else
@@ -47,16 +83,48 @@ listar_bancos() {
     return 1
   }
 
-  _lista=""
-  _add_banco() {
-    nome_de_banco_valido "$1" && ! banco_reservado "$1" || {
-      echo "nome de banco inválido na lista: $1" >&2
+  _alvos=""
+  _bancos_vistos=""
+  _ids_vistos=""
+  _principal_visto=0
+  _nl='
+'
+
+  _add_alvo() { # _add_alvo <tipo> <banco> <subpasta> [id]
+    _t="$1"
+    _b="$2"
+    _s="$3"
+    _id="${4:-}"
+    nome_de_banco_valido "$_b" && ! banco_reservado "$_b" || {
+      echo "nome de banco inválido na lista: $_b" >&2
       return 1
     }
-    case " $_lista " in
-      *" $1 "*) return 0 ;;
+    if [ "$_t" = "familia" ]; then
+      if [ "$_b" = "$CENTRAL_DB" ]; then
+        echo "banco de Família não pode ser o central: $_b" >&2
+        return 1
+      fi
+      uuid_valido "$_id" || {
+        echo "household_id inválido na lista: $_id" >&2
+        return 1
+      }
+      case " $_ids_vistos " in
+        *" $_id "*)
+          echo "household_id duplicado na lista: $_id" >&2
+          return 1
+          ;;
+      esac
+      _ids_vistos="${_ids_vistos:+$_ids_vistos }$_id"
+    fi
+    case " $_bancos_vistos " in
+      *" $_b "*)
+        echo "nome de banco duplicado na lista: $_b" >&2
+        return 1
+        ;;
     esac
-    _lista="${_lista:+$_lista }$1"
+    _bancos_vistos="${_bancos_vistos:+$_bancos_vistos }$_b"
+    [ "$_b" = "$_principal" ] && _principal_visto=1
+    _alvos="${_alvos:+$_alvos$_nl}$_t $_b $_s"
   }
 
   _central_existe="$(psql -X -tAq -v ON_ERROR_STOP=1 -d postgres -c "select count(*) from pg_database where datname = '$CENTRAL_DB'")" || return 1
@@ -65,33 +133,37 @@ listar_bancos() {
     *) echo "resposta inesperada ao conferir o banco central" >&2; return 1 ;;
   esac
   if [ "$_central_existe" = 1 ]; then
-    _add_banco "$CENTRAL_DB" || return 1
-  fi
-
-  _add_banco "$_principal" || return 1
-
-  if [ "$_central_existe" = 1 ]; then
+    _add_alvo central "$CENTRAL_DB" central || return 1
     _tem_households="$(psql -X -tAq -v ON_ERROR_STOP=1 -d "$CENTRAL_DB" -c "select case when to_regclass('public.households') is null then 0 else 1 end")" || return 1
     case "$_tem_households" in
       0 | 1) ;;
       *) echo "resposta inesperada ao conferir public.households" >&2; return 1 ;;
     esac
     if [ "$_tem_households" = 1 ]; then
-      _familias="$(psql -X -tAq -v ON_ERROR_STOP=1 -d "$CENTRAL_DB" -c "select db_name from public.households where $_filtro order by db_name")" || return 1
+      _familias="$(psql -X -tAq -v ON_ERROR_STOP=1 -d "$CENTRAL_DB" -c "select id::text || '|' || db_name from public.households where $_filtro order by db_name, id")" || return 1
       _old_ifs="$IFS"
       IFS='
 '
       set -f
-      for _f in $_familias; do
+      for _linha in $_familias; do
         set +f
         IFS="$_old_ifs"
-        [ -n "$_f" ] || {
+        [ -n "$_linha" ] || {
           IFS='
 '
           set -f
           continue
         }
-        _add_banco "$_f" || return 1
+        case "$_linha" in
+          *'|'*) ;;
+          *) echo "linha inválida em public.households: $_linha" >&2; return 1 ;;
+        esac
+        _hid="${_linha%%|*}"
+        _hdb="${_linha#*|}"
+        case "$_hdb" in
+          *'|'*) echo "linha inválida em public.households: $_linha" >&2; return 1 ;;
+        esac
+        _add_alvo familia "$_hdb" "households/$_hid" "$_hid" || return 1
         IFS='
 '
         set -f
@@ -101,7 +173,16 @@ listar_bancos() {
     fi
   fi
 
-  for _b in $_lista; do
-    printf '%s\n' "$_b"
+  if [ "$_principal_visto" = 0 ]; then
+    _add_alvo legado "$_principal" . || return 1
+  fi
+
+  printf '%s\n' "$_alvos"
+}
+
+listar_bancos() {
+  _alvos_b="$(listar_alvos "${1:-}")" || return 1
+  printf '%s\n' "$_alvos_b" | while IFS=' ' read -r _tipo _db _sub; do
+    [ -n "$_db" ] && printf '%s\n' "$_db"
   done
 }

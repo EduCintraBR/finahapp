@@ -4,14 +4,15 @@
 #
 #   docker compose exec backup restore.sh latest                                     # último diário da Família principal → finah_restore
 #   docker compose exec backup restore.sh latest:finah_central finah_central_restore # último diário do central
-#   docker compose exec backup restore.sh /backups/daily/X.dump meu_teste [origem]
+#   docker compose exec backup restore.sh latest:<household_id> hh_restore           # último diário de uma Família por UUID
+#   docker compose exec backup restore.sh /backups/households/<id>/daily/X.dump meu_teste [origem]
 #   docker compose exec -e AGE_IDENTITY=/backups/chave.txt backup restore.sh /backups/X.dump.age [destino] [origem]
 #
 # Para promover o restore a banco principal, veja "Restaurar" no docs/GUIA.md.
 set -eu
 umask 077
 
-src="${1:?uso: restore.sh <arquivo.dump|latest|latest:banco> [banco_destino] [banco_origem]}"
+src="${1:?uso: restore.sh <arquivo.dump|latest|latest:banco|latest:household_id> [banco_destino] [banco_origem]}"
 target="${2:-finah_restore}"
 origem="${3:-}"
 . "$(dirname "$0")/banco-novo.sh"
@@ -21,7 +22,7 @@ if banco_reservado "$target"; then
   echo "[restore] o destino não pode ser um banco do próprio Postgres"
   exit 1
 fi
-[ "$target" != "${PGDATABASE:-}" ] || { echo "[restore] o destino não pode ser o banco em uso ($PGDATABASE)"; exit 1; }
+[ "$target" != "${PGDATABASE:-finah}" ] || { echo "[restore] o destino não pode ser o banco em uso (${PGDATABASE:-finah})"; exit 1; }
 [ "$target" != "$CENTRAL_DB" ] || { echo "[restore] o destino não pode ser o banco central ($CENTRAL_DB)"; exit 1; }
 
 if [ -n "$origem" ]; then
@@ -31,30 +32,72 @@ if [ -n "$origem" ]; then
   }
 fi
 
+latest_kind=""
+latest_arg=""
 case "$src" in
   latest)
-    [ -n "$origem" ] || origem="${PGDATABASE:-finah}"
-    src="$(ls -1t /backups/daily/"$origem"-*.dump 2>/dev/null | head -n 1)"
-    [ -n "$src" ] || { echo "[restore] nenhum backup em /backups/daily para $origem"; exit 1; }
+    latest_kind=db
+    latest_arg="${origem:-${PGDATABASE:-finah}}"
+    [ -n "$origem" ] || origem="$latest_arg"
     ;;
   latest:*)
-    db_src="${src#latest:}"
-    nome_de_banco_valido "$db_src" && ! banco_reservado "$db_src" || {
-      echo "[restore] nome de banco inválido em latest:<banco>: $db_src"
+    latest_arg="${src#latest:}"
+    if uuid_valido "$latest_arg"; then
+      latest_kind=uuid
+    elif nome_de_banco_valido "$latest_arg" && ! banco_reservado "$latest_arg"; then
+      latest_kind=db
+      [ -n "$origem" ] || origem="$latest_arg"
+    else
+      echo "[restore] alvo inválido em latest:<banco|household_id>: $latest_arg"
       exit 1
-    }
-    [ -n "$origem" ] || origem="$db_src"
-    src="$(ls -1t /backups/daily/"$db_src"-*.dump 2>/dev/null | head -n 1)"
-    [ -n "$src" ] || { echo "[restore] nenhum backup em /backups/daily para $db_src"; exit 1; }
+    fi
+    ;;
+esac
+
+if [ -z "$latest_kind" ] && [ ! -f "$src" ]; then
+  echo "[restore] arquivo não encontrado: $src"
+  exit 1
+fi
+
+alvos_ativos="$(listar_alvos todos)" || { echo "[restore] não consegui listar os bancos em uso"; exit 1; }
+bancos_ativos="$(printf '%s\n' "$alvos_ativos" | awk '{print $2}')"
+case " $(printf '%s' "$bancos_ativos" | tr '\n' ' ') " in
+  *" $target "*) echo "[restore] o destino não pode ser um banco em uso ($target)"; exit 1 ;;
+esac
+
+subpasta_do_banco() { # subpasta_do_banco <db>
+  printf '%s\n' "$alvos_ativos" | awk -v d="$1" '$2 == d { print $3; exit }'
+}
+
+banco_do_uuid() { # banco_do_uuid <uuid>
+  printf '%s\n' "$alvos_ativos" | awk -v s="households/$1" '$3 == s { print $2; exit }'
+}
+
+case "$latest_kind" in
+  db)
+    sub="$(subpasta_do_banco "$latest_arg")"
+    if [ -z "$sub" ] && [ "$latest_arg" = "$CENTRAL_DB" ]; then
+      sub=central
+    fi
+    src=""
+    if [ -n "$sub" ] && [ "$sub" != "." ]; then
+      src="$(ls -1t "$(alvo_caminho /backups "$sub")/daily/$latest_arg"-*.dump 2>/dev/null | head -n 1)"
+    fi
+    if [ -z "$src" ]; then
+      src="$(ls -1t /backups/daily/"$latest_arg"-*.dump 2>/dev/null | head -n 1)"
+    fi
+    [ -n "$src" ] || { echo "[restore] nenhum backup local encontrado para $latest_arg"; exit 1; }
+    ;;
+  uuid)
+    src="$(ls -1t "/backups/households/$latest_arg/daily/"*.dump 2>/dev/null | head -n 1)"
+    [ -n "$src" ] || { echo "[restore] nenhum backup em /backups/households/$latest_arg/daily"; exit 1; }
+    if [ -z "$origem" ]; then
+      origem="$(banco_do_uuid "$latest_arg")"
+    fi
     ;;
 esac
 
 [ -f "$src" ] || { echo "[restore] arquivo não encontrado: $src"; exit 1; }
-
-bancos_ativos="$(listar_bancos todos)" || { echo "[restore] não consegui listar os bancos em uso"; exit 1; }
-case " $(printf '%s' "$bancos_ativos" | tr '\n' ' ') " in
-  *" $target "*) echo "[restore] o destino não pode ser um banco em uso ($target)"; exit 1 ;;
-esac
 
 if [ -z "$origem" ]; then
   base="$(basename "$src")"
@@ -84,7 +127,7 @@ criar_banco_fechado "$target"
 pg_restore --no-owner --no-privileges --exit-on-error -d "$target" "$src"
 if ! banco_fechado "$target"; then
   psql -v ON_ERROR_STOP=1 -d postgres -qc "drop database if exists \"$target\" with (force)"
-  echo "[restore] falhou: o banco \"$target\" ficou aberto para PUBLIC e foi apagado"
+  echo "[restore] falhou: o banco \"$target\" ficou aberto para PUBLIC ou finah_admin e foi apagado"
   exit 1
 fi
 
