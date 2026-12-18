@@ -123,6 +123,8 @@ soltar_vigia() {
 #   so_fila      banco principal: só as da fila do worker (pgboss), e nada no banco pode depender delas, nem gatilho.
 #   so_gatilhos  central ou tipo desconhecido: as da fila e as de gatilho, e só gatilhos podem depender delas.
 # Função que roda com os direitos do dono (SECURITY DEFINER) não passa em nenhuma.
+# View, visão materializada, regra (as três ficam em pg_rewrite) e estatística estendida são recusadas em todo tipo de
+# banco, mesmo sem função no dump: nem o app nem a fila têm alguma. Por isso ficam fora de $_eb_recusa.
 entregar_banco() { # entregar_banco <banco> <sem_funcoes|so_fila|so_gatilhos>
   _eb_fora="p.pronamespace not in (select n.oid from pg_catalog.pg_namespace n where n.nspname = 'pgboss')"
   _eb_uso="select 1 from pg_catalog.pg_depend d where d.refclassid = 'pg_catalog.pg_proc'::pg_catalog.regclass and d.refobjid = p.oid"
@@ -137,11 +139,11 @@ entregar_banco() { # entregar_banco <banco> <sem_funcoes|so_fila|so_gatilhos>
   # VERBOSITY=sqlstate: do erro só sai o código, nunca um nome que veio do dump.
   _eb_erro="$(psql_admin "$1" -v VERBOSITY=sqlstate \
     -c "begin" -c "reassign owned by \"$papel\" to finah_provisioner" -c "drop owned by \"$papel\"" \
-    -c "do \$\$ begin if exists (select 1 from pg_catalog.pg_proc p where p.oid >= 16384 and ($_eb_recusa)) then raise exception using errcode = 'FN156'; end if; end \$\$" \
+    -c "do \$\$ begin if exists (select 1 from pg_catalog.pg_proc p where p.oid >= 16384 and ($_eb_recusa)) or exists (select 1 from pg_catalog.pg_rewrite r where r.oid >= 16384) or exists (select 1 from pg_catalog.pg_statistic_ext e where e.oid >= 16384) then raise exception using errcode = 'FN156'; end if; end \$\$" \
     -c "alter database \"$1\" with is_template false allow_connections true connection limit -1" \
     -c "do \$\$ declare quem text; begin for quem in select distinct case a.grantee when 0 then 'public' else quote_ident(pg_get_userbyid(a.grantee)) end from pg_database d, aclexplode(d.datacl) a where d.datname = '$1' and a.grantee <> d.datdba loop execute 'revoke all on database \"$1\" from ' || quem || ' cascade'; end loop; end \$\$" \
     -c "grant all on database \"$1\" to finah_provisioner" -c "drop role \"$papel\"" -c "commit" 2>&1 >/dev/null)" || {
-    case "$_eb_erro" in *FN156*) say "recusado (funcao_no_dump): o backup traz função que o banco deste tipo não tem" ;; esac
+    case "$_eb_erro" in *FN156*) say "recusado (funcao_no_dump): o backup traz função, view, regra ou estatística que o banco deste tipo não tem" ;; esac
     return 1
   }
   soltar_vigia

@@ -392,6 +392,8 @@ case "$conferir_familia $sub" in
     funcoes=sem_funcoes
     [ "${nome%-????????-??????.dump}" != "${PGDATABASE:-finah}" ] || funcoes=so_fila
     ;;
+  # Arquivo avulso, sem --alvo: só o nome diz que é o banco principal.
+  *" ") [ "${nome%-????????-??????.dump}" != "${PGDATABASE:-finah}" ] || funcoes=so_fila ;;
 esac
 entregar_banco "$target" "$funcoes" || fail "falhou: não consegui passar o banco \"$target\" para o finah_provisioner"
 banco_fechado "$target" || fail "falhou: o banco \"$target\" ficou aberto para PUBLIC ou finah_admin"

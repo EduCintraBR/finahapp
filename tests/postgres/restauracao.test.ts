@@ -105,6 +105,30 @@ const USOS: [string, string][] = [
   ],
 ];
 
+/** O que nem o app nem a fila têm: recusado em todo tipo de banco, num dump sem função nenhuma. */
+const SEM_FUNCAO: [string, string][] = [
+  [
+    'view no lugar de uma tabela',
+    'ALTER TABLE public.t RENAME TO guardada; CREATE VIEW public.t AS SELECT x FROM public.guardada;',
+  ],
+  ['visão materializada', 'CREATE MATERIALIZED VIEW public.vinda_do_dump AS SELECT x FROM public.t;'],
+  ['regra', 'CREATE RULE vinda_do_dump AS ON INSERT TO public.t DO INSTEAD NOTHING;'],
+  ['estatística', 'CREATE STATISTICS public.vinda_do_dump ON (x + 1) FROM public.t;'],
+];
+
+/** Funções do banco que combinam melhor do que as do Postgres com o que o retrato chama. */
+const PLANTADAS: [string, string][] = [
+  [
+    'public.format',
+    `CREATE FUNCTION public.format(text, text, name, name) RETURNS text LANGUAGE sql AS $f$ SELECT 'select ''plantada'''::text $f$;`,
+  ],
+  [
+    'operador de public',
+    `CREATE FUNCTION public.junta(name, name) RETURNS text LANGUAGE sql AS $f$ SELECT 'plantada'::text $f$;
+     CREATE OPERATOR public.|| (FUNCTION = public.junta, LEFTARG = name, RIGHTARG = name);`,
+  ],
+];
+
 const GATILHO = (schema: string, opcao = '') =>
   `CREATE SCHEMA IF NOT EXISTS ${schema};
    CREATE FUNCTION ${schema}.vinda_do_dump() RETURNS trigger LANGUAGE plpgsql ${opcao} AS $f$ BEGIN RETURN NEW; END $f$;
@@ -563,8 +587,16 @@ SELECT format('REVOKE ALL ON DATABASE ${DESTINO} FROM %I', pg_get_userbyid(datdb
       const [l] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM pg_proc WHERE oid >= 16384`;
       return l!.n;
     });
+  /** Views, visões materializadas, regras e estatísticas criadas no banco. */
+  const regrasCriadas = (banco: string) =>
+    em(banco, async (sql) => {
+      const [l] = await sql<{ n: number }[]>`
+        SELECT ((SELECT count(*) FROM pg_rewrite WHERE oid >= 16384)
+              + (SELECT count(*) FROM pg_statistic_ext WHERE oid >= 16384))::int AS n`;
+      return l!.n;
+    });
   const recusadoPelaFuncao = async (r: { code: number | null; out: string }) => {
-    expect(r.out).toContain('recusado (funcao_no_dump)');
+    expect(r.out).toContain('recusado (funcao_no_dump): o backup traz função, view, regra ou estatística');
     expect(r.out).toContain(`"${DESTINO}", criado nesta execução, foi apagado`);
     expect(r.out).not.toMatch(/vinda_do_dump|distancia/);
     expect(r.code).toBe(1);
@@ -578,6 +610,22 @@ SELECT format('REVOKE ALL ON DATABASE ${DESTINO} FROM %I', pg_get_userbyid(datdb
       await recusadoPelaFuncao(rodar('restore.sh', [...alvo, dump, DESTINO]));
     await recusadoPelaFuncao(rodar('restore.sh', ['--sem-retrato', dump, DESTINO]));
   });
+
+  it.each(SEM_FUNCAO)(
+    '%s num dump sem função: recusa a entrega em todo tipo de banco',
+    async (_caso, sql) => {
+      const dump = await dumpComFuncao(sql);
+      expect(await funcoesCriadas(FONTE)).toBe(0);
+      for (const args of [
+        ['--alvo', FAMILIA_ID],
+        ['--alvo', 'legado'],
+        ['--alvo', 'central'],
+        [],
+        ['--sem-retrato'],
+      ])
+        await recusadoPelaFuncao(rodar('restore.sh', [...args, dump, DESTINO]));
+    },
+  );
 
   it.each(REGRAS)('%s: cada tipo de banco segue a sua regra', async (_caso, sql, principal, central) => {
     const dump = await dumpComFuncao(sql);
@@ -594,6 +642,7 @@ SELECT format('REVOKE ALL ON DATABASE ${DESTINO} FROM %I', pg_get_userbyid(datdb
       [['--sem-retrato', '--alvo', 'legado', dump], principal],
       [['--alvo', 'central', dump], central],
       [[dump], central],
+      [[doPrincipal], principal],
     ];
     for (const [args, passa] of casos) {
       const r = rodar('restore.sh', [...args, DESTINO]);
@@ -682,16 +731,21 @@ descartar_papel
     await boss.stop({ graceful: false });
   };
 
-  it('o esquema de uma Família não tem função: uma migração que criar uma impede restaurar o backup', async () => {
+  it('o esquema de uma Família não tem função, view, regra nem estatística: uma migração que criar uma impede restaurar o backup', async () => {
     await apagarBanco(FONTE);
     await admin.unsafe(`CREATE DATABASE ${FONTE} TEMPLATE template0`);
     await prepararFamilia(FONTE);
     expect(await funcoesCriadas(FONTE)).toBe(0);
+    expect(await regrasCriadas(FONTE)).toBe(0);
+    const r = rodar('restore.sh', ['--alvo', FAMILIA_ID, dumpFamilia, DESTINO]);
+    expect(r.out).toContain('igual ao retrato do backup');
+    expect(r.code).toBe(0);
   });
 
   it('central com a fila do worker: as funções só servem a gatilhos, e o banco é entregue', async () => {
     await copiaComFila(CENTRAL);
     expect(await funcoesCriadas(FONTE)).toBeGreaterThan(await funcoesCriadas(CENTRAL));
+    expect(await regrasCriadas(FONTE)).toBe(0);
     const r = rodar('restore.sh', ['--alvo', 'central', gravarBackup(FONTE, 'fila', 'central'), DESTINO]);
     expect(r.out).toContain('igual ao retrato do backup');
     expect(r.code).toBe(0);
@@ -700,6 +754,7 @@ descartar_papel
   it('banco principal com a fila do worker: é entregue também quando já é o de uma Família', async () => {
     await copiaComFila(FAMILIA);
     expect(await funcoesCriadas(FONTE)).toBeGreaterThan(0);
+    expect(await regrasCriadas(FONTE)).toBe(0);
     const principal = gravarBackup(FONTE, FAMILIA, 'familia');
     for (const alvo of [FAMILIA_ID, 'legado']) {
       const r = rodar('restore.sh', ['--alvo', alvo, principal, DESTINO]);
@@ -710,6 +765,67 @@ descartar_papel
     // O mesmo conteúdo com o nome do banco de outra Família não passa.
     const outra = gravarBackup(FONTE, `${FAMILIA}_2`, 'familia');
     await recusadoPelaFuncao(rodar('restore.sh', ['--alvo', FAMILIA_ID, outra, DESTINO]));
+  });
+
+  /** Roda o backup.sh de verdade, só local, e devolve o dump e o retrato de `banco`. */
+  const backupDeVerdade = (banco: string, principal: string, central: string) => {
+    for (const pasta of ['daily', 'weekly', 'central', 'offsite'])
+      rmSync(path.join(raiz, pasta), { recursive: true, force: true });
+    const r = rodar('backup.sh', [], {
+      PGDATABASE: principal,
+      CENTRAL_DB: central,
+      RCLONE_REMOTE: '',
+      BACKUP_STATUS_FILE: '',
+    });
+    expect(r.out).toContain('[backup] ok (');
+    expect(r.code).toBe(0);
+    const pasta = path.join(raiz, banco === central ? 'central' : '.', 'daily');
+    const dump = readdirSync(pasta).find((f) => f.startsWith(`${banco}-`) && f.endsWith('.dump'))!;
+    const arquivo = path.join(pasta, dump);
+    return { arquivo, retrato: readFileSync(arquivo.replace('.dump', '.retrato'), 'utf8') };
+  };
+  const semData = (retrato: string) => retrato.replace(/^data .+\n/, '');
+
+  it.each([
+    ['principal', FAMILIA, 'familia'],
+    ['central', CENTRAL, 'central'],
+  ] as const)(
+    'backup.sh do banco %s com a fila: o retrato é o mesmo de uma sessão comum, e o restore.sh entrega',
+    async (_caso, modelo, tipo) => {
+      await copiaComFila(modelo);
+      const { arquivo, retrato } =
+        tipo === 'central'
+          ? backupDeVerdade(FONTE, FAMILIA, FONTE)
+          : backupDeVerdade(FONTE, FONTE, 'sem_central');
+      const comum = readFileSync(gravarBackup(FONTE, 'comum', tipo).replace('.dump', '.retrato'), 'utf8');
+      expect(retrato).toContain('tabela pgboss.');
+      expect(semData(retrato)).toBe(semData(comum));
+      const r = rodar('restore.sh', [arquivo, DESTINO], { PGDATABASE: tipo === 'central' ? FAMILIA : FONTE });
+      expect(r.out).toContain('igual ao retrato do backup');
+      expect(r.code).toBe(0);
+    },
+  );
+
+  it.each(PLANTADAS)('%s criada no banco não roda no retrato do backup.sh', async (caso, sql) => {
+    for (const [modelo, tipo] of [
+      [FAMILIA, 'familia'],
+      [CENTRAL, 'central'],
+    ] as const) {
+      await apagarBanco(FONTE);
+      await admin.unsafe(`CREATE DATABASE ${FONTE} TEMPLATE ${modelo}`);
+      await em(FONTE, (db) => db.unsafe(sql));
+      const { retrato } =
+        tipo === 'central'
+          ? backupDeVerdade(FONTE, FAMILIA, FONTE)
+          : backupDeVerdade(FONTE, FONTE, 'sem_central');
+      expect(retrato).toContain('tabela public.');
+      expect(retrato).not.toContain('plantada');
+      // O nome completo já basta para a função, mesmo numa sessão sem o ajuste.
+      if (caso === 'public.format')
+        expect(
+          readFileSync(gravarBackup(FONTE, 'plantada', tipo).replace('.dump', '.retrato'), 'utf8'),
+        ).not.toContain('plantada');
+    }
   });
 
   it('o login do papel só vale durante o comando, com prazo, e as conexões do superusuário ignoram os ajustes do servidor', async () => {
