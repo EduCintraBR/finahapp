@@ -1411,5 +1411,59 @@ describe('migrate em N bancos, Postgres real (EDU-86a · E1–E5)', () => {
       },
       'Objetos externos não permitidos: fdw:cat_fdw_probe.',
     );
+
+    await checkInRollback(
+      'user mapping não permitido (A3)',
+      async (tx) => {
+        await tx.unsafe(`CREATE FOREIGN DATA WRAPPER "cat_fdw_probe"`);
+        await tx.unsafe(`CREATE SERVER "cat_srv_probe" FOREIGN DATA WRAPPER "cat_fdw_probe"`);
+        await tx.unsafe(`CREATE USER MAPPING FOR "finah_app" SERVER "cat_srv_probe"`);
+      },
+      'user_mapping:',
+    );
+
+    // Sem superusuário (finah_provisioner): a conferência roda sem 42501 e ainda vê o user mapping.
+    await withDb(OK_A, async (sql) => {
+      let auditErr: unknown;
+      await sql
+        .begin(async (tx) => {
+          await tx.unsafe(`CREATE FOREIGN DATA WRAPPER "cat_fdw_probe"`);
+          await tx.unsafe(`CREATE SERVER "cat_srv_probe" FOREIGN DATA WRAPPER "cat_fdw_probe"`);
+          await tx.unsafe(`CREATE USER MAPPING FOR "finah_app" SERVER "cat_srv_probe"`);
+          await tx.unsafe(`SET LOCAL ROLE "${ROLES.provisioner}"`);
+          try {
+            await verifyDatabaseCatalog(tx, baseSpec());
+          } catch (err) {
+            auditErr = err;
+          }
+          throw new Error('rollback');
+        })
+        .catch(() => {});
+      expect(auditErr).toBeInstanceOf(Error);
+      expect((auditErr as Error).message).toContain('user_mapping:');
+    });
+  });
+
+  it('catálogo: conferência roda como finah_provisioner (sem superusuário) e aprova Família limpa', async () => {
+    await withDb(OK_A, (sql) => applyHouseholdDatabasePrivileges(sql));
+    const prov = postgres(urlFor(OK_A, ROLES.provisioner, PROV_PASS), { max: 1, onnotice: () => {} });
+    try {
+      const [who] = await prov<
+        { is_superuser: string }[]
+      >`SELECT current_setting('is_superuser') AS is_superuser`;
+      expect(who?.is_superuser).toBe('off');
+      const existing = new Set(
+        (
+          await prov<{ relname: string }[]>`
+            SELECT c.relname
+              FROM pg_class c
+              JOIN pg_namespace n ON n.oid = c.relnamespace
+             WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')`
+        ).map((r) => r.relname),
+      );
+      await prov.begin('read only', (tx) => verifyDatabaseCatalog(tx, buildHouseholdCatalogSpec(existing)));
+    } finally {
+      await prov.end();
+    }
   });
 });
