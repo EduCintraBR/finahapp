@@ -5,7 +5,7 @@
  */
 import { ROLES, type SqlExecutor } from './roles';
 
-export const CENTRAL_ALLOWED_SCHEMAS = ['public', 'drizzle'] as const;
+export const CENTRAL_ALLOWED_SCHEMAS = ['public', 'drizzle', 'pgboss'] as const;
 export const HOUSEHOLD_ALLOWED_SCHEMAS = ['public', 'drizzle', 'pgboss'] as const;
 
 export const DEFAULT_ALLOWED_EXTENSIONS: ReadonlySet<string> = new Set(['plpgsql']);
