@@ -119,10 +119,12 @@ const ambiente = (extra: Record<string, string>, path: string) => ({
 
 /** Para o teste, sem executar o script, se `docker` não for o falso. Só chama `docker` depois de conferir o caminho. */
 const preparar = (env: ReturnType<typeof ambiente>) => {
+  const desvio = /bin\/docker|\bPATH=|command -p|DOCKER_HOST|DOCKER_CONTEXT|docker (-H|--host|--context)/;
+  // `bash -l`, `sh -lc`, `--login` e /etc/profile recarregariam o PATH do sistema.
+  const login = /(?<![\w.])(?:ba)?sh\s+(?:-\S+\s+)*(?:-[a-zA-Z]*l[a-zA-Z]*\b|--login\b)|\/etc\/profile/;
   for (const f of SCRIPTS) {
-    const desvio = /bin\/docker|\bPATH=|command -p|DOCKER_HOST|DOCKER_CONTEXT|docker (-H|--host|--context)/;
-    if (desvio.test(readFileSync(join(dir, 'scripts', f), 'utf8')))
-      throw new Error(`${f} desvia do docker falso`);
+    const codigo = readFileSync(join(dir, 'scripts', f), 'utf8');
+    if (desvio.test(codigo) || login.test(codigo)) throw new Error(`${f} desvia do docker falso`);
   }
   const sh = (cmd: string) => spawnSync(BASH, ['-c', cmd], { cwd: dir, encoding: 'utf8', env }).stdout.trim();
   if (sh('type -P docker') !== join(bin, 'docker')) throw new Error('docker não é o falso');
@@ -160,6 +162,18 @@ describe('a proteção deste teste', () => {
     rmSync(join(bin, 'docker'));
     expect(() => smoke({ GITHUB_ACTIONS: 'true' })).toThrow('docker não é o falso');
   });
+
+  // Sem confirmação no ambiente: se a proteção falhasse, o script ainda pararia na trava.
+  it.each(['bash -l -c true', 'sh -lc true', 'bash -e --login -c true', '. /etc/profile'])(
+    'script que recarrega o PATH do sistema (%s): para antes de chamar o docker',
+    (linha) => {
+      const f = join(dir, 'scripts/backup-deploy.sh');
+      writeFileSync(f, `${readFileSync(f, 'utf8')}${linha}\n`);
+      executavel(join(bin, 'docker'), `echo chamado >> "${dir}/docker-chamado"\n`);
+      expect(() => smoke()).toThrow('backup-deploy.sh desvia do docker falso');
+      expect(existsSync(join(dir, 'docker-chamado'))).toBe(false);
+    },
+  );
 });
 
 describe('compose-smoke.sh: trava', () => {
@@ -225,9 +239,11 @@ describe('compose-smoke.sh: passa da trava só com valores do teste', () => {
 /**
  * A prova do backup do deploy (EDU-196): o começo do compose-smoke.sh (trava e valores do teste) e a função
  * `backup_do_deploy`, lidos do arquivo, com o backup-deploy.sh de verdade. O `docker` falso roda o comando do contêiner
- * com um `backup.sh` falso e troca /proc/1/fd/1 por um arquivo, que é o registro do contêiner.
+ * com um `backup.sh` falso e troca /proc/1/fd/1 por um arquivo, que é o registro do contêiner. O trecho do contêiner em
+ * backup-deploy.sh roda nesta máquina com as ferramentas da lista, inclusive `rm`: cuidado ao mudá-lo.
+ * O limite de 30 s é para máquina ocupada: os casos de falha leem o registro 20 vezes.
  */
-describe('compose-smoke.sh: backup pelo script do deploy', () => {
+describe('compose-smoke.sh: backup pelo script do deploy', { timeout: 30_000 }, () => {
   const BANCO = 'finah_inventado';
   const HORA = '2026-01-01T03:00:00-03:00';
   const DETALHE = [
