@@ -4,8 +4,17 @@ import { BrandMark } from '@/components/layout/logo';
 /**
  * Moldura das telas de fora do app (DESIGN.md §8): uma folha só, sem sombra; a marca à esquerda, como no topo do app.
  * O "Finah" é o `h1`: o título de dentro da folha é `h2`.
+ * `privacyInNewTab`: para telas com formulário longo, em que sair da página apagaria o que foi digitado.
  */
-export function AuthFrame({ label, children }: { label: string; children: React.ReactNode }) {
+export function AuthFrame({
+  label,
+  privacyInNewTab = false,
+  children,
+}: {
+  label: string;
+  privacyInNewTab?: boolean;
+  children: React.ReactNode;
+}) {
   return (
     <main className="flex min-h-dvh items-center justify-center px-4 pt-safe">
       <div className="w-full max-w-sm space-y-6 py-8">
@@ -22,9 +31,11 @@ export function AuthFrame({ label, children }: { label: string; children: React.
         <p className="-mt-2">
           <Link
             href="/privacy"
+            {...(privacyInNewTab && { target: '_blank', rel: 'noopener noreferrer' })}
             className="inline-flex min-h-11 items-center text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground hover:decoration-2"
           >
             Política de privacidade
+            {privacyInNewTab && <span className="sr-only"> (abre em nova aba)</span>}
           </Link>
         </p>
       </div>
