@@ -335,7 +335,7 @@ Para usar a imagem publicada pelo workflow `Imagem` (amd64 + arm64): `FINAH_IMAG
 
 Cada execução grava o resultado em `/ops-status/backup/backup-status.json` (volume `ops_status`), que o app expõe em `GET /api/health/ops` para a monitoria. Alertas de backup falho, worker parado e app fora do ar: [MONITORAMENTO.md](MONITORAMENTO.md).
 
-O serviço `backup` roda `pg_dump` todo dia às 03:00 (America/Sao_Paulo), um banco por vez, em pastas separadas: `./backups/central/daily` para o banco central (`finah_central`, quando existir) e `./backups/households/<household_id>/daily` para cada Família registrada em `households` (ativas e bloqueadas). Aos domingos, cria cópia semanal em `weekly/` dentro de cada pasta e mantém 14 diários + 8 semanais por pasta (ajustável no `.env`), removendo arquivos antigos só depois de validar o dump novo. Backups anteriores do banco único em `./backups/daily` e `./backups/weekly` permanecem intactos.
+O serviço `backup` roda `pg_dump` todo dia às 03:00 (America/Sao_Paulo), um banco por vez, em pastas separadas: `./backups/central/daily` para o banco central (`finah_central`, quando existir) e `./backups/households/<household_id>/daily` para cada Família registrada em `households` (ativas e bloqueadas). Aos domingos, cria cópia semanal em `weekly/` dentro de cada pasta e mantém 14 diários + 8 semanais por pasta (ajustável no `.env`), removendo arquivos antigos só depois de validar o dump novo. Se a cópia de um banco falhar, os outros são copiados e enviados do mesmo jeito, as cópias anteriores do que falhou ficam intactas e o backup termina com erro. Backups anteriores do banco único em `./backups/daily` e `./backups/weekly` permanecem intactos.
 Cópia off-site opcional: coloque um `rclone.conf` em `docker/backup/rclone/` e defina `RCLONE_REMOTE` (ex.: `b2:finah-backups`). O remoto espelha a mesma estrutura (`central/` e `households/<household_id>/`) usando `rclone copy`: um disco local vazio nunca apaga o que já está na nuvem.
 
 **A cópia off-site sai cifrada** (age) para a chave pública `BACKUP_AGE_RECIPIENT` do `.env`: o Drive só guarda arquivos `.dump.age`, ilegíveis sem a chave privada (`AGE-SECRET-KEY-...`), que fica **só com você** (gerenciador de senhas + cópia offline), nunca na VPS. Com `RCLONE_REMOTE` e a chave pública ausente ou inválida, o backup faz as cópias locais de todos os bancos, não envia nada e termina com erro (a monitoria avisa e o deploy para). Os dumps locais da VPS (`./backups/central/` e `./backups/households/`) ficam sem cifra, para restaurar rápido.
@@ -360,7 +360,7 @@ O acesso usa um **cadastro próprio no Google** (client_id e client secret do do
 
 Token revogado ou conta trocada: repita a partir do passo 4 (com outra conta, desde o 1). O `rclone.conf` tem segredos: nunca vai para o Git, chat ou e-mail. Com um client_id novo, o rclone pode não enxergar a pasta antiga e criar outra `finah-backups`; não apague a antiga, que guarda backups mais velhos.
 
-**Se só o envio ao Drive falhar**, o backup local continua valendo: o deploy mostra um aviso no GitHub Actions e segue, e a monitoria marca a falha. Se o dump, a validação ou a cifra falhar, o deploy para antes de mexer na produção.
+**Se só o envio ao Drive falhar**, o backup local continua valendo: o deploy mostra um aviso no GitHub Actions e segue, e a monitoria marca a falha. Se o dump, a validação ou a cifra de qualquer banco falhar, o deploy para antes de mexer na produção.
 
 ```bash
 docker compose exec backup backup.sh                                   # backup agora (central + cada Família)
