@@ -165,7 +165,7 @@ function EnrollmentForm({ prazo, qr, chave, error, pending, onConfirm }: Enrollm
           )}
         </Field>
         <FormError message={!invalid && !pending && error ? errors[error] : null} />
-        <SetupButton pending={pending} busyLabel="Confirmando…">
+        <SetupButton disabled={!hydrated} pending={pending} busyLabel="Confirmando…">
           Confirmar código
         </SetupButton>
       </form>

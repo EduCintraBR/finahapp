@@ -13,12 +13,21 @@ export function PreparationFlow() {
   useEffect(() => {
     let stopped = false;
     let busy = false;
+    let retryQueued = false;
     let current: Preparation | null = null;
     let timer: number;
 
     // Uma consulta por vez, inclusive quando a aba volta durante a troca por sessão.
     async function check(attempt = false) {
-      if (stopped || busy) return;
+      if (stopped) return;
+      if (busy) {
+        // Um clique durante a leitura automática não pode sumir nem disparar dois pedidos.
+        if (attempt) {
+          retryQueued = true;
+          setRetry('pending');
+        }
+        return;
+      }
       busy = true;
       clearTimeout(timer);
       if (attempt) setRetry('pending');
@@ -42,6 +51,11 @@ export function PreparationFlow() {
         if (result.situacao !== 'falhou') setRetry(undefined);
       }
       busy = false;
+      if (retryQueued) {
+        retryQueued = false;
+        if (!attempt && !ready && current?.situacao === 'falhou') return void check(true);
+        setRetry(undefined);
+      }
       timer = window.setTimeout(check, pollDelay(current));
     }
 

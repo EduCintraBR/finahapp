@@ -15,11 +15,13 @@ export function SetupLink({ href, children }: { href: '/sair' | '/convite'; chil
 
 export function SetupButton({
   pending,
+  disabled,
   busyLabel,
   children,
   onClick,
 }: {
   pending: boolean;
+  disabled?: boolean;
   busyLabel: string;
   children: ReactNode;
   onClick?: () => void;
@@ -28,7 +30,7 @@ export function SetupButton({
     <Button
       type={onClick ? 'button' : 'submit'}
       className="h-auto min-h-11 w-full py-2 whitespace-normal"
-      disabled={pending}
+      disabled={pending || disabled}
       aria-busy={pending}
       onClick={onClick}
     >
