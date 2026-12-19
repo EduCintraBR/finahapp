@@ -20,7 +20,7 @@ ANTES_SHA=bcce7557503f124aadd7091043adf5231f058c55 # release/fase-0 antes da EDU
 FASE0_SHA=0a20b17b0c86d05f687578c1534bc0c3b6326ee8 # main com a fase 0
 # Publicação 1a. Trocar pelo commit final da 1a quando existir. O docker/backup dela tem que ser igual ao deste código:
 # se o ensaio parar nessa trava, atualize esta linha; não afrouxe a trava.
-MEIO_SHA=b0a9ae3f9eab9e15a8179b8a7febc9586b65f602
+MEIO_SHA=32dabffd05e508ef166dd6e6d655f94d1797a879
 NEW_DIR="$PWD"
 # Só avisa: a main pode andar por um motivo que não tem a ver com o PR em teste.
 [ "$(git rev-parse -q --verify origin/main || true)" = "$FASE0_SHA" ] ||
