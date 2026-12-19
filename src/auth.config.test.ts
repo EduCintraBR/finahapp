@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { isPublicPath } from './auth.config';
 
 describe('isPublicPath', () => {
-  it('libera o login e a página de privacidade', () => {
+  it('libera o login, o convite e a página de privacidade', () => {
     expect(isPublicPath('/login')).toBe(true);
+    expect(isPublicPath('/convite')).toBe(true);
     expect(isPublicPath('/privacy')).toBe(true);
   });
 
@@ -22,6 +23,23 @@ describe('isPublicPath', () => {
     '/x/privacy',
     '/api/privacy',
   ])('só o caminho exato de /privacy é público: %s exige login', (path) => {
+    expect(isPublicPath(path)).toBe(false);
+  });
+
+  it.each([
+    '/convite/',
+    '/convite/x',
+    '/convite/../ajustes',
+    '/convitex',
+    '/convites',
+    '/convite.rsc',
+    '/convite;x',
+    '/convite%2fx',
+    '/Convite',
+    '//convite',
+    '/x/convite',
+    '/api/convite',
+  ])('só o caminho exato de /convite é público: %s exige login', (path) => {
     expect(isPublicPath(path)).toBe(false);
   });
 
