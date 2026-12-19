@@ -20,6 +20,8 @@ const DESTINO = 'nuvem-inventada:pasta';
 const OK_BANCO = `[backup] ok ${BANCO} (12K)`;
 const FIM = (codigo: number) => `[backup] 2026-01-01T03:00:00-03:00 FALHOU (código ${codigo})`;
 const DETALHES = '[backup] detalhes só no servidor, no registro do contêiner backup';
+const DETALHES_75 =
+  '[backup] detalhes no registro do contêiner backup, que recomeça do zero se a publicação trocar o contêiner';
 
 let dir: string;
 let registro: string;
@@ -47,11 +49,11 @@ exec sh -c "\${7//\\/proc\\/1\\/fd\\/1/$REGISTRO}"
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-type Backup = { saida?: string[]; erro?: string[]; codigo?: number };
+type Backup = { saida?: (string | Buffer)[]; erro?: string[]; codigo?: number };
 
 /** Roda o passo do deploy.yml como o Actions (`bash -e`). */
 function passo({ saida = [], erro = [], codigo = 0 }: Backup, env: Record<string, string> = {}) {
-  writeFileSync(join(dir, 'saida'), saida.map((l) => `${l}\n`).join(''));
+  writeFileSync(join(dir, 'saida'), Buffer.concat(saida.flatMap((l) => [Buffer.from(l), Buffer.from('\n')])));
   writeFileSync(join(dir, 'erro'), erro.map((l) => `${l}\n`).join(''));
   executavel('backup.sh', `cat "${dir}/saida"\ncat "${dir}/erro" >&2\nexit ${codigo}\n`);
   writeFileSync(join(dir, 'passo.sh'), RUN);
@@ -130,6 +132,14 @@ describe('passo de backup do deploy.yml', () => {
       { saida: [`x [backup] ERRO: 1 banco(s) falharam (2 concluído(s)) ${BANCO}`], codigo: 1 },
     ],
     ['total de sucesso com código de falha', { saida: ['[backup] ok (2 banco(s))'], codigo: 1 }],
+    [
+      'texto no lugar do número de falhas',
+      { saida: [`[backup] ERRO: ${BANCO} banco(s) falharam (2 concluído(s))`], codigo: 1 },
+    ],
+    [
+      'texto no lugar do número de concluídos',
+      { saida: [`[backup] ERRO: 1 banco(s) falharam (${BANCO} concluído(s))`], codigo: 1 },
+    ],
     ['sem saída nenhuma', { codigo: 137 }],
   ])('%s: não repete a linha e mantém o código', (_nome, backup) => {
     const r = passo(backup);
@@ -141,10 +151,25 @@ describe('passo de backup do deploy.yml', () => {
     expect(r.codigo).toBe(backup.codigo);
   });
 
-  it('sucesso sem a linha de total: avisa, e o código segue o do backup', () => {
-    const r = passo({ saida: [OK_BANCO] });
+  it.each([
+    ['sem a linha de total', OK_BANCO],
+    ['com texto no lugar do número', `[backup] ok (${BANCO} banco(s))`],
+    ['com o total de erro', '[backup] ERRO: 1 banco(s) falharam (2 concluído(s))'],
+  ])('sucesso %s: avisa, e o código segue o do backup', (_nome, linha) => {
+    const r = passo({ saida: [linha] });
     expect(r.linhas).toEqual(['[backup] saída não reconhecida', '[backup] código 0']);
     expect(r.codigo).toBe(0);
+  });
+
+  it('duas linhas de total: vale a última', () => {
+    const r = passo({ saida: ['[backup] ok (1 banco(s))', '[backup] ok (2 banco(s))'] });
+    expect(r.linhas).toEqual(['[backup] ok (2 banco(s))', '[backup] código 0']);
+  });
+
+  it.each(['C', 'C.UTF-8'])('byte inválido na saída, em %s: o total ainda aparece', (LC_ALL) => {
+    const total = '[backup] ERRO: 1 banco(s) falharam (2 concluído(s))';
+    const r = passo({ saida: [Buffer.from([0xff]), total], codigo: 1 }, { LC_ALL });
+    expect(r.linhas).toEqual([total, '[backup] código 1', DETALHES]);
   });
 
   it('75: avisa que só o envio falhou e o deploy segue', () => {
@@ -160,7 +185,7 @@ describe('passo de backup do deploy.yml', () => {
     expect(r.linhas.slice(0, 3)).toEqual([
       '[backup] só o envio da cópia externa falhou',
       '[backup] código 75',
-      DETALHES,
+      DETALHES_75,
     ]);
     expect(r.linhas[3]).toMatch(/^::warning title=Backup sem cópia externa::/);
     expect(r.linhas).toHaveLength(4);

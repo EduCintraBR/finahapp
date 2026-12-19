@@ -32,9 +32,14 @@ esac
 if [ "$code" -eq 75 ]; then
   echo '[backup] só o envio da cópia externa falhou'
 else
-  # A linha inteira tem de bater (-x). -a: byte estranho na saída não troca a linha pelo aviso de arquivo binário.
-  grep -axE "$total" <<<"$saida" | tail -n 1 || echo '[backup] saída não reconhecida'
+  # A linha inteira tem de bater (-x).
+  grep -xE "$total" <<<"$saida" | tail -n 1 || echo '[backup] saída não reconhecida'
 fi
 echo "[backup] código $code"
-[ "$code" -eq 0 ] || echo '[backup] detalhes só no servidor, no registro do contêiner backup'
+case "$code" in
+  0) ;;
+  # Com 75 o deploy segue e pode trocar o contêiner; nos outros códigos ele para antes disso.
+  75) echo '[backup] detalhes no registro do contêiner backup, que recomeça do zero se a publicação trocar o contêiner' ;;
+  *) echo '[backup] detalhes só no servidor, no registro do contêiner backup' ;;
+esac
 exit "$code"
