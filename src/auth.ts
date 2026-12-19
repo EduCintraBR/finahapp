@@ -10,6 +10,11 @@ export class RateLimitedSignin extends CredentialsSignin {
   override code = 'rate_limited';
 }
 
+/** Senha e fatores certos, mas a conta ainda não tem Família pronta: não abre sessão. */
+export class NoSessionSignin extends CredentialsSignin {
+  override code = 'no_session';
+}
+
 export const { handlers, auth, signIn, signOut } = NextAuth({
   ...authConfig,
   providers: [
@@ -29,6 +34,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         );
         if (result.ok) return result.user;
         if (result.reason === 'rate_limited') throw new RateLimitedSignin();
+        if (result.reason === 'no_session') throw new NoSessionSignin();
         return null;
       },
     }),

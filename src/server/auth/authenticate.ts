@@ -1,7 +1,8 @@
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { AnyCentralDB } from '@/db/central-client';
-import { accounts, memberships } from '@/db/central-schema';
+import { accounts, households, invites, memberships } from '@/db/central-schema';
+import { type TitularInviteFacts, titularInviteState } from '../titular-invites';
 import {
   confirmEnrollment,
   type Enrollment,
@@ -25,13 +26,48 @@ export type AuthenticatedUser = { id: string; name: string; email: string; sessi
 
 type Denied = { ok: false; reason: 'invalid' } | { ok: false; reason: 'rate_limited'; retryAfterMs: number };
 
-export type AuthenticateResult = { ok: true; user: AuthenticatedUser } | Denied;
+/**
+ * Conta que ainda não pode entrar (EDU-104), só com a senha certa: `verify` = falta ligar o 2FA; `preparing` = 2FA
+ * conferido e Família ainda não pronta.
+ */
+export type AuthenticateResult =
+  | { ok: true; user: AuthenticatedUser }
+  | { ok: false; reason: 'no_session'; next: 'verify' | 'preparing' }
+  | Denied;
 
-/** Resultado da 1ª etapa (senha): pedir o código, ou cadastrar o autenticador (1º login com 2FA). */
+/**
+ * Resultado da 1ª etapa (senha): pedir o código, cadastrar o autenticador (1º login com 2FA) ou, na conta criada por
+ * convite e ainda sem Família, ligar o 2FA (`verify`).
+ */
 export type BeginLoginResult =
-  { ok: true; step: 'code' } | { ok: true; step: 'enroll'; enrollment: Enrollment } | Denied;
+  | { ok: true; step: 'code' }
+  | { ok: true; step: 'verify' }
+  | { ok: true; step: 'enroll'; enrollment: Enrollment }
+  | Denied;
 
 type LoginInput = { email: unknown; password: unknown; ip: string };
+
+type LoginRow = {
+  status: (typeof accounts.$inferSelect)['status'];
+  totpEnabledAt: Date | null;
+  leftAt: Date | null;
+  householdStatus: (typeof households.$inferSelect)['status'] | null;
+  invite: Omit<TitularInviteFacts, 'mfaEnabled' | 'householdStatus'> | null;
+  now: Date;
+};
+
+/** Até onde a conta pode ir com os dois fatores certos. `null` = recusada como senha errada. */
+function loginTarget(user: LoginRow): 'session' | 'verify' | 'preparing' | null {
+  if (user.status !== 'active' || user.leftAt) return null;
+  if (user.householdStatus) return user.householdStatus === 'provisioning' ? 'preparing' : 'session';
+  if (!user.invite) return null;
+  const invite = titularInviteState(
+    { ...user.invite, mfaEnabled: user.totpEnabledAt !== null, householdStatus: null },
+    user.now,
+  );
+  if (invite.state === 'awaiting_household') return 'preparing';
+  return invite.state === 'awaiting_mfa' && user.now <= invite.deadline ? 'verify' : null;
+}
 
 async function checkPassword(db: AnyCentralDB, limiter: LoginRateLimiter, input: LoginInput) {
   const parsed = credentialsSchema.safeParse(input);
@@ -48,19 +84,32 @@ async function checkPassword(db: AnyCentralDB, limiter: LoginRateLimiter, input:
       passwordHash: accounts.passwordHash,
       sessionVersion: accounts.sessionVersion,
       status: accounts.status,
-      householdId: memberships.householdId,
+      leftAt: memberships.leftAt,
+      householdStatus: households.status,
+      invite: {
+        usedAt: invites.usedAt,
+        usedByAccountId: invites.usedByAccountId,
+        revokedAt: invites.revokedAt,
+        expiresAt: invites.expiresAt,
+        signupDeletedAt: invites.signupDeletedAt,
+      },
+      now: sql`clock_timestamp()`.mapWith(accounts.createdAt),
     })
     .from(accounts)
-    .leftJoin(memberships, and(eq(memberships.accountId, accounts.id), isNull(memberships.leftAt)))
+    // Sem filtro de `left_at`: quem já saiu de uma Família não é conta nova.
+    .leftJoin(memberships, eq(memberships.accountId, accounts.id))
+    .leftJoin(households, eq(households.id, memberships.householdId))
+    .leftJoin(invites, and(eq(invites.usedByAccountId, accounts.id), eq(invites.kind, 'titular')))
     .where(eq(accounts.email, email));
 
   // Sempre roda o argon2, mesmo sem usuário ou conta bloqueada, para dar mesma resposta e mesmo tempo (B6).
   const valid = await verifyPassword(user?.passwordHash ?? (await getDummyHash()), password);
-  if (!user || !valid || user.status !== 'active' || !user.householdId) {
+  const target = user ? loginTarget(user) : null;
+  if (!user || !valid || !target) {
     limiter.recordFailure(input.ip, email);
     return { ok: false, reason: 'invalid' } as const;
   }
-  return { ok: true, user, email } as const;
+  return { ok: true, user, email, target } as const;
 }
 
 /** 1ª etapa do login: confere a senha e diz o que vem depois. Não cria sessão. */
@@ -72,6 +121,7 @@ export async function beginLogin(
 ): Promise<BeginLoginResult> {
   const r = await checkPassword(db, limiter, input);
   if (!r.ok) return r;
+  if (r.target === 'verify') return { ok: true, step: 'verify' };
   if (r.user.totpEnabledAt) return { ok: true, step: 'code' };
   return { ok: true, step: 'enroll', enrollment: await startEnrollment(db, r.user, keys, true) };
 }
@@ -79,6 +129,7 @@ export async function beginLogin(
 /**
  * Login completo (o `authorize` do Auth.js): senha + 2º fator. Sem autenticador ativo, o código confirma o
  * autenticador pendente (cadastro). Erro de código conta como tentativa falha no limite de login.
+ * Conta sem Família pronta nunca recebe usuário aqui, e a que falta ligar o 2FA não o liga por este caminho.
  */
 export async function authenticate(
   db: AnyCentralDB,
@@ -88,6 +139,7 @@ export async function authenticate(
 ): Promise<AuthenticateResult> {
   const r = await checkPassword(db, limiter, input);
   if (!r.ok) return r;
+  if (r.target === 'verify') return { ok: false, reason: 'no_session', next: 'verify' };
   const code = codeSchema.safeParse(input.code);
   const passed =
     code.success &&
@@ -99,6 +151,7 @@ export async function authenticate(
     return { ok: false, reason: 'invalid' };
   }
   limiter.recordSuccess(r.email);
+  if (r.target === 'preparing') return { ok: false, reason: 'no_session', next: 'preparing' };
   const { id, name, email, sessionVersion } = r.user;
   return { ok: true, user: { id, name, email, sessionVersion } };
 }
