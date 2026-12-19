@@ -31,7 +31,7 @@ Leia antes de qualquer tarefa de domínio: `docs/SPEC.md` (regras e decisões) e
 - `pnpm check:migrations [base]` (compara `drizzle/` e `drizzle-central/` com o ponto em que a branch saiu da base (`git merge-base`), padrão `origin/dev`: migração existente editada/apagada, migração nova destrutiva sem `-- destrutiva-aprovada: EDU-NN`, ou abertura de permissão como `GRANT ... TO PUBLIC`, `SECURITY DEFINER` e `ALTER ROLE` fora da lista revisada pela Cibersecurity falha; roda no CI em todo PR)
 - `docker compose up -d --build` (db, migrate one-shot, app, worker, backup; caddy com `--profile vps`; só em máquina local ou instalação nova)
 - `STATE_DIR=<pasta> bash scripts/publicar.sh` (atualizar servidor no ar: build → migrate → só então troca app e worker)
-- `bash scripts/ci-ensaio-fase-0.sh` (publicação e ensaio da fase 0 em Docker real com dados inventados; só roda no GitHub Actions)
+- `bash scripts/ci-ensaio-fase-0.sh` (publicação com falha e ensaio da fase 1 em Docker real com dados inventados; só roda no GitHub Actions)
 - `docker compose exec backup backup.sh` · `docker compose exec backup restore.sh latest`
 - `bash scripts/compose-smoke.sh` (stack do zero → seed → 2 logins → PWA → worker → backup/restore; roda no CI)
 - `pnpm tsx scripts/generate-icons.tsx` (regera os PNGs do PWA em `public/icons/`)
