@@ -23,7 +23,7 @@ ele entra em `failed`. Se um gerador cair por inteiro, grava `ok: false` e `fail
 `ok` só depois do off-site quando `RCLONE_REMOTE` está definido; qualquer falha grava `error` (inclusive
 `RCLONE_REMOTE` com `BACKUP_AGE_RECIPIENT` ausente ou inválida: as cópias locais de todos os bancos são feitas, nada é
 enviado e o deploy para). Se a cópia de um banco falhar, os outros são copiados e enviados, mas o status é `error` e o
-deploy para; o log do `backup` diz qual falhou. Quando só o envio off-site falha, o deploy de produção avisa e segue, mas o status continua
+deploy para. Para saber qual falhou: no backup automático da noite, leia primeiro o registro do contêiner `backup` no servidor (`docker compose logs backup`), que já diz qual foi e não muda nada. O backup feito pelo deploy não deixa esse detalhe no registro do contêiner, e o registro do deploy no Actions (público) mostra só o total de falhas e o código de saída, sem nome de banco. Só nesse caso rode o backup à mão (`docker compose exec backup backup.sh`), e só com ordem do CEO: é um backup de verdade, grava, limpa cópias antigas e envia. A saída traz nome de banco: não cole em PR, issue nem no Actions. Quando só o envio off-site falha, o deploy de produção avisa e segue, mas o status continua
 `error`.
 
 `restore-drill.json`: `{"status":"ok"|"error","timestamp":<epoch>}`, só resultado e horário.
