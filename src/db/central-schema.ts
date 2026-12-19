@@ -251,10 +251,10 @@ export const centralMeta = pgTable('central_meta', {
 });
 
 /**
- * Auditoria de eventos de segurança da conta (EDU-82): troca de senha, 2FA, recuperação e logout global.
+ * Auditoria de eventos de segurança da conta (EDU-82): criação pelo convite, troca de senha, 2FA, recuperação e logout global.
  * Gravada na mesma transação central da mudança em `accounts`. `account_id` fica sem FK para não bloquear
- * a exclusão da conta (LGPD). `after` só guarda os marcadores fechados (`mfa`, `security`, `remaining`),
- * nunca senha, hash, segredo/código TOTP, código de recuperação, token ou e-mail.
+ * a exclusão da conta (LGPD). `after` só guarda os marcadores fechados (`mfa`, `security`, `signup`,
+ * `remaining`), nunca senha, hash, segredo/código TOTP, código de recuperação, token ou e-mail.
  */
 export const accountAudit = pgTable(
   'account_audit',

@@ -14,10 +14,11 @@ export const accountAuditAfterSchema = z.union([
   // Só pelo comando manual do docs/GUIA.md (Segurança); o app nunca grava este valor.
   z.object({ mfa: z.literal('reset_by_operator') }).strict(),
   z.object({ security: z.enum(['password_changed', 'logout_everywhere']) }).strict(),
+  z.object({ signup: z.literal('invite_accepted') }).strict(),
 ]);
 
 export type AccountAuditAfter = z.infer<typeof accountAuditAfterSchema>;
-export type AccountAuditAction = 'UPDATE';
+export type AccountAuditAction = 'INSERT' | 'UPDATE';
 
 /**
  * Grava um evento de segurança da conta em `account_audit` na mesma transação central da mudança em `accounts`.
