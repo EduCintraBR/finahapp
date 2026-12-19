@@ -58,7 +58,7 @@ cleanup() {
   [ -d "$VIVO" ] && (cd "$VIVO" && docker compose down -v --remove-orphans >/dev/null 2>&1)
   docker compose -p "$PD" down -v --remove-orphans >/dev/null 2>&1
   cd "$SRC" && git worktree prune >/dev/null 2>&1
-  rm -rf "$ROOT"
+  sudo rm -rf "$ROOT"
   exit "$rc"
 }
 trap cleanup EXIT
@@ -208,6 +208,14 @@ existe_banco() { [ "$(sql postgres "select count(*) from pg_database where datna
 contagem_tx() { sql finah "select count(*) from transactions"; }
 fecha_conn() { dcv exec -T db psql -X -q -U finah -d postgres -c "select pg_terminate_backend(pid) from pg_stat_activity where datname = 'finah' and query like 'select pg_sleep%'" >/dev/null 2>&1 || true; }
 
+# O passo de acesso dentro dos blocos 3 e 4 tem de ser, byte a byte, o texto que a Cibersecurity revisou (sha256 abaixo).
+ACESSO_SHA=f0dceb9238ca7c174e9aa09244e06150166db28e0a677d4c1eec856a86acb609
+extrai_acesso() { # $1 = bloco; imprime o texto entre "sh -s -- ... <<'EOS'" e "EOS"
+  awk '/docker compose exec -T db sh -s -- .*<<.EOS.$/ { dentro = 1; next } dentro && /^EOS$/ { exit } dentro { print }' "$BL/bloco-$1.sh"
+}
+for b in 3-subir 4-voltar-atras; do
+  [ "$(extrai_acesso "$b" | sha256sum | cut -d' ' -f1)" = "$ACESSO_SHA" ] && ok "bloco $b: o passo de acesso é o texto revisado" || nok "bloco $b: o passo de acesso mudou"
+done
 SV0="$(sql finah 'select max(session_version) from users')"
 TX0="$(contagem_tx)"
 
@@ -216,7 +224,7 @@ say "caso 3: dump truncado"
 TRUNC=finah-20200101-000000.dump
 dcv exec -T backup sh -c "head -c 4096 /backups/daily/$D14 >/backups/daily/$TRUNC && cp /backups/daily/${D14%.dump}.retrato /backups/daily/${TRUNC%.dump}.retrato"
 bloco 1-restaurar ARQ="$TRUNC"
-[ "$RC" != 0 ] && ok "bloco 1 recusou o dump truncado" || nok "bloco 1 aceitou o dump truncado"
+saida_tem 1-restaurar "NÃO OK" && ! saida_tem 1-restaurar "Bloco 1: OK" && ok "bloco 1 recusou o dump truncado" || nok "bloco 1 aceitou o dump truncado"
 if existe_banco finah_volta; then nok "caso 3: sobrou finah_volta"; else ok "caso 3: nenhuma cópia incompleta sobrou"; fi
 [ "$(contagem_tx)" = "$TX0" ] && ok "caso 3: banco em uso intacto" || nok "caso 3: banco em uso mudou"
 dcv exec -T backup sh -c "rm -f /backups/daily/$TRUNC /backups/daily/${TRUNC%.dump}.retrato"
@@ -224,7 +232,7 @@ dcv exec -T backup sh -c "rm -f /backups/daily/$TRUNC /backups/daily/${TRUNC%.du
 # ── caso 10: nomes e entradas inválidas ──
 say "caso 10: recusas"
 bloco 1-restaurar ARQ="../$D14"
-[ "$RC" != 0 ] && ok "bloco 1 recusou nome com .." || nok "bloco 1 aceitou nome com .."
+saida_tem 1-restaurar "NÃO OK" && ! saida_tem 1-restaurar "Bloco 1: OK" && ok "bloco 1 recusou nome com .." || nok "bloco 1 aceitou nome com .."
 bloco 2-trocar CONFIRMO=outro_nome
 [ "$RC" != 0 ] && ok "bloco 2 recusou CONFIRMO errado" || nok "bloco 2 aceitou CONFIRMO errado"
 for nome in finah finah_ensaio finah_restore hh_ensaio; do
@@ -245,6 +253,15 @@ bloco 1-restaurar ARQ="$D14"
 saida_tem 1-restaurar "Bloco 1: OK" && ok "bloco 1 restaurou e bateu com o retrato" || nok "bloco 1 não deu OK"
 sql finah_volta 'select 1' >/dev/null && ok "cópia finah_volta existe" || nok "sem finah_volta"
 
+say "bloco 2 sem o bloco 1b: recusa antes de parar qualquer serviço"
+bloco 2-trocar CONFIRMO=finah
+[ "$RC" != 0 ] && saida_tem 2-trocar "/backups/volta" && ok "bloco 2 recusou sem as cópias protegidas" || nok "bloco 2 não exigiu as cópias protegidas"
+no_ar && ok "app seguiu no ar" || nok "app caiu na recusa"
+
+bloco 1b-proteger-copias ARQ="$D14"
+saida_tem 1b-proteger-copias "PRONTO" && ok "bloco 1b: cópia da ordem protegida antes do backup, backup novo e cópia nova protegida" || nok "bloco 1b não deu PRONTO"
+dcv exec -T backup sh -c "[ -f /backups/volta/$D14 ] && [ -f /backups/volta/${D14%.dump}.retrato ]" && ok "a cópia da ordem e o retrato estão em /backups/volta" || nok "cópia da ordem ou retrato ausente em /backups/volta"
+
 say "caso 4: conexão aberta no banco em uso"
 (dcv exec -T db psql -X -q -U finah -d finah -c "select pg_sleep(600)" >/dev/null 2>&1 &) || true
 sleep 5
@@ -254,8 +271,6 @@ existe_banco finah_volta && ! existe_banco "finah_antes_volta_$(date +%Y%m%d%H%M
 fecha_conn
 no_ar && ok "serviços subiram de novo" || nok "serviços não voltaram depois da recusa"
 
-bloco 1b-proteger-copias ARQ="$D14"
-saida_tem 1b-proteger-copias "PRONTO" && ok "bloco 1b: backup novo e cópias protegidas" || nok "bloco 1b não deu PRONTO"
 novo_minuto
 bloco 2-trocar CONFIRMO=finah
 marca_minuto
@@ -280,16 +295,31 @@ como finah_app "$APP_PASS" finah "update public.users set name = name where fals
 bloco 5-backup-novo
 saida_tem 5-backup-novo "OK      backup\|AVISO" && ok "bloco 5: backup novo" || nok "bloco 5 sem OK"
 
-# ── caso 9: voltar atrás depois do bloco 3 completo ──
+# ── caso 9: voltar atrás depois do bloco 3 completo, com troca de senha no banco novo e o bloco 4 interrompido e repetido ──
 say "caso 9: bloco 4 depois do bloco 3 completo"
+# Uma pessoa troca a senha e sai de todos os aparelhos no banco novo (já no ar): a volta tem de levar isso.
+sql finah "update users set password_hash = password_hash || 'NNN', session_version = session_version + 5 where email = 'um@example.com'" >/dev/null
+SVN2="$(sql finah 'select max(session_version) from users')"
+# Simula o bloco 4 parando logo depois do passo de acesso: serviços parados, passo 'volta' feito, nomes ainda não trocados.
+dcv stop app worker backup >/dev/null 2>&1
+extrai_acesso 4-voltar-atras >"$ROOT/acesso.sh"
+dcv exec -T db sh -s -- finah "$VELHO1" volta <"$ROOT/acesso.sh" >"$LOGDIR/acesso-manual.txt" 2>&1 && ok "passo de acesso 'volta' feito (simulando a interrupção)" || nok "passo de acesso 'volta' falhou"
+rm -f "$ROOT/acesso.sh"
 novo_minuto
-bloco 4-voltar-atras VELHO="$VELHO1"
+bloco 4-voltar-atras VELHO="$VELHO1" MIG="$MIG"
 marca_minuto
-saida_tem 4-voltar-atras " 0 NÃO OK" && ok "bloco 4: 0 NÃO OK" || nok "bloco 4 com NÃO OK"
+saida_tem 4-voltar-atras " 0 NÃO OK" && ok "bloco 4 repetido depois da interrupção: 0 NÃO OK" || nok "bloco 4 repetido com NÃO OK"
 FALHOU1="$(sql postgres "select datname from pg_database where datname ~ '^finah_falhou_[0-9]{12}\$' order by 1 limit 1")"
 [ -n "$FALHOU1" ] && ! existe_banco "$VELHO1" && ok "o antigo voltou a ser o banco em uso; o que falhou ficou como $FALHOU1" || nok "nomes depois do bloco 4 não conferem"
+[ "$(sql finah "select count(*) from users where email = 'um@example.com' and password_hash like '%NNN'")" = 1 ] && ok "a senha trocada no banco novo foi levada ao antigo" || nok "a senha trocada voltou atrás"
+[ "$(sql finah 'select min(session_version) from users')" -gt "$SVN2" ] 2>/dev/null && ok "as sessões encerradas não reabrem (versão acima de $SVN2)" || nok "versão das sessões não ficou acima da do banco novo"
 if como finah_app "$APP_PASS" "${FALHOU1:-x}" 'select 1'; then nok "finah_app entrou no banco que falhou"; else ok "banco que falhou está fechado"; fi
-[ "$(como finah_app "$APP_PASS" finah 'select count(*) from public.users')" -ge 1 ] 2>/dev/null && ok "finah_app lê o banco antigo devolvido" || nok "finah_app não lê depois da volta"
+[ "$(como finah_app "$APP_PASS" finah 'select count(*) from public.users')" -ge 1 ] 2>/dev/null && ok "finah_app lê o banco antigo devolvido (sem migrate)" || nok "finah_app não lê depois da volta"
+como finah_app "$APP_PASS" finah "update public.users set name = name where false" >/dev/null && ok "finah_app escreve no banco devolvido" || nok "finah_app sem permissão de escrita depois da volta"
+[ "$(sql postgres "select count(*) from pg_database d, aclexplode(coalesce(d.datacl, acldefault('d', d.datdba))) a where d.datname in ('finah', '$FALHOU1') and a.grantee = 0 and a.privilege_type = 'CONNECT'")" = 0 ] && ok "PUBLIC sem CONNECT nos dois bancos" || nok "PUBLIC tem CONNECT"
+
+# Desfaz a troca de senha inventada para os casos seguintes partirem de credenciais iguais às dos dumps.
+sql finah "update users set password_hash = left(password_hash, length(password_hash) - 3) where email = 'um@example.com' and password_hash like '%NNN'" >/dev/null || nok "não consegui desfazer a senha inventada"
 
 # ── caso 2: cópia anterior à 0013 ──
 say "caso 2: cópia anterior à 0013 (partida da fase 0)"
@@ -312,7 +342,7 @@ bloco 3-subir ARQ="$D13" VELHO="$VELHO2" MIG="$MIG"
 say "caso 6: credencial diferente entre o guardado e a cópia"
 quieto "backup antes do caso 6" dcv exec -T backup backup.sh
 DX="$(ultimo_dump)"
-sql finah "update users set password_hash = password_hash || 'x' where email = 'um@example.com'" >/dev/null
+sql finah "update users set password_hash = password_hash || 'XXX' where email = 'um@example.com'" >/dev/null
 bloco 1-restaurar ARQ="$DX"
 bloco 1b-proteger-copias ARQ="$DX"
 novo_minuto
@@ -324,10 +354,10 @@ bloco 3-subir ARQ="$DX" VELHO="$VELHO3" MIG="$MIG"
 [ "$RC" != 0 ] && saida_tem 3-subir "DIFERENTES" && ok "bloco 3 parou na credencial diferente" || nok "bloco 3 não parou na credencial diferente"
 parados && ok "app e worker não subiram" || nok "app ou worker subiram com credencial diferente"
 novo_minuto
-bloco 4-voltar-atras VELHO="$VELHO3"
+bloco 4-voltar-atras VELHO="$VELHO3" MIG="$MIG"
 marca_minuto
 saida_tem 4-voltar-atras " 0 NÃO OK" && ok "bloco 4 devolveu o banco antigo" || nok "bloco 4 com NÃO OK depois do caso 6"
-[ "$(sql finah "select count(*) from users where password_hash like '%x' and email = 'um@example.com'")" = 1 ] && ok "a senha trocada voltou a valer só porque o banco antigo voltou" || nok "o banco em uso não é o antigo"
+[ "$(sql finah "select count(*) from users where password_hash like '%XXX' and email = 'um@example.com'")" = 1 ] && ok "a senha trocada voltou a valer só porque o banco antigo voltou" || nok "o banco em uso não é o antigo"
 
 # ── caso 5: migrate falha ──
 say "caso 5: migrate falha no bloco 3"
@@ -349,8 +379,10 @@ bloco 3-subir ARQ="$DY" VELHO="$VELHO4" MIG="$MIG"
 install -m 600 "$ROOT/env.certo" "$VIVO/.env"
 [ "$RC" != 0 ] && saida_tem 3-subir "migrate saiu com" && ok "bloco 3 parou no migrate" || nok "bloco 3 não parou no migrate"
 parados && ok "app e worker não subiram" || nok "app ou worker subiram com migrate falhando"
+# Usuário criado no banco novo depois da cópia, sem ele nunca ter subido: a volta tem de devolver o app mesmo assim.
+sql finah "insert into users (name, email, password_hash) values ('Pessoa Tres', 'tres@example.com', 'x')" >/dev/null && ok "usuário inventado criado depois da cópia" || nok "não consegui criar o usuário inventado"
 novo_minuto
-bloco 4-voltar-atras VELHO="$VELHO4"
+bloco 4-voltar-atras VELHO="$VELHO4" MIG="$MIG"
 marca_minuto
 saida_tem 4-voltar-atras " 0 NÃO OK" && ok "bloco 4 devolveu o banco antigo e o app lê" || nok "bloco 4 com NÃO OK depois do caso 5"
 [ "$(como finah_app "$APP_PASS" finah 'select count(*) from public.users')" -ge 1 ] 2>/dev/null && ok "finah_app lê depois da volta" || nok "finah_app não lê depois da volta"

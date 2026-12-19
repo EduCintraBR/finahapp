@@ -19,7 +19,7 @@ VELHO="${DB}_antes_volta_$(date +%Y%m%d%H%M)"
 existe() { [ "$(psql_db postgres "select count(*) from pg_database where datname = '$1'")" = 1 ]; }
 
 h="$(TZ=America/Sao_Paulo date +%H%M)"
-if { [ "$h" -ge 0 ] && [ "$h" -le 30 ]; } || { [ "$h" -ge 0245 ] && [ "$h" -le 0330 ]; }; then para "agora é $h: janela da geração diária (00h05) ou da cópia das 03h; espere"; fi
+if [ "$h" -ge 2230 ] || [ "$h" -le 30 ] || { [ "$h" -ge 0115 ] && [ "$h" -le 0330 ]; }; then para "agora é $h: janela da geração diária (00h05) ou da cópia das 03h; espere"; fi
 case "$NOVO $VELHO" in *finah_ensaio* | *finah_restore* | *hh_*) para "nome proibido" ;; esac
 for f in publicacao-pendente rollback-travado; do
   [ ! -e "$E/$f" ] && [ ! -L "$E/$f" ] || para "$f existe: não troque o banco (chame o DevOps)"
@@ -28,10 +28,27 @@ existe "$DB" || para "não achei o banco em uso"
 existe "$NOVO" || para "não achei $NOVO: rode o bloco 1 antes"
 existe "$VELHO" && para "já existe $VELHO"
 
+echo "== Conferindo as duas cópias protegidas em /backups/volta (o bloco 1b tem de ter rodado)"
+dc exec -T backup sh -c '
+  n=0
+  for f in /backups/volta/finah-*.dump; do
+    [ -f "$f" ] || continue
+    [ -f "${f%.dump}.retrato" ] || exit 3
+    pg_restore --list "$f" >/dev/null 2>&1 || exit 4
+    n=$((n + 1))
+  done
+  [ "$n" -ge 2 ]' || para "não achei as duas cópias (com .retrato, abrindo) em /backups/volta: rode o bloco 1b antes; nada mudou"
+
 echo "== Parando app, worker e backup (o app fica fora do ar até o bloco 3)"
 dc stop app worker backup >/dev/null
-em_pe="$(dc ps --format '{{.Service}}|{{.State}}' | grep -E '^(app|worker|backup)\|running' || true)"
-[ -z "$em_pe" ] || { sobe; para "algum serviço não parou ($em_pe); nada foi renomeado"; }
+parados() {
+  local ps s
+  ps="$(dc ps -a --format '{{.Service}}|{{.State}}')" || return 1
+  for s in app worker backup; do
+    printf '%s\n' "$ps" | grep -qx "$s|exited" || return 1
+  done
+}
+parados || { sobe; para "não consegui confirmar que app, worker e backup pararam; nada foi renomeado"; }
 
 echo "== Conferindo zero conexões nos dois bancos"
 n=1
@@ -42,23 +59,21 @@ for i in $(seq 1 20); do
 done
 [ "$n" = 0 ] || { sobe; para "ainda há conexões abertas ($n); nada foi renomeado"; }
 
-echo "== Renomeando"
-if ! psql_db postgres "alter database \"$DB\" rename to \"$VELHO\"" >/dev/null; then
+echo "== Renomeando (uma transação só: ou troca tudo, ou nada)"
+# Os nomes e o fechamento do acesso vão juntos. O resultado é decidido pelos nomes LIDOS depois, não pelo código de saída
+# (o timeout pode cortar a resposta com a troca já feita).
+psql_db postgres "begin; alter database \"$DB\" rename to \"$VELHO\"; alter database \"$NOVO\" rename to \"$DB\"; revoke connect on database \"$VELHO\" from public, finah_app, finah_provisioner; commit;" >/dev/null || true
+if existe "$DB" && existe "$VELHO" && ! existe "$NOVO"; then
+  :
+elif existe "$DB" && existe "$NOVO" && ! existe "$VELHO"; then
   sobe
-  para "não consegui renomear o banco em uso; nada mudou"
+  para "a troca não aconteceu (nada mudou: o banco em uso segue com o nome de sempre)"
+else
+  para "não consegui ler os nomes depois da troca. App, worker e backup seguem parados. Chame o DevOps agora, antes de qualquer outro comando (banco antigo: $VELHO)"
 fi
-if ! psql_db postgres "alter database \"$NOVO\" rename to \"$DB\"" >/dev/null; then
-  if psql_db postgres "alter database \"$VELHO\" rename to \"$DB\"" >/dev/null; then
-    sobe
-    para "a segunda troca falhou; DESFIZ a primeira: o banco em uso voltou ao nome de sempre"
-  fi
-  para "AS DUAS TROCAS FALHARAM e não consegui desfazer. App, worker e backup seguem parados. Chame o DevOps agora; o banco antigo está como $VELHO"
-fi
-
-existe "$DB" && existe "$VELHO" && ! existe "$NOVO" || para "os nomes não ficaram como esperado; chame o DevOps antes de qualquer outro comando"
-# O acesso acompanha o banco, não o nome: o guardado fecha para todos (só o superusuário entra).
-psql_db postgres "revoke connect on database \"$VELHO\" from public, finah_app, finah_provisioner" >/dev/null ||
-  para "NÃO consegui fechar o acesso ao banco guardado $VELHO. App, worker e backup seguem parados. Chame o DevOps antes do bloco 3"
+# Acesso do guardado: ninguém além do superusuário (nem papel do app, nem PUBLIC). Leitura que falha = NÃO OK.
+fechado="$(psql_db postgres "select (not has_database_privilege('finah_app', '$VELHO', 'connect')) and (not has_database_privilege('finah_provisioner', '$VELHO', 'connect')) and not exists (select 1 from pg_database d, aclexplode(coalesce(d.datacl, acldefault('d', d.datdba))) a where d.datname = '$VELHO' and a.grantee = 0 and a.privilege_type = 'CONNECT')")"
+[ "$fechado" = t ] || para "NÃO consegui confirmar o acesso fechado ao banco guardado $VELHO. App, worker e backup seguem parados. Chame o DevOps antes do bloco 3"
 echo "OK      acesso ao banco guardado fechado"
 echo "TROCOU. O banco antigo ficou guardado como: $VELHO (anote este nome; NÃO apague)."
 echo "App, worker e backup seguem PARADOS. Próximo: bloco 3 (migrate, conferências e subir)."

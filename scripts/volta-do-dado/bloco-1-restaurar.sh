@@ -24,6 +24,7 @@ novo="${db}_volta"
   fail "já existe o banco $novo; não mexi nele (decida com o CEO)"
 # Espaço: o dobro do banco em uso + 1 GB de folga (a mesma conta do ensaio mensal).
 bytes="$(psql -X -tAq -d postgres -c "select pg_database_size('$db')")"
+case "$bytes" in '' | *[!0-9]*) fail "não consegui medir o banco em uso" ;; esac
 need=$((bytes / 524288 + 1024))
 free=$(($(df -Pk /backups | awk 'NR == 2 { print $4 }') / 1024))
 [ "$free" -ge "$need" ] || fail "sem espaço: livre ${free} MB, preciso de ${need} MB"

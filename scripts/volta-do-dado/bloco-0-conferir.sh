@@ -20,7 +20,7 @@ dc ps -a >/dev/null || para "o docker compose não respondeu"
 
 titulo "1. Hora"
 h="$(TZ=America/Sao_Paulo date +%H%M)"
-if { [ "$h" -ge 0 ] && [ "$h" -le 30 ]; } || { [ "$h" -ge 0245 ] && [ "$h" -le 0330 ]; }; then ruim "agora é $h (Brasília): janela da geração diária (00h05) ou da cópia das 03h, espere"; else bom "fora das janelas de 00h05 e 03h ($h)"; fi
+if [ "$h" -ge 2230 ] || [ "$h" -le 30 ] || { [ "$h" -ge 0115 ] && [ "$h" -le 0330 ]; }; then ruim "agora é $h (Brasília): janela da geração diária (00h05) ou da cópia das 03h, espere"; else bom "fora das janelas de 00h05 e 03h (22h30 a 00h30 e 01h15 a 03h30) ($h)"; fi
 
 titulo "2. Estado do deploy"
 for f in publicacao-pendente rollback-travado; do
@@ -51,13 +51,15 @@ dc exec -T backup sh -c 'cd /backups/daily && for f in $(ls -1t finah-*.dump | h
 titulo "6. Espaço (cabem dois bancos?)"
 bytes="$(psql_db postgres "select pg_database_size('$DB')")"
 livre="$(dc exec -T db sh -c 'df -Pk /var/lib/postgresql/data | tail -n 1 | tr -s " " | cut -d" " -f4')"
-case "$bytes$livre" in
-  '' | *[!0-9]*) ruim "não consegui medir o banco ou o disco" ;;
-  *)
+case "$bytes" in '' | *[!0-9]*) bytes="" ;; esac
+case "$livre" in '' | *[!0-9]*) livre="" ;; esac
+case "${bytes:+a}${livre:+b}" in
+  ab)
     precisa=$((bytes / 524288 + 1024))
     livre_mb=$((livre / 1024))
     [ "$livre_mb" -ge "$precisa" ] && bom "disco: livre ${livre_mb} MB, preciso de ${precisa} MB" || ruim "disco: livre ${livre_mb} MB, preciso de ${precisa} MB"
     ;;
+  *) ruim "não consegui medir o banco ou o disco" ;;
 esac
 
 titulo "7. Sobras de uma volta anterior (só nomes)"
