@@ -1,0 +1,31 @@
+name: Ensaio da volta do dado (dados inventados)
+
+# Docker real, sem segredo, sem servidor e sem artefato: scripts/ci-ensaio-volta-do-dado.sh.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/ensaio-volta-do-dado.yml
+      - scripts/ci-ensaio-volta-do-dado.sh
+      - scripts/volta-do-dado/**
+      - docker/backup/**
+      - docker-compose.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ensaio-volta-do-dado-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ensaio:
+    name: ensaio da volta do dado
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # o script usa commits de referência
+      - run: docker compose version
+      - run: bash scripts/ci-ensaio-volta-do-dado.sh
