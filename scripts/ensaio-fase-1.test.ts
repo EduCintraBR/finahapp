@@ -391,6 +391,7 @@ let T: string;
 let BIN: string;
 let WORK: string;
 const dirs = () => ({ prod: join(T, 'prod'), mid: join(T, 'meio'), novo: join(T, 'fase1') });
+const copiaDiaria = () => join(dirs().prod, 'backups', 'daily', 'finah-20261211-030000.dump');
 
 beforeEach(() => {
   T = mkdtempSync(join(tmpdir(), 'finah-ensaio-f1-test-'));
@@ -409,7 +410,7 @@ beforeEach(() => {
     mkdirSync(join(d, 'docker', 'backup'), { recursive: true });
     writeFileSync(join(d, 'docker', 'backup', 'Dockerfile'), 'FROM postgres:16-alpine\n');
   }
-  writeFileSync(join(prod, 'backups', 'daily', 'finah-20261211-030000.dump'), 'PGDMP-fake');
+  writeFileSync(copiaDiaria(), 'PGDMP-fake');
   writeFileSync(join(mid, 'drizzle-central', '0000.sql'), 'CREATE TABLE central_meta (key text);\n');
   writeFileSync(
     join(novo, 'drizzle-central', '0003.sql'),
@@ -446,9 +447,10 @@ type Opts = {
   args?: string[];
   env?: Record<string, string>;
   script?: string;
+  semDump?: boolean;
 };
 
-function run({ cfg = {}, args = [], env = {}, script = SCRIPT }: Opts = {}) {
+function run({ cfg = {}, args = [], env = {}, script = SCRIPT, semDump = false }: Opts = {}) {
   const { prod, mid, novo } = dirs();
   writeFileSync(join(BIN, 'cfg.json'), JSON.stringify(cfg));
   const res = spawnSync(
@@ -457,6 +459,7 @@ function run({ cfg = {}, args = [], env = {}, script = SCRIPT }: Opts = {}) {
       script,
       ...['--prod-dir', prod, '--mid-dir', mid, '--new-dir', novo],
       ...['--work-dir', WORK, '--nginx-conf', join(T, 'nginx.conf')],
+      ...(semDump ? [] : ['--dump', copiaDiaria()]),
       ...args,
     ],
     {
@@ -611,6 +614,33 @@ describe('travas (param antes de criar qualquer coisa)', () => {
   it('recusa sem dump de origem', () => {
     rmSync(join(dirs().prod, 'backups'), { recursive: true });
     recusa({}, 'dump de origem');
+  });
+
+  it('recusa sem --dump, mesmo com cópia em backups/daily', () => {
+    expect(existsSync(copiaDiaria())).toBe(true);
+    recusa({ semDump: true }, 'informe --dump <arquivo>');
+  });
+
+  it('recusa sem --dump, mesmo com DUMP_FILE na sessão apontando para uma cópia que existe', () => {
+    expect(existsSync(copiaDiaria())).toBe(true);
+    recusa({ semDump: true, env: { DUMP_FILE: copiaDiaria() } }, 'informe --dump <arquivo>');
+  });
+
+  it('usa a cópia indicada em --dump, não a de backups/daily', () => {
+    const indicada = join(T, 'copia-indicada.dump');
+    writeFileSync(indicada, 'PGDMP-indicada');
+    // A cópia de trabalho some na limpeza; este cp guarda o que o script copiou.
+    const cp = spawnSync('bash', ['-c', 'command -v cp'], { encoding: 'utf8' }).stdout.trim();
+    writeFileSync(
+      join(BIN, 'cp'),
+      `#!/usr/bin/env bash\n${cp} "$@" || exit 1\ncase "\${!#}" in */origem.dump) ${cp} "\${!#}" '${join(T, 'usada')}' ;; esac\n`,
+    );
+    chmodSync(join(BIN, 'cp'), 0o755);
+    // A porta aberta para o ensaio logo depois da cópia, antes de subir qualquer coisa.
+    const r = run({ cfg: { openPort: true }, args: ['--dump', indicada] });
+    expect(r.code).toBe(1);
+    expect(readFileSync(join(T, 'usada'), 'utf8')).toBe('PGDMP-indicada');
+    expect(readFileSync(indicada, 'utf8')).toBe('PGDMP-indicada');
   });
 });
 

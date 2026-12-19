@@ -7,13 +7,13 @@
 
 **Situação: RASCUNHO (`EDU-89`).** O ensaio na CI usa dados inventados (ver "Ensaio na CI") e não substitui o ensaio numa cópia real: este ainda não foi feito. O passo 4g não se aplica enquanto o código publicado não criar Famílias.
 
-A fase 1 passa o login das contas para um banco central (`finah_central`). Este documento descreve o ensaio numa cópia isolada do último dump de produção, a ordem da janela de publicação e o plano de volta para a fase 0.
+A fase 1 passa o login das contas para um banco central (`finah_central`). Este documento descreve o ensaio numa cópia isolada de um dump de produção, indicado por quem roda, a ordem da janela de publicação e o plano de volta para a fase 0.
 
 ## Pré-requisitos antes do ensaio
 
 1. Fase 0 publicada em produção e estável.
 2. PRs da fase 1 revisados (Arquiteto, Cibersecurity, QA), com CI verde.
-3. Backup diário recente na VPS (`/opt/finah/backups/daily/finah-*.dump`).
+3. Backup diário recente na VPS (`/opt/finah/backups/daily/finah-*.dump`), escolhido por você e informado em `--dump`. Serve só a cópia do banco único da produção na fase 0, nunca a do banco central nem a de uma Família com banco próprio: o script não confere a origem do arquivo. Confira também a data antes de rodar.
 4. Duas cópias do código em pastas separadas, **nunca** dentro de `/opt/finah`, num diretório só do `root` (`mkdir -m 700 /root/finah-ensaio`; não use `/tmp`, onde outro usuário pode trocar arquivos):
    - **meio** (ex.: `/root/finah-ensaio/meio`): tudo o que é publicado antes da `EDU-82`, com a `EDU-81` e sem a migração que fecha a cópia das contas.
    - Cada pasta é um clone limpo, do dono `root`, sem escrita para grupo ou outros, sem alteração local e com commit identificável. O script recusa (código `2`) pasta que não cumpra isso. Ele mostra o commit de `meio` e `fase1`: **a janela só publica esse mesmo conteúdo**. Mudou algo: novo ensaio. Conferir na janela, em cada publicação, com `git diff --quiet <commit ensaiado> <commit na main>`: saída diferente de 0 = novo ensaio (o merge muda o commit, não o conteúdo).
@@ -31,14 +31,16 @@ O ensaio é executado pelo operador como `root` na VPS, em projeto Compose separ
 sudo bash /root/finah-ensaio/fase1/scripts/ensaio-fase-1.sh \
   --prod-dir /opt/finah \
   --mid-dir /root/finah-ensaio/meio \
-  --new-dir /root/finah-ensaio/fase1
+  --new-dir /root/finah-ensaio/fase1 \
+  --dump /opt/finah/backups/daily/<arquivo>.dump
 ```
+
+`--dump <arquivo>` é obrigatório: o script nunca escolhe o dump sozinho e, sem essa opção, para antes de criar qualquer coisa. O arquivo é somente leitura; o ensaio usa uma cópia dele na pasta temporária.
 
 **O ensaio publica como o deploy (`EDU-151`).** Depois do retrato da fase 0, as duas publicações e a volta automática rodam o `publicar.sh` e o `deploy-guard.sh` do próprio código ensaiado (`meio` na publicação 1, `fase1` na 2), numa pasta que faz o papel de `/opt/finah`: o `migrate` roda primeiro, com a versão anterior no ar, e `app` e `worker` só são trocados se ele der certo. A volta não roda o `migrate`. Nada desses dois scripts é copiado para o ensaio. O agendamento do backup fica desligado no ensaio.
 
 Opções úteis:
 
-- `--dump <arquivo>`: usa um dump específico (somente leitura; o script trabalha numa cópia).
 - `--old-image <img:tag>`: imagem da fase 0 (padrão: `finah:local`).
 - `--old-backup-image <img:tag>`: imagem do backup da fase 0 (padrão: `finah-backup:local`). O ensaio só lê: cria a etiqueta `<projeto>-backup:fase0` e constrói `<projeto>-backup:new` de `--new-dir`, porque o Compose fixa o nome `finah-backup:local`, que é o da produção.
 - `--mid-image` e `--new-image <img:tag>`: imagens já construídas. A etiqueta começa com `<projeto>-`. Sem elas o script constrói `<projeto>-app:mid` e `<projeto>-app:new` e recusa rodar se já existirem (sobra de execução morta: `docker rmi`).
@@ -57,7 +59,7 @@ Antes de criar qualquer pasta, volume ou contêiner, o script sai com código `2
 - as pastas `--mid-dir` e `--new-dir` não forem clones limpos do `root` (ver os pré-requisitos);
 - a pasta `docker/backup` for diferente entre `--mid-dir` e `--new-dir`;
 - faltar o diário de migrações (`drizzle/meta/_journal.json`) numa das três versões de código;
-- não houver dump de origem.
+- `--dump` faltar, ou o arquivo indicado não existir ou não puder ser lido.
 
 Depois, antes de subir cada etapa, confere o Compose renderizado: projeto, lista de serviços, volumes e redes do próprio projeto, pastas montadas só dentro do ensaio, portas só em `127.0.0.1`, sem `pid`/`ipc` do servidor, `devices`, `cap_add` nem volume com pasta do servidor (`driver_opts`), `RCLONE_REMOTE` vazio e o `backfill` só no perfil `backfill`. Falhou: código `1`, sem subir nada. O Compose roda sempre com ambiente limpo (`env -i`).
 

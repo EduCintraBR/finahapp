@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Ensaio da fase 1 (EDU-89) numa cópia do último dump em projeto Compose separado.
+# Ensaio da fase 1 (EDU-89) numa cópia do dump indicado em --dump, em projeto Compose separado.
 # Guia: docs/ENSAIO-FASE-1.md. Nunca toca na produção.
 #
 # Passos: 0 travas · 1 retrato na fase 0 · 2 trava da migração que fecha a cópia · 3 cópia das contas e
@@ -21,7 +21,7 @@ umask 077
 PROD_DIR="${PROD_DIR:-/opt/finah}"
 MID_DIR="${MID_DIR:-}"
 NEW_DIR="${NEW_DIR:-}"
-DUMP_FILE="${DUMP_FILE:-}"
+DUMP_FILE="" # só por --dump: uma variável esquecida na sessão indicaria uma cópia antiga sem avisar
 OLD_IMAGE="${OLD_IMAGE:-finah:local}"
 MID_IMAGE="${MID_IMAGE:-}"
 NEW_IMAGE="${NEW_IMAGE:-}"
@@ -36,12 +36,12 @@ WAIT_SLEEP="${WAIT_SLEEP:-2}"
 
 usage() {
   cat <<'EOF'
-Uso: sudo bash scripts/ensaio-fase-1.sh --mid-dir <pasta-edu-81> --new-dir <pasta-fase-1> [opções]
+Uso: sudo bash scripts/ensaio-fase-1.sh --mid-dir <pasta-edu-81> --new-dir <pasta-fase-1> --dump <arquivo> [opções]
 
   --prod-dir <dir>       Código/Compose da fase 0, somente leitura (padrão: /opt/finah)
   --mid-dir <dir>        Código até a EDU-81, sem o login pelo central (obrigatório)
   --new-dir <dir>        Código da fase 1 (obrigatório)
-  --dump <arquivo>       Dump de origem, somente leitura (padrão: último .dump em <prod-dir>/backups/daily)
+  --dump <arquivo>       Dump de origem, somente leitura (obrigatório: o script nunca escolhe sozinho)
   --old-image <img:tag>  Imagem da fase 0 (padrão: finah:local)
   --mid-image <img:tag>  Imagem pronta da EDU-81 (começa com <projeto>-; se vazia, constrói de --mid-dir)
   --new-image <img:tag>  Imagem pronta da fase 1 (começa com <projeto>-; se vazia, constrói de --new-dir)
@@ -231,10 +231,9 @@ guard_not_production() {
     done
   done
 
-  if [ -z "$DUMP_FILE" ]; then
-    DUMP_FILE="$(ls -1t "$PROD_DIR/backups/daily"/finah-*.dump 2>/dev/null | head -n 1 || true)"
-  fi
-  [ -n "$DUMP_FILE" ] && [ -f "$DUMP_FILE" ] && [ -r "$DUMP_FILE" ] || block "dump de origem não encontrado ou ilegível"
+  # Sem padrão: escolher sozinho usaria uma cópia antiga sem avisar.
+  [ -n "$DUMP_FILE" ] || block "informe --dump <arquivo> com a cópia a ensaiar; o script não escolhe sozinho"
+  [ -f "$DUMP_FILE" ] && [ -r "$DUMP_FILE" ] || block "dump de origem não encontrado ou ilegível"
 }
 
 guard_not_production
