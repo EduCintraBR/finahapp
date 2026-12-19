@@ -1,5 +1,6 @@
 import { householdStatus } from '@/db/central-schema';
 import { totpCode, totpStep } from '@/server/auth/totp';
+import { newInviteToken } from '@/server/titular-invites';
 import {
   abrirPagina,
   type CasoAcao,
@@ -71,6 +72,29 @@ const entrar: CasoAcao = {
   mudaNoCentral: ['accounts'],
 };
 
+const convite = newInviteToken();
+const aceitarConvite: CasoAcao = {
+  acao: 'src/app/convite/actions.ts#acceptInviteAction',
+  preparo: ({ comoSuper }) =>
+    comoSuper('central', async (sql) => {
+      await sql`
+        INSERT INTO invites (token_hash, kind, expires_at)
+        VALUES (${convite.tokenHash}, 'titular', now() + interval '7 days')
+      `;
+    }),
+  formulario: () =>
+    formularioCom({
+      token: convite.token,
+      name: 'Titular Novo',
+      email: 'titular-novo@exemplo.test',
+      password: 'quatro tijolos azuis',
+      passwordRepeat: 'quatro tijolos azuis',
+    }),
+  semId: 'a conta nasce do convite, sem Família',
+  muda: [],
+  mudaNoCentral: ['account_audit', 'accounts', 'invites'],
+};
+
 export const ACOES_DE_SEGURANCA: CasoAcao[] = [
   trocarSenha,
   {
@@ -93,6 +117,7 @@ export const ACOES_DE_SEGURANCA: CasoAcao[] = [
     muda: [],
   },
   entrar,
+  aceitarConvite,
 ];
 
 // ─────────── o que só B sabe não serve para A ───────────
