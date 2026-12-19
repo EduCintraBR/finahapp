@@ -55,9 +55,10 @@ services:
   # migrate de drizzle-central/ como finah_provisioner. O app e o worker leem o central (CENTRAL_DATABASE_URL).
   # Por último, o migrate das Famílias (dist/households.mjs, EDU-86a): `prepare` devolve CONNECT e donos ao
   # finah_provisioner em cada Família como superusuário, sem exigir todas as tabelas (Família restaurada de dump
-  # antigo, EDU-136); `migrate` aplica drizzle/ como finah_provisioner (nunca superusuário) gravando schema_version;
-  # `grants` reaplica e confere fechado os GRANTs como superusuário (cada passo em subshell com só a credencial que
-  # precisa). Uma Família que falha não para as outras; no fim o migrate sai com erro e a publicação para.
+  # antigo, EDU-136); `migrate` aplica drizzle/ como finah_provisioner (nunca superusuário);
+  # `grants` reaplica e confere fechado os GRANTs como superusuário e só então grava schema_version (cada passo em
+  # subshell com só a credencial que precisa). Uma Família que falha não para as outras; no fim o migrate sai com
+  # erro e a publicação para.
   # Imagem anterior sem o passo `prepare` responde 64 (passo inválido): segue sem ele.
   # Os checks `-f dist/roles.mjs`, `-f dist/central.mjs` e `-f dist/households.mjs` preservam o rollback rápido só de imagem (`finah:previous`).
   migrate:

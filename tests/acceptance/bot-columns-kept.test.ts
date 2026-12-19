@@ -1,7 +1,7 @@
 /**
- * EDU-19 (T3a, migração em duas fases): o schema.ts não conhece mais a tabela, os tipos e as duas colunas do bot
- * do Telegram, mas nada sai do banco. A versão anterior do app ainda lê e grava essas colunas, e a remoção
- * no banco é uma migração nova da EDU-39 (T3b). Dados fictícios.
+ * EDU-39 (T3b, 2ª fase): a migração 0013 tira do banco a tabela, os tipos e as duas colunas do bot do Telegram,
+ * que o código deixou de usar na EDU-19 (T3a). O nome do arquivo é da 1ª fase. `categories.bot_aliases` fica: a
+ * importação de extrato usa. Dados fictícios.
  */
 import type { PGlite } from '@electric-sql/pglite';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -50,13 +50,12 @@ beforeEach(async () => {
   ctx = { db, userId, householdId: TEST_HOUSEHOLD_ID, today: '2026-10-17' };
 });
 
-describe('depois de migrar, o banco continua com tudo do bot (só a EDU-39 apaga)', () => {
-  it('tabela, tipos e as duas colunas existem; categories.bot_aliases também', async () => {
-    expect(await q(`select to_regclass('public.bot_messages')::text as t`)).toEqual([{ t: 'bot_messages' }]);
-    const types = await q<{ typname: string }>(
-      `select typname from pg_type where typname in ('bot_message_type', 'bot_message_status') order by typname`,
-    );
-    expect(types.map((t) => t.typname)).toEqual(['bot_message_status', 'bot_message_type']);
+describe('depois de migrar, o bot saiu do banco (EDU-39)', () => {
+  it('a tabela, os dois tipos e as duas colunas sumiram; categories.bot_aliases e a origem BOT ficam', async () => {
+    expect(await q(`select to_regclass('public.bot_messages')::text as t`)).toEqual([{ t: null }]);
+    expect(
+      await q(`select typname from pg_type where typname in ('bot_message_type', 'bot_message_status')`),
+    ).toEqual([]);
     const columns = await q<{ c: string }>(
       `select table_name || '.' || column_name as c from information_schema.columns
        where table_schema = 'public'
@@ -64,40 +63,29 @@ describe('depois de migrar, o banco continua com tudo do bot (só a EDU-39 apaga
                                            ('categories', 'bot_aliases'))
        order by 1`,
     );
-    expect(columns.map((r) => r.c)).toEqual([
-      'categories.bot_aliases',
-      'credit_cards.bot_aliases',
-      'users.telegram_user_id',
-    ]);
+    expect(columns.map((r) => r.c)).toEqual(['categories.bot_aliases']);
+    expect(
+      await q(`select 1 as ok from pg_enum e join pg_type t on t.oid = e.enumtypid
+               where t.typname = 'entry_source' and e.enumlabel = 'BOT'`),
+    ).toEqual([{ ok: 1 }]);
   });
 });
 
-describe('cartão sem a coluna do bot no código', () => {
-  it('criar usa o valor padrão do banco; carregar e listar funcionam', async () => {
+describe('cartão e usuário sem as colunas do bot', () => {
+  it('criar, carregar, listar e editar cartão funcionam', async () => {
     const { id } = await createCard(ctx, cardInput());
-    expect(await q(`select bot_aliases from credit_cards where id = $1`, [id])).toEqual([
-      { bot_aliases: [] },
-    ]);
     const card = await db.transaction((tx) => loadCard(tx, id));
-    expect(card).not.toHaveProperty('botAliases');
     expect(card.name).toBe('Cartão Teste');
     const summaries = await listCardSummaries(db, ctx.today);
     expect(summaries.map((s) => s.card.name)).toContain('Cartão Teste');
-  });
-
-  it('editar não apaga o que a versão anterior gravou na coluna do bot', async () => {
-    const { id } = await createCard(ctx, cardInput());
-    await q(`update credit_cards set bot_aliases = '{roxinho}' where id = $1`, [id]);
     await updateCard(ctx, id, cardInput({ name: 'Cartão Editado', limitTotal: 400_000 }));
-    expect(
-      await q(`select name, limit_total_cents::int as l, bot_aliases from credit_cards where id = $1`, [id]),
-    ).toEqual([{ name: 'Cartão Editado', l: 400_000, bot_aliases: ['roxinho'] }]);
+    expect(await q(`select name, limit_total_cents::int as l from credit_cards where id = $1`, [id])).toEqual(
+      [{ name: 'Cartão Editado', l: 400_000 }],
+    );
   });
 
-  it('usuário com o identificador antigo preenchido continua carregando', async () => {
-    await q(`update users set telegram_user_id = 123 where id = $1`, [ctx.userId]);
+  it('usuário continua carregando', async () => {
     const [user] = await db.query.users.findMany({ where: (u, { eq }) => eq(u.id, ctx.userId) });
-    expect(user).toBeDefined();
-    expect(user).not.toHaveProperty('telegramUserId');
+    expect(user?.id).toBe(ctx.userId);
   });
 });

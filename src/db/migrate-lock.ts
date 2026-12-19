@@ -1,7 +1,7 @@
 /**
  * Trava global dos passos que aplicam `drizzle/` (E4): `pg_try_advisory_lock` de sessão no banco central.
- * Usada pelo migrate das Famílias (`migrate` e `grants`) e pelo passo antigo `dist/migrate.mjs`, para duas
- * publicações em paralelo nunca aplicarem migrações no mesmo banco ao mesmo tempo.
+ * Usada pelo migrate das Famílias (`prepare`, `migrate` e `grants`) e pelo passo antigo `dist/migrate.mjs`, para
+ * duas publicações em paralelo nunca aplicarem migrações no mesmo banco ao mesmo tempo.
  * Trava de sessão vale por banco: todos os passos travam no central.
  */
 import postgres from 'postgres';
