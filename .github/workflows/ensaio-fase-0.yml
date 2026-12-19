@@ -10,6 +10,7 @@ on:
       - scripts/ensaio-fase-0.sh
       - scripts/publicar.sh
       - scripts/deploy-guard.sh
+      - docker/backup/**
       - docker-compose.yml
       - Dockerfile
       - src/db/**

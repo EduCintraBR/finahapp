@@ -4,6 +4,37 @@ Este documento descreve o ensaio obrigatório da fase 0 (`EDU-79`) numa cópia i
 
 A fase 0 não altera nenhuma tela: ela cria os papéis `finah_app`, `finah_provisioner` e `finah_admin` (`EDU-76`), passa `app` e `worker` para `finah_app` e `migrate` para `finah_provisioner` (`EDU-77`), e bloqueia `db:seed` em produção (`EDU-78`).
 
+## De onde o ensaio parte
+
+O ensaio aceita duas versões atuais e descobre sozinho qual é, pelo estado real, logo depois do passo 1:
+
+| Partida           | Papéis no banco | `app` e `worker`             | Conexões abertas |
+| ----------------- | --------------- | ---------------------------- | ---------------- |
+| `antes-da-fase-0` | nenhum          | superusuário                 | superusuário     |
+| `fase-0`          | os 3            | `finah_app`, sem outra chave | só `finah_app`   |
+
+Os sinais têm de concordar. Qualquer outra combinação é estado misto ou desconhecido e o ensaio **reprova** na hora (`partida: estado misto ou desconhecido`). Não há opção nem variável para escolher a partida. A saída mostra a encontrada, por exemplo `partida: fase-0 (papeis=3 app=finah_app worker=finah_app conexoes=finah_app)`. Vale para a produção com ou sem a migração 0013 já aplicada.
+
+Partindo da fase 0, nada é pulado; o que muda é a prova:
+
+- logo depois do passo 1, o ensaio tira um retrato de quem existe no banco e do que cada um pode (atributos e membros dos papéis, donos, permissões e permissões padrão, por nome) e o compara depois de cada falha, de cada volta e da reaplicação. Só saem da comparação a tabela `bot_messages` e os seus dois tipos, apagados pela migração 0013;
+- a volta para a versão atual não é recusada, então ela acontece de verdade, e depois a publicação é refeita (etapa 2).
+
+Dois limites desta partida:
+
+- A cópia do banco é feita e restaurada **sem donos nem permissões**: quem os põe na cópia é o código da versão atual, não o servidor. Uma permissão mudada à mão em produção não aparece no ensaio.
+- A recusa da volta ao superusuário não é exercitada, porque a versão atual já não o usa. Ela só é provada na rodada `antes-da-fase-0` da CI, que por isso não pode ser retirada.
+
+**Marca de texto.** O `scripts/ensaio-fase-0.sh` traz, perto do topo, na variável `MARCA_PARTIDAS`, este texto exato:
+
+```text
+ensaio-fase-0: partidas aceitas = antes-da-fase-0, fase-0; conhece a migracao 0013
+```
+
+Antes de rodar, `grep -F` por ele mostra se a cópia do script é nova o bastante. A marca só evita usar um script velho; a prova é a CI. Não mude o texto sem avisar quem opera o roteiro de publicação.
+
+**CI.** O `scripts/ci-ensaio-fase-0.sh` roda o ensaio inteiro duas vezes, uma de cada partida, e falha se o ensaio não partiu de onde devia. A segunda usa um dump próprio, tirado com `app` e `worker` da fase 0 no ar. A versão atual da segunda rodada é o commit `FASE0_SHA`, no topo do script. Quando a `main` mudar (por exemplo, ao receber a migração 0013), troque esse commit pelo novo e deixe a CI passar antes do próximo ensaio na VPS. A CI avisa, sem reprovar, quando esse commit não é a `main` do momento.
+
 ## Pré-requisitos antes do ensaio
 
 1. PRs da fase 0 (`EDU-76`, `EDU-77` e `EDU-78`) revisados, com CI verde e mesclados na `dev`.
@@ -53,21 +84,24 @@ O Compose roda sempre com ambiente limpo (`env -i`): variáveis exportadas no sh
 
 ### O que a saída contém
 
-A saída imprime apenas `igual`/`diferente`, contagens por tabela, tempos da volta em segundos, flags booleanas de `pg_roles`, resumo de `pg_stat_activity` (usuário, `application_name` e contagem) e `pass`/`fail`. Nenhum valor financeiro, saldo, nome real, e-mail real, senha, chave ou endereço interno é exibido.
+A saída imprime apenas `igual`/`diferente`, contagens por tabela, tempos da volta em segundos, flags booleanas de `pg_roles`, a partida encontrada, quantos itens de acesso ao banco ficaram iguais ou mudaram (nunca quais), resumo de `pg_stat_activity` (usuário, `application_name` e contagem) e `pass`/`fail`. Nenhum valor financeiro, saldo, nome real, e-mail real, senha, chave ou endereço interno é exibido.
 
 ## Etapas do ensaio
 
 1. **Versão atual (baseline):** sobe o Compose atual no projeto separado, restaura a cópia do dump, espera saúde de `app` e `worker` (com geração diária concluída) e mede as contagens das tabelas (`public` e `drizzle`) e um hash SHA-256 dos saldos e totais.
-2. **Aplica fase 0 e confere igualdade:** publica o Compose e a imagem da fase 0 no mesmo projeto separado com o `publicar.sh`, confirma `migrate` com saída `0`, confere que a guarda **recusa** a volta ao superusuário (`volta_ao_superusuario_recusada`) e que nenhum objeto do banco ficou com dono inesperado (`donos_inesperados: 0`), compara contagens e hash dos totais (`igual`) e coleta as provas da Cibersecurity. Duas mudanças esperadas saem da comparação e são conferidas à parte (lista fechada, por nome): `drizzle.__drizzle_migrations` tem de ter uma linha por entrada de `drizzle/meta/_journal.json` da fase 0, e `public.bot_messages` tem de estar ausente quando o diário traz a migração 0013 e continuar com a mesma contagem quando não traz (o relatório mostra as linhas dela antes e depois, mesmo quando reprova). Qualquer outra tabela que some ou muda de contagem reprova.
+2. **Aplica fase 0 e confere igualdade:** publica o Compose e a imagem da fase 0 no mesmo projeto separado com o `publicar.sh`, confirma `migrate` com saída `0`, confere a volta (veja abaixo) e que nenhum objeto do banco ficou com dono inesperado (`donos_inesperados: 0`), compara contagens e hash dos totais (`igual`) e coleta as provas da Cibersecurity. Duas mudanças esperadas saem da comparação e são conferidas à parte (lista fechada, por nome): `drizzle.__drizzle_migrations` tem de ter uma linha por entrada de `drizzle/meta/_journal.json` da fase 0, e `public.bot_messages` tem de estar ausente quando o diário traz a migração 0013 e continuar com a mesma contagem quando não traz (o relatório mostra as linhas dela antes e depois, mesmo quando reprova). Qualquer outra tabela que some ou muda de contagem reprova.
+   - Partindo de antes da fase 0, a guarda tem de **recusar** a volta ao superusuário (`volta_ao_superusuario_recusada: pass`).
+   - Partindo da fase 0, a volta tem de **acontecer** com saída `0`: Compose e imagem da versão atual de novo no ar, `app` e `worker` recriados e respondendo, o `migrate` sem rodar outra vez, conexões só de `finah_app` e o mesmo acesso ao banco do passo 1 (`volta_para_a_versao_atual: pass`, com `tempo_volta_versao_atual_s`). Em seguida a publicação é refeita (`publicacao_refeita: pass`) e os passos seguintes continuam sobre ela.
 3. **Uso com o papel novo:** cria um usuário sintético efêmero na cópia isolada, testa login com 2FA (recusa sem código, aceita com código e abre `/` e `/lancamentos`), testa criação e exclusão de lançamento, lote/linha de importação e `INSERT` em `audit_log` como `finah_app`, confirma geração diária e executa `backup.sh` local + `ensaio.sh` (sem envio ao Drive).
 4. **Volta só da imagem (Compose novo):** sobe a imagem anterior (`--old-image`) mantendo o Compose da fase 0 (mesmo fluxo da volta automática via `finah:previous` no `deploy.yml`) e confere: `migrate` com exit `0` (`passo4_migrate_exit`), a marca da guarda do `migrate` (`guarda_roles_ausente: sim` quando a imagem anterior não tem `dist/roles.mjs`; `n/a` quando já tem), `app` e `worker` sem a credencial do superusuário nem do provisioner (`passo4_env_app_worker`). Mede `tempo_volta_imagem_s` e roda o smoke de login + saúde.
-   4b. **Publicação que falha e volta automática:** roda **logo depois do passo 1** (e antes do passo 2), porque precisa do banco ainda **sem** os papéis. Publica com o `scripts/publicar.sh` e volta com o `scripts/deploy-guard.sh`, os mesmos do `deploy.yml`. Critério: se o banco não for atualizado, a versão nova **não entra** e `app`/`worker` antigos continuam os mesmos contêineres, rodando e respondendo. A volta **nunca** devolve o superusuário a `app`/`worker` depois da fase 0 aplicada:
+   4b. **Publicação que falha e volta automática:** roda **logo depois do passo 1** (e antes do passo 2), porque precisa do banco como a versão atual o deixou: ainda **sem** os papéis ou, partindo da fase 0, com os papéis dela. Publica com o `scripts/publicar.sh` e volta com o `scripts/deploy-guard.sh`, os mesmos do `deploy.yml`. Critério: se o banco não for atualizado, a versão nova **não entra** e `app`/`worker` antigos continuam os mesmos contêineres, rodando e respondendo. A volta **nunca** devolve o superusuário a `app`/`worker` depois da fase 0 aplicada:
    - **4b.1** força a falha do `roles.mjs` (Compose extra só do ensaio, com senha errada de superusuário só no `migrate`): a publicação para com código diferente de `0`, os papéis continuam ausentes, `app` e `worker` seguem sendo os mesmos contêineres e `/api/health` responde `200`.
    - **4b.2** roda a volta real (`deploy-guard.sh rollback`): Compose e etiqueta anteriores voltam sem recriar nenhum contêiner; mede `tempo_volta_completa_sem_papeis_s`. A saída `3` da guarda é a esperada, porque o Compose anterior ainda é o do superusuário (1ª publicação da fase 0).
    - **4b.3** força a falha do `migrate.mjs` (o `roles.mjs` passa) e repete a volta, com o mesmo critério.
    - **4b.4** deixa o `migrate` passar e quebra o `app` novo: a volta sobe a versão anterior sem rodar o `migrate` de novo; mede `tempo_volta_apos_troca_s`.
-5. **Volta completa (imagem e Compose anteriores):** sobe a imagem anterior com o Compose anterior (voltando à conexão anterior), mede `tempo_volta_completa_s` e roda o smoke de login + saúde. Os passos 4 e 5 provam que a imagem antiga funciona com o esquema já migrado pela fase 0 (`imagem_antiga_com_esquema_migrado: pass` e `imagem_antiga_com_esquema_migrado_compose_antigo: pass`).
-6. **Reaplicação da fase 0:** publica novamente a fase 0 (prova de idempotência do `roles.mjs` e das migrações), confere `migrate` com exit `0`, reconfere `pg_stat_activity`, roda o smoke de login + saúde e compara contagens por tabela e hash dos saldos/totais com o retrato tirado ao fim do passo 3 (`contagens_tabelas: igual`, `hash_totais: igual`). `audit_log` fica **fora** da igualdade, porque cada login grava uma linha; ele só pode crescer (`audit_log: pass (nao diminuiu)`).
+   - **Partindo da fase 0**, o critério fica mais apertado: em vez de "papéis ausentes", papéis e permissões têm de ficar **iguais** aos do passo 1 em 4b.1, 4b.2, 4b.3 e 4b.4; a guarda só pode sair com `0` (a saída `3` reprova); e o tempo do 4b.2 sai como `tempo_volta_sem_troca_s`.
+5. **Volta completa (imagem e Compose anteriores):** sobe a imagem anterior com o Compose anterior (voltando à conexão da versão anterior), mede `tempo_volta_completa_s` e roda o smoke de login + saúde. Partindo da fase 0, confere também a imagem, as conexões e o mesmo acesso ao banco do passo 1. Os passos 4 e 5 provam que a imagem antiga funciona com o esquema já migrado pela fase 0 (`imagem_antiga_com_esquema_migrado: pass` e `imagem_antiga_com_esquema_migrado_compose_antigo: pass`).
+6. **Reaplicação da fase 0:** publica novamente a fase 0 (prova de idempotência do `roles.mjs` e das migrações), confere `migrate` com exit `0`, reconfere `pg_stat_activity`, roda o smoke de login + saúde e compara contagens por tabela e hash dos saldos/totais com o retrato tirado ao fim do passo 3 (`contagens_tabelas: igual`, `hash_totais: igual`). `audit_log` fica **fora** da igualdade, porque cada login grava uma linha; ele só pode crescer (`audit_log: pass (nao diminuiu)`). Partindo da fase 0, confere também o mesmo acesso ao banco do passo 1.
 7. **Limpeza garantida:** derruba o projeto separado com `down -v --remove-orphans`, remove apenas imagens efêmeras criadas pelo ensaio, apaga a pasta temporária e confirma `containers=0 volumes=0` (inclusive se algum passo anterior falhar).
 
 Se o script morrer de forma abrupta (`kill -9`, queda da sessão SSH sem `tmux`), a limpeza automática pode não rodar. Limpeza manual, só do ensaio:
