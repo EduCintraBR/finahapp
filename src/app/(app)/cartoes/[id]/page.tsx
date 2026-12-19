@@ -15,7 +15,7 @@ import { ScrollStrip } from '@/components/ui/scroll-strip';
 import { SheetAction } from '@/components/ui/sheet-action';
 import { EmptyState } from '@/components/ui/states';
 import { Tag } from '@/components/ui/tag';
-import { getDb } from '@/db/client';
+import { getServiceCtx } from '@/server/session';
 import { getPrimaryAccount } from '@/db/queries/accounts';
 import { listCardInvoices, listCardPlans, listCardSummaries } from '@/db/queries/cards';
 import {
@@ -38,7 +38,7 @@ export default async function CardPage({ params, searchParams }: PageProps<'/car
   const { id } = await params;
   const month = await resolveMonth(searchParams);
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
-  const db = getDb();
+  const { db } = await getServiceCtx();
   const hoje = today();
   // UX-11 (exceção autorizada pelo CTO): getPrimaryAccount permite "Adiantar fatura" direto do bloco da fatura atual
   const [[s], invoices, plans, account] = await Promise.all([

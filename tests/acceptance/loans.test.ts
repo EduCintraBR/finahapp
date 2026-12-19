@@ -14,7 +14,7 @@ import { seed, seedConfigFromEnv } from '@/db/seed';
 import { confirmPayment, removeEntry, revertPayment, updateEntry } from '@/server/entries';
 import type { ServiceCtx } from '@/server/context';
 import { createLoan, deleteLoan, payLoanInstallments } from '@/server/loans';
-import { freshDb } from './helpers';
+import { freshDb, TEST_HOUSEHOLD_ID } from './helpers';
 
 const TODAY = '2026-10-21';
 
@@ -59,7 +59,7 @@ beforeEach(async () => {
   );
   accountId = (await q<{ id: string }>(`select id from bank_accounts`))[0]!.id;
   const userId = (await q<{ id: string }>(`select id from users where name = 'Rodrigo'`))[0]!.id;
-  ctx = { db, userId, today: TODAY };
+  ctx = { db, userId, householdId: TEST_HOUSEHOLD_ID, today: TODAY };
   ({ id: loanId } = await create());
 });
 

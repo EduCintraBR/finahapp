@@ -10,14 +10,15 @@ import {
 } from '@/components/categories/category-list';
 import { PageHeader } from '@/components/layout/page-header';
 import { Button } from '@/components/ui/button';
-import { getDb } from '@/db/client';
+import { getServiceCtx } from '@/server/session';
 import { listManagedCategories } from '@/db/queries/lookups';
 
 export const metadata: Metadata = { title: 'Subcategorias' };
 
 /** Menu Categorias, aba Subcategorias (D77): cada uma com a categoria a que pertence. */
 export default async function SubcategoriesPage() {
-  const all = await listManagedCategories(getDb());
+  const { db } = await getServiceCtx();
+  const all = await listManagedCategories(db);
   const parentOf = new Map(all.map((c) => [c.id, c]));
   // agrupadas pela categoria (em ordem de nome), depois pelo nome
   const subs = all

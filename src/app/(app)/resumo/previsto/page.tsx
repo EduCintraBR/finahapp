@@ -9,7 +9,6 @@ import { monthSuffix } from '@/components/layout/month-link';
 import { PageHeader } from '@/components/layout/page-header';
 import { Amount, directionOf } from '@/components/money/amount';
 import { ListGroup, ListRow } from '@/components/ui/list-row';
-import { getDb } from '@/db/client';
 import { cashForecast, forecastRange } from '@/db/queries/cash-forecast';
 import { listPending } from '@/db/queries/entries';
 import { listInvoicesDue } from '@/db/queries/reports';
@@ -21,7 +20,6 @@ import {
   formatMonthLabel,
   formatMonthShort,
   monthStart,
-  today,
   toMonthParam,
 } from '@/domain/dates';
 import type { Cents } from '@/domain/money';
@@ -35,6 +33,7 @@ import {
 import { resolveMonth } from '@/lib/month';
 import { cn } from '@/lib/utils';
 import { ensureOccurrences } from '@/server/ensure-occurrences';
+import { getServiceCtx } from '@/server/session';
 
 export const metadata: Metadata = { title: 'Previsto do mês' };
 
@@ -120,14 +119,14 @@ function Parts({ parts }: { parts: Partial<Record<BreakdownKey, Cents>> }) {
 }
 
 export default async function ForecastPage({ searchParams }: PageProps<'/resumo/previsto'>) {
-  await ensureOccurrences();
-  const hoje = today();
+  const ctx = await getServiceCtx();
+  await ensureOccurrences(ctx);
+  const { db, today: hoje } = ctx;
   const current = monthStart(hoje);
   const month = await resolveMonth(searchParams);
   const suffix = monthSuffix(month, current);
   const range = forecastRange(month, hoje, AHEAD);
   const isPast = compareDates(month, current) < 0;
-  const db = getDb();
   const [data, pastPending, pastInvoices] = await Promise.all([
     cashForecast(db, hoje, range.from, range.to),
     isPast ? listPending(db, month, hoje) : Promise.resolve([]),

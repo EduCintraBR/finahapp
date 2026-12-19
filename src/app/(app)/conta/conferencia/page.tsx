@@ -5,7 +5,7 @@ import { PageHeader } from '@/components/layout/page-header';
 import { Amount } from '@/components/money/amount';
 import { CardContent } from '@/components/ui/card';
 import { ListGroup, ListRow } from '@/components/ui/list-row';
-import { getDb } from '@/db/client';
+import { getServiceCtx } from '@/server/session';
 import { listCheckpoints } from '@/db/queries/entries';
 import { formatDateBR, today } from '@/domain/dates';
 import { CheckpointForm } from './checkpoint-form';
@@ -14,7 +14,8 @@ export const metadata: Metadata = { title: 'Conferir saldo' };
 
 /** Conferência do saldo com o banco (DESIGN.md §8): formulário numa folha e o histórico em linhas planas. */
 export default async function CheckpointPage() {
-  const history = await listCheckpoints(getDb());
+  const { db } = await getServiceCtx();
+  const history = await listCheckpoints(db);
   return (
     <div className="mx-auto max-w-lg space-y-5">
       <PageHeader

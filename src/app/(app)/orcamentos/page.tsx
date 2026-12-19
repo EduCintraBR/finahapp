@@ -9,7 +9,6 @@ import { PageHeader } from '@/components/layout/page-header';
 import { Amount } from '@/components/money/amount';
 import { SheetAction } from '@/components/ui/sheet-action';
 import { EmptyState } from '@/components/ui/states';
-import { getDb } from '@/db/client';
 import {
   budgetHistory,
   budgetMonthView,
@@ -22,6 +21,7 @@ import { formatMonthLabel, toMonthParam } from '@/domain/dates';
 import { resolveMonth } from '@/lib/month';
 import { cn } from '@/lib/utils';
 import { ensureOccurrences } from '@/server/ensure-occurrences';
+import { getServiceCtx } from '@/server/session';
 
 export const metadata: Metadata = { title: 'Orçamentos' };
 
@@ -35,8 +35,9 @@ function alertText(l: BudgetLine): string {
  * com alertas a partir de 80% e acima do limite e o histórico dos últimos 6 meses do teto.
  */
 export default async function BudgetsPage({ searchParams }: PageProps<'/orcamentos'>) {
-  await ensureOccurrences();
-  const db = getDb();
+  const ctx = await getServiceCtx();
+  await ensureOccurrences(ctx);
+  const { db } = ctx;
   const month = await resolveMonth(searchParams);
   const mes = toMonthParam(month);
   const [view, records, categories] = await Promise.all([

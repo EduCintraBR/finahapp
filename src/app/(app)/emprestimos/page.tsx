@@ -6,7 +6,7 @@ import { LoanListRow } from '@/components/loans/loan-summary';
 import { Button } from '@/components/ui/button';
 import { ListGroup } from '@/components/ui/list-row';
 import { EmptyState } from '@/components/ui/states';
-import { getDb } from '@/db/client';
+import { getServiceCtx } from '@/server/session';
 import { listLoans } from '@/db/queries/loans';
 import { today } from '@/domain/dates';
 
@@ -14,7 +14,8 @@ export const metadata: Metadata = { title: 'Empréstimos' };
 export const dynamic = 'force-dynamic';
 
 export default async function LoansPage() {
-  const loans = await listLoans(getDb(), today());
+  const { db } = await getServiceCtx();
+  const loans = await listLoans(db, today());
   const groups = [
     { title: 'Em andamento', items: loans.filter((l) => !l.summary.settled) },
     { title: 'Quitados', items: loans.filter((l) => l.summary.settled) },

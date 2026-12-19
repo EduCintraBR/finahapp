@@ -72,6 +72,7 @@ export default defineConfig({
     timeout: 120_000,
     env: {
       DATABASE_URL: e2eEnv.databaseUrl,
+      CENTRAL_DATABASE_URL: e2eEnv.centralDatabaseUrl,
       AUTH_SECRET: e2eEnv.authSecret,
       NEXT_TELEMETRY_DISABLED: '1',
       NEXT_DIST_DIR: '.next-e2e',
