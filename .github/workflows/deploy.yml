@@ -80,11 +80,12 @@ jobs:
         run: ssh vps "bash -s -- prepare-state '$APP_DIR' '$STATE_DIR'" < scripts/deploy-guard.sh
 
       - name: Backup do banco antes de mexer
-        # pipefail: sem ele o "| tail" escondia a falha do backup.sh e o deploy seguia sem backup.
+        # scripts/backup-deploy.sh: aqui só aparecem o total e o código (o log do Actions é público); a saída completa fica
+        # no registro do contêiner backup. O código de saída é o do backup.sh.
         # 75 = só o envio da cópia externa falhou (ver backup.sh): o backup local existe, então avisa e segue.
         run: |
           code=0
-          ssh vps "cd $APP_DIR && bash -o pipefail -c 'docker compose exec -T backup backup.sh | tail -2'" || code=$?
+          ssh vps "bash -s -- '$APP_DIR'" < scripts/backup-deploy.sh || code=$?
           if [ "$code" -eq 75 ]; then
             msg="O backup local foi gerado e validado, mas o envio da cópia externa falhou. O deploy continua; confira a seção Backup do docs/GUIA.md."
             echo "::warning title=Backup sem cópia externa::$msg"
