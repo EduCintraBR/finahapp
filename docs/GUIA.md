@@ -158,7 +158,7 @@ Maiúsculas no e-mail não fazem diferença, e nenhuma mensagem repete o valor i
 
 **Pasta de estado (uma vez, à mão, antes da 1ª publicação da fase 0).** Pasta padrão `/var/lib/finah-deploy` (a variável do repositório `DEPLOY_STATE_DIR` troca o caminho): criada como root, com dono o usuário de deploy e modo 700. Sem a pasta, ou com outro dono/modo, o deploy é recusado antes de mexer em qualquer coisa; pasta ausente nunca vale como 1ª publicação. Comandos exatos: ver o passo a passo entregue ao Eduardo.
 Os logs de todos os containers têm rotação (`x-logging` no Compose: até 5 arquivos de 10 MB por container); vale a partir do próximo `up`, que recria os containers.
-Para conferir tudo de uma vez numa máquina com Docker: `bash scripts/compose-smoke.sh` (sobe do zero, faz seed, testa os dois logins, o PWA, o worker e um backup/restore, e derruba tudo no final; **use um `.env` de teste**, porque o script apaga os volumes).
+Para conferir tudo de uma vez numa **máquina descartável** com Docker: `SMOKE_MAQUINA_DESCARTAVEL=sim-pode-apagar bash scripts/compose-smoke.sh` (sobe do zero, faz seed, testa os dois logins, o PWA, o worker e um backup/restore, e derruba tudo no final). No GitHub Actions ele roda sem a variável; fora dele, recusa sem essa confirmação (`CI=true` não basta). **A confirmação só vale em máquina descartável, sem dados e com `.env` de teste**, nunca em servidor nem com o Docker apontado para outra máquina: no fim o script apaga contêineres e volumes do projeto `finah-smoke`, deixa `./backups/smoke` e `./backups/smoke-rclone` no disco e troca a imagem `finah-backup:local`.
 
 ### Liberar um deploy recusado (só o Eduardo)
 
