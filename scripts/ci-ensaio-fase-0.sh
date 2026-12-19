@@ -14,8 +14,9 @@ die() {
 
 PROD_SHA=131b2236bfa2d2d59738e4627f2a36878f9729a6  # main antes da fase 0
 ANTES_SHA=bcce7557503f124aadd7091043adf5231f058c55 # release/fase-0 antes da EDU-151
-# Partida da fase 0: a main que está no ar. Mudou a main (ex.: quando ela receber a migração 0013)? Troque só esta
-# linha e rode de novo antes do ensaio no servidor.
+# Partida da fase 0: a main que está no ar. Mudou a main? Troque esta linha e rode de novo antes do
+# ensaio no servidor. Quando ela já tiver a migração 0013, tire também a linha 4b_bot_messages_apagada_pela_0013 da
+# lista de ci-confere-ensaio-fase-1.sh (e do teste dela): o ensaio deixa de escrevê-la e, sem isso, o job reprova.
 FASE0_SHA=0a20b17b0c86d05f687578c1534bc0c3b6326ee8 # main com a fase 0
 # Publicação 1a. Trocar pelo commit final da 1a quando existir. O docker/backup dela tem que ser igual ao deste código:
 # se o ensaio parar nessa trava, atualize esta linha; não afrouxe a trava.

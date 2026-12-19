@@ -109,7 +109,7 @@ O ensaio que vale para a produção usa em `--mid-dir` e `--new-dir` os mesmos c
 
 `scripts/ci-ensaio-fase-0.sh` (workflow `ensaio-fase-0`, nas três versões do Docker Compose) monta um banco com dados inventados e roda este ensaio inteiro em Docker real. A fase 0 e a versão do meio têm o commit fixo no script; a fase 1 é o código do PR. O ponto de partida é o de produção: banco criado pelo código da fase 0 e imagem de backup da fase 0. Quando a publicação 1 tiver o commit final, trocar `MEIO_SHA`: a pasta `docker/backup` dela tem que ser igual à da fase 1, senão o ensaio para na trava.
 
-O job só passa se `scripts/ci-confere-ensaio-fase-1.sh` aceitar a saída: código `3`, uma única linha `RESULTADO` citando só o passo 4g, todas as linhas `pass` esperadas, na ordem, e nenhuma linha de falha, trava ou pendência. Mudou uma linha de resultado no ensaio, mude a lista lá.
+O job só passa se `scripts/ci-confere-ensaio-fase-1.sh` aceitar a saída: código `3`, uma única linha `RESULTADO` citando só o passo 4g, todas as linhas `pass` esperadas, na ordem, e nenhuma linha de falha, trava ou pendência. Mudou uma linha de resultado no ensaio, mude a lista lá. Quando `FASE0_SHA` passar a um commit que já tem a migração `0013`, a linha `4b_bot_messages_apagada_pela_0013` deixa de sair: tire-a da lista no mesmo commit, senão o job reprova.
 
 ### Limpeza manual
 
@@ -148,7 +148,7 @@ Só siga se o `--conferir` mostrar `IGUAL` e o número de contas for igual ao de
 
 Só depois do ensaio aprovado numa cópia real, com GO da Cibersecurity e ok escrito do CEO.
 
-1. Conferir um backup recente. Confirmar que Eduardo e Viviane **não vão trocar senha nem 2FA** durante a janela (ver o aviso no topo).
+1. Conferir um backup recente. Confirmar que as duas pessoas com conta **não vão trocar senha nem 2FA** durante a janela (ver o aviso no topo).
 2. Guardar uma cópia do Compose e da imagem da fase 0, para a volta:
 
    ```bash
@@ -192,7 +192,7 @@ Só depois do ensaio aprovado numa cópia real, com GO da Cibersecurity e ok esc
 
    A consulta tem que mostrar **uma linha, igual** à versão da imagem (a saída do `node -p`); preenchida com outro valor não serve. O `--conferir` repetido tem que continuar `IGUAL`.
 
-5. **Portão de parada:** ler na linha `papéis` do `--conferir` que o nome ao lado de `titular` é o do Eduardo. Se for outro, parar: não publicar a `EDU-82` (rodar a cópia de novo com outro e-mail não corrige). Além disso, só continuar se os dois `--conferir` derem `IGUAL`, o número de contas for igual ao de usuários e a `schema_version` for igual à versão da imagem. Se der `DIFERENTE`, parar e não publicar a `EDU-82`.
+5. **Portão de parada:** ler na linha `papéis` do `--conferir` que o nome ao lado de `titular` é o da pessoa combinada como titular. Se for outro, parar: não publicar a `EDU-82` (rodar a cópia de novo com outro e-mail não corrige). Além disso, só continuar se os dois `--conferir` derem `IGUAL`, o número de contas for igual ao de usuários e a `schema_version` for igual à versão da imagem. Se der `DIFERENTE`, parar e não publicar a `EDU-82`.
 6. Publicar a **publicação 2** (`EDU-82` e o restante aprovado, também com branch e commit próprios). O conteúdo das duas tem que ser o mesmo que foi ensaiado (commits mostrados pelo script): rodar `git diff --quiet <commit ensaiado> <commit na main>` em cada uma; saída diferente de 0 = parar e ensaiar de novo. O login passa para o banco central e a cópia é fechada.
 7. Conferir o login com 2FA das duas contas e a saúde dos serviços. Repetir o `node -p` e a consulta do passo 4: a `schema_version` tem que ser a da imagem da publicação 2.
 
@@ -266,7 +266,7 @@ O deploy volta sozinho para a versão anterior (a do meio, `EDU-81`). Essa volta
 3. Conferir o login com senha e código do aplicativo nas duas contas.
 4. Ninguém troca senha nem 2FA até nova decisão.
 5. Não publicar a `EDU-82` de novo sem passo aprovado pelo Arquiteto e pela Cibersecurity.
-6. Se a volta automática falhar ou for recusada, a publicação fica marcada como pendente e **só o Eduardo libera o próximo deploy**, depois de conferir o servidor.
+6. Se a volta automática falhar ou for recusada, a publicação fica marcada como pendente e **só a pessoa responsável pelo Finah libera o próximo deploy**, depois de conferir o servidor.
 
 Enquanto o passo 2 não roda, uma sessão da fase 1 pode valer na versão do meio: o intervalo tem que ser curto. O passo 4h do ensaio prova essa volta; voltar para a fase 1 depois dele serve só para continuar o ensaio e não prova que republicar em produção é seguro.
 
