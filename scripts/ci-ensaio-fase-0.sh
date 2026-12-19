@@ -17,7 +17,9 @@ ANTES_SHA=bcce7557503f124aadd7091043adf5231f058c55 # release/fase-0 antes da EDU
 # Partida da fase 0: a main que está no ar. Mudou a main (ex.: quando ela receber a migração 0013)? Troque só esta
 # linha e rode de novo antes do ensaio no servidor.
 FASE0_SHA=0a20b17b0c86d05f687578c1534bc0c3b6326ee8 # main com a fase 0
-MEIO_SHA=d3985268d7054f77636dcfa0def270722c5e7ba5  # publicação 1a; trocar pelo commit final quando ele existir
+# Publicação 1a. Trocar pelo commit final da 1a quando existir. O docker/backup dela tem que ser igual ao deste código:
+# se o ensaio parar nessa trava, atualize esta linha; não afrouxe a trava.
+MEIO_SHA=b0a9ae3f9eab9e15a8179b8a7febc9586b65f602
 NEW_DIR="$PWD"
 # Só avisa: a main pode andar por um motivo que não tem a ver com o PR em teste.
 [ "$(git rev-parse -q --verify origin/main || true)" = "$FASE0_SHA" ] ||
@@ -177,12 +179,14 @@ clone_do_root() { # clone_do_root <pasta> <commit>
 clone_do_root "$ROOT/meio" "$MEIO_SHA"
 clone_do_root "$ROOT/fase1" "$(git rev-parse HEAD)"
 quieto "etiqueta da imagem" docker tag finah-ci-nova:fase0 finah-ensaio-f1-app:ci
+# O ensaio usa finah-backup:local como imagem de backup da versão no ar: aqui, a da fase 0.
+quieto "imagem do backup (fase 0)" docker build -t finah-backup:local "$ROOT/fase0/docker/backup"
 
 echo "ci-ensaio: ensaio da fase 1"
 LOG="$ROOT/ensaio-fase-1.log"
 code=0
 sudo bash "$ROOT/fase1/scripts/ensaio-fase-1.sh" --prod-dir "$ROOT/fase0" --mid-dir "$ROOT/meio" \
-  --new-dir "$ROOT/fase1" --dump "$DUMP" --old-image finah-ci-fase0:local \
+  --new-dir "$ROOT/fase1" --dump "$DUMP_FASE0" --old-image finah-ci-fase0:local \
   --new-image finah-ensaio-f1-app:ci 2>&1 | tee "$LOG" || code="${PIPESTATUS[0]}"
 # O código 3 sozinho não prova nada: a saída inteira tem que ser a esperada.
 bash "$NEW_DIR/scripts/ci-confere-ensaio-fase-1.sh" "$code" "$LOG" || die "o ensaio da fase 1 não passou"
