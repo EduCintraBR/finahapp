@@ -113,6 +113,9 @@ read_env_value() {
 }
 # Código que já tem a migração da EDU-82 (grava a marca que fecha a cópia das contas).
 fecha_a_copia() { grep -qs 'backfill_closed' "$1"/drizzle-central/*.sql; }
+# Código que já tem a migração que apaga public.bot_messages. Sem diário legível, as travas param antes.
+diario() { printf '%s/drizzle/meta/_journal.json' "$1"; }
+tem_0013() { grep -q '"tag": *"0013_tirar_bot_do_banco"' "$(diario "$1")"; }
 
 # Roda código de uma pasta como root: a pasta tem que ser de quem roda o ensaio, sem escrita para grupo ou outros,
 # e o conteúdo tem que ser um commit conhecido, sem mudança local (o que foi ensaiado é o que será publicado).
@@ -148,6 +151,10 @@ guard_not_production() {
   [ -d "$MID_DIR/drizzle-central" ] || block "--mid-dir não tem o banco central (falta a EDU-81)"
   ! fecha_a_copia "$MID_DIR" || block "--mid-dir já tem a migração da EDU-82; use o código até a EDU-81"
   fecha_a_copia "$NEW_DIR" || block "--new-dir não tem a migração da EDU-82 (não é a fase 1)"
+  for dir in "$PROD_DIR" "$MID_DIR" "$NEW_DIR"; do
+    { [ -f "$(diario "$dir")" ] && [ -r "$(diario "$dir")" ] && [ -s "$(diario "$dir")" ]; } \
+      || block "diário de migrações (drizzle/meta/_journal.json) não encontrado em $dir"
+  done
   codigo_confiavel --mid-dir "$MID_DIR"
   codigo_confiavel --new-dir "$NEW_DIR"
   # Cada publicação e volta do ensaio roda os scripts do código que será publicado (EDU-151). Sem eles, não ensaia.
@@ -528,9 +535,17 @@ login_todos() { # <rótulo> <código k>: cada usuário entra e abre as duas tela
   done
 }
 
+# Lista fechada do que pode mudar entre a fase 0 e a fase 1: só a tabela public.bot_messages some, e só se a migração
+# 0013 estiver no diário do meio e não no da fase 0. Nesse caso ela TEM que sumir (igual_ao_t0) e tinha que existir no T0.
+# Em qualquer outro caso ela é comparada como as demais. Nunca trocar por uma regra de "tabela que sumiu".
+BOT_SAI=0
+if tem_0013 "$MID_DIR" && ! tem_0013 "$PROD_DIR"; then BOT_SAI=1; fi
+tem_bot() { grep -q '^public\.bot_messages ' "$WORK_DIR/contagens-$1"; }
+
 # Retrato da Família: contagem por tabela (sem audit_log, que cresce a cada login) e hash dos totais.
+# `contagens` tem todas as tabelas; `comparar` é a mesma lista, sem a linha de public.bot_messages quando BOT_SAI=1.
 retrato() { # <etapa> <nome>
-  local stage="$1" counts="$WORK_DIR/contagens-$2"
+  local stage="$1" counts="$WORK_DIR/contagens-$2" comparar="$WORK_DIR/comparar-$2"
   sql "$stage" "$ENS_PG_DB" "
 select format('select %L || count(*) from only %I.%I', n.nspname || '.' || c.relname || ' ', n.nspname, c.relname)
 from pg_catalog.pg_class c
@@ -539,9 +554,14 @@ where c.relkind = 'r' and c.relpersistence <> 't' and n.nspname !~ '^pg_'
   and n.nspname not in ('information_schema', 'pgboss', 'drizzle')
 order by n.nspname, c.relname
 \\gexec" | { grep -v '^public\.audit_log ' || true; } | sort > "$counts"
-  [ -s "$counts" ] || fail "nenhuma tabela medida ($2)"
+  if [ "$BOT_SAI" = 1 ]; then
+    { grep -v '^public\.bot_messages ' "$counts" || true; } > "$comparar"
+  else
+    cp -- "$counts" "$comparar"
+  fi
+  [ -s "$comparar" ] || fail "nenhuma tabela medida ($2)"
   {
-    cat "$counts"
+    cat "$comparar"
     sql "$stage" "$ENS_PG_DB" "
 select 'conta ' || a.id || ' ' || (a.opening_balance_cents + coalesce(sum(case
     when t.kind in ('INCOME','TRANSFER_IN','ADJUSTMENT_IN') then t.amount_cents else -t.amount_cents end), 0))
@@ -563,9 +583,10 @@ order by 1;"
 
 igual_ao_t0() { # <etapa> <nome>
   retrato "$1" "$2"
-  cmp -s "$WORK_DIR/contagens-T0" "$WORK_DIR/contagens-$2" && cmp -s "$WORK_DIR/totais-T0" "$WORK_DIR/totais-$2" && return 0
+  [ "$BOT_SAI" = 0 ] || ! tem_bot "$2" || fail "$2: public.bot_messages continua no banco depois da migração 0013"
+  cmp -s "$WORK_DIR/comparar-T0" "$WORK_DIR/comparar-$2" && cmp -s "$WORK_DIR/totais-T0" "$WORK_DIR/totais-$2" && return 0
   # Só nomes de tabela e contagens; nunca valores.
-  diff "$WORK_DIR/contagens-T0" "$WORK_DIR/contagens-$2" >&2 || true
+  diff "$WORK_DIR/comparar-T0" "$WORK_DIR/comparar-$2" >&2 || true
   [ "$(TZ=America/Sao_Paulo date +%F)" = "$CUT_DATE" ] || say "a data virou durante o ensaio; rode de novo"
   fail "$2: contagens ou totais diferentes do retrato inicial (T0)"
 }
@@ -790,6 +811,7 @@ login_todos fase0 1
 CUT_DATE="$(TZ=America/Sao_Paulo date +%F)"
 [ "$(TZ=America/Sao_Paulo date +%H)" != 23 ] || say "aviso: perto da meia-noite; se a data virar, os totais podem mudar"
 retrato f0 T0
+[ "$BOT_SAI" = 0 ] || tem_bot T0 || fail "passo 1: a fase 0 não tem a migração 0013, mas public.bot_messages já não existe"
 say "passo 1 (retrato na fase 0): pass (usuarios=$NUM_USERS tabelas=$(wc -l < "$WORK_DIR/contagens-T0" | tr -d '[:space:]'))"
 
 # Daqui em diante publica como o deploy. Ponto de partida: a produção de hoje, fase 0 no ar e marcada.
@@ -880,6 +902,8 @@ CODIGOS_CENTRAL="$(contar f1 "$CENTRAL_DB" 'select coalesce(sum(cardinality(reco
 [ "$CODIGOS_CENTRAL" -lt "$CODIGOS_USERS" ] || fail "passo 4b: o login não gravou no central"
 igual_ao_t0 f1 T1
 say "  4b_login_pelo_central_e_totais: pass"
+[ "$BOT_SAI" = 0 ] \
+  || say "  4b_bot_messages_apagada_pela_0013: pass (linhas_antes=$(awk '$1 == "public.bot_messages" { print $2 }' "$WORK_DIR/contagens-T0"))"
 
 # 4d: app e worker só com finah_app, sem superusuário nem provisioner (EDU-124 item 2).
 for svc in app worker; do

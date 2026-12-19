@@ -56,6 +56,7 @@ Antes de criar qualquer pasta, volume ou contêiner, o script sai com código `2
 - uma porta colidir com as da produção, ou uma etiqueta de imagem for de produção ou já existir;
 - as pastas `--mid-dir` e `--new-dir` não forem clones limpos do `root` (ver os pré-requisitos);
 - a pasta `docker/backup` for diferente entre `--mid-dir` e `--new-dir`;
+- faltar o diário de migrações (`drizzle/meta/_journal.json`) numa das três versões de código;
 - não houver dump de origem.
 
 Depois, antes de subir cada etapa, confere o Compose renderizado: projeto, lista de serviços, volumes e redes do próprio projeto, pastas montadas só dentro do ensaio, portas só em `127.0.0.1`, sem `pid`/`ipc` do servidor, `devices`, `cap_add` nem volume com pasta do servidor (`driver_opts`), `RCLONE_REMOTE` vazio e o `backfill` só no perfil `backfill`. Falhou: código `1`, sem subir nada. O Compose roda sempre com ambiente limpo (`env -i`).
@@ -96,6 +97,8 @@ Enquanto houver passo que não se aplica, o script nunca sai com `0`. Uma falha 
 
 O ensaio que vale para a produção usa em `--mid-dir` e `--new-dir` os mesmos commits que serão publicados. O passo 5 precisa do backup por Família (`EDU-88` e `EDU-92`) em `--new-dir`: sem ele, reprova. A pasta `docker/backup` tem que ser igual em `--mid-dir` e `--new-dir`: a imagem de backup ensaiada é a que a publicação 1 leva.
 
+**Retrato T0 e `bot_messages`.** As contagens por tabela e o hash dos totais têm que ser iguais a T0 nos passos 4b, 4h, 6 e 7. Só uma diferença é aceita, escrita por extenso no script: a migração `0013` apaga `public.bot_messages`. Vale só quando a `0013` está no diário do meio e não no da fase 0. Nesse caso a tabela tem que existir em T0 e tem que sumir: se ela ficar, o ensaio reprova. A linha `4b_bot_messages_apagada_pela_0013` mostra quantas linhas ela tinha. Qualquer outra tabela que suma, apareça ou mude de contagem reprova.
+
 **Backup na volta.** O passo 6 confere as duas situações: (a) a imagem de backup nova com o Compose da fase 0, que é o que a volta automática do deploy deixa (ela devolve só o app e o Compose); o central e a Família 1 continuam nas pastas separadas; (b) a imagem de backup da fase 0 restaurada, que é o plano de volta manual; o dump volta para `daily/`. Nos dois casos o `ensaio.sh` restaura o que foi gravado.
 
 **2FA no ensaio.** Cada login do ensaio usa um código de recuperação ainda não gasto (um por etapa; os códigos são de teste, trocados no passo 1). O código do aplicativo (TOTP) não é testado: a proteção contra repetição só aceita um código por janela de 30 segundos e o ensaio faz muitos logins. Na janela real, o passo 7 exige conferir o login com o **código do aplicativo** nas duas contas.
@@ -104,7 +107,7 @@ O ensaio que vale para a produção usa em `--mid-dir` e `--new-dir` os mesmos c
 
 ### Ensaio na CI
 
-`scripts/ci-ensaio-fase-0.sh` (workflow `ensaio-fase-0`, nas três versões do Docker Compose) monta um banco com dados inventados e roda este ensaio inteiro em Docker real. A fase 0 e a versão do meio têm o commit fixo no script; a fase 1 é o código do PR. Quando a publicação 1 tiver o commit final, trocar `MEIO_SHA`.
+`scripts/ci-ensaio-fase-0.sh` (workflow `ensaio-fase-0`, nas três versões do Docker Compose) monta um banco com dados inventados e roda este ensaio inteiro em Docker real. A fase 0 e a versão do meio têm o commit fixo no script; a fase 1 é o código do PR. O ponto de partida é o de produção: banco criado pelo código da fase 0 e imagem de backup da fase 0. Quando a publicação 1 tiver o commit final, trocar `MEIO_SHA`: a pasta `docker/backup` dela tem que ser igual à da fase 1, senão o ensaio para na trava.
 
 O job só passa se `scripts/ci-confere-ensaio-fase-1.sh` aceitar a saída: código `3`, uma única linha `RESULTADO` citando só o passo 4g, todas as linhas `pass` esperadas, na ordem, e nenhuma linha de falha, trava ou pendência. Mudou uma linha de resultado no ensaio, mude a lista lá.
 

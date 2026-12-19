@@ -152,6 +152,8 @@ if (cmd === 'ps') {
   } else if (sub === 'run' && args.includes('migrate') && args.includes('node')) {
     out(cfg.badImageVersion ? '' : versao);
   } else if (sub === 'run' && args.includes('migrate')) {
+    // a migração 0013 apaga public.bot_messages e nenhuma volta traz a tabela de novo
+    if (codigo !== 'f0') st.semBot = true;
     if (codigo === 'f1' && st.central.accounts === 0 && !cfg.migratePasses)
       die('Migração do banco central recusada: public.users já tem usuários, mas public.accounts está vazia.'
         + (cfg.leakHashTrap ? ' ' + 'a'.repeat(64) : ''));
@@ -245,7 +247,11 @@ if (cmd === 'ps') {
       else if (sql.includes('from pg_database')) out(cfg.tmpDbLeft ? '1' : '0');
       else if (sql.includes('update public.accounts set session_version')) st.central.sv += 1;
       else if (sql.includes('pg_catalog.pg_class') && cfg.psqlSai3) die('ERROR: falha simulada', 3);
-      else if (sql.includes('pg_catalog.pg_class')) out('public.audit_log 7\\npublic.transactions 42\\npublic.users 2');
+      else if (sql.includes('pg_catalog.pg_class')) {
+        const some = st.semBot ? [...(cfg.botFica ? [] : ['public.bot_messages']), ...(cfg.some ?? [])] : cfg.someAntes ?? [];
+        out(['public.audit_log 7', 'public.bot_messages 3', 'public.bot_messages_copia 1', 'public.transactions 42',
+          'public.users ' + (st.semBot && cfg.contagemMuda ? 3 : 2)].filter((l) => !some.includes(l.split(' ')[0])).join('\\n'));
+      }
       else if (sql.includes("'conta '")) out('conta 111 ' + (cfg.totalsChange && st.stage === 'f1' ? 987654322 : 987654321) + '\\nMARCADOR-NOME-REAL');
       else if (sql.includes('cardinality') && sql.includes('public.accounts')) out(String(total(st.central.codes)));
       else if (sql.includes('cardinality')) out(String(total(st.users.codes)));
@@ -371,6 +377,16 @@ function commitar(dir: string) {
   git('commit', '-q', '-m', 'x');
 }
 
+/** Diário de migrações da Família: com ou sem a 0013, que apaga public.bot_messages. */
+function diario(dir: string, com0013: boolean) {
+  const tags = ['0012_prepared_packages', ...(com0013 ? ['0013_tirar_bot_do_banco'] : [])];
+  mkdirSync(join(dir, 'drizzle', 'meta'), { recursive: true });
+  writeFileSync(
+    join(dir, 'drizzle', 'meta', '_journal.json'),
+    JSON.stringify({ entries: tags.map((tag, idx) => ({ idx, tag })) }, null, 2),
+  );
+}
+
 let T: string;
 let BIN: string;
 let WORK: string;
@@ -387,6 +403,8 @@ beforeEach(() => {
   mkdirSync(join(novo, 'drizzle-central'), { recursive: true });
   for (const d of [prod, mid, novo]) writeFileSync(join(d, 'docker-compose.yml'), COMPOSE);
   writeFileSync(join(prod, '.env'), 'APP_PORT=3000\nDB_PORT=5432\n');
+  diario(prod, false);
+  for (const d of [mid, novo]) diario(d, true);
   for (const d of [mid, novo]) {
     mkdirSync(join(d, 'docker', 'backup'), { recursive: true });
     writeFileSync(join(d, 'docker', 'backup', 'Dockerfile'), 'FROM postgres:16-alpine\n');
@@ -514,6 +532,19 @@ describe('travas (param antes de criar qualquer coisa)', () => {
     recusa({ args: ['--new-dir', mid] }, 'não é a fase 1');
     recusa({ args: ['--prod-dir', novo] }, 'já está na fase 1');
     expect(existsSync(prod)).toBe(true);
+  });
+
+  it('recusa código sem o diário de migrações, que decide se public.bot_messages pode sumir', () => {
+    const { prod, mid, novo } = dirs();
+    for (const dir of [prod, mid, novo]) {
+      const arquivo = join(dir, 'drizzle', 'meta', '_journal.json');
+      const antes = readFileSync(arquivo, 'utf8');
+      writeFileSync(arquivo, '');
+      recusa({}, `diário de migrações (drizzle/meta/_journal.json) não encontrado em ${dir}`);
+      rmSync(arquivo);
+      recusa({}, `diário de migrações (drizzle/meta/_journal.json) não encontrado em ${dir}`);
+      writeFileSync(arquivo, antes);
+    }
   });
 
   it('recusa work-dir existente, dentro da produção ou com ".."', () => {
@@ -646,6 +677,7 @@ describe('fluxo completo', () => {
       'passo 3 (copia das contas): pass (conferir=IGUAL contas=2 schema_version=da_imagem)',
       '4a_copia_fechada: pass',
       '4b_login_pelo_central_e_totais: pass',
+      '4b_bot_messages_apagada_pela_0013: pass (linhas_antes=3)',
       '4d_env_app_worker: pass',
       '4e_central_fora: pass',
       '4f_bloqueios: pass',
@@ -760,7 +792,13 @@ describe('fluxo completo', () => {
     [{ different: true }, 'não deu IGUAL'],
     [{ backfillLeaks: true }, 'expôs dado sensível'],
     [{ backfillIgnoresClose: true }, 'depois de a cópia ser fechada'],
+    // só public.bot_messages pode sumir, e com a 0013 tem que sumir
     [{ totalsChange: true }, 'diferentes do retrato inicial'],
+    [{ contagemMuda: true }, 'diferentes do retrato inicial'],
+    [{ some: ['public.transactions'] }, 'diferentes do retrato inicial'],
+    [{ some: ['public.bot_messages_copia'] }, 'diferentes do retrato inicial'],
+    [{ botFica: true }, 'T1: public.bot_messages continua no banco depois da migração 0013'],
+    [{ someAntes: ['public.bot_messages'] }, 'mas public.bot_messages já não existe'],
     [{ leakSuper: true }, 'credencial privilegiada'],
     // login aceito e sessão aceita são provas separadas: cada uma tem a sua mutação
     [{ loginFallback: true }, 'login aceito com o central fora'],
@@ -815,6 +853,36 @@ describe('fluxo completo', () => {
     expect(r.out).toContain('RESULTADO: FAIL');
     expect(r.code).toBe(1);
     expect(existsSync(WORK)).toBe(false);
+  });
+
+  it('public.bot_messages que some sem a 0013 no diário do meio reprova', () => {
+    diario(dirs().mid, false);
+    commitar(dirs().mid);
+    const r = run();
+    expect(r.out).toContain('T1: contagens ou totais diferentes do retrato inicial');
+    expect(r.out).not.toContain('4b_bot_messages');
+    expect(r.code).toBe(1);
+  });
+
+  it('public.bot_messages que some com a 0013 já na fase 0 reprova', () => {
+    diario(dirs().prod, true);
+    const r = run();
+    expect(r.out).toContain('T1: contagens ou totais diferentes do retrato inicial');
+    expect(r.code).toBe(1);
+  });
+
+  it('sem a 0013 para aplicar, a tabela que fica é comparada como as outras', () => {
+    diario(dirs().prod, true);
+    const r = run({ cfg: { botFica: true } });
+    expect(r.out).not.toContain('4b_bot_messages');
+    expect(r.out).toContain('RESULTADO: PARCIAL');
+    expect(r.code).toBe(3);
+  });
+
+  it('sem a exigência de sumir, a tabela que fica com a 0013 passaria', () => {
+    const r = run({ cfg: { botFica: true }, script: mutar('|| ! tem_bot "$2" ||', '|| true "$2" ||') });
+    expect(r.out).not.toContain('continua no banco');
+    expect(r.code).toBe(3);
   });
 
   it('SQL das sessões que falha ou para no meio: nada sobe depois dele', () => {

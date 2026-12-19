@@ -23,6 +23,7 @@ PASSOS=(
   'passo 3 \(copia das contas\): pass \(conferir=IGUAL contas=2 schema_version=da_imagem\)'
   '  4a_copia_fechada: pass'
   '  4b_login_pelo_central_e_totais: pass'
+  '  4b_bot_messages_apagada_pela_0013: pass \(linhas_antes=[0-9]+\)'
   '  4d_env_app_worker: pass'
   '  4e_central_fora: pass'
   '  4f_bloqueios: pass'

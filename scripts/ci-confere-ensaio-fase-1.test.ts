@@ -21,6 +21,7 @@ passo 2 (migracao recusada antes da copia): pass (app e worker nao trocados; vol
 passo 3 (copia das contas): pass (conferir=IGUAL contas=2 schema_version=da_imagem)
   4a_copia_fechada: pass
   4b_login_pelo_central_e_totais: pass
+  4b_bot_messages_apagada_pela_0013: pass (linhas_antes=0)
   4d_env_app_worker: pass
   4e_central_fora: pass
   4f_bloqueios: pass
@@ -61,7 +62,7 @@ function trocar(de: string | RegExp, para: string) {
 describe('ci-confere-ensaio-fase-1.sh', () => {
   it('aceita a saída esperada', () => {
     const r = conferir(CERTA);
-    expect(r.out).toContain('confere-ensaio: pass (18 linhas conferidas');
+    expect(r.out).toContain('confere-ensaio: pass (19 linhas conferidas');
     expect(r.code).toBe(0);
   });
 
@@ -93,9 +94,10 @@ describe('ci-confere-ensaio-fase-1.sh', () => {
     ['linha TRAVA', 'empate: sim', 'TRAVA: algo', 'falha, trava ou pendência'],
     ['linha fail', 'empate: sim', 'passo 9: fail', 'falha, trava ou pendência'],
     ['erro inesperado', 'empate: sim', 'erro inesperado na linha 3', 'falha, trava ou pendência'],
-    ['pass a mais', 'empate: sim', 'passo 9: pass', '19 linhas pass (esperado 18)'],
+    ['pass a mais', 'empate: sim', 'passo 9: pass', '20 linhas pass (esperado 19)'],
     ['nenhum usuário', 'usuarios=2', 'usuarios=0', 'linha pass nº 2 não é a esperada'],
-    ['nenhum saldo conferido', 'saldos_familia=5', 'saldos_familia=0', 'linha pass nº 13 não é a esperada'],
+    ['nenhum saldo conferido', 'saldos_familia=5', 'saldos_familia=0', 'linha pass nº 14 não é a esperada'],
+    ['tabela apagada sem a contagem', ' (linhas_antes=0)', '', 'linha pass nº 8 não é a esperada'],
     ['texto a mais no fim', 'schema_version=da_imagem)', 'schema_version=da_imagem) x', 'linha pass nº 5'],
   ])('recusa: %s', (_, de, para, motivo) => {
     const r = conferir(trocar(de, para));
@@ -107,7 +109,7 @@ describe('ci-confere-ensaio-fase-1.sh', () => {
   const passes = CERTA.split('\n').filter((l) => /\bpass\b/.test(l));
 
   it('recusa quando falta, repete ou sai de ordem qualquer linha pass', () => {
-    expect(passes).toHaveLength(18);
+    expect(passes).toHaveLength(19);
     passes.forEach((linha, i) => {
       expect(conferir(trocar(`${linha}\n`, '')).code, `sem: ${linha}`).toBe(1);
       const outra = passes[(i + 1) % passes.length]!;
