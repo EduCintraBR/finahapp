@@ -216,7 +216,11 @@ describe('passo de backup do deploy.yml', () => {
   });
 
   it('Docker fora do ar ou pasta que não existe: falha sem repetir a mensagem', () => {
-    for (const env of [{ DOCKER_ERRO: `service "${BANCO}" is not running` }, { APP_DIR: join(dir, BANCO) }]) {
+    const casos: Record<string, string>[] = [
+      { DOCKER_ERRO: `service "${BANCO}" is not running` },
+      { APP_DIR: join(dir, BANCO) },
+    ];
+    for (const env of casos) {
       const r = passo({ saida: ['[backup] ok (1 banco(s))'] }, env);
       expect(r.linhas).toEqual(['[backup] saída não reconhecida', '[backup] código 1', DETALHES]);
       expect(r.codigo).toBe(1);
