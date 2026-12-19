@@ -135,7 +135,7 @@ O `--conferir` compara o conteúdo das colunas de login e mostra `IGUAL` ou `DIF
 read -r TITULAR
 ```
 
-Depois, no mesmo terminal:
+Depois, no mesmo terminal. Os dois comandos abaixo estão na forma da produção; na dev, use `FINAH_IMAGE=finah-dev:local` e `-p finah-dev`, como explicado acima. Em qualquer servidor, a cópia só roda com ordem escrita do CEO no dia:
 
 ```bash
 docker compose --profile backfill run --rm backfill --titular "$TITULAR"
@@ -339,7 +339,7 @@ Para usar a imagem publicada pelo workflow `Imagem` (amd64 + arm64): `FINAH_IMAG
 
 ## Backup
 
-Rodar `backup.sh` à mão, em qualquer passo desta seção, só com ordem escrita do CEO: é um backup de verdade, grava, limpa cópias antigas e envia.
+Rodar `backup.sh` à mão, em qualquer passo desta seção, só com ordem escrita do CEO: é um backup de verdade, grava, limpa cópias antigas e envia. Em servidor, `restore.sh` e `ensaio.sh` à mão também só com ordem escrita do CEO no dia: os dois copiam dados reais para outro banco e usam disco e processador. O `ensaio.sh` apaga esse banco no fim. O `restore.sh` não apaga: o banco fica no servidor até alguém remover, e um banco que já exista com o nome do destino é substituído.
 
 Cada execução grava o resultado em `/ops-status/backup/backup-status.json` (volume `ops_status`), que o app expõe em `GET /api/health/ops` para a monitoria. Alertas de backup falho, worker parado e app fora do ar: [MONITORAMENTO.md](MONITORAMENTO.md).
 
