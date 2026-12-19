@@ -1,0 +1,38 @@
+import { rename, writeFile } from 'node:fs/promises';
+import type postgres from 'postgres';
+
+export async function publishStatus(
+  sql: postgres.Sql,
+  file: string,
+  full: number,
+  nowMs: number = Date.now(),
+) {
+  const [counts] = await sql<{ failed: number; waiting: number }[]>`
+    SELECT
+      (SELECT count(*)::int FROM households WHERE status = 'provisioning' AND provision_failed_at IS NOT NULL) AS failed,
+      count(*)::int AS waiting
+      FROM accounts a
+      JOIN invites i ON i.used_by_account_id = a.id
+      LEFT JOIN memberships m ON m.account_id = a.id
+      LEFT JOIN households h ON h.id = m.household_id
+     WHERE a.status = 'active'
+       AND a.totp_enabled_at IS NOT NULL
+       AND i.kind = 'titular'
+       AND i.used_at IS NOT NULL
+       AND i.signup_deleted_at IS NULL
+       AND (m.account_id IS NULL OR (m.left_at IS NULL AND m.role = 'titular' AND h.status = 'provisioning'))
+       AND h.provision_failed_at IS NULL
+       AND greatest(
+             a.totp_enabled_at,
+             (SELECT max(created_at) FROM provision_retries WHERE household_id = h.id)
+           ) < now() - interval '10 minutes'`;
+  const payload = {
+    timestamp: Math.floor(nowMs / 1000),
+    full,
+    failed: Number(counts!.failed),
+    waiting: Number(counts!.waiting),
+  };
+  const temp = `${file}.${process.pid}.tmp`;
+  await writeFile(temp, JSON.stringify(payload), { mode: 0o644 });
+  await rename(temp, file);
+}

@@ -16,6 +16,7 @@
  * Não grava nada no central (a troca `provisioning` → `active` é da fatia seguinte).
  */
 import postgres from 'postgres';
+import { CENTRAL_LOGIN_PASSWORD_MARKER } from '@/server/auth/password';
 import { applySqlMigrations } from './apply-migrations';
 import { normalizeFunctionSignature, verifyDatabaseCatalog } from './catalog-audit';
 import { CENTRAL_DB } from './central';
@@ -41,6 +42,7 @@ export const PROVISION_STEPS = [
   'migrate',
   'privileges',
   'verify',
+  'household-seed',
 ] as const;
 export type ProvisionStep = (typeof PROVISION_STEPS)[number];
 
@@ -63,6 +65,8 @@ export interface ProvisionHouseholdOptions {
   dbName: string;
   /** Só para os logs (G8): o nome do banco não sai no log. */
   householdId?: string;
+  /** Apenas o processo de criação solicita o cadastro inicial. A conta vem do vínculo no central. */
+  seedTitular?: boolean;
   centralDb?: string;
   migrationsFolder?: string;
   /** `lock_timeout` da conexão da Família, em ms. Padrão: `HOUSEHOLD_LOCK_TIMEOUT_MS`. */
@@ -103,10 +107,11 @@ export async function provisionHouseholdDatabase(
   const password = URL.canParse(databaseUrl) ? new URL(databaseUrl).password : '';
   const who = `household=${options.householdId ?? '-'}`;
   let step: ProvisionStep = 'validate';
+  let ownerSecrets: string[] = [];
 
   const fail = (err: unknown): never => {
     if (err instanceof ProvisionHouseholdError) throw err;
-    const f = formatHouseholdError(err, [password, options.dbName]);
+    const f = formatHouseholdError(err, [password, options.dbName, ...ownerSecrets]);
     log(`[provision] falhou ${who} passo=${step} migration=${f.migration} code=${f.code} (${f.message}).`);
     throw new ProvisionHouseholdError(step, f.migration, f.code, f.message);
   };
@@ -213,6 +218,44 @@ export async function provisionHouseholdDatabase(
         }
         await hh.begin('read only', (tx) => verifyDatabaseCatalog(tx, buildHouseholdCatalogSpec(tables)));
         log(`[provision] ${who} passo=verify ok.`);
+        if (options.seedTitular) {
+          step = 'household-seed';
+          const [owner] = await conn<{ id: string; name: string; email: string }[]>`
+            SELECT a.id, a.name, a.email
+              FROM accounts a
+              JOIN memberships m ON m.account_id = a.id
+              JOIN households h ON h.id = m.household_id
+             WHERE h.id = ${options.householdId ?? null}
+               AND h.db_name = ${dbName}
+               AND h.status = 'provisioning'
+               AND m.role = 'titular'
+               AND m.left_at IS NULL
+               AND a.status = 'active'
+               AND a.totp_enabled_at IS NOT NULL`;
+          if (!owner) throw new Error('Titular indisponível.');
+          ownerSecrets = [owner.name, owner.email];
+          await hh.begin(async (tx) => {
+            await tx`
+              WITH person AS (
+                INSERT INTO users (id, name, email, password_hash)
+                VALUES (${owner.id}, ${owner.name}, ${owner.email}, ${CENTRAL_LOGIN_PASSWORD_MARKER})
+                ON CONFLICT (id) DO NOTHING
+                RETURNING id
+              )
+              INSERT INTO audit_log (user_id, entity, entity_id, action)
+              SELECT id, 'users', id, 'CREATE' FROM person`;
+            await tx`
+              WITH bank AS (
+                INSERT INTO bank_accounts (name, is_primary, opening_balance_cents, opening_balance_date)
+                VALUES ('Conta principal', true, 0, (now() AT TIME ZONE 'America/Sao_Paulo')::date)
+                ON CONFLICT DO NOTHING
+                RETURNING id
+              )
+              INSERT INTO audit_log (user_id, entity, entity_id, action)
+              SELECT ${owner.id}, 'bank_accounts', id, 'CREATE' FROM bank`;
+          });
+          log(`[provision] ${who} passo=household-seed ok.`);
+        }
       } finally {
         await hh.end();
       }

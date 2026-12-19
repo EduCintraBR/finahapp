@@ -49,6 +49,7 @@ export const DIRECT_DB_DRIVER_FILES = [
   'src/db/household-migrate.ts',
   'src/db/migrate-lock.ts',
   'src/db/provision-household.ts',
+  'src/provisioner/index.ts',
 ];
 
 // Lista fechada (EDU-85): quem pode criar conexão própria com o central ou um resolvedor de Famílias. O app usa os
