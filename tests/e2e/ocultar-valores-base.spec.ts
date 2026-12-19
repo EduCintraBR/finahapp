@@ -27,7 +27,7 @@ async function expectVisible(page: Page) {
 }
 
 test.beforeEach(async ({ page }) => {
-  await login(page, e2eEnv.users.eduardo);
+  await login(page, e2eEnv.users.rodrigo);
   await page.goto('/');
   await ready(page);
 });

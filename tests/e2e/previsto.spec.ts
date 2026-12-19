@@ -20,7 +20,7 @@ const money = (text: string) => /−?R\$\s[\d.]+,\d{2}/.exec(text.replace(/\s+/g
 
 test.beforeAll(async ({ browser }) => {
   page = await browser.newPage();
-  await login(page, e2eEnv.users.eduardo);
+  await login(page, e2eEnv.users.rodrigo);
 });
 test.afterAll(async () => page.close());
 

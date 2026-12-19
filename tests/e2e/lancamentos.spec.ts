@@ -18,7 +18,7 @@ const cents = (text: string) => {
 const kpi = async (page: Page, slug: string) => cents(await visibleText(page.getByTestId(`kpi-${slug}`)));
 
 test.beforeEach(async ({ page }) => {
-  await login(page, e2eEnv.users.eduardo);
+  await login(page, e2eEnv.users.rodrigo);
   await page.goto('/lancamentos');
 });
 

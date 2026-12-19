@@ -28,7 +28,8 @@ async function openDialog(trigger: () => ReturnType<Page['getByRole']>, dialog: 
 
 test.beforeAll(async ({ browser }) => {
   page = await browser.newPage();
-  await login(page, e2eEnv.users.eduardo);
+  const primaryUser = Object.values(e2eEnv.users)[0]!;
+  await login(page, primaryUser);
 });
 test.afterAll(async () => page.close());
 
@@ -257,7 +258,7 @@ test('reposição: o produto sem estoque está acabando; "Comprei" abre a entrad
   await noHorizontalScroll();
 });
 
-test('pessoas e bichos: os sugeridos entram pelo Mais da Casa', async () => {
+test('pessoas e bichos: os sugeridos entram pelo Mais da Casa e dá para cadastrar mais', async () => {
   await page.goto('/casa/mais');
   await page.getByRole('link', { name: /Pessoas/ }).click();
   await expect(page).toHaveURL(/\/casa\/pessoas$/);
@@ -265,7 +266,15 @@ test('pessoas e bichos: os sugeridos entram pelo Mais da Casa', async () => {
     await page.getByRole('button', { name: 'Usar os sugeridos' }).click({ timeout: 1_000 });
     await expect(page.getByTestId('stock-people')).toBeVisible({ timeout: 2_000 });
   }).toPass();
-  for (const name of ['Liz', 'Molly']) await expect(page.getByTestId('stock-people')).toContainText(name);
+  const suggestedNames = Object.values(e2eEnv.users).map((u) => u.name.trim().split(/\s+/)[0]!);
+  for (const name of suggestedNames) await expect(page.getByTestId('stock-people')).toContainText(name);
+  await expect(page.getByTestId('stock-people').getByRole('listitem')).toHaveCount(suggestedNames.length);
+
+  await expect(async () => {
+    await page.getByLabel('Nome', { exact: true }).fill('Maria');
+    await page.getByRole('button', { name: 'Criar' }).click({ timeout: 1_000 });
+    await expect(page.getByTestId('stock-people')).toContainText('Maria', { timeout: 2_000 });
+  }).toPass();
   await noHorizontalScroll();
 });
 
@@ -280,7 +289,7 @@ test('remédio: princípio ativo, dosagem, forma e para quem; escolher Remédios
   await page.getByLabel('Validade depois de aberto (opcional)', { exact: true }).fill('60');
   await page.getByLabel('Embalagem de costume (opcional)', { exact: true }).fill('caixa');
   await page.getByLabel('Unidades em cada embalagem (opcional)', { exact: true }).fill('10');
-  await page.getByLabel('Liz', { exact: true }).check();
+  await page.getByLabel('Maria', { exact: true }).check();
   await noHorizontalScroll();
   await page.getByRole('button', { name: 'Cadastrar' }).click();
 
@@ -292,7 +301,7 @@ test('remédio: princípio ativo, dosagem, forma e para quem; escolher Remédios
   await expect(page).toHaveURL(/\/casa\/produtos\/[0-9a-f-]{36}$/);
   await expect(page.getByTestId('product-total')).toHaveText('20 un');
   await expect(page.getByTestId('product-medicine')).toHaveText('dipirona, 500 mg, Comprimido');
-  await expect(page.getByTestId('product-people')).toHaveText('Para Liz');
+  await expect(page.getByTestId('product-people')).toHaveText('Para Maria');
 });
 
 test('Abri: a caixa vira comprimidos soltos, com validade depois de aberto, e o total não muda', async () => {
@@ -321,7 +330,7 @@ test('Abri: a caixa vira comprimidos soltos, com validade depois de aberto, e o 
 });
 
 test('a busca acha o remédio pelo princípio ativo e por quem usa', async () => {
-  for (const term of ['dipirona', '500 mg', 'liz']) {
+  for (const term of ['dipirona', '500 mg', 'maria']) {
     await page.goto('/casa/buscar');
     const search = page.getByRole('searchbox', { name: 'Buscar no estoque' });
     await search.fill(term);

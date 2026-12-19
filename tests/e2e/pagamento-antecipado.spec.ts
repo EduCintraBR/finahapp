@@ -37,7 +37,7 @@ test.beforeAll(async ({ browser }) => {
   nextMonth = addMonths(monthStart(today()), 1);
   nextParam = toMonthParam(nextMonth);
   page = await browser.newPage();
-  await login(page, e2eEnv.users.eduardo);
+  await login(page, e2eEnv.users.rodrigo);
 });
 test.afterAll(async () => page.close());
 

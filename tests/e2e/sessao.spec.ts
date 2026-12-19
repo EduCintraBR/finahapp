@@ -75,7 +75,7 @@ test('sem sessão, a navegação no cliente (RSC) termina no login, mesmo seguin
         const label = `${kind} ${url}`;
         expect.soft(new URL(res.url()).pathname, `${label}: fim`).toBe('/login');
         const body = await res.text();
-        for (const text of ['Conta principal', 'Navegação principal', e2eEnv.users.eduardo.name])
+        for (const text of ['Conta principal', 'Navegação principal', e2eEnv.users.rodrigo.name])
           expect.soft(body.includes(text), `${label}: traz "${text}"`).toBe(false);
       }
 });
@@ -89,10 +89,10 @@ test('sem sessão: outros métodos e endereço inexistente; o retorno guarda os 
   await expectOnlyRedirect(await get(request, filtered), loginFor(filtered), filtered);
 });
 
-/** Monta cookies de sessão do Eduardo: válidos, ou com o defeito pedido em `over`. */
+/** Monta cookies de sessão do Rodrigo: válidos, ou com o defeito pedido em `over`. */
 async function tokenFactory() {
   const { db, client } = createDb(e2eEnv.databaseUrl, { max: 1 });
-  const [user] = await db.select().from(users).where(eq(users.email, e2eEnv.users.eduardo.email));
+  const [user] = await db.select().from(users).where(eq(users.email, e2eEnv.users.rodrigo.email));
   await client.end();
   const token = (over: { sv?: number; maxAge?: number; secret?: string } = {}) =>
     encode({
@@ -213,7 +213,7 @@ test('/privacy abre sem sessão, com sessão e com cookie que não vale mais, se
       expect.soft(res.status(), `${label}: status`).toBe(200);
       expect.soft(new URL(res.url()).pathname, `${label}: fim`).toBe('/privacy');
       expect
-        .soft((await res.text()).includes(e2eEnv.users.eduardo.name), `${label}: traz o nome`)
+        .soft((await res.text()).includes(e2eEnv.users.rodrigo.name), `${label}: traz o nome`)
         .toBe(false);
     }
   expect((await get(request, '/privacy?x=1')).status()).toBe(200);

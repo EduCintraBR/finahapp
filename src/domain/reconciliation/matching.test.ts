@@ -30,7 +30,7 @@ describe('matchScore', () => {
     expect(matchScore(l({ id: 'a' }), l({ id: 'b', installmentNumber: 2 }))).toBeNull();
   });
   it('semelhança de descrição', () => {
-    expect(similarity('Mister Graos Ss Centro', 'Mister Graos (Ameixa Liz)')).toBeGreaterThan(0.3);
+    expect(similarity('Mister Graos Ss Centro', 'Mister Graos (Ameixa Seca)')).toBeGreaterThan(0.3);
     expect(similarity('Uber', 'Mercado')).toBe(0);
   });
 });

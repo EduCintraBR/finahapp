@@ -14,9 +14,9 @@ import { totpCode, totpStep } from '@/server/auth/totp';
 import { freshDb } from './helpers';
 
 const env = {
-  SEED_USER1_NAME: 'Eduardo',
-  SEED_USER1_EMAIL: 'Eduardo@Example.com',
-  SEED_USER1_PASSWORD: 'senha-do-eduardo',
+  SEED_USER1_NAME: 'Rodrigo',
+  SEED_USER1_EMAIL: 'Rodrigo@Example.com',
+  SEED_USER1_PASSWORD: 'senha-do-rodrigo',
   SEED_USER2_NAME: 'Esposa',
   SEED_USER2_EMAIL: 'esposa@example.com',
   SEED_USER2_PASSWORD: 'senha-da-esposa',
@@ -59,7 +59,7 @@ describe('seed', () => {
       },
     ]);
     const u = (await pg.query<{ email: string }>(`select email from users order by email`)).rows;
-    expect(u).toEqual([{ email: 'eduardo@example.com' }, { email: 'esposa@example.com' }]);
+    expect(u).toEqual([{ email: 'esposa@example.com' }, { email: 'rodrigo@example.com' }]);
     expect(await count(`audit_log where entity = 'bank_accounts'`)).toBe(1);
     // senha nunca vai para o audit_log
     const audit = (await pg.query<{ after: unknown }>(`select after from audit_log`)).rows;
@@ -145,13 +145,13 @@ describe('login com 2FA obrigatório (D64)', () => {
     const begin = (email: unknown, password: unknown) =>
       beginLogin(db, limiter, { email, password, ip: 'x' }, keys);
     const invalid = { ok: false, reason: 'invalid' };
-    expect(await begin('eduardo@example.com', 'errada')).toEqual(invalid);
+    expect(await begin('rodrigo@example.com', 'errada')).toEqual(invalid);
     expect(await begin('ninguem@example.com', 'x')).toEqual(invalid);
     expect(await begin(42, null)).toEqual(invalid);
-    const r = await begin(' EDUARDO@example.com ', 'senha-do-eduardo');
+    const r = await begin(' RODRIGO@example.com ', 'senha-do-rodrigo');
     expect(r.ok && r.step).toBe('enroll');
     // senha certa sem código (o authorize sozinho) não cria sessão
-    expect(await auth('eduardo@example.com', 'senha-do-eduardo', '')).toEqual(invalid);
+    expect(await auth('rodrigo@example.com', 'senha-do-rodrigo', '')).toEqual(invalid);
   });
 
   it('1º login cadastra o autenticador: segredo cifrado, 10 códigos, e depois pede só o código (sem reuso)', async () => {
@@ -159,13 +159,13 @@ describe('login com 2FA obrigatório (D64)', () => {
     const limiter = new LoginRateLimiter();
     const { secret, recoveryCodes, otpauthUri } = await enroll(
       limiter,
-      'eduardo@example.com',
-      'senha-do-eduardo',
+      'rodrigo@example.com',
+      'senha-do-rodrigo',
     );
     expect(recoveryCodes).toHaveLength(10);
     expect(otpauthUri).toContain('otpauth://totp/Finah');
 
-    const u = await user('eduardo@example.com');
+    const u = await user('rodrigo@example.com');
     expect(u.totp_enabled_at).not.toBeNull();
     expect(u.totp_pending_secret).toBeNull();
     expect(u.recovery).toBe(10);
@@ -176,22 +176,22 @@ describe('login com 2FA obrigatório (D64)', () => {
       await beginLogin(
         db,
         limiter,
-        { email: 'eduardo@example.com', password: 'senha-do-eduardo', ip: 'x' },
+        { email: 'rodrigo@example.com', password: 'senha-do-rodrigo', ip: 'x' },
         keys,
       ),
     ).toEqual({ ok: true, step: 'code' });
 
     // o mesmo código (mesmo passo de 30 s) não vale de novo; o do passo seguinte vale
-    expect((await auth('eduardo@example.com', 'senha-do-eduardo', codeAt(secret))).ok).toBe(false);
+    expect((await auth('rodrigo@example.com', 'senha-do-rodrigo', codeAt(secret))).ok).toBe(false);
     const later = NOW + 30_000;
-    expect(await auth('eduardo@example.com', 'senha-do-eduardo', codeAt(secret, later), later)).toEqual({
+    expect(await auth('rodrigo@example.com', 'senha-do-rodrigo', codeAt(secret, later), later)).toEqual({
       ok: true,
-      user: expect.objectContaining({ name: 'Eduardo', email: 'eduardo@example.com', sessionVersion: 1 }),
+      user: expect.objectContaining({ name: 'Rodrigo', email: 'rodrigo@example.com', sessionVersion: 1 }),
     });
     // código errado; senha errada com código certo
     const after = later + 60_000;
-    expect((await auth('eduardo@example.com', 'senha-do-eduardo', '000000', after)).ok).toBe(false);
-    expect((await auth('eduardo@example.com', 'errada', codeAt(secret, after), after)).ok).toBe(false);
+    expect((await auth('rodrigo@example.com', 'senha-do-rodrigo', '000000', after)).ok).toBe(false);
+    expect((await auth('rodrigo@example.com', 'errada', codeAt(secret, after), after)).ok).toBe(false);
   });
 
   it('código de recuperação entra uma vez só e é gasto', async () => {
@@ -212,24 +212,24 @@ describe('login com 2FA obrigatório (D64)', () => {
     await seed(db, seedConfigFromEnv(env));
     const limiter = new LoginRateLimiter();
     const esposa = await enroll(limiter, 'esposa@example.com', 'senha-da-esposa');
-    const eduardo = await enroll(limiter, 'eduardo@example.com', 'senha-do-eduardo');
+    const rodrigo = await enroll(limiter, 'rodrigo@example.com', 'senha-do-rodrigo');
     const later = NOW + 90_000;
     const tryLogin = (email: string, password: string, code: string) =>
       authenticate(db, limiter, { email, password, code, ip: '10.0.0.1' }, deps(later));
     for (let i = 0; i < 5; i++) await tryLogin('esposa@example.com', 'senha-da-esposa', `00000${i}`);
     const r = await tryLogin('esposa@example.com', 'senha-da-esposa', codeAt(esposa.secret, later));
     expect(!r.ok && r.reason).toBe('rate_limited');
-    const other = await tryLogin('eduardo@example.com', 'senha-do-eduardo', codeAt(eduardo.secret, later));
+    const other = await tryLogin('rodrigo@example.com', 'senha-do-rodrigo', codeAt(rodrigo.secret, later));
     expect(other.ok).toBe(true);
   });
 
   it('sessão só vale com a versão atual e o 2FA ativo', async () => {
     await seed(db, seedConfigFromEnv(env));
-    const id = (await pg.query<{ id: string }>(`select id from users where email = 'eduardo@example.com'`))
+    const id = (await pg.query<{ id: string }>(`select id from users where email = 'rodrigo@example.com'`))
       .rows[0]!.id;
     expect(await validSession(db, id, 1)).toBeNull(); // sem 2FA ainda
-    await enroll(new LoginRateLimiter(), 'eduardo@example.com', 'senha-do-eduardo');
-    expect(await validSession(db, id, 1)).toEqual(expect.objectContaining({ id, name: 'Eduardo' }));
+    await enroll(new LoginRateLimiter(), 'rodrigo@example.com', 'senha-do-rodrigo');
+    expect(await validSession(db, id, 1)).toEqual(expect.objectContaining({ id, name: 'Rodrigo' }));
     expect(await validSession(db, id, null)).toBeNull(); // sessão de antes do 2FA (sem versão)
     await pg.query(`update users set session_version = session_version + 1 where id = $1`, [id]);
     expect(await validSession(db, id, 1)).toBeNull(); // trocou a senha / saiu de todos os aparelhos

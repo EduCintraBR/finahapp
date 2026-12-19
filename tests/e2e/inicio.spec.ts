@@ -9,7 +9,7 @@ import { login } from './login';
 import { visibleText } from './home';
 
 test.beforeEach(async ({ page }) => {
-  await login(page, e2eEnv.users.eduardo);
+  await login(page, e2eEnv.users.rodrigo);
   await page.goto('/');
 });
 

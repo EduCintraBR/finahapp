@@ -22,8 +22,8 @@ export const e2eEnv = {
   adminUrl: adminUrl.toString(),
   authSecret: 'e2e-secret-nao-usar-em-producao-0123456789',
   users: {
-    eduardo: { name: 'Eduardo', email: 'eduardo@e2e.test', password: 'senha-e2e-eduardo' },
-    viviane: { name: 'Viviane', email: 'viviane@e2e.test', password: 'senha-e2e-viviane' },
+    rodrigo: { name: 'Rodrigo', email: 'rodrigo@e2e.test', password: 'senha-e2e-rodrigo' },
+    tatiane: { name: 'Tatiane', email: 'tatiane@e2e.test', password: 'senha-e2e-tatiane' },
   },
   openingBalance: '1.000,00',
 };
