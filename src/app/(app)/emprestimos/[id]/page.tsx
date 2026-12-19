@@ -9,7 +9,7 @@ import { loanStatusTag } from '@/components/loans/loan-summary';
 import { Amount } from '@/components/money/amount';
 import { Meter } from '@/components/ui/meter';
 import { SheetAction } from '@/components/ui/sheet-action';
-import { getDb } from '@/db/client';
+import { getServiceCtx } from '@/server/session';
 import { getLoan } from '@/db/queries/loans';
 import { formatDateBR, today } from '@/domain/dates';
 import { deleteLoanAction } from '../actions';
@@ -21,7 +21,8 @@ export default async function LoanPage({ params }: PageProps<'/emprestimos/[id]'
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
   const hoje = today();
-  const loan = await getLoan(getDb(), id, hoje);
+  const { db } = await getServiceCtx();
+  const loan = await getLoan(db, id, hoje);
   if (!loan) notFound();
   const s = loan.summary;
   const canDelete = s.paidCount === 0;

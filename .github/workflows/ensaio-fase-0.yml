@@ -7,7 +7,9 @@ on:
       - .github/workflows/ensaio-fase-0.yml
       - .github/workflows/deploy.yml
       - scripts/ci-ensaio-fase-0.sh
+      - scripts/ci-confere-ensaio-fase-1.sh
       - scripts/ensaio-fase-0.sh
+      - scripts/ensaio-fase-1.sh
       - scripts/publicar.sh
       - scripts/deploy-guard.sh
       - docker/backup/**
@@ -15,6 +17,7 @@ on:
       - Dockerfile
       - src/db/**
       - drizzle/**
+      - drizzle-central/**
 
 permissions:
   contents: read

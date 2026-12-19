@@ -11,7 +11,7 @@ import { TemplateForm } from '@/components/recurring/template-form';
 import { SheetAction } from '@/components/ui/sheet-action';
 import { EmptyState } from '@/components/ui/states';
 import { Tag } from '@/components/ui/tag';
-import { getDb } from '@/db/client';
+import { getServiceCtx } from '@/server/session';
 import { listActiveCards } from '@/db/queries/cards';
 import { getTemplate, listOccurrences } from '@/db/queries/entries';
 import { listCategories, listUsers } from '@/db/queries/lookups';
@@ -24,7 +24,7 @@ export const metadata: Metadata = { title: 'Fixo' };
 export default async function TemplatePage({ params }: PageProps<'/fixos/[id]'>) {
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
-  const db = getDb();
+  const { db } = await getServiceCtx();
   const [t, users, occurrences, cards] = await Promise.all([
     getTemplate(db, id),
     listUsers(db),

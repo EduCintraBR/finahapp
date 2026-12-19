@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { notFound, redirect } from 'next/navigation';
 import { EntryDetailView, isEntryId, loadEntryDetail } from '@/components/entries/entry-detail';
+import { getServiceCtx } from '@/server/session';
 
 export const metadata: Metadata = { title: 'Lançamento' };
 
@@ -9,7 +10,8 @@ export default async function EntryPage({ params, searchParams }: PageProps<'/la
   const { id } = await params;
   const { voltar } = await searchParams;
   if (!isEntryId(id)) notFound();
-  const detail = await loadEntryDetail(id);
+  const { db } = await getServiceCtx();
+  const detail = await loadEntryDetail(db, id);
   if (detail.kind === 'missing') notFound();
   if (detail.kind === 'plan') redirect(`/cartoes/compras/${detail.planId}`);
 

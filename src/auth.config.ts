@@ -36,7 +36,7 @@ export const authConfig = {
     jwt({ token, user }) {
       if (user?.id) {
         token.sub = user.id;
-        token.sv = user.sessionVersion; // conferido a cada página/ação contra users.session_version
+        token.sv = user.sessionVersion; // conferido a cada página/ação contra accounts.session_version
       }
       return token;
     },

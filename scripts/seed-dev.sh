@@ -8,7 +8,8 @@
 #
 # Só aceita projeto `finah-dev` ou `finah-dev-<nome>` (lista permitida: produção `finah`, ensaios e qualquer
 # outro nome são recusados). Recusa também um .env com NODE_ENV=production e um projeto sem o app no ar.
-# Conecta como finah_app (o mesmo papel do app), nunca como superusuário.
+# Conecta com papéis mínimos (finah_provisioner só para households; finah_app para users/accounts/memberships),
+# nunca como superusuário.
 set -euo pipefail
 
 PROJECT="${1:-}"
@@ -40,6 +41,8 @@ node_env="$(envget NODE_ENV | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
 
 APP_DB_PASS="$(envget FINAH_APP_DB_PASSWORD)"
 [ -n "$APP_DB_PASS" ] || fail "defina FINAH_APP_DB_PASSWORD no .env"
+PROV_DB_PASS="$(envget FINAH_PROVISIONER_DB_PASSWORD)"
+[ -n "$PROV_DB_PASS" ] || fail "defina FINAH_PROVISIONER_DB_PASSWORD no .env"
 PG_DB="$(envget POSTGRES_DB)"; PG_DB="${PG_DB:-finah}"
 
 app_id="$(docker compose -p "$PROJECT" ps -q app)"
@@ -51,8 +54,17 @@ trap 'docker rmi -f "$IMAGE" >/dev/null 2>&1 || true' EXIT
 echo "▶ build do estágio 'build' (traz o dist/seed.mjs)"
 docker build --target build -q -t "$IMAGE" . >/dev/null
 
-echo "▶ seed no projeto '$PROJECT' (banco $PG_DB, papel finah_app)"
+echo "▶ registro da Família no central (projeto '$PROJECT', banco $PG_DB, papel finah_provisioner)"
 # Os valores vão pelo ambiente (`-e NOME` sem `=`), não pela linha de comando: senha nenhuma aparece no `ps`.
+(
+  export DATABASE_URL="postgres://finah_provisioner:$(urlencode "$PROV_DB_PASS")@db:5432/${PG_DB}"
+  export CENTRAL_DATABASE_URL="postgres://finah_provisioner:$(urlencode "$PROV_DB_PASS")@db:5432/finah_central"
+  docker run --rm --network "container:$app_id" \
+    -e NODE_ENV=development -e DATABASE_URL -e CENTRAL_DATABASE_URL \
+    "$IMAGE" node dist/seed.mjs household
+)
+
+echo "▶ seed no projeto '$PROJECT' (banco $PG_DB + finah_central, papel finah_app)"
 SEED_VARS=(SEED_USER1_NAME SEED_USER1_EMAIL SEED_USER1_PASSWORD SEED_USER1_COLOR
   SEED_USER2_NAME SEED_USER2_EMAIL SEED_USER2_PASSWORD SEED_USER2_COLOR
   SEED_ACCOUNT_NAME SEED_OPENING_BALANCE SEED_OPENING_BALANCE_DATE)
@@ -61,8 +73,11 @@ for v in "${SEED_VARS[@]}"; do
   export "$v=$(envget "$v")"
   env_args+=(-e "$v")
 done
-export DATABASE_URL="postgres://finah_app:$(urlencode "$APP_DB_PASS")@db:5432/${PG_DB}"
-docker run --rm --network "container:$app_id" \
-  -e NODE_ENV=development -e DATABASE_URL "${env_args[@]}" \
-  "$IMAGE" node dist/seed.mjs
+(
+  export DATABASE_URL="postgres://finah_app:$(urlencode "$APP_DB_PASS")@db:5432/${PG_DB}"
+  export CENTRAL_DATABASE_URL="postgres://finah_app:$(urlencode "$APP_DB_PASS")@db:5432/finah_central"
+  docker run --rm --network "container:$app_id" \
+    -e NODE_ENV=development -e DATABASE_URL -e CENTRAL_DATABASE_URL -e SEED_SKIP_HOUSEHOLD=1 "${env_args[@]}" \
+    "$IMAGE" node dist/seed.mjs
+)
 echo "✓ seed aplicado em '$PROJECT'"

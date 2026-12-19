@@ -431,7 +431,10 @@ describe('contrato de menor privilégio no Compose e worker (EDU-77)', () => {
     expect(compose).not.toContain('env_file:');
     for (const svc of ['app', 'worker']) {
       const body = section(svc);
-      expect(body).toContain('postgres://finah_app:${FINAH_APP_DB_PASSWORD}@');
+      expect(body).toContain('DATABASE_URL: postgres://finah_app:${FINAH_APP_DB_PASSWORD}@');
+      expect(body).toContain(
+        'CENTRAL_DATABASE_URL: postgres://finah_app:${FINAH_APP_DB_PASSWORD}@db:5432/finah_central',
+      );
       expect(body).not.toContain('POSTGRES_PASSWORD');
       expect(body).not.toContain('FINAH_PROVISIONER_DB_PASSWORD');
     }

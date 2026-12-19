@@ -10,7 +10,7 @@ import { createCardPurchase, updateCardPurchase } from '@/server/card-purchases'
 import { refundPurchase } from '@/server/invoice-ops';
 import { createCard } from '@/server/cards';
 import type { ServiceCtx } from '@/server/context';
-import { freshDb } from './helpers';
+import { freshDb, TEST_HOUSEHOLD_ID } from './helpers';
 
 const TODAY = '2026-10-21';
 
@@ -66,7 +66,7 @@ beforeEach(async () => {
   );
   mercado = (await q<{ id: string }>(`select id from categories where name = 'Mercado'`))[0]!.id;
   const userId = (await q<{ id: string }>(`select id from users where name = 'Rodrigo'`))[0]!.id;
-  ctx = { db, userId, today: TODAY };
+  ctx = { db, userId, householdId: TEST_HOUSEHOLD_ID, today: TODAY };
   card = (
     await createCard(ctx, {
       name: 'Cartão A',

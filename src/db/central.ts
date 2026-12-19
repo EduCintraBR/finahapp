@@ -37,6 +37,72 @@ export function assertDatabaseName(name: string): string {
   return name;
 }
 
+/** Banco aceito para uma Família: formato do central, sem banco do sistema nem o próprio central (C3). */
+export function isHouseholdDatabaseName(name: unknown): name is string {
+  if (typeof name !== 'string' || name === CENTRAL_DB) return false;
+  try {
+    assertDatabaseName(name);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Parâmetros de query aceitos numa URL de conexão Postgres (transporte apenas). */
+const ALLOWED_DB_QUERY_PARAMS = new Set(['sslmode', 'connect_timeout']);
+/** Parâmetros de query que podem sobrescrever banco, credencial, destino ou sessão no driver (postgres.js). */
+const FORBIDDEN_DB_QUERY_PARAMS = new Set([
+  'database',
+  'dbname',
+  'db',
+  'user',
+  'username',
+  'password',
+  'pass',
+  'host',
+  'hostname',
+  'port',
+  'options',
+  'role',
+  'search_path',
+]);
+
+/**
+ * Monta e valida uma URL de conexão Postgres:
+ * - aceita só `postgres:` / `postgresql:`;
+ * - recusa query params que podem sobrescrever path, credencial, host ou opções de sessão (`?dbname`, `?user`,
+ *   `?password`, `?options`, etc. — postgres 4.3.0 #1389);
+ * - remove qualquer outro parâmetro fora da lista segura (`sslmode`, `connect_timeout`) e o `#hash`;
+ * - quando `dbName` é informado, troca só o caminho (`url.pathname = '/' + dbName`).
+ */
+export function sanitizeDatabaseUrl(rawUrl: string, dbName?: string): string {
+  let u: URL;
+  try {
+    u = new URL(rawUrl);
+  } catch {
+    throw new Error('URL de banco inválida.');
+  }
+  if (u.protocol !== 'postgres:' && u.protocol !== 'postgresql:') {
+    throw new Error('Protocolo de URL de banco inválido.');
+  }
+  const kept = new URLSearchParams();
+  for (const [k, v] of u.searchParams.entries()) {
+    const lower = k.toLowerCase();
+    if (FORBIDDEN_DB_QUERY_PARAMS.has(lower)) {
+      throw new Error('Parâmetro de conexão não permitido na URL do banco.');
+    }
+    if (ALLOWED_DB_QUERY_PARAMS.has(lower)) {
+      kept.set(lower, v);
+    }
+  }
+  u.search = kept.toString();
+  u.hash = '';
+  if (dbName !== undefined) {
+    u.pathname = `/${assertDatabaseName(dbName)}`;
+  }
+  return u.toString();
+}
+
 /**
  * Cria um banco a partir do `template0` e tira o CONNECT de PUBLIC logo em seguida (C3). Vale para o central e
  * para todo banco novo (Família, restauração e ensaio). Se o banco já existe, só reaplica o REVOKE.
@@ -139,6 +205,14 @@ export const CENTRAL_GRANTS: readonly CentralGrant[] = [
   { table: 'accounts', role: app, privilege: 'INSERT' },
   { table: 'accounts', role: app, privilege: 'UPDATE', columns: ACCOUNT_LOGIN_UPDATE },
   { table: 'accounts', role: app, privilege: 'DELETE' },
+  // Só de acréscimo (sem id/created_at e sem UPDATE/DELETE); finah_admin e PUBLIC sem acesso nesta fase (EDU-82).
+  { table: 'account_audit', role: app, privilege: 'SELECT' },
+  {
+    table: 'account_audit',
+    role: app,
+    privilege: 'INSERT',
+    columns: ['account_id', 'action', 'after'],
+  },
   { table: 'households', role: app, privilege: 'SELECT' },
   { table: 'central_meta', role: app, privilege: 'SELECT' },
   { table: 'memberships', role: app, privilege: 'SELECT' },
@@ -237,7 +311,7 @@ export function buildCentralCatalogSpec(
     schemaOwners: {
       public: ROLES.provisioner,
       drizzle: ROLES.provisioner,
-      // Fila do worker (EDU-85): aceita quando existe, nunca exigida nem criada aqui. Só o dono tem acesso.
+      // Fila do worker (EDU-85): aceita quando existe, nunca exigida na conferência. Só o dono tem acesso.
       pgboss: ROLES.app,
     },
     largeObjectOwner: ROLES.provisioner,
@@ -325,6 +399,25 @@ export async function applyCentralGrants(
     await tx.unsafe(
       `ALTER DEFAULT PRIVILEGES FOR ROLE ${provIdent} REVOKE ALL ON FUNCTIONS FROM ${everyone}`,
     );
+
+    // Fila do worker (pg-boss, EDU-85): schema `pgboss` com `finah_app` como dono, criado aqui porque o app não tem
+    // CREATE no banco (o PgBoss sobe com `createSchema: false`). Painel, provisioner e PUBLIC ficam de fora,
+    // inclusive do que o pg-boss criar depois.
+    const others = `PUBLIC, ${adminIdent}, ${provIdent}`;
+    await tx.unsafe(`CREATE SCHEMA IF NOT EXISTS "pgboss" AUTHORIZATION ${appIdent}`);
+    await tx.unsafe(`ALTER SCHEMA "pgboss" OWNER TO ${appIdent}`);
+    await transferSchemaObjectsOwner(tx, 'pgboss', ROLES.app);
+    await tx.unsafe(`REVOKE ALL ON SCHEMA "pgboss" FROM ${others}`);
+    await tx.unsafe(`REVOKE ALL ON ALL TABLES IN SCHEMA "pgboss" FROM ${others}`);
+    await tx.unsafe(`REVOKE ALL ON ALL SEQUENCES IN SCHEMA "pgboss" FROM ${others}`);
+    await tx.unsafe(`REVOKE ALL ON ALL ROUTINES IN SCHEMA "pgboss" FROM ${others}`);
+    for (const kind of ['TABLES', 'SEQUENCES', 'ROUTINES', 'TYPES']) {
+      await tx.unsafe(
+        `ALTER DEFAULT PRIVILEGES FOR ROLE ${appIdent} IN SCHEMA "pgboss" REVOKE ALL ON ${kind} FROM ${others}`,
+      );
+    }
+    // O EXECUTE de PUBLIC em função nova é padrão global: só sai sem `IN SCHEMA`.
+    await tx.unsafe(`ALTER DEFAULT PRIVILEGES FOR ROLE ${appIdent} REVOKE ALL ON FUNCTIONS FROM ${others}`);
 
     // A 1ª passada roda antes das migrações: tabela ou coluna que a release nova cria ainda não existe. Ela concede
     // só o que já existe (nunca mais que a lista); a 2ª, depois das migrações, exige tudo.

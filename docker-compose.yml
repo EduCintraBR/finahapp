@@ -52,7 +52,7 @@ services:
   # Garante os papéis (como superusuário, se dist/roles.mjs existir na imagem), aplica drizzle/ como finah_provisioner
   # e reaplica roles.mjs após as migrações para travar tabelas novas (ex.: audit_log em banco limpo).
   # Depois prepara o banco central finah_central (dist/central.mjs, EDU-80): prepare e grants como superusuário,
-  # migrate de drizzle-central/ como finah_provisioner. Nenhum serviço usa o central ainda.
+  # migrate de drizzle-central/ como finah_provisioner. O app e o worker leem o central (CENTRAL_DATABASE_URL).
   # Por último, o migrate das Famílias (dist/households.mjs, EDU-86a): `prepare` devolve CONNECT e donos ao
   # finah_provisioner em cada Família como superusuário, sem exigir todas as tabelas (Família restaurada de dump
   # antigo, EDU-136); `migrate` aplica drizzle/ como finah_provisioner (nunca superusuário);
@@ -151,6 +151,7 @@ services:
     # Ambiente enxuto: recebe apenas finah_app e variáveis do app (nunca POSTGRES_PASSWORD nem FINAH_PROVISIONER_DB_PASSWORD).
     environment:
       DATABASE_URL: postgres://finah_app:${FINAH_APP_DB_PASSWORD}@db:5432/${POSTGRES_DB:-finah}
+      CENTRAL_DATABASE_URL: postgres://finah_app:${FINAH_APP_DB_PASSWORD}@db:5432/finah_central
       AUTH_SECRET: ${AUTH_SECRET:-}
       AUTH_URL: ${AUTH_URL:-}
       OPS_HEALTH_TOKEN: ${OPS_HEALTH_TOKEN:-}
@@ -181,6 +182,7 @@ services:
     # Ambiente enxuto: recebe apenas finah_app e sinais de vida (nunca POSTGRES_PASSWORD nem FINAH_PROVISIONER_DB_PASSWORD).
     environment:
       DATABASE_URL: postgres://finah_app:${FINAH_APP_DB_PASSWORD}@db:5432/${POSTGRES_DB:-finah}
+      CENTRAL_DATABASE_URL: postgres://finah_app:${FINAH_APP_DB_PASSWORD}@db:5432/finah_central
       WORKER_HEARTBEAT_FILE: /ops-status/worker/worker-heartbeat
       WORKER_JOBS_STATUS_FILE: /ops-status/worker/worker-jobs.json
       WORKER_WATCHDOG_MS: ${WORKER_WATCHDOG_MS:-}

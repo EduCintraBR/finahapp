@@ -144,6 +144,11 @@ describe('cópia das contas para o central (EDU-81)', () => {
     await resetUsers();
   });
 
+  it('EDU-82 · migração 0003 já grava backfill_closed e fecha a cópia logo após o migrate', async () => {
+    await expect(registerHousehold(PROV_URL(), OPTS)).rejects.toThrow('backfill_closed');
+    await expect(copyAccounts(APP_URL(), OPTS)).rejects.toThrow('backfill_closed');
+  });
+
   afterAll(async () => {
     await family?.end({ timeout: 5 }).catch(() => {});
     await central?.end({ timeout: 5 }).catch(() => {});

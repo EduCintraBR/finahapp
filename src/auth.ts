@@ -1,6 +1,6 @@
 import NextAuth, { CredentialsSignin } from 'next-auth';
 import Credentials from 'next-auth/providers/credentials';
-import { getDb } from '@/db/client';
+import { getCentralDb } from '@/db/central-client';
 import { authConfig } from './auth.config';
 import { authenticate, clientIp } from './server/auth/authenticate';
 import { loginLimiter } from './server/auth/limiter';
@@ -17,7 +17,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       credentials: { email: {}, password: {}, code: {} },
       async authorize(credentials, request) {
         const result = await authenticate(
-          getDb(),
+          getCentralDb(),
           loginLimiter(),
           {
             email: credentials?.email,

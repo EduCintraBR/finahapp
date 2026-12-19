@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Só para a CI (EDU-151): monta uma "produção" com dados inventados e roda a publicação e o ensaio da fase 0 em
-# Docker real. Nada vem de servidor: código deste repositório, .env e senhas gerados na hora, banco criado do zero.
+# Só para a CI (EDU-151, EDU-176): monta uma "produção" com dados inventados e roda a publicação e o ensaio da fase 1
+# em Docker real. Nada vem de servidor: código deste repositório, .env e senhas gerados na hora, banco criado do zero.
 # A saída é pública: só passou/falhou, contagens e tempos. Nada é guardado como artefato.
 set -euo pipefail
 
@@ -14,9 +14,13 @@ die() {
 
 PROD_SHA=131b2236bfa2d2d59738e4627f2a36878f9729a6  # main antes da fase 0
 ANTES_SHA=bcce7557503f124aadd7091043adf5231f058c55 # release/fase-0 antes da EDU-151
-# Partida da fase 0: a main que está no ar. Mudou a main (ex.: quando ela receber a migração 0013)? Troque só esta
-# linha e rode de novo antes do ensaio no servidor.
+# Partida da fase 0: a main que está no ar. Mudou a main? Troque esta linha e rode de novo antes do
+# ensaio no servidor. Quando ela já tiver a migração 0013, tire também a linha 4b_bot_messages_apagada_pela_0013 da
+# lista de ci-confere-ensaio-fase-1.sh (e do teste dela): o ensaio deixa de escrevê-la e, sem isso, o job reprova.
 FASE0_SHA=0a20b17b0c86d05f687578c1534bc0c3b6326ee8 # main com a fase 0
+# Publicação 1a. Trocar pelo commit final da 1a quando existir. O docker/backup dela tem que ser igual ao deste código:
+# se o ensaio parar nessa trava, atualize esta linha; não afrouxe a trava.
+MEIO_SHA=32dabffd05e508ef166dd6e6d655f94d1797a879
 NEW_DIR="$PWD"
 # Só avisa: a main pode andar por um motivo que não tem a ver com o PR em teste.
 [ "$(git rev-parse -q --verify origin/main || true)" = "$FASE0_SHA" ] ||
@@ -165,20 +169,26 @@ r="$(cat "$ROOT/cena-depois.estado/resultado")"
 echo "ci-ensaio: publicação corrigida, serviços $r"
 [ "$r" = mantidos ] || die "a publicação corrigida não manteve os serviços."
 
-# ── ensaio inteiro, como será rodado no servidor, uma vez de cada partida ──
-# ensaio_de <partida> <pasta da versão atual> <imagem da versão atual> <dump>
-# A partida é descoberta pelo próprio ensaio; aqui só se confere que foi a esperada, senão a rodada não provou nada.
-ensaio_de() {
-  local partida="$1" atual="$2" image="$3" dump="$4" log="$ROOT/ensaio-$1.log"
-  echo "ci-ensaio: ensaio da fase 0 partindo de $partida"
-  # O ensaio usa finah-backup:local como imagem de backup da versão atual.
-  quieto "imagem do backup ($partida)" docker build -t finah-backup:local "$atual/docker/backup"
-  sudo bash "$NEW_DIR/scripts/ensaio-fase-0.sh" --prod-dir "$atual" --new-dir "$NEW_DIR" \
-    --dump "$dump" --old-image "$image" --new-image finah-ci-nova:fase0 | tee "$log"
-  grep -Fq "] partida: $partida (" "$log" || die "o ensaio não partiu de $partida; a rodada não prova nada."
-  grep -Fq '] RESULTADO: PASS' "$log" || die "ensaio partindo de $partida sem RESULTADO: PASS"
+# ── ensaio inteiro da fase 1, como será rodado no servidor (docs/ENSAIO-FASE-1.md) ──
+# O ensaio roda como root e só aceita clone limpo do root. Sem hardlink: o chown não pode alcançar o checkout.
+clone_do_root() { # clone_do_root <pasta> <commit>
+  git clone -q --no-hardlinks --no-checkout "$NEW_DIR" "$1" 2>/dev/null || die "falhou: clone"
+  git -C "$1" checkout -q --detach "$2" 2>/dev/null || die "falhou: commit do clone"
+  sudo chown -R root:root "$1"
+  sudo chmod -R go-w "$1"
 }
+clone_do_root "$ROOT/meio" "$MEIO_SHA"
+clone_do_root "$ROOT/fase1" "$(git rev-parse HEAD)"
+quieto "etiqueta da imagem" docker tag finah-ci-nova:fase0 finah-ensaio-f1-app:ci
+# O ensaio usa finah-backup:local como imagem de backup da versão no ar: aqui, a da fase 0.
+quieto "imagem do backup (fase 0)" docker build -t finah-backup:local "$ROOT/fase0/docker/backup"
 
-ensaio_de antes-da-fase-0 "$ROOT/prod" finah:local "$DUMP"
-ensaio_de fase-0 "$ROOT/fase0" finah-ci-fase0:local "$DUMP_FASE0"
+echo "ci-ensaio: ensaio da fase 1"
+LOG="$ROOT/ensaio-fase-1.log"
+code=0
+sudo bash "$ROOT/fase1/scripts/ensaio-fase-1.sh" --prod-dir "$ROOT/fase0" --mid-dir "$ROOT/meio" \
+  --new-dir "$ROOT/fase1" --dump "$DUMP_FASE0" --old-image finah-ci-fase0:local \
+  --new-image finah-ensaio-f1-app:ci 2>&1 | tee "$LOG" || code="${PIPESTATUS[0]}"
+# O código 3 sozinho não prova nada: a saída inteira tem que ser a esperada.
+bash "$NEW_DIR/scripts/ci-confere-ensaio-fase-1.sh" "$code" "$LOG" || die "o ensaio da fase 1 não passou"
 echo "ci-ensaio: pass"

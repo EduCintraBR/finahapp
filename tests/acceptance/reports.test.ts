@@ -21,7 +21,7 @@ import type { ServiceCtx } from '@/server/context';
 import { createEntry } from '@/server/entries';
 import { anticipate, refundPurchase } from '@/server/invoice-ops';
 import { createTemplate } from '@/server/recurring';
-import { freshDb } from './helpers';
+import { freshDb, TEST_HOUSEHOLD_ID } from './helpers';
 
 let pg: PGlite;
 let db: AnyDB;
@@ -87,7 +87,7 @@ beforeEach(async () => {
   for (const r of await q<{ id: string; name: string }>(`select id, name from categories`))
     cat[r.name] = r.id;
   const rodrigo = (await q<{ id: string }>(`select id from users where name = 'Rodrigo'`))[0]!.id;
-  ctx = { db, userId: rodrigo, today: '2026-10-17' };
+  ctx = { db, userId: rodrigo, householdId: TEST_HOUSEHOLD_ID, today: '2026-10-17' };
   card = (
     await createCard(ctx, {
       name: 'Nubank',

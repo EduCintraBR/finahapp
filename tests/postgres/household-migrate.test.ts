@@ -992,6 +992,46 @@ DROP FUNCTION IF EXISTS "public"."gatilho_antigo"();`,
     expect(openPgBoss!.n).toBe(0);
   });
 
+  it('catálogo: permissão a mais do finah_provisioner em pgboss é recusada e o passo de permissões corrige', async () => {
+    await withDb(OK_A, async (sql) => {
+      const tables = await sql<{ relname: string }[]>`
+        SELECT relname FROM pg_class
+         WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p')`;
+      const spec = buildHouseholdCatalogSpec(new Set(tables.map((t) => t.relname)));
+      const audit = () => sql.begin('read only', (tx) => verifyDatabaseCatalog(tx, spec));
+      await sql.begin(async (tx) => {
+        await tx.unsafe(`SET LOCAL ROLE "finah_app"`);
+        await tx.unsafe(`CREATE TABLE "pgboss"."_probe" (id int)`);
+        await tx.unsafe(`CREATE SEQUENCE "pgboss"."_probe_seq"`);
+        await tx.unsafe(`CREATE FUNCTION "pgboss"."_probe_fn"() RETURNS int LANGUAGE sql AS 'SELECT 1'`);
+      });
+      try {
+        await applyHouseholdDatabasePrivileges(sql);
+        for (const statement of [
+          `GRANT USAGE ON SCHEMA "pgboss" TO "finah_provisioner"`,
+          `GRANT CREATE ON SCHEMA "pgboss" TO "finah_provisioner"`,
+          `GRANT SELECT ON "pgboss"."_probe" TO "finah_provisioner"`,
+          `GRANT SELECT (id) ON "pgboss"."_probe" TO "finah_provisioner"`,
+          `GRANT USAGE ON SEQUENCE "pgboss"."_probe_seq" TO "finah_provisioner"`,
+          `GRANT EXECUTE ON FUNCTION "pgboss"."_probe_fn"() TO "finah_provisioner"`,
+          ...['SELECT ON TABLES', 'USAGE ON SEQUENCES', 'EXECUTE ON ROUTINES', 'USAGE ON TYPES'].map(
+            (what) =>
+              `ALTER DEFAULT PRIVILEGES FOR ROLE "finah_app" IN SCHEMA "pgboss" GRANT ${what} TO "finah_provisioner"`,
+          ),
+        ]) {
+          await sql.unsafe(statement);
+          await expect(audit(), statement).rejects.toThrow('finah_provisioner');
+          await applyHouseholdDatabasePrivileges(sql);
+          await audit();
+        }
+      } finally {
+        await sql.unsafe(
+          `DROP TABLE "pgboss"."_probe"; DROP SEQUENCE "pgboss"."_probe_seq"; DROP FUNCTION "pgboss"."_probe_fn"()`,
+        );
+      }
+    });
+  });
+
   it('catálogo (grants consertou): privilégio extra em public é zerado no passo grants e a versão avança', async () => {
     const tempDir = makeTempMigrationsWithExtra(
       '0099_cat_grants_conserta',

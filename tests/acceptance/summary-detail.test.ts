@@ -17,7 +17,7 @@ import { confirmPayment, createEntry } from '@/server/entries';
 import { createLoan } from '@/server/loans';
 import { createTemplate } from '@/server/recurring';
 import type { EntryInput, TemplateInput } from '@/server/schemas';
-import { freshDb } from './helpers';
+import { freshDb, TEST_HOUSEHOLD_ID } from './helpers';
 
 const TODAY = '2026-10-17';
 
@@ -83,7 +83,7 @@ beforeEach(async () => {
   mercado = (await q<{ id: string }>(`select id from categories where name = 'Mercado'`))[0]!.id;
   salario = (await q<{ id: string }>(`select id from categories where name = 'Salário CLT'`))[0]!.id;
   const rodrigo = (await q<{ id: string }>(`select id from users where name = 'Rodrigo'`))[0]!.id;
-  ctx = { db, userId: rodrigo, today: TODAY };
+  ctx = { db, userId: rodrigo, householdId: TEST_HOUSEHOLD_ID, today: TODAY };
 });
 
 /** Um mês cheio de tudo: pago, pendente, agendado, fatura, fixos, receita prevista e empréstimo. */
