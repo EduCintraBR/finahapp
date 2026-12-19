@@ -28,7 +28,7 @@ const BEFORE_ROW_INSERT = 1 | 2 | 4;
 const BEFORE_ROW_UPDATE = 1 | 2 | 16;
 const BEFORE_ROW_INSERT_UPDATE = 1 | 2 | 4 | 16;
 
-/** Gatilhos de `drizzle-central/0001`, mapa exato `schema.tabela.gatilho` → gatilho esperado. */
+/** Gatilhos de `drizzle-central/` (0001 e 0004), mapa exato `schema.tabela.gatilho` → gatilho esperado. */
 export const CENTRAL_ALLOWED_TRIGGERS: ReadonlyMap<string, ExpectedTrigger> = new Map([
   [
     'public.accounts.accounts_guard',
@@ -54,14 +54,6 @@ export const CENTRAL_ALLOWED_TRIGGERS: ReadonlyMap<string, ExpectedTrigger> = ne
       bodySha256: 'a906616efccb987b3e7b81a8f1082bc3c0bf84b2b4ec594a930a641a7b1aa97d',
     },
   ],
-]);
-
-/**
- * Gatilhos da próxima migração do central (EDU-104), aceitos antes de existirem para que esta versão possa voltar ao ar
- * depois dela. Ausente passa; presente tem de ser idêntico. O SQL está em
- * `tests/postgres/fixtures/central-optional-triggers.sql`.
- */
-export const CENTRAL_OPTIONAL_TRIGGERS: ReadonlyMap<string, ExpectedTrigger> = new Map([
   [
     'public.invites.invites_update_guard',
     {
@@ -79,6 +71,12 @@ export const CENTRAL_OPTIONAL_TRIGGERS: ReadonlyMap<string, ExpectedTrigger> = n
     },
   ],
 ]);
+
+/**
+ * Gatilhos de uma próxima migração do central, aceitos antes de existirem para que esta versão possa voltar ao ar depois
+ * dela. Ausente passa; presente tem de ser idêntico. Vazio: os da EDU-104 já são obrigatórios (lista acima).
+ */
+export const CENTRAL_OPTIONAL_TRIGGERS: ReadonlyMap<string, ExpectedTrigger> = new Map();
 
 export const HOUSEHOLD_ALLOWED_TRIGGERS: ReadonlyMap<string, ExpectedTrigger> = new Map();
 

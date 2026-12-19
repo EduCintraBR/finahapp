@@ -1,13 +1,13 @@
 /**
- * Provas em Postgres real dos gatilhos opcionais do central (EDU-104): a conferência passa sem eles e com eles, recusa
- * qualquer diferença, e o SQL guardado em `fixtures/` segue as regras de cada papel.
+ * Provas em Postgres real dos gatilhos do convite e da nova tentativa no central (EDU-104): a conferência exige os
+ * dois, recusa qualquer diferença, e o SQL guardado em `fixtures/` segue as regras de cada papel.
  * Usa `DATABASE_URL` (superusuário) e bancos temporários próprios, apagados ao terminar.
  */
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import postgres from 'postgres';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { CENTRAL_OPTIONAL_TRIGGERS } from '@/db/catalog-audit';
+import { CENTRAL_ALLOWED_TRIGGERS } from '@/db/catalog-audit';
 import { applyCentralGrants, SYSTEM_DATABASES } from '@/db/central';
 import { runCentralStep } from '@/db/central-setup';
 import { applyRoles, ROLES } from '@/db/roles';
@@ -56,7 +56,7 @@ function urlFor(dbName: string, user?: string, password?: string): string {
   return u.toString();
 }
 
-describe('gatilhos opcionais do banco central (EDU-104)', () => {
+describe('gatilhos do convite e da nova tentativa no banco central (EDU-104)', () => {
   let admin: postgres.Sql;
   let central: postgres.Sql;
   let systemDbsToRestore: string[] = [];
@@ -125,16 +125,17 @@ describe('gatilhos opcionais do banco central (EDU-104)', () => {
     }
   });
 
-  it('o passo `grants` do deploy passa sem os gatilhos, com um só e com os dois', async () => {
+  it('o passo `grants` do deploy exige os dois gatilhos', async () => {
     const grants = () => runCentralStep('grants', urlFor(FAMILY), { dbName: CENTRAL });
+    const missing = 'Gatilhos esperados ausentes';
     await expect(grants()).resolves.not.toThrow();
     await central.unsafe(`DROP TRIGGER "provision_retries_guard" ON "provision_retries"`);
-    await expect(grants()).resolves.not.toThrow();
+    await expect(grants()).rejects.toThrow(`${missing}: public.provision_retries.provision_retries_guard.`);
     await dropTriggers();
-    await expect(grants()).resolves.not.toThrow();
+    await expect(grants()).rejects.toThrow(`${missing}: public.invites.invites_update_guard`);
   });
 
-  it('gatilho opcional com qualquer diferença é recusado', async () => {
+  it('gatilho com qualquer diferença é recusado', async () => {
     const changed = 'Gatilhos diferentes do esperado';
     const unexpected = 'Gatilhos fora da lista permitida';
     for (const [name, table, event] of [
@@ -164,7 +165,7 @@ describe('gatilhos opcionais do banco central (EDU-104)', () => {
   });
 
   it('o SQL guardado cria exatamente os gatilhos fixados na conferência, com a forma combinada das funções', async () => {
-    const ids = [...CENTRAL_OPTIONAL_TRIGGERS.keys()];
+    const ids = ['public.invites.invites_update_guard', 'public.provision_retries.provision_retries_guard'];
     const rows = await central<
       { id: string; fn: string; tgtype: number; bodySha256: string; definer: boolean; config: string[] }[]
     >`
@@ -181,9 +182,9 @@ describe('gatilhos opcionais do banco central (EDU-104)', () => {
        ORDER BY 1
     `;
     expect(rows.map((r) => ({ ...r }))).toEqual(
-      ids.sort().map((id) => ({
+      ids.map((id) => ({
         id,
-        ...CENTRAL_OPTIONAL_TRIGGERS.get(id),
+        ...CENTRAL_ALLOWED_TRIGGERS.get(id),
         definer: false,
         config: ['search_path=pg_catalog, pg_temp'],
       })),
