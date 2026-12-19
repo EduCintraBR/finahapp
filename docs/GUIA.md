@@ -112,6 +112,8 @@ O serviço `migrate` garante os papéis do banco (`dist/roles.mjs` com o superus
 
 A cópia das contas de `users` para o banco central (`backfill`, EDU-81) fica num perfil próprio do Compose (`profiles: [backfill]`) e nunca roda no `up` nem no `migrate`. Só rodar em produção depois de o backup do central estar ativo (EDU-88) e na mesma janela do deploy que liga o login pelo central (EDU-82), sem ninguém trocar senha nem 2FA no intervalo:
 
+**Na produção** (`/opt/finah`):
+
 ```bash
 docker compose --profile backfill run --rm backfill
 docker compose --profile backfill run --rm backfill --conferir
@@ -120,8 +122,10 @@ docker compose --profile backfill run --rm backfill --conferir
 **Na dev** (`/opt/finah-dev`) o projeto Compose é `finah-dev`, não `finah`. O `docker-compose.yml` fixa `name: finah`; sem `-p`, o comando age no projeto errado. Escreva `-p finah-dev` em **todo** comando desta seção (a cópia, o `--conferir` e os dois com `--titular`) e use a imagem da dev, `FINAH_IMAGE=finah-dev:local` (sem isso o Compose procura `finah:local`):
 
 ```bash
-FINAH_IMAGE=finah-dev:local docker compose -p finah-dev --profile backfill run --rm backfill --conferir
+FINAH_IMAGE=finah-dev:local docker compose -p finah-dev --profile backfill run --rm backfill --conferir --titular "$TITULAR"
 ```
+
+O exemplo usa `--titular "$TITULAR"` porque o banco da dev nasceu do seed (datas empatadas, veja abaixo); rode antes o `read -r TITULAR` do bloco mais adiante. Na dev, a cópia também só roda com ordem escrita do CEO no dia. O `--conferir` não grava nada.
 
 O `--conferir` compara o conteúdo das colunas de login e mostra `IGUAL` ou `DIFERENTE`, contagens e papéis (só primeiro nome). A cópia também mostra `IGUAL` ou `DIFERENTE`, e os dois comandos saem com código 1 quando dá `DIFERENTE`. **Se der `DIFERENTE`, não publique a EDU-82.** Depois que a migração da EDU-82 grava a marca `backfill_closed` em `central_meta`, novas execuções do `backfill` recusam sem gravar nada.
 
@@ -294,7 +298,7 @@ Na VPS de dev: código em `/opt/finah-dev` (checkout git da `dev`; dono: usuári
 
 - **Dados**: trate o que está na dev **como dados reais**, não como dados de teste. Ela começou com dados de teste (seed com usuários e senhas de teste, diferentes da produção), mas nome, e-mail e valores que estiverem lá não vão para chat, ata, log compartilhado, issue nem PR. Quem testa com dados **inventados** é o ensaio do Actions (o `compose-smoke.sh` do CI sobe um banco novo, faz seed e derruba tudo no fim); a dev não é isso. Nunca copie o banco de produção para cá.
 
-  **Zerar a dev apaga o banco e o volume dela e só pode ser feito com ordem escrita do CEO**, pelo DevOps. O comando não fica neste guia, para ninguém rodar por engano. Quem não tem essa ordem não zera, não recria nem refaz o seed da dev. Na ordem do CEO, o seed roda com `bash scripts/seed-dev.sh finah-dev` em `/opt/finah-dev` (o servidor de dev só tem Docker, sem Node nem pnpm).
+  **Zerar a dev apaga o banco e o volume dela: só com ordem escrita do CEO no dia e cópia conferida antes**, feito pelo DevOps. O comando não fica neste guia, para ninguém rodar por engano. Quem não tem essa ordem não zera, não recria nem refaz o seed da dev. Na ordem do CEO, o seed roda com `bash scripts/seed-dev.sh finah-dev` em `/opt/finah-dev` (o servidor de dev só tem Docker, sem Node nem pnpm).
 
   O `seed-dev.sh` faz o build do estágio `build` do Dockerfile (o seed não vai na imagem final) e roda o seed com `NODE_ENV=development`, como `finah_app`, com os `SEED_*` do `.env` de dev (o mesmo caminho do `compose-smoke.sh`). Ele só aceita o projeto `finah-dev` ou `finah-dev-<nome>` (lista permitida: `finah`, da produção, ensaios como `finah-ensaio-f0` e qualquer outro nome são recusados) e recusa também um `.env` com `NODE_ENV=production` e um projeto sem o app no ar. A senha do `finah_app` vai codificada na URL do banco, então caracteres especiais não quebram a conexão. O login também pede 2FA: cada um cadastra um autenticador de dev no 1º login.
 
@@ -334,6 +338,8 @@ Para usar a imagem publicada pelo workflow `Imagem` (amd64 + arm64): `FINAH_IMAG
 - **Chaves que só você tem**: a chave SSH do seu PC (`~/.ssh/id_ed25519`), a **chave privada dos backups** (age) e os códigos de recuperação. Guarde as três no gerenciador de senhas e numa cópia offline.
 
 ## Backup
+
+Rodar `backup.sh` à mão, em qualquer passo desta seção, só com ordem escrita do CEO: é um backup de verdade, grava, limpa cópias antigas e envia.
 
 Cada execução grava o resultado em `/ops-status/backup/backup-status.json` (volume `ops_status`), que o app expõe em `GET /api/health/ops` para a monitoria. Alertas de backup falho, worker parado e app fora do ar: [MONITORAMENTO.md](MONITORAMENTO.md).
 
