@@ -45,14 +45,19 @@ async function invite(values: Partial<typeof invites.$inferInsert> = {}) {
 
 const newEmail = () => `pessoa${++n}@example.com`;
 const accept = (token: string, email = newEmail()) =>
-  acceptInvite(db, new LoginRateLimiter(), {
-    token,
-    name: ' Pessoa Fictícia ',
-    email,
-    password: PASSWORD,
-    passwordRepeat: PASSWORD,
-    ip: '127.0.0.1',
-  });
+  acceptInvite(
+    db,
+    new LoginRateLimiter(),
+    {
+      token,
+      name: ' Pessoa Fictícia ',
+      email,
+      password: PASSWORD,
+      passwordRepeat: PASSWORD,
+      ip: '127.0.0.1',
+    },
+    keys.key,
+  );
 const countAccounts = () => db.$count(accounts);
 const findInvite = async (tokenHash: string) =>
   (await db.select().from(invites).where(eq(invites.tokenHash, tokenHash)))[0]!;
@@ -98,7 +103,7 @@ describe('aceite do convite de titular', () => {
       status: 'active',
       sessionVersion: 1,
       totpSecret: null,
-      totpPendingSecret: null,
+      totpPendingSecret: expect.stringMatching(/^v1:/),
       totpEnabledAt: null,
     });
     expect(await verifyPassword(account!.passwordHash, PASSWORD)).toBe(true);
@@ -175,7 +180,11 @@ describe('login da conta que ainda não tem Família', () => {
     await db.update(accounts).set({ status: 'blocked' }).where(eq(accounts.id, blocked.id));
 
     const cases: [string, string, object][] = [
-      ['sem 2FA, no prazo', inTime.email, { ok: true, step: 'verify' }],
+      [
+        'sem 2FA, no prazo',
+        inTime.email,
+        { ok: true, step: 'verify', subject: { id: inTime.id, sessionVersion: 1 }, replaced: true },
+      ],
       ['sem 2FA, depois das 72 h', late.email, INVALID],
       ['com 2FA, sem prazo', withMfa.email, { ok: true, step: 'code' }],
       ['bloqueada', blocked.email, INVALID],
@@ -186,7 +195,7 @@ describe('login da conta que ainda não tem Família', () => {
       expect(verifyPassword, name).toHaveBeenCalledTimes(1);
     }
     const [row] = await db.select().from(accounts).where(eq(accounts.id, inTime.id));
-    expect(row!.totpPendingSecret, 'entrar não gera chave').toBeNull();
+    expect(row!.totpPendingSecret).toMatch(/^v1:/);
   });
 
   it('B8 · sem 2FA: código certo mandado direto não liga o 2FA nem abre sessão', async () => {
@@ -204,7 +213,12 @@ describe('login da conta que ainda não tem Família', () => {
     const secret = await enableMfa(id);
     const at = (minutes: number) => T0 + minutes * 60_000;
     const code = (minutes: number) => totpCode(secret, totpStep(at(minutes)));
-    const preparing = { ok: false, reason: 'no_session', next: 'preparing' };
+    const preparing = {
+      ok: false,
+      reason: 'no_session',
+      next: 'preparing',
+      subject: { id, sessionVersion: 1 },
+    };
 
     const limiter = new LoginRateLimiter();
     for (let i = 0; i < 5; i++) expect(await login(email, '000000', at(1), limiter)).toEqual(INVALID);

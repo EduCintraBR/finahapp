@@ -5,8 +5,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { isPublicPath } from '@/auth.config';
 import {
   checkDrillStatus,
+  checkProvisionerStatus,
   DEFAULT_BACKUP_STATUS_FILE,
   DEFAULT_JOBS_MAX_AGE_SECONDS,
+  DEFAULT_PROVISIONER_MAX_AGE_SECONDS,
   handleOpsHealthRequest,
   isAuthorizedBearer,
   MIN_OPS_HEALTH_TOKEN_LENGTH,
@@ -691,6 +693,173 @@ describe('ensaio mensal de restauração em GET /api/health/ops (EDU-38)', () =>
       status: 'failed',
       ageSeconds: 60,
       maxAgeSeconds: 35 * day,
+    });
+  });
+});
+
+describe('C29 · provisioner em GET /api/health/ops (EDU-105, W1/W2/U2/U3)', () => {
+  const nowMs = Date.parse('2026-12-19T15:00:00.000Z');
+  const nowSec = Math.floor(nowMs / 1000);
+  let dir = '';
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'finah-ops-prov-'));
+  });
+
+  afterEach(async () => {
+    if (dir) await rm(dir, { recursive: true, force: true });
+  });
+
+  async function writeBase(backupStatus: 'ok' | 'error' = 'ok') {
+    const workerFile = join(dir, 'worker-heartbeat');
+    await writeFile(workerFile, 'x\n', 'utf8');
+    const ts = new Date(nowMs - 60_000);
+    await utimes(workerFile, ts, ts);
+    const backupFile = join(dir, 'backup-status.json');
+    await writeFile(
+      backupFile,
+      JSON.stringify({ status: backupStatus, timestamp: nowSec - 600, offsite: 'ok' }),
+      'utf8',
+    );
+    return {
+      OPS_HEALTH_TOKEN: VALID_TOKEN,
+      WORKER_HEARTBEAT_FILE: workerFile,
+      BACKUP_STATUS_FILE: backupFile,
+      WORKER_JOBS_STATUS_FILE: join(dir, 'worker-jobs.json'),
+      DRILL_STATUS_FILE: join(dir, 'restore-drill.json'),
+    };
+  }
+
+  it('sem PROVISIONER_STATUS_FILE o campo não aparece e a resposta segue igual', async () => {
+    const env = await writeBase();
+    const res = await handleOpsHealthRequest(makeReq(`Bearer ${VALID_TOKEN}`), {
+      env,
+      nowMs,
+      limiter: freshLimiter(),
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.ok).toBe(true);
+    expect('provisioner' in body).toBe(false);
+  });
+
+  it('W1/W2 · provisioner ok dá 200 sem contagens; falha só no provisioner ou só no backup dá 503 independente', async () => {
+    const provFile = join(dir, 'provisioner-status.json');
+    await writeFile(provFile, JSON.stringify({ timestamp: nowSec - 30, failed: 0, full: 0, waiting: 0 }));
+
+    const okRes = await handleOpsHealthRequest(makeReq(`Bearer ${VALID_TOKEN}`), {
+      env: { ...(await writeBase('ok')), PROVISIONER_STATUS_FILE: provFile },
+      nowMs,
+      limiter: freshLimiter(),
+    });
+    expect(okRes.status).toBe(200);
+    const okBody = await okRes.json();
+    expect(okBody.provisioner).toEqual({
+      ok: true,
+      status: 'ok',
+      ageSeconds: 30,
+      maxAgeSeconds: DEFAULT_PROVISIONER_MAX_AGE_SECONDS,
+    });
+    expect(JSON.stringify(okBody)).not.toMatch(/failed|full|waiting/);
+
+    // Só o provisioner com falha (W1): provisioner.ok=false e os outros quatro true.
+    for (const payload of [
+      { timestamp: nowSec - 10, failed: 1, full: 0, waiting: 0 },
+      { timestamp: nowSec - 10, failed: 0, full: 1, waiting: 0 },
+      { timestamp: nowSec - 10, failed: 0, full: 0, waiting: 1 },
+    ]) {
+      await writeFile(provFile, JSON.stringify(payload));
+      const res = await handleOpsHealthRequest(makeReq(`Bearer ${VALID_TOKEN}`), {
+        env: { ...(await writeBase('ok')), PROVISIONER_STATUS_FILE: provFile },
+        nowMs,
+        limiter: freshLimiter(),
+      });
+      expect(res.status).toBe(503);
+      const body = await res.json();
+      expect(body).toMatchObject({
+        ok: false,
+        worker: { ok: true },
+        backup: { ok: true },
+        jobs: { ok: true },
+        restore: { ok: true },
+        provisioner: { ok: false, status: 'failed', ageSeconds: 10 },
+      });
+      expect(Object.keys(body.provisioner).sort()).toEqual(['ageSeconds', 'maxAgeSeconds', 'ok', 'status']);
+    }
+
+    // Só o backup com falha (W1): backup.ok=false e provisioner.ok=true.
+    await writeFile(provFile, JSON.stringify({ timestamp: nowSec - 10, failed: 0, full: 0, waiting: 0 }));
+    const backupFail = await handleOpsHealthRequest(makeReq(`Bearer ${VALID_TOKEN}`), {
+      env: { ...(await writeBase('error')), PROVISIONER_STATUS_FILE: provFile },
+      nowMs,
+      limiter: freshLimiter(),
+    });
+    expect(backupFail.status).toBe(503);
+    expect(await backupFail.json()).toMatchObject({
+      ok: false,
+      backup: { ok: false },
+      provisioner: { ok: true, status: 'ok' },
+    });
+  });
+
+  it('arquivo ausente, velho ou com falha+velho segue a ordem invalid > failed > stale > ok', async () => {
+    const provFile = join(dir, 'missing-prov.json');
+    expect(await checkProvisionerStatus(provFile, 900, nowMs)).toEqual({
+      ok: false,
+      status: 'missing',
+      ageSeconds: null,
+      maxAgeSeconds: 900,
+    });
+
+    const staleFile = join(dir, 'stale.json');
+    await writeFile(staleFile, JSON.stringify({ timestamp: nowSec - 901, failed: 0, full: 0, waiting: 0 }));
+    expect(await checkProvisionerStatus(staleFile, 900, nowMs)).toEqual({
+      ok: false,
+      status: 'stale',
+      ageSeconds: 901,
+      maxAgeSeconds: 900,
+    });
+
+    // Falha + velho responde failed, não stale.
+    await writeFile(staleFile, JSON.stringify({ timestamp: nowSec - 901, failed: 1, full: 0, waiting: 0 }));
+    expect(await checkProvisionerStatus(staleFile, 900, nowMs)).toEqual({
+      ok: false,
+      status: 'failed',
+      ageSeconds: 901,
+      maxAgeSeconds: 900,
+    });
+  });
+
+  it('U3 · formato fechado: campo a mais/menos, negativo, futuro, tamanho acima do limite ou EISDIR vira invalid', async () => {
+    const provFile = join(dir, 'bad.json');
+    for (const bad of [
+      '',
+      '{quebrado',
+      '[]',
+      JSON.stringify({ timestamp: nowSec, failed: 0, full: 0 }),
+      JSON.stringify({ timestamp: nowSec, failed: 0, full: 0, waiting: 0, extra: 1 }),
+      JSON.stringify({ timestamp: nowSec, failed: -1, full: 0, waiting: 0 }),
+      JSON.stringify({ timestamp: nowSec, failed: 1.5, full: 0, waiting: 0 }),
+      JSON.stringify({ timestamp: nowSec + 1, failed: 0, full: 0, waiting: 0 }),
+      JSON.stringify({ timestamp: 0, failed: 0, full: 0, waiting: 0 }),
+      `{"timestamp":${nowSec},"failed":0,"full":0,"waiting":0${' '.repeat(500)}}`,
+    ]) {
+      await writeFile(provFile, bad);
+      expect(await checkProvisionerStatus(provFile, 900, nowMs), bad.slice(0, 60)).toEqual({
+        ok: false,
+        status: 'invalid',
+        ageSeconds: null,
+        maxAgeSeconds: 900,
+      });
+    }
+
+    const dirPath = join(dir, 'prov-dir');
+    await mkdir(dirPath);
+    expect(await checkProvisionerStatus(dirPath, 900, nowMs)).toEqual({
+      ok: false,
+      status: 'invalid',
+      ageSeconds: null,
+      maxAgeSeconds: 900,
     });
   });
 });

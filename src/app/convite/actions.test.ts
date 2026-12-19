@@ -32,6 +32,7 @@ const select = (run: () => Promise<unknown[]>) => ({
 let logged: string[];
 let n = 0;
 beforeEach(() => {
+  vi.stubEnv('AUTH_SECRET', 'somente-teste');
   state.ip = `10.0.0.${++n}`;
   state.dbUses = 0;
   state.db = select(async () => []);
@@ -40,7 +41,10 @@ beforeEach(() => {
     vi.spyOn(console, method).mockImplementation((...args: unknown[]) => void logged.push(args.join(' ')));
   }
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
 
 describe('validação por campo, antes do banco', () => {
   it.each([

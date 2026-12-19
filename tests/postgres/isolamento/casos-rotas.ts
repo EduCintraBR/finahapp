@@ -15,6 +15,16 @@ export const ROTAS: (CasoRota & { nome: string })[] = [
     // 503: no teste não há worker nem backup. O corpo com as partes prova que passou do token.
     responde: /"status":(?:200|503).*backup/,
   },
+  {
+    nome: 'preparo sem tíquete',
+    rota: 'src/app/api/preparo/route.ts#GET',
+    responde: /"status":401/,
+  },
+  {
+    nome: 'preparo POST sem origem',
+    rota: 'src/app/api/preparo/route.ts#POST',
+    responde: /"status":403/,
+  },
 ];
 
 const SO_REPASSA = 'só repassa ao Auth.js; o login é provado em central-auth.test.ts e na EDU-91';

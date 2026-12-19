@@ -1,5 +1,7 @@
 import { householdStatus } from '@/db/central-schema';
-import { totpCode, totpStep } from '@/server/auth/totp';
+import { appKeys, seal } from '@/server/auth/secret-box';
+import { signTicket } from '@/server/auth/signup-ticket';
+import { generateTotpSecret, totpCode, totpStep } from '@/server/auth/totp';
 import { newInviteToken } from '@/server/titular-invites';
 import {
   abrirPagina,
@@ -95,6 +97,40 @@ const aceitarConvite: CasoAcao = {
   mudaNoCentral: ['account_audit', 'accounts', 'invites'],
 };
 
+let verificacaoSegredo = '';
+let verificacaoTiquete = '';
+const confirmarVerificacao: CasoAcao = {
+  acao: 'src/app/verificacao/actions.ts#confirmVerificationAction',
+  preparo: ({ comoSuper }) =>
+    comoSuper('central', async (sql) => {
+      verificacaoSegredo = generateTotpSecret();
+      const { tokenHash } = newInviteToken();
+      const [conta] = await sql<{ id: string; session_version: number }[]>`
+        INSERT INTO accounts (email, name, password_hash, totp_pending_secret)
+        VALUES (
+          ${`verif-${Date.now()}@exemplo.test`},
+          'Titular Em Verificação',
+          'hash-ficticio',
+          ${seal(verificacaoSegredo, appKeys().key)}
+        )
+        RETURNING id, session_version
+      `;
+      await sql`
+        INSERT INTO invites (token_hash, kind, expires_at, used_at, used_by_account_id)
+        VALUES (${tokenHash}, 'titular', now() + interval '7 days', now(), ${conta!.id})
+      `;
+      verificacaoTiquete = signTicket('verify', {
+        id: conta!.id,
+        sessionVersion: conta!.session_version,
+      });
+    }),
+  cookies: () => ({ 'finah-verify': verificacaoTiquete }),
+  formulario: () => formularioCom({ code: codigoDe(verificacaoSegredo) }),
+  semId: 'a conta vem só do tíquete de verificação, sem Família',
+  muda: [],
+  mudaNoCentral: ['account_audit', 'accounts'],
+};
+
 export const ACOES_DE_SEGURANCA: CasoAcao[] = [
   trocarSenha,
   {
@@ -118,6 +154,7 @@ export const ACOES_DE_SEGURANCA: CasoAcao[] = [
   },
   entrar,
   aceitarConvite,
+  confirmarVerificacao,
 ];
 
 // ─────────── o que só B sabe não serve para A ───────────

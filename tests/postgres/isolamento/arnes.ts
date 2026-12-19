@@ -52,6 +52,7 @@ type Pedido = {
   arquivo: string;
   contaId: string;
   ruido: Record<string, string>;
+  extraCookies?: Record<string, string>;
   propriedades: string[];
   console: string[];
   revalidados: string[];
@@ -119,12 +120,13 @@ export const simularNextAuth = () => {
 export const simularHeaders = () => ({
   headers: async () => new Headers(pedidoAtual().ruido),
   cookies: async () => {
-    const { ruido } = pedidoAtual();
-    const ler = (nome: string) => (nome in ruido ? { name: nome, value: ruido[nome]! } : undefined);
+    const { ruido, extraCookies } = pedidoAtual();
+    const todos = { ...ruido, ...extraCookies };
+    const ler = (nome: string) => (nome in todos ? { name: nome, value: todos[nome]! } : undefined);
     return {
       get: ler,
-      getAll: () => Object.keys(ruido).map((nome) => ler(nome)!),
-      has: (nome: string) => nome in ruido,
+      getAll: () => Object.keys(todos).map((nome) => ler(nome)!),
+      has: (nome: string) => nome in todos,
       set: () => {},
       delete: () => {},
     };
@@ -228,6 +230,7 @@ async function pedir(
   b: Fixtura,
   arquivo: string,
   fn: () => Promise<Desfecho>,
+  extraCookies?: Record<string, string>,
 ): Promise<Resposta> {
   // O "dia já gerado" é do processo, não da Família.
   invalidateDailyGeneration();
@@ -235,6 +238,7 @@ async function pedir(
     arquivo,
     contaId: como.ids.pessoa,
     ruido: ruidoDe(b),
+    extraCookies,
     propriedades: [],
     console: [],
     revalidados: [],
@@ -402,17 +406,24 @@ export function chamarAcao(
   chave: string,
   formulario: FormData,
   argumentos = ARGUMENTOS_DE_FORMULARIO,
+  extraCookies?: Record<string, string>,
 ): Promise<Resposta> {
   const [arquivo, funcao] = chave.split('#') as [string, string];
-  return pedir(como, b, arquivo, async () => {
-    const acao = (await carregar(arquivo))[funcao];
-    if (typeof acao !== 'function') throw new Error(`Ação não encontrada: ${chave}`);
-    const completo = new FormularioAnotado();
-    for (const [campo, valor] of formulario) completo.append(campo, valor);
-    for (const [campo, valor] of Object.entries(ruidoDe(b))) completo.append(campo, valor);
-    const valor = await (acao as (...args: unknown[]) => Promise<unknown>)(...argumentos(completo));
-    return { tipo: 'respondeu', valor };
-  });
+  return pedir(
+    como,
+    b,
+    arquivo,
+    async () => {
+      const acao = (await carregar(arquivo))[funcao];
+      if (typeof acao !== 'function') throw new Error(`Ação não encontrada: ${chave}`);
+      const completo = new FormularioAnotado();
+      for (const [campo, valor] of formulario) completo.append(campo, valor);
+      for (const [campo, valor] of Object.entries(ruidoDe(b))) completo.append(campo, valor);
+      const valor = await (acao as (...args: unknown[]) => Promise<unknown>)(...argumentos(completo));
+      return { tipo: 'respondeu', valor };
+    },
+    extraCookies,
+  );
 }
 
 /** `chave` é `arquivo#MÉTODO`. O ruído vai na consulta e nos cabeçalhos. O valor da resposta é o que sai para a rede. */
@@ -791,6 +802,8 @@ export type CasoAcao = {
   argumentos?: (fd: FormData) => unknown[];
   /** Muda o ponto de partida de A, quando o fixture não serve. Roda logo depois de A voltar ao molde. */
   preparo?: (mundo: Mundo) => Promise<void>;
+  /** Cookies extras no pedido (ex.: tíquete da etapa de verificação). */
+  cookies?: () => Record<string, string>;
   /** destino do redirecionamento quando dá certo; ausente = a ação devolve `ok: true` */
   destino?: RegExp;
 } & Mudancas & { muda: readonly string[] };
@@ -798,7 +811,7 @@ export type CasoAcao = {
 export const nomeDaAcao = ({ acao, nome }: CasoAcao) => (nome ? `${acao} (${nome})` : acao);
 
 const chamar = ({ A, B }: Mundo, caso: CasoAcao, formulario: FormData) =>
-  chamarAcao(A, B, caso.acao, formulario, caso.argumentos);
+  chamarAcao(A, B, caso.acao, formulario, caso.argumentos, caso.cookies?.());
 
 async function partirDoMolde(mundo: Mundo, caso: CasoAcao): Promise<void> {
   await mundo.recriar('A');
@@ -948,7 +961,9 @@ async function falhasDoDestino(
 export function falhasDoSucesso({ desfecho }: Resposta, destino?: RegExp): string[] {
   const deuCerto = destino
     ? desfecho.tipo === 'redirecionou' && destino.test(desfecho.destino)
-    : desfecho.tipo === 'respondeu' && (desfecho.valor as ActionResult<unknown> | undefined)?.ok === true;
+    : desfecho.tipo === 'respondeu' &&
+      ((desfecho.valor as ActionResult<unknown> | undefined)?.ok === true ||
+        (desfecho.valor as { situacao?: unknown } | undefined)?.situacao === 'ok');
   return deuCerto ? [] : [`não deu certo: ${JSON.stringify(desfecho)}`];
 }
 

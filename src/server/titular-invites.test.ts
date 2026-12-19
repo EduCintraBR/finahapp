@@ -60,6 +60,11 @@ describe('situação do convite de titular', () => {
     ['Família bloqueada', { ...used, householdStatus: 'blocked' }, { state: 'with_household' }],
     ['Família em exclusão', { ...used, householdStatus: 'deleting' }, { state: 'with_household' }],
     ['Família excluída', { ...used, householdStatus: 'deleted' }, { state: 'used' }],
+    [
+      'caso não previsto cai no histórico',
+      { ...used, householdStatus: 'desconhecido' as TitularInviteFacts['householdStatus'] },
+      { state: 'used' },
+    ],
     ['conta apagada', { usedAt: hours(-1) }, { state: 'used' }],
     ['cadastro apagado na limpeza', { usedAt: hours(-1), signupDeletedAt: now }, { state: 'signup_deleted' }],
   ])('%s', (_name, facts, expected) => {

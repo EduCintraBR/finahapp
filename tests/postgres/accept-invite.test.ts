@@ -93,14 +93,19 @@ describe('corridas do aceite do convite de titular (EDU-104)', () => {
   });
 
   const accept = (token: string) =>
-    acceptInvite(drizzle(app, { schema: centralSchema }), new LoginRateLimiter(), {
-      token,
-      name: 'Pessoa Fictícia',
-      email: `corrida${++n}@example.com`,
-      password: PASSWORD,
-      passwordRepeat: PASSWORD,
-      ip: '127.0.0.1',
-    });
+    acceptInvite(
+      drizzle(app, { schema: centralSchema }),
+      new LoginRateLimiter(),
+      {
+        token,
+        name: 'Pessoa Fictícia',
+        email: `corrida${++n}@example.com`,
+        password: PASSWORD,
+        passwordRepeat: PASSWORD,
+        ip: '127.0.0.1',
+      },
+      randomBytes(32),
+    );
 
   async function invite(seconds: number) {
     const { token, tokenHash } = newInviteToken();

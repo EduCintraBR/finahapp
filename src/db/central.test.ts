@@ -127,7 +127,13 @@ describe('CENTRAL_GRANTS (condição C1)', () => {
         .map((f) => join(dir, f)),
     );
     expect(files.length).toBeGreaterThan(100);
-    expect(files.filter((f) => deletes.test(readFileSync(f, 'utf8')))).toEqual([]);
+    // Só a limpeza das 72 h (EDU-105) apaga conta, sempre rodando como `finah_provisioner` (nunca `finah_app`).
+    expect(files.filter((f) => deletes.test(readFileSync(f, 'utf8')))).toEqual([
+      'src/provisioner/requests.ts',
+    ]);
+    const deletesMemberships =
+      /delete\s+from\s+(only\s+)?("?public"?\.)?"?memberships\b|\.delete\(\s*(\w+\.)?memberships\b/i;
+    expect(files.filter((f) => deletesMemberships.test(readFileSync(f, 'utf8')))).toEqual([]);
   });
 
   it('monta GRANT de tabela e de coluna com identificadores entre aspas', () => {
