@@ -117,6 +117,12 @@ docker compose --profile backfill run --rm backfill
 docker compose --profile backfill run --rm backfill --conferir
 ```
 
+**Na dev** (`/opt/finah-dev`) o projeto Compose é `finah-dev`, não `finah`. O `docker-compose.yml` fixa `name: finah`; sem `-p`, o comando age no projeto errado. Escreva `-p finah-dev` em **todo** comando desta seção (a cópia, o `--conferir` e os dois com `--titular`) e use a imagem da dev, `FINAH_IMAGE=finah-dev:local` (sem isso o Compose procura `finah:local`):
+
+```bash
+FINAH_IMAGE=finah-dev:local docker compose -p finah-dev --profile backfill run --rm backfill --conferir
+```
+
 O `--conferir` compara o conteúdo das colunas de login e mostra `IGUAL` ou `DIFERENTE`, contagens e papéis (só primeiro nome). A cópia também mostra `IGUAL` ou `DIFERENTE`, e os dois comandos saem com código 1 quando dá `DIFERENTE`. **Se der `DIFERENTE`, não publique a EDU-82.** Depois que a migração da EDU-82 grava a marca `backfill_closed` em `central_meta`, novas execuções do `backfill` recusam sem gravar nada.
 
 **Dois usuários com a mesma data de criação (EDU-148).** A cópia define o titular pelo usuário mais antigo. Se as datas empatam (é o caso do banco criado pelo seed), ela não escolhe sozinha: a cópia recusa sem gravar conta nenhuma e o `--conferir` dá `DIFERENTE` e avisa que falta o `--titular`. Informe o titular **nos dois comandos**. Primeiro rode só esta linha, digite o e-mail do titular e tecle Enter (assim ele não fica no histórico do terminal):
@@ -286,7 +292,7 @@ Na VPS de dev: código em `/opt/finah-dev` (checkout git da `dev`; dono: usuári
 
 - **Deploy**: todo push na `dev` roda o CI e publica aqui (`deploy-dev.yml`) a partir de um runner da GitHub, que entra na tailnet como nó efêmero `tag:ci` (a ACL só libera a porta 22 deste servidor) e manda por SSH só o SHA do commit. A chave de deploy tem _forced command_: só roda `/usr/local/bin/finah-dev-deploy` (cópia de `scripts/deploy-dev-remote.sh`), que confere o SHA contra a `origin/dev`, faz checkout, build, espera os healthchecks e volta para a versão anterior se falhar, sem backup prévio (ambiente descartável). Não há runner self-hosted (repo público). Configuração, segredos e remoção do runner antigo: [DEPLOY-DEV.md](DEPLOY-DEV.md).
 
-- **Dados**: só **dados fictícios** (seed com usuários e senhas de teste, diferentes da produção). Nunca copie o banco de produção para cá: o dev existe para testar, não para guardar dados reais. Para zerar (o servidor de dev só tem Docker, sem Node nem pnpm), em `/opt/finah-dev`:
+- **Dados**: trate o que está na dev **como dados reais**. Ela começa com dados de teste (seed com usuários e senhas de teste, diferentes da produção), mas nome, e-mail e valores que estiverem lá não vão para chat, ata, log compartilhado, issue nem PR. Nunca copie o banco de produção para cá: o dev existe para testar, não para guardar dados reais. Para zerar (o servidor de dev só tem Docker, sem Node nem pnpm), em `/opt/finah-dev`:
 
   ```bash
   docker compose -p finah-dev down -v
