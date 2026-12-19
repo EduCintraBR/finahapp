@@ -67,7 +67,14 @@ export function titularInviteState(invite: TitularInviteFacts, now: Date): Titul
         : { state: 'awaiting_mfa', deadline: new Date(invite.usedAt.getTime() + SIGNUP_MFA_DEADLINE_MS) };
     }
     if (invite.householdStatus === 'provisioning') return { state: 'awaiting_household' };
-    return { state: invite.householdStatus === 'deleted' ? 'used' : 'with_household' };
+    if (
+      invite.householdStatus === 'active' ||
+      invite.householdStatus === 'blocked' ||
+      invite.householdStatus === 'deleting'
+    ) {
+      return { state: 'with_household' };
+    }
+    return { state: 'used' };
   }
   if (invite.revokedAt) return { state: 'revoked' };
   return { state: invite.expiresAt <= now ? 'expired' : 'open' };

@@ -12,6 +12,9 @@ import {
   startEnrollment,
   verifyActiveFactor,
 } from './mfa';
+import type { Subject } from './signup-ticket';
+import { seal } from './secret-box';
+import { generateTotpSecret } from './totp';
 import { getDummyHash, verifyPassword } from './password';
 import type { LoginRateLimiter } from './rate-limit';
 
@@ -32,7 +35,8 @@ type Denied = { ok: false; reason: 'invalid' } | { ok: false; reason: 'rate_limi
  */
 export type AuthenticateResult =
   | { ok: true; user: AuthenticatedUser }
-  | { ok: false; reason: 'no_session'; next: 'verify' | 'preparing' }
+  | { ok: false; reason: 'no_session'; next: 'verify' }
+  | { ok: false; reason: 'no_session'; next: 'preparing'; subject: Subject }
   | Denied;
 
 /**
@@ -41,7 +45,7 @@ export type AuthenticateResult =
  */
 export type BeginLoginResult =
   | { ok: true; step: 'code' }
-  | { ok: true; step: 'verify' }
+  | { ok: true; step: 'verify'; subject: Subject; replaced: boolean }
   | { ok: true; step: 'enroll'; enrollment: Enrollment }
   | Denied;
 
@@ -66,7 +70,7 @@ function loginTarget(user: LoginRow): 'session' | 'verify' | 'preparing' | null 
     user.now,
   );
   if (invite.state === 'awaiting_household') return 'preparing';
-  return invite.state === 'awaiting_mfa' && user.now <= invite.deadline ? 'verify' : null;
+  return invite.state === 'awaiting_mfa' && user.now < invite.deadline ? 'verify' : null;
 }
 
 async function checkPassword(db: AnyCentralDB, limiter: LoginRateLimiter, input: LoginInput) {
@@ -121,7 +125,26 @@ export async function beginLogin(
 ): Promise<BeginLoginResult> {
   const r = await checkPassword(db, limiter, input);
   if (!r.ok) return r;
-  if (r.target === 'verify') return { ok: true, step: 'verify' };
+  if (r.target === 'verify') {
+    const { id, sessionVersion, totpPendingSecret } = r.user;
+    const [subject] = await db
+      .update(accounts)
+      .set({ totpPendingSecret: seal(generateTotpSecret(), keys.key) })
+      .where(
+        and(
+          eq(accounts.id, id),
+          eq(accounts.status, 'active'),
+          eq(accounts.sessionVersion, sessionVersion),
+          sql`totp_enabled_at is null and not exists(select 1 from memberships where account_id=${id})
+        and exists(select 1 from invites where used_by_account_id=${id} and kind='titular'
+          and used_at + interval '72 hours' > clock_timestamp())`,
+        ),
+      )
+      .returning({ id: accounts.id, sessionVersion: accounts.sessionVersion });
+    if (!subject) return { ok: false, reason: 'invalid' };
+    return { ok: true, step: 'verify', subject, replaced: !!totpPendingSecret };
+  }
+  if (r.target === 'preparing' && !r.user.totpEnabledAt) return { ok: false, reason: 'invalid' };
   if (r.user.totpEnabledAt) return { ok: true, step: 'code' };
   return { ok: true, step: 'enroll', enrollment: await startEnrollment(db, r.user, keys, true) };
 }
@@ -140,6 +163,7 @@ export async function authenticate(
   const r = await checkPassword(db, limiter, input);
   if (!r.ok) return r;
   if (r.target === 'verify') return { ok: false, reason: 'no_session', next: 'verify' };
+  if (r.target === 'preparing' && !r.user.totpEnabledAt) return { ok: false, reason: 'invalid' };
   const code = codeSchema.safeParse(input.code);
   const passed =
     code.success &&
@@ -151,7 +175,13 @@ export async function authenticate(
     return { ok: false, reason: 'invalid' };
   }
   limiter.recordSuccess(r.email);
-  if (r.target === 'preparing') return { ok: false, reason: 'no_session', next: 'preparing' };
+  if (r.target === 'preparing')
+    return {
+      ok: false,
+      reason: 'no_session',
+      next: 'preparing',
+      subject: { id: r.user.id, sessionVersion: r.user.sessionVersion },
+    };
   const { id, name, email, sessionVersion } = r.user;
   return { ok: true, user: { id, name, email, sessionVersion } };
 }

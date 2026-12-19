@@ -5,6 +5,8 @@ import { getCentralDb } from '@/db/central-client';
 import { acceptInvite, type AcceptInviteField } from '@/server/auth/accept-invite';
 import { clientIp } from '@/server/auth/authenticate';
 import { inviteLimiter } from '@/server/auth/limiter';
+import { appKeys } from '@/server/auth/secret-box';
+import { setTicket } from '@/server/auth/signup-cookies';
 import { errorCode } from '@/server/error-code';
 
 export type AcceptInviteState =
@@ -27,15 +29,24 @@ export async function acceptInviteAction(
   formData: FormData,
 ): Promise<AcceptInviteState> {
   try {
-    const result = await acceptInvite(getCentralDb(), inviteLimiter(), {
-      token: formData.get('token'),
-      name: formData.get('name'),
-      email: formData.get('email'),
-      password: formData.get('password'),
-      passwordRepeat: formData.get('passwordRepeat'),
-      ip: clientIp(await headers()),
-    });
-    if (result.ok) return { ok: true };
+    const result = await acceptInvite(
+      getCentralDb(),
+      inviteLimiter(),
+      {
+        token: formData.get('token'),
+        name: formData.get('name'),
+        email: formData.get('email'),
+        password: formData.get('password'),
+        passwordRepeat: formData.get('passwordRepeat'),
+        ip: clientIp(await headers()),
+      },
+      appKeys().key,
+    );
+    if (result.ok) {
+      await setTicket('prepare');
+      await setTicket('verify', { id: result.accountId, sessionVersion: result.sessionVersion });
+      return { ok: true };
+    }
     if (result.reason === 'fields') return result;
     return { ok: false, reason: result.reason, error: MESSAGES[result.reason] };
   } catch (err) {

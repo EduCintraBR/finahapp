@@ -10,6 +10,8 @@ import { hashInviteToken, lockVacancies, parseInviteToken } from '../titular-inv
 import { recordAccountAudit } from './account-audit';
 import { MIN_PASSWORD_LENGTH } from './account-security';
 import { isCommonPassword } from './common-passwords';
+import { seal } from './secret-box';
+import { generateTotpSecret } from './totp';
 import { hashPassword } from './password';
 import type { LoginRateLimiter } from './rate-limit';
 
@@ -49,7 +51,7 @@ const FIELD_MESSAGES: Partial<Record<AcceptInviteField, string>> = {
 };
 
 export type AcceptInviteResult =
-  | { ok: true; accountId: string }
+  | { ok: true; accountId: string; sessionVersion: number }
   | { ok: false; reason: 'rate_limited' | 'refused' }
   | { ok: false; reason: 'fields'; fields: Partial<Record<AcceptInviteField, string>> };
 
@@ -86,6 +88,7 @@ export async function acceptInvite(
   db: AnyCentralDB,
   limiter: LoginRateLimiter,
   input: Record<AcceptInviteField, unknown> & { ip: string },
+  key: Buffer,
 ): Promise<AcceptInviteResult> {
   const token = typeof input.token === 'string' ? parseInviteToken(input.token) : null;
   const tokenHash = token && hashInviteToken(token);
@@ -108,12 +111,12 @@ export async function acceptInvite(
   const passwordHash = await hashPassword(password);
 
   try {
-    const accountId = await db.transaction(async (tx) => {
+    const created = await db.transaction(async (tx) => {
       await lockVacancies(tx);
       const [account] = await tx
         .insert(accounts)
-        .values({ name, email, passwordHash })
-        .returning({ id: accounts.id });
+        .values({ name, email, passwordHash, totpPendingSecret: seal(generateTotpSecret(), key) })
+        .returning({ id: accounts.id, sessionVersion: accounts.sessionVersion });
       const used = await tx
         .update(invites)
         .set({ usedAt: sql`now()`, usedByAccountId: account!.id })
@@ -125,10 +128,10 @@ export async function acceptInvite(
         action: 'INSERT',
         after: { signup: 'invite_accepted' },
       });
-      return account!.id;
+      return account!;
     });
     limiter.recordSuccess(limitKey);
-    return { ok: true, accountId };
+    return { ok: true, accountId: created.id, sessionVersion: created.sessionVersion };
   } catch (err) {
     if (err instanceof InviteUnavailable || isEmailTaken(err)) return refuse();
     throw err;

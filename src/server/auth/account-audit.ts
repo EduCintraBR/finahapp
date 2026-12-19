@@ -14,7 +14,7 @@ export const accountAuditAfterSchema = z.union([
   // Só pelo comando manual do docs/GUIA.md (Segurança); o app nunca grava este valor.
   z.object({ mfa: z.literal('reset_by_operator') }).strict(),
   z.object({ security: z.enum(['password_changed', 'logout_everywhere']) }).strict(),
-  z.object({ signup: z.literal('invite_accepted') }).strict(),
+  z.object({ signup: z.enum(['invite_accepted', 'session_started']) }).strict(),
 ]);
 
 export type AccountAuditAfter = z.infer<typeof accountAuditAfterSchema>;
