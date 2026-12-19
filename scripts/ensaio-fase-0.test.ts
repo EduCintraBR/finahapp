@@ -3,6 +3,7 @@
  *  - Trava contra produção: aponta para o projeto/pasta/porta real e comprova recusa ANTES de qualquer escrita.
  *  - Fluxo completo (passos 1 a 7) e provas da Cibersecurity (seção 5) com comandos stub em pasta temporária.
  *  - Higiene da saída: nenhum valor financeiro, nome real, IP privado ou senha aparece em stdout/stderr.
+ *  - Partida descoberta pelo estado real (antes da fase 0, fase 0 ou misto) e retrato de papéis e permissões (EDU-185).
  *  - Limpeza garantida (passo 7) mesmo quando uma verificação falha.
  */
 import { spawnSync } from 'node:child_process';
@@ -12,13 +13,17 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PGlite } from '@electric-sql/pglite';
+import type postgres from 'postgres';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { applyRoles } from '../src/db/roles';
 
 // Cada caso roda o script inteiro (vários segundos sob carga): o limite padrão de 5 s derrubava casos ao acaso.
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -43,6 +48,8 @@ services:
 `;
 // O `# fase0` é como o docker falso distingue o Compose novo do anterior.
 const COMPOSE_FASE0 = `${COMPOSE_BASE}# fase0\n`;
+// Versão atual já na fase 0: outro Compose, mas app e worker já entram com finah_app e o banco já tem os papéis.
+const COMPOSE_ATUAL_FASE0 = `${COMPOSE_BASE}# papeis\n`;
 
 let T: string;
 let PROD_DIR: string;
@@ -64,6 +71,10 @@ const DOCKER_STUB = [
   '# O script roda docker compose com `env -i`: as variáveis STUB_* chegam por arquivo, não pelo ambiente.',
   '[ ! -f "$(dirname "$0")/stub.env" ] || . "$(dirname "$0")/stub.env"',
   'echo "docker $*" >> "$STUB_LOG"',
+  '# Memória do docker falso: para que imagem cada etiqueta aponta, quantas voltas a guarda já fez, o que está no ar.',
+  'img() { cat "$STUB_TMP/tag-${1//[:\\/]/_}" 2>/dev/null || echo "sha256:$1"; }',
+  'voltas="$(cat "$STUB_TMP/voltas" 2>/dev/null || echo 0)"',
+  'read -r ar_user ar_img < "$STUB_TMP/no-ar" 2>/dev/null || { ar_user=nenhum; ar_img=nenhuma; }',
   '',
   'case "${1:-}" in',
   '  ps)',
@@ -105,9 +116,11 @@ const DOCKER_STUB = [
   '      if [ "${STUB_LEAK_SUPER_ENV:-0}" = 1 ] || { [ "${STUB_P4_LEAK:-0}" = 1 ] && [ -f "$STUB_TMP/p4" ]; }; then',
   '        grep -E \'^POSTGRES_PASSWORD=\' "$STUB_WORK_DIR/.env" || true',
   '      fi',
-  '      echo "DATABASE_URL=postgres://finah_app:efemera@db:5432/finah"',
+  '      if [[ "${!#}" == *-worker* ]] && [ -n "${STUB_WORKER_USER:-}" ]; then ar_user="$STUB_WORKER_USER"; fi',
+  '      echo "DATABASE_URL=postgres://$ar_user:efemera@db:5432/finah"',
   '      exit 0',
   '    fi',
+  '    if [[ "$*" == *"{{.Image}}"* ]]; then echo "$ar_img"; exit 0; fi',
   '    exit 0',
   '    ;;',
   '  run)',
@@ -120,6 +133,11 @@ const DOCKER_STUB = [
   '  tag)',
   '    # Só a volta da guarda põe a imagem anterior de volta na etiqueta no ar.',
   '    if [ "${STUB_VOLTA_RECRIA:-0}" = 1 ] && [[ "${2:-}" == *:anterior ]]; then touch "$STUB_TMP/recriado"; fi',
+  '    if [[ "${2:-}" == *:anterior ]]; then',
+  '      echo $((voltas + 1)) > "$STUB_TMP/voltas"',
+  '      if [ "${STUB_VOLTA_P2_IMAGEM_NOVA:-0}" = 1 ] && [ "$voltas" = 3 ]; then exit 0; fi',
+  '    fi',
+  '    img "$2" > "$STUB_TMP/tag.novo"; mv "$STUB_TMP/tag.novo" "$STUB_TMP/tag-${3//[:\\/]/_}"',
   '    exit 0',
   '    ;;',
   '  build)',
@@ -151,6 +169,13 @@ const DOCKER_STUB = [
   '    [[ "$base" == /* ]] || base="$pdir/$base"',
   '    fase=compose-old',
   '    if grep -q "^# fase0" "$base" 2>/dev/null; then fase=compose-new; fi',
+  '    usuario=finah',
+  '    if grep -Eq "^# (fase0|papeis)" "$base" 2>/dev/null; then usuario=finah_app; fi',
+  '    # roles.mjs e migrate.mjs terminaram bem: papéis no banco e, se o código a tiver, a 0013 aplicada.',
+  '    migrou() {',
+  '      if [ "$usuario" = finah_app ]; then echo 3 > "$STUB_TMP/papeis"; fi',
+  '      if [ "$fase" = compose-new ] && [ "${STUB_FASE0_0013:-0}" = 1 ]; then touch "$STUB_TMP/m0013"; fi',
+  '    }',
   '    sub="${1:-}"; shift || true',
   '    case "$sub" in',
   '      config)',
@@ -159,8 +184,11 @@ const DOCKER_STUB = [
   '          exit 0',
   '        fi',
   '        if [[ "$*" == *"--format json"* ]]; then',
-  '          dbuser=finah',
-  '          if [ "$fase" = compose-new ] || [ "${STUB_GUARD_ACEITA:-0}" = 1 ]; then dbuser=finah_app; fi',
+  '          dbuser="$usuario"',
+  '          if [ "${STUB_GUARD_ACEITA:-0}" = 1 ]; then dbuser=finah_app; fi',
+  '          if [ "${STUB_GUARD_RECUSA_P2:-0}" = 1 ] && [ "$voltas" = 3 ] && [[ "$base" == *previous* ]]; then dbuser=finah; fi',
+  '          # A cópia guardada passa, mas o Compose que ficou depois da 1ª volta não usa o finah_app: a guarda sai com 3.',
+  '          if [ "${STUB_GUARD_SAIDA_3:-0}" = 1 ] && [ "$voltas" = 1 ] && [[ "$base" != *previous* ]]; then dbuser=finah; fi',
   '          dbenv="\\"environment\\":{\\"DATABASE_URL\\":\\"postgres://$dbuser:x@db:5432/finah\\"}"',
   '          # Como o Compose real: variável do ambiente do processo vence o --env-file.',
   '          bdir="${BACKUP_DIR:-$(grep -E "^BACKUP_DIR=" "$envf" | cut -d= -f2-)}"',
@@ -212,15 +240,19 @@ const DOCKER_STUB = [
   '      up)',
   '        # Só o banco (publicar.sh): nada muda.',
   '        if [[ " $* " == *" --no-recreate "* ]]; then exit 0; fi',
-  '        if [[ " $* " == *" --no-deps "* ]]; then',
-  '          # Troca de app/worker (publicação ou volta): contêineres novos quando a versão muda.',
-  '          if [ "$falha" = app ]; then',
-  '            echo -b > "$STUB_TMP/gen"; touch "$STUB_TMP/quebrado"',
-  '          elif [ -f "$STUB_TMP/quebrado" ]; then',
-  '            echo -c > "$STUB_TMP/gen"; rm -f "$STUB_TMP/quebrado"',
-  '          fi',
-  '        fi',
   '        rm -f "$STUB_TMP/falha_up"',
+  '        # Só banco e backup (passo 1, antes de restaurar o dump): app e worker ainda não existem.',
+  '        if [[ " $* " == *" db backup" ]]; then exit 0; fi',
+  '        if [[ " $* " != *" --no-deps "* ]]; then migrou; fi',
+  '        # app e worker: contêineres novos quando o acesso, a imagem ou a versão do Compose muda, como no Compose real.',
+  '        if [ "${STUB_VOLTA_P2_NAO_TROCA:-0}" = 1 ] && [ "$voltas" = 4 ] && [ "$fase" = compose-old ]; then exit 0; fi',
+  '        rm -f "$STUB_TMP/quebrado"',
+  '        if [ "$falha" = app ]; then touch "$STUB_TMP/quebrado"; fi',
+  '        novo="$usuario $(img "$(grep -E "^FINAH_IMAGE=" "$envf" | cut -d= -f2-)") $fase $falha"',
+  '        if [ "$novo" != "$(cat "$STUB_TMP/no-ar" 2>/dev/null || true)" ]; then',
+  '          echo "$novo" > "$STUB_TMP/no-ar"',
+  '          echo "x$(cat "$STUB_TMP/gen" 2>/dev/null || true)" > "$STUB_TMP/gen"',
+  '        fi',
   '        if [ "$fase" = compose-new ]; then',
   '          if grep -q "^FINAH_IMAGE=finah:local$" "$envf"; then touch "$STUB_TMP/p4"; elif [ -f "$STUB_TMP/p4" ]; then touch "$STUB_TMP/p6"; fi',
   '        fi',
@@ -233,7 +265,7 @@ const DOCKER_STUB = [
   '        if [[ "$*" == *"-q"* ]]; then',
   '          suffix="$(cat "$STUB_TMP/gen" 2>/dev/null || true)"',
   '          if [ -f "$STUB_TMP/recriado" ]; then suffix="${suffix}-r"; fi',
-  '          echo "cid-${proj}-svc${suffix}"',
+  '          echo "cid-${proj}-${!#}-${suffix}"',
   '        else',
   "          printf 'app running healthy\\ndb running healthy\\nworker running healthy\\nbackup running \\n'",
   '        fi',
@@ -263,8 +295,10 @@ const DOCKER_STUB = [
   '            if [ "${STUB_LEAK_PW_4B1:-0}" = 1 ]; then',
   '              echo "migrate-1 | $(grep -E "^FINAH_APP_DB_PASSWORD=" "$STUB_WORK_DIR/.env")"',
   '            fi',
+  '            if [ "$falha" = migrate ]; then echo 3 > "$STUB_TMP/papeis"; fi',
   '            exit 1',
   '          fi',
+  '          migrou',
   '          exit 0',
   '        fi',
   '        if [[ "$*" == *"test -f /app/dist/seed.mjs"* ]]; then',
@@ -342,12 +376,29 @@ const DOCKER_STUB = [
   '              exit 0',
   '            fi',
   '          fi',
+  '          if grep -q aclexplode <<<"$sql"; then',
+  '            echo "papel finah_app login=true super=false"',
+  '            echo "permissao relacao public.transactions r finah_app SELECT repassa=false"',
+  '            if [ ! -f "$STUB_TMP/m0013" ] && [ "${STUB_PARTE_COM_0013:-0}" != 1 ] || [ "${STUB_BOT_TIPO_FICA:-0}" = 1 ]; then',
+  '              echo "dono relacao public.bot_messages r finah_provisioner"',
+  '              echo "permissao tipo public.bot_message_type PUBLIC USAGE repassa=false"',
+  '            fi',
+  '            # STUB_ACESSO_MUDA=<voltas da guarda já feitas>: daí em diante o banco tem uma permissão a mais.',
+  '            if [ -n "${STUB_ACESSO_MUDA:-}" ] && [ "$voltas" -ge "$STUB_ACESSO_MUDA" ] && { [ "$voltas" -gt 0 ] || [ -f "$STUB_TMP/falha_up" ]; }; then',
+  '              echo "permissao relacao public.audit_log r finah_app DELETE repassa=false"',
+  '            fi',
+  '            if [ "${STUB_P6_ACESSO_MUDA:-0}" = 1 ] && [ -f "$STUB_TMP/p6" ]; then',
+  '              echo "permissao relacao public.audit_log r finah_app UPDATE repassa=false"',
+  '            fi',
+  '            exit 0',
+  '          fi',
   '          if grep -qi \'pg_catalog\\.pg_class\' <<<"$sql"; then',
   '            tx=42; audit=7',
   '            if [ "$fase" = compose-new ] && [ "${STUB_COUNT_MISMATCH:-0}" = 1 ]; then tx=999; fi',
   '            if [ "${STUB_P6_COUNT_MISMATCH:-0}" = 1 ] && [ -f "$STUB_TMP/p6" ]; then tx=43; fi',
   '            if [ "${STUB_P6_AUDIT_DROP:-0}" = 1 ] && [ -f "$STUB_TMP/p6" ]; then audit=3; fi',
   '            mig=13; bm="public.bot_messages ${STUB_BOT_LINHAS:-0}\\n"; usr="public.users 2\\n"',
+  '            if [ "${STUB_PARTE_COM_0013:-0}" = 1 ]; then mig=14; bm=""; fi',
   '            if [ "$fase" = compose-new ]; then',
   '              if [ "${STUB_FASE0_0013:-0}" = 1 ]; then mig=14; bm=""; fi',
   '              if [ "${STUB_BOT_FICA:-0}" = 1 ]; then bm="public.bot_messages ${STUB_BOT_LINHAS:-0}\\n"; fi',
@@ -368,7 +419,8 @@ const DOCKER_STUB = [
   '            exit 0',
   '          fi',
   '          if grep -qi \'select count(\\*) from pg_roles\' <<<"$sql"; then',
-  '            if [ "${STUB_ROLES_APPEAR:-0}" = 1 ] && [ -f "$STUB_TMP/falha_up" ]; then echo 3; else echo 0; fi',
+  '            if [ "${STUB_ROLES_APPEAR:-0}" = 1 ] && [ -f "$STUB_TMP/falha_up" ]; then echo 3; exit 0; fi',
+  '            if [ -n "${STUB_PAPEIS:-}" ]; then echo "$STUB_PAPEIS"; else cat "$STUB_TMP/papeis" 2>/dev/null || echo 0; fi',
   '            exit 0',
   '          fi',
   '          if grep -qi \'from pg_roles\' <<<"$sql"; then',
@@ -393,6 +445,10 @@ const DOCKER_STUB = [
   '          fi',
   '          if grep -qi \'role_table_grants\' <<<"$sql" || grep -qi \'relowner\' <<<"$sql"; then',
   '            echo "0"',
+  '            exit 0',
+  '          fi',
+  '          if grep -qi \'from pg_stat_activity\' <<<"$sql" && ! grep -q application_name <<<"$sql"; then',
+  '            printf "%s|3\\n" "$ar_user" ${STUB_CONEXAO_EXTRA:+"$STUB_CONEXAO_EXTRA"}',
   '            exit 0',
   '          fi',
   '          if grep -qi \'from pg_stat_activity\' <<<"$sql"; then',
@@ -1017,6 +1073,143 @@ describe('fluxo completo do ensaio, provas da Cibersecurity e higiene da saída'
     expect(r.stderr).toContain('public.bot_messages mudou de 0 para 5 sem ser apagada');
   });
 
+  describe('partindo da fase 0 (papéis já no banco, app e worker com finah_app)', () => {
+    const PARTIDA = { STUB_OLD_HAS_ROLES: '1', STUB_FASE0_0013: '1' };
+    beforeEach(() => {
+      writeFileSync(join(PROD_DIR, 'docker-compose.yml'), COMPOSE_ATUAL_FASE0);
+      escreveDiario(14);
+    });
+
+    it('descobre a partida, faz a volta de verdade, publica de novo e passa com a 0013', () => {
+      const r = runEnsaio([], { ...PARTIDA, STUB_BOT_LINHAS: '37' });
+      expect(r.out).toContain('RESULTADO: PASS');
+      expect(r.code).toBe(0);
+      expect(r.stdout).toContain(
+        'partida: fase-0 (papeis=3 app=finah_app worker=finah_app conexoes=finah_app)',
+      );
+      // Passo 4b: cada falha e cada volta comparada com o retrato do passo 1.
+      for (const passo of ['4b.1', '4b.2', '4b.3']) {
+        expect(r.stdout).toContain(`papeis_e_permissoes (passo ${passo}): igual (4 itens)`);
+      }
+      expect(r.stdout).toContain('papeis_e_permissoes (passo 4b.4): igual (2 itens)');
+      expect(r.stdout).toContain(
+        '4b.1_falha_roles_falha_fechada: pass (migrate_exit=1 papeis=iguais app_worker=intactos)',
+      );
+      expect(r.stdout).toContain('4b.2_volta_real_pela_guarda: pass (saida_guarda=0 app_worker=intactos)');
+      // Passo 2: em vez da recusa, a volta acontece; depois a publicação é refeita e os passos seguintes continuam.
+      expect(r.stdout).toMatch(
+        /volta_para_a_versao_atual: pass \(saida_guarda=0\) tempo_volta_versao_atual_s=\d+/,
+      );
+      expect(r.stdout).toContain('publicacao_refeita: pass (migrate_exit=0)');
+      expect(r.stdout).not.toContain('volta_ao_superusuario_recusada');
+      expect(r.stdout).toContain('papeis_e_permissoes (passo 5): igual');
+      expect(r.stdout).toContain('papeis_e_permissoes (passo 6): igual (2 itens)');
+      expect(r.stdout).toContain('mudancas_esperadas: pass (migracoes=14/14, bot_messages linhas_antes=37');
+      expect(r.stdout).toContain('passo 6 (reaplicacao fase 0): pass');
+      // 4 voltas da guarda: 4b.2, 4b.3, 4b.4 e passo 2.
+      expect(readFileSync(join(T, 'voltas'), 'utf8').trim()).toBe('4');
+    });
+
+    it('passa quando a versão atual já tem a 0013', () => {
+      const r = runEnsaio([], { ...PARTIDA, STUB_PARTE_COM_0013: '1' });
+      expect(r.out).toContain('RESULTADO: PASS');
+      expect(r.stdout).toContain('partida: fase-0');
+      expect(r.stdout).toContain('papeis_e_permissoes (passo 4b.4): igual (2 itens)');
+    });
+
+    it.each([
+      [
+        'papéis no banco mudados por uma publicação que falhou',
+        { STUB_ACESSO_MUDA: '0' },
+        'passo 4b.1: papéis',
+      ],
+      ['papéis no banco mudados pela volta', { STUB_ACESSO_MUDA: '1' }, 'passo 4b.2: papéis'],
+      ['papéis no banco mudados na volta depois da troca', { STUB_ACESSO_MUDA: '3' }, 'passo 4b.4: papéis'],
+      ['papéis no banco mudados na volta do passo 2', { STUB_ACESSO_MUDA: '4' }, 'passo 2: papéis'],
+      ['papéis no banco mudados na reaplicação', { STUB_P6_ACESSO_MUDA: '1' }, 'passo 6: papéis'],
+      ['tipo do bot que fica depois da 0013', { STUB_BOT_TIPO_FICA: '1' }, 'passo 4b.4: papéis'],
+      [
+        'volta com saída 3 (Compose sem finah_app)',
+        { STUB_GUARD_SAIDA_3: '1' },
+        'passo 4b.2: a volta do deploy-guard falhou (saida=3)',
+      ],
+      [
+        'volta recusada pela guarda',
+        { STUB_GUARD_RECUSA_P2: '1' },
+        'passo 2: a volta do deploy-guard falhou (saida=2)',
+      ],
+      [
+        'volta que não troca app e worker',
+        { STUB_VOLTA_P2_NAO_TROCA: '1' },
+        'passo 2: a volta não recriou app',
+      ],
+      [
+        'volta que deixa a imagem nova no ar',
+        { STUB_VOLTA_P2_IMAGEM_NOVA: '1' },
+        'passo 2: app/worker não voltaram à imagem da versão atual',
+      ],
+    ])('reprova %s', (_, env, expected) => {
+      const r = runEnsaio([], { ...PARTIDA, ...env });
+      expect(r.code).toBe(1);
+      expect(r.stdout).toContain('partida: fase-0');
+      expect(r.out).toContain(expected);
+      expect(r.stdout).toContain('RESULTADO: FAIL');
+      expect(existsSync(WORK_DIR)).toBe(false);
+    });
+  });
+
+  it.each([
+    [
+      'papéis no banco com app no superusuário',
+      COMPOSE_BASE,
+      { STUB_PAPEIS: '3' },
+      'papeis=3 app=superusuario',
+    ],
+    ['só parte dos papéis', COMPOSE_ATUAL_FASE0, { STUB_PAPEIS: '2' }, 'papeis=2 app=finah_app'],
+    ['finah_app sem papéis no banco', COMPOSE_ATUAL_FASE0, { STUB_PAPEIS: '0' }, 'papeis=0 app=finah_app'],
+    ['worker no superusuário', COMPOSE_ATUAL_FASE0, { STUB_WORKER_USER: 'finah' }, 'worker=superusuario'],
+    ['worker com usuário desconhecido', COMPOSE_BASE, { STUB_WORKER_USER: 'fulano' }, 'worker=outro'],
+    ['credencial privilegiada no app', COMPOSE_ATUAL_FASE0, { STUB_LEAK_SUPER_ENV: '1' }, 'app=outro'],
+    ['conexão do superusuário', COMPOSE_ATUAL_FASE0, { STUB_CONEXAO_EXTRA: 'finah' }, 'conexoes=misto'],
+    [
+      'conexão de finah_app antes da fase 0',
+      COMPOSE_BASE,
+      { STUB_CONEXAO_EXTRA: 'finah_app' },
+      'conexoes=misto',
+    ],
+  ])('reprova partida mista antes de publicar: %s', (_, compose, env, expected) => {
+    writeFileSync(join(PROD_DIR, 'docker-compose.yml'), compose);
+    const r = runEnsaio([], env);
+    expect(r.code).toBe(1);
+    expect(r.stderr).toContain('partida: estado misto ou desconhecido');
+    expect(r.stderr).toContain(expected);
+    expect(r.out).not.toContain('fulano');
+    expect(r.stdout).not.toContain('passo 4b');
+    expect(r.calls).not.toContain('run --rm --no-deps -T migrate');
+    expect(r.stdout).toContain('RESULTADO: FAIL');
+    expect(existsSync(WORK_DIR)).toBe(false);
+  });
+
+  it('não aceita escolher a partida por opção nem por variável', () => {
+    const opcao = runEnsaio(['--partida', 'fase-0']);
+    expect(opcao.code).toBe(2);
+    expectNoWrites(opcao.calls);
+    const r = runEnsaio([], { PARTIDA: 'fase-0' });
+    expect(r.stdout).toContain(
+      'partida: antes-da-fase-0 (papeis=0 app=superusuario worker=superusuario conexoes=superusuario)',
+    );
+    expect(r.stdout).toContain('volta_ao_superusuario_recusada: pass');
+    expect(r.code).toBe(0);
+  });
+
+  it('tem a marca de texto que o roteiro da publicação procura', () => {
+    const texto = readFileSync(SCRIPT, 'utf8');
+    expect(texto).toContain(
+      "MARCA_PARTIDAS='ensaio-fase-0: partidas aceitas = antes-da-fase-0, fase-0; conhece a migracao 0013'",
+    );
+    expect(texto).toContain('public.bot_messages');
+  });
+
   it.each([
     ['divergência nas contagens após fase 0', { STUB_COUNT_MISMATCH: '1' }, 'contagens_tabelas: diferente'],
     ['finah_app com rolsuper=t', { STUB_APP_SUPER: '1' }, 'prova 2 (pg_roles/CONNECT) falhou'],
@@ -1151,5 +1344,72 @@ describe('fluxo completo do ensaio, provas da Cibersecurity e higiene da saída'
     expect(r.stdout).toContain('passo 7 (limpeza projeto separado): pass');
     expect(r.stdout).toContain('RESULTADO: FAIL');
     expect(existsSync(WORK_DIR)).toBe(false);
+  });
+});
+
+describe('retrato de papéis e permissões contra um banco de verdade (PGlite, papéis do roles.ts)', () => {
+  const script = readFileSync(SCRIPT, 'utf8');
+  const consulta = /retrato_acesso\(\) \{[\s\S]*?<<'SQL'[^\n]*\n([\s\S]*?)\nSQL\n/.exec(script)![1]!;
+  let pg: PGlite;
+  const retrato = async () =>
+    [
+      ...new Set(
+        (await pg.query<string[]>(consulta, [], { rowMode: 'array' })).rows.map((linha) => linha[0]),
+      ),
+    ].sort();
+  const papeis = async () => {
+    const unsafe = async (q: string, params?: unknown[]) =>
+      params?.length ? (await pg.query(q, params)).rows : ((await pg.exec(q)).at(-1)?.rows ?? []);
+    const sql = { unsafe, begin: (fn: (tx: unknown) => unknown) => fn({ unsafe }) };
+    await applyRoles(sql as unknown as postgres.Sql, { appPassword: 'app-x', provisionerPassword: 'prov-x' });
+  };
+
+  beforeAll(async () => {
+    pg = new PGlite();
+    const pasta = join(ROOT, 'drizzle');
+    for (const { tag } of JSON.parse(readFileSync(join(pasta, 'meta', '_journal.json'), 'utf8')).entries) {
+      if (!tag.startsWith('0013_')) await pg.exec(readFileSync(join(pasta, `${tag}.sql`), 'utf8'));
+    }
+    await papeis();
+  });
+  afterAll(() => pg.close());
+
+  it('fica igual quando os papéis rodam de novo', async () => {
+    const antes = await retrato();
+    expect(antes.length).toBeGreaterThan(50);
+    expect(antes.filter((l) => l?.startsWith('papel finah_'))).toHaveLength(3);
+    await papeis();
+    expect(await retrato()).toEqual(antes);
+  });
+
+  it.each([
+    'grant delete on public.audit_log to finah_app',
+    'revoke select on public.transactions from finah_app',
+    'grant select (email) on public.users to public',
+    'alter role finah_app createdb',
+    'alter role finah_app set statement_timeout = 1000',
+    'grant finah_provisioner to finah_app',
+    'create role intruso',
+    'alter table public.users owner to finah_app',
+    'alter type public.transaction_kind owner to finah_app',
+    'grant create on schema public to finah_app',
+    'alter default privileges for role finah_provisioner in schema public grant truncate on tables to finah_app',
+  ])('percebe: %s', async (mudanca) => {
+    const antes = await retrato();
+    await pg.exec(`begin; ${mudanca};`);
+    const depois = await retrato();
+    await pg.exec('rollback');
+    expect(depois).not.toEqual(antes);
+    expect(await retrato()).toEqual(antes);
+  });
+
+  it('a 0013 só tira do retrato os itens da lista fechada do script', async () => {
+    const lista = /grep -v -E '([^']+)' "\$ACESSO_ANTES"/.exec(script)![1]!;
+    const antes = await retrato();
+    const tag = readdirSync(join(ROOT, 'drizzle')).find((f) => f.startsWith('0013_'))!;
+    await pg.exec(readFileSync(join(ROOT, 'drizzle', tag), 'utf8'));
+    const depois = await retrato();
+    expect(depois.length).toBeLessThan(antes.length);
+    expect(depois).toEqual(antes.filter((l) => !new RegExp(lista).test(l!)));
   });
 });
