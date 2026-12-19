@@ -38,7 +38,7 @@ Antes de rodar, `grep -F` por ele mostra se a cópia do script é nova o bastant
 ## Pré-requisitos antes do ensaio
 
 1. PRs da fase 0 (`EDU-76`, `EDU-77` e `EDU-78`) revisados, com CI verde e mesclados na `dev`.
-2. Backup diário recente disponível na VPS, escolhido por você e informado em `--dump`. Enquanto a produção não tiver Famílias registradas, ele fica em `/opt/finah/backups/daily/`; a partir da primeira Família, em `/opt/finah/backups/households/<household_id>/daily/`, e a pasta antiga para de receber cópias novas. Confira a data do arquivo antes de rodar.
+2. Backup diário recente disponível na VPS, escolhido por você e informado em `--dump`. Enquanto a produção não tiver Famílias registradas, ele fica em `/opt/finah/backups/daily/`; a partir da primeira Família, em `/opt/finah/backups/households/<household_id>/daily/`, e a pasta antiga para de receber cópias novas. Serve só a cópia do banco único da produção atual, nunca a do banco central nem a de uma Família com banco próprio: o script não confere a origem do arquivo. Confira também a data antes de rodar.
 3. Uma cópia do código da fase 0 numa pasta separada na VPS (ex.: `/tmp/finah-fase0`), **nunca** dentro de `/opt/finah`. Ela precisa trazer `scripts/publicar.sh` e `scripts/deploy-guard.sh`: o ensaio publica e volta com eles.
 4. Espaço livre em disco para o banco temporário da cópia (~2x o tamanho do banco + 1 GB) e para o build da imagem efêmera.
 5. `python3` instalado na VPS (o script lê o Compose renderizado com ele).

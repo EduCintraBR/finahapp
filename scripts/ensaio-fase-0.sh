@@ -37,7 +37,7 @@ MARCA_PARTIDAS='ensaio-fase-0: partidas aceitas = antes-da-fase-0, fase-0; conhe
 # ─────────────────────────── parâmetros e padrões ───────────────────────────
 PROD_DIR="${PROD_DIR:-/opt/finah}"
 NEW_DIR="${NEW_DIR:-}"
-DUMP_FILE="${DUMP_FILE:-}"
+DUMP_FILE="" # só por --dump: uma variável esquecida na sessão indicaria uma cópia antiga sem avisar
 OLD_IMAGE="${OLD_IMAGE:-finah:local}"
 NEW_IMAGE="${NEW_IMAGE:-}"
 PROJECT="${ENS_PROJECT:-${COMPOSE_PROJECT_NAME:-finah-ensaio-f0}}"

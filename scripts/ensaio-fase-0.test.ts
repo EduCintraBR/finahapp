@@ -632,7 +632,6 @@ function runEnsaio(args: string[] = [], env: Record<string, string> = {}) {
         PATH: `${BIN_DIR}:${process.env.PATH}`,
         COMPOSE_PROJECT_NAME: '',
         ENS_PROJECT: '',
-        DUMP_FILE: '',
         WAIT_TRIES: '2',
         WAIT_SLEEP: '0',
         STUB_LOG: LOG_FILE,
@@ -898,6 +897,14 @@ describe('trava contra produção (para antes de qualquer escrita)', () => {
     expect(r.code).toBe(2);
     expect(r.stderr).toContain('TRAVA: informe --dump <arquivo>');
     expect(r.stderr).toContain('não escolhe sozinho');
+    expectNoWrites(r.calls);
+  });
+
+  it('recusa sem --dump, mesmo com DUMP_FILE na sessão apontando para uma cópia que existe (EDU-181)', () => {
+    expect(existsSync(DUMP_FILE)).toBe(true);
+    const r = runEnsaio([], { TEST_SEM_DUMP: '1', DUMP_FILE });
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain('TRAVA: informe --dump <arquivo>');
     expectNoWrites(r.calls);
   });
 });
