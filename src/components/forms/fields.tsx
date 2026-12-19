@@ -10,12 +10,14 @@ type FieldAria = Pick<React.ComponentProps<'input'>, 'aria-invalid' | 'aria-desc
  * Campo com rótulo; `error` (em vermelho) substitui a dica. Com os valores ocultos, a dica e o erro saem com a máscara no
  * lugar do valor, só ao exibir: o texto recebido não muda. O vermelho do erro fica: diz que falhou, não quanto.
  * `children` como função recebe os `aria-*` que ligam o erro ou a dica ao campo: `{(aria) => <Input id="x" {...aria} />}`.
+ * `quietError`: o mesmo erro já sai num `FormError`; aqui fica sem `role="alert"`, para não ser lido duas vezes.
  */
 export function Field({
   label,
   htmlFor,
   hint,
   error,
+  quietError = false,
   className,
   children,
 }: {
@@ -23,6 +25,7 @@ export function Field({
   htmlFor: string;
   hint?: string;
   error?: string | null;
+  quietError?: boolean;
   className?: string;
   children: React.ReactNode | ((aria: FieldAria) => React.ReactNode);
 }) {
@@ -36,7 +39,11 @@ export function Field({
         ? children({ 'aria-invalid': error ? true : undefined, 'aria-describedby': messageId })
         : children}
       {error ? (
-        <p id={messageId} role="alert" className="text-xs font-medium text-destructive">
+        <p
+          id={messageId}
+          role={quietError ? undefined : 'alert'}
+          className="text-xs font-medium text-destructive"
+        >
           {text(error)}
         </p>
       ) : (

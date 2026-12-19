@@ -25,6 +25,16 @@ describe('Field', () => {
     expect(html).not.toContain('Como a Família');
   });
 
+  it('com quietError, o erro continua ligado ao campo, sem ser um segundo alerta', () => {
+    const html = render({
+      error: 'Convite recusado.',
+      quietError: true,
+      children: (aria) => h('input', { id: 'nome', ...aria }),
+    });
+    expect(html).toContain('<input id="nome" aria-invalid="true" aria-describedby="nome-message"/>');
+    expect(html).not.toContain('role="alert"');
+  });
+
   it('com função, liga a dica sem marcar erro; sem mensagem, não aponta para nada', () => {
     const children = (aria: object) => h('input', { id: 'nome', ...aria });
     const hint = render({ hint: 'Como a Família vê você.', children });
