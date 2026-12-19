@@ -33,6 +33,7 @@ export const DEFAULT_BACKUP_MAX_AGE_SECONDS = 26 * 60 * 60; // 26 h (janela diá
 export const DEFAULT_JOBS_MAX_AGE_SECONDS = 26 * 60 * 60; // 26 h (geração diária às 00:05 + folga)
 export const DEFAULT_DRILL_STATUS_FILE = '/ops-status/backup/restore-drill.json';
 export const DEFAULT_DRILL_MAX_AGE_SECONDS = 35 * 24 * 60 * 60; // 35 dias (ensaio no dia 1 + folga)
+export const DEFAULT_PROVISIONER_MAX_AGE_SECONDS = 15 * 60; // 15 min, como no worker
 export const MIN_OPS_HEALTH_TOKEN_LENGTH = 32;
 
 export type OpsHealthRateLimitOptions = {
@@ -121,10 +122,12 @@ export type OpsHealthConfig = {
   backupStatusFile: string;
   workerJobsStatusFile: string;
   drillStatusFile: string;
+  provisionerStatusFile: string | null;
   workerMaxAgeSeconds: number;
   backupMaxAgeSeconds: number;
   jobsMaxAgeSeconds: number;
   drillMaxAgeSeconds: number;
+  provisionerMaxAgeSeconds: number;
 };
 
 export type WorkerHealth = {
@@ -163,12 +166,20 @@ export type DrillHealth = {
   maxAgeSeconds: number;
 };
 
+export type ProvisionerHealth = {
+  ok: boolean;
+  status: 'ok' | 'failed' | 'stale' | 'missing' | 'invalid';
+  ageSeconds: number | null;
+  maxAgeSeconds: number;
+};
+
 export type OpsHealthPayload = {
   ok: boolean;
   worker: WorkerHealth;
   backup: BackupHealth;
   jobs: JobsHealth;
   restore: DrillHealth;
+  provisioner?: ProvisionerHealth;
 };
 
 function parsePositiveSeconds(raw: string | undefined, fallback: number): number {
@@ -191,10 +202,15 @@ export function opsHealthConfig(
     workerJobsStatusFile: resolveWorkerJobsStatusFile(env, dirExists),
     backupStatusFile: env.BACKUP_STATUS_FILE?.trim() || DEFAULT_BACKUP_STATUS_FILE,
     drillStatusFile: env.DRILL_STATUS_FILE?.trim() || DEFAULT_DRILL_STATUS_FILE,
+    provisionerStatusFile: env.PROVISIONER_STATUS_FILE?.trim() || null,
     workerMaxAgeSeconds: parsePositiveSeconds(env.OPS_WORKER_MAX_AGE_SECONDS, DEFAULT_WORKER_MAX_AGE_SECONDS),
     backupMaxAgeSeconds: parsePositiveSeconds(env.OPS_BACKUP_MAX_AGE_SECONDS, DEFAULT_BACKUP_MAX_AGE_SECONDS),
     jobsMaxAgeSeconds: parsePositiveSeconds(env.OPS_JOBS_MAX_AGE_SECONDS, DEFAULT_JOBS_MAX_AGE_SECONDS),
     drillMaxAgeSeconds: parsePositiveSeconds(env.OPS_DRILL_MAX_AGE_SECONDS, DEFAULT_DRILL_MAX_AGE_SECONDS),
+    provisionerMaxAgeSeconds: parsePositiveSeconds(
+      env.OPS_PROVISIONER_MAX_AGE_SECONDS,
+      DEFAULT_PROVISIONER_MAX_AGE_SECONDS,
+    ),
   };
 }
 
@@ -399,6 +415,58 @@ export async function checkDrillStatus(
   return { ok: status === 'ok', status, ageSeconds, maxAgeSeconds };
 }
 
+const PROVISIONER_STATUS_MAX_BYTES = 512;
+const PROVISIONER_STATUS_KEYS = new Set(['timestamp', 'failed', 'full', 'waiting']);
+
+/**
+ * Lê o arquivo de estado do provisioner (EDU-105, 5.8). Formato fechado: `timestamp` e três inteiros >= 0.
+ * Ordem: `invalid` > `failed` > `stale` > `ok`. `missing` é `ok: false`. Nunca devolve contagens nem ids.
+ */
+export async function checkProvisionerStatus(
+  filePath: string,
+  maxAgeSeconds: number = DEFAULT_PROVISIONER_MAX_AGE_SECONDS,
+  nowMs: number = Date.now(),
+): Promise<ProvisionerHealth> {
+  const invalid: ProvisionerHealth = { ok: false, status: 'invalid', ageSeconds: null, maxAgeSeconds };
+  let content: string;
+  try {
+    content = await readFile(filePath, 'utf8');
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException | null)?.code === 'ENOENT') {
+      return { ok: false, status: 'missing', ageSeconds: null, maxAgeSeconds };
+    }
+    return invalid;
+  }
+  if (content.length === 0 || Buffer.byteLength(content, 'utf8') > PROVISIONER_STATUS_MAX_BYTES) {
+    return invalid;
+  }
+  let data: unknown;
+  try {
+    data = JSON.parse(content);
+  } catch {
+    return invalid;
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return invalid;
+  const rec = data as Record<string, unknown>;
+  const keys = Object.keys(rec);
+  if (keys.length !== PROVISIONER_STATUS_KEYS.size || !keys.every((k) => PROVISIONER_STATUS_KEYS.has(k))) {
+    return invalid;
+  }
+  const nonNegInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0;
+  const ts = rec.timestamp;
+  const nowSec = Math.floor(nowMs / 1000);
+  if (typeof ts !== 'number' || !Number.isInteger(ts) || ts <= 0 || ts > nowSec) return invalid;
+  if (!nonNegInt(rec.failed) || !nonNegInt(rec.full) || !nonNegInt(rec.waiting)) return invalid;
+  const ageSeconds = nowSec - ts;
+  const status =
+    rec.failed > 0 || rec.full > 0 || rec.waiting > 0
+      ? 'failed'
+      : ageSeconds > maxAgeSeconds
+        ? 'stale'
+        : 'ok';
+  return { ok: status === 'ok', status, ageSeconds, maxAgeSeconds };
+}
+
 export async function evaluateOpsHealth(
   cfg: Pick<
     OpsHealthConfig,
@@ -410,16 +478,26 @@ export async function evaluateOpsHealth(
     | 'backupMaxAgeSeconds'
     | 'jobsMaxAgeSeconds'
     | 'drillMaxAgeSeconds'
-  >,
+  > &
+    Partial<Pick<OpsHealthConfig, 'provisionerStatusFile' | 'provisionerMaxAgeSeconds'>>,
   nowMs: number = Date.now(),
 ): Promise<OpsHealthPayload> {
-  const [worker, backup, jobs, restore] = await Promise.all([
+  const [worker, backup, jobs, restore, provisioner] = await Promise.all([
     checkWorkerHeartbeat(cfg.workerHeartbeatFile, cfg.workerMaxAgeSeconds, nowMs),
     checkBackupStatus(cfg.backupStatusFile, cfg.backupMaxAgeSeconds, nowMs),
     checkJobsStatus(cfg.workerJobsStatusFile, cfg.jobsMaxAgeSeconds, nowMs),
     checkDrillStatus(cfg.drillStatusFile, cfg.drillMaxAgeSeconds, nowMs),
+    cfg.provisionerStatusFile
+      ? checkProvisionerStatus(
+          cfg.provisionerStatusFile,
+          cfg.provisionerMaxAgeSeconds ?? DEFAULT_PROVISIONER_MAX_AGE_SECONDS,
+          nowMs,
+        )
+      : Promise.resolve(undefined),
   ]);
-  return { ok: worker.ok && backup.ok && jobs.ok && restore.ok, worker, backup, jobs, restore };
+  const baseOk = worker.ok && backup.ok && jobs.ok && restore.ok;
+  if (!provisioner) return { ok: baseOk, worker, backup, jobs, restore };
+  return { ok: baseOk && provisioner.ok, worker, backup, jobs, restore, provisioner };
 }
 
 const OPS_RESPONSE_HEADERS = {
