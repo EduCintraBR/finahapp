@@ -69,7 +69,7 @@ export function InviteForm() {
           error: 'Não foi possível criar a conta agora. Confira a internet e tente de novo.',
         };
       }
-      if (next.ok) window.history.replaceState(null, '', '/convite');
+      if (next.ok) window.location.replace('/verificacao');
       // Só o do link sai: o código colado fica no campo para a pessoa conferir.
       else if (next.reason === 'refused' && linkToken) setDiscarded(linkToken);
       return next;
@@ -108,7 +108,7 @@ export function InviteForm() {
       setValues((current) => ({ ...current, [name]: e.target.value })),
   });
 
-  if (state?.ok) return <AccountCreated />;
+  if (state?.ok) return null;
 
   return (
     <>
@@ -226,24 +226,5 @@ export function InviteForm() {
         </Button>
       </p>
     </>
-  );
-}
-
-/** Fim provisório: no PR C a pessoa segue direto para `/verificacao` (EDU-105) e esta tela sai. */
-function AccountCreated() {
-  return (
-    <div>
-      {/* O botão apertado sumiu com o formulário: o foco vai para o título. */}
-      <h2
-        ref={(el) => el?.focus()}
-        tabIndex={-1}
-        className="text-[1.1875rem] font-semibold tracking-[-0.01em] outline-none"
-      >
-        Conta criada
-      </h2>
-      <p className="mt-2 text-sm text-muted-foreground">
-        O próximo passo é ligar a verificação em duas etapas.
-      </p>
-    </div>
   );
 }

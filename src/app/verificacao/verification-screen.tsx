@@ -8,6 +8,7 @@ import { SetupButton, SetupLink } from '@/components/auth/setup-controls';
 import { Field, FormError } from '@/components/forms/fields';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { useHydrated } from '@/lib/use-hydrated';
 
 const errors = {
   'codigo-invalido':
@@ -26,9 +27,9 @@ type Enrollment = {
   onConfirm: (code: string) => void;
 };
 
-type Expired = { reason: 'cadastro-vencido' | 'etapa-expirada' };
+type Notice = { reason: 'cadastro-vencido' | 'etapa-expirada' | 'muitas-tentativas' };
 
-export function VerificationScreen(props: Enrollment | Expired) {
+export function VerificationScreen(props: Enrollment | Notice) {
   const resume = 'retomada' in props && props.retomada;
   return (
     <AuthFrame label="Verificação em duas etapas" privacyInNewTab>
@@ -49,12 +50,20 @@ export function VerificationScreen(props: Enrollment | Expired) {
       <h2 className="mt-1 text-[1.1875rem] leading-tight font-semibold tracking-[-0.01em]">
         Ligue a verificação em duas etapas
       </h2>
-      {'reason' in props ? <ExpiredNotice reason={props.reason} /> : <EnrollmentForm {...props} />}
+      {'reason' in props ? <VerificationNotice reason={props.reason} /> : <EnrollmentForm {...props} />}
     </AuthFrame>
   );
 }
 
-function ExpiredNotice({ reason }: Expired) {
+function VerificationNotice({ reason }: Notice) {
+  if (reason === 'muitas-tentativas') {
+    return (
+      <div className="mt-4 space-y-4">
+        <FormError message={errors[reason]} />
+        <SetupLink href="/sair">Sair e continuar depois</SetupLink>
+      </div>
+    );
+  }
   const deleted = reason === 'cadastro-vencido';
   return (
     <div className="mt-4 space-y-4">
@@ -75,6 +84,7 @@ function ExpiredNotice({ reason }: Expired) {
 }
 
 function EnrollmentForm({ prazo, qr, chave, error, pending, onConfirm }: Enrollment) {
+  const hydrated = useHydrated();
   const input = useRef<HTMLInputElement>(null);
   const [invalid, setInvalid] = useState(false);
 
@@ -116,10 +126,11 @@ function EnrollmentForm({ prazo, qr, chave, error, pending, onConfirm }: Enrollm
       </div>
       <form
         className="mt-4 space-y-3 border-t pt-4"
+        data-hydrated={hydrated ? 'true' : undefined}
         noValidate
         onSubmit={(event) => {
           event.preventDefault();
-          if (pending || !input.current) return;
+          if (!hydrated || pending || !input.current) return;
           const code = input.current.value.replace(/\s/g, '');
           if (!/^\d{6}$/.test(code)) {
             setInvalid(true);
@@ -147,7 +158,7 @@ function EnrollmentForm({ prazo, qr, chave, error, pending, onConfirm }: Enrollm
               inputMode="numeric"
               autoComplete="one-time-code"
               maxLength={10}
-              readOnly={pending}
+              readOnly={pending || !hydrated}
               className="h-auto min-h-11 tabular-nums pointer-fine:text-base"
               onChange={() => setInvalid(false)}
             />
