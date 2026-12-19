@@ -116,6 +116,25 @@ test('convite recusado pelo link: mesma mensagem em todos os casos, campo reaber
   expect(await countAccounts('convite-recusado@e2e.test')).toBe(0);
 });
 
+test('em 1440px: convite recusado mantém a faixa acima do botão e não repete a mensagem sob o campo', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, `/convite#${newInviteToken().token}`);
+  await fill(page, 'convite-recusado-1440@e2e.test');
+  await submit(page).click();
+
+  await expect(banner(page)).toHaveText(REFUSED);
+  await expect(page.getByText(REFUSED)).toHaveCount(1);
+  await expect(tokenField(page)).toBeVisible();
+  await expect(tokenField(page)).toHaveValue('');
+  await expect(tokenField(page)).not.toHaveAttribute('aria-invalid', 'true');
+  await expect(tokenField(page)).toHaveAccessibleDescription(
+    'Cole o link completo que você recebeu ou só o código.',
+  );
+  await expect(page.getByRole('link', { name: 'Entrar para continuar.' })).toBeVisible();
+});
+
 test('código colado: `?token=` não vale, os erros saem juntos no campo e o recusado continua para conferir', async ({
   page,
 }) => {

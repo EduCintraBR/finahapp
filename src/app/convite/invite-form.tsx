@@ -10,6 +10,8 @@ import { useHydrated } from '@/lib/use-hydrated';
 import { acceptInviteAction, type AcceptInviteState } from './actions';
 
 const EMPTY = { token: '', name: '', email: '', password: '', passwordRepeat: '' };
+/** A partir de 768 px (`md`), o campo do convite e a faixa do erro aparecem juntos na tela. */
+const WIDE_QUERY = '(min-width: 48rem)';
 
 function subscribeToHash(onChange: () => void) {
   window.addEventListener('hashchange', onChange);
@@ -25,6 +27,20 @@ function useHash(): string {
   );
 }
 
+function subscribeToWide(onChange: () => void) {
+  const mq = window.matchMedia(WIDE_QUERY);
+  mq.addEventListener('change', onChange);
+  return () => mq.removeEventListener('change', onChange);
+}
+
+function useWideViewport(): boolean {
+  return useSyncExternalStore(
+    subscribeToWide,
+    () => window.matchMedia(WIDE_QUERY).matches,
+    () => false,
+  );
+}
+
 /**
  * Passo 1 do cadastro por convite (EDU-104). O token do link fica só no `#` e na memória: nunca aparece na tela nem no
  * HTML, e vai ao servidor só no corpo do POST. A validação é toda do servidor, que devolve uma mensagem por campo.
@@ -35,6 +51,7 @@ export function InviteForm() {
   // O token do link que a pessoa trocou ou que o servidor recusou: daí em diante vale o campo. Outro link reabre a caixa.
   const [discarded, setDiscarded] = useState('');
   const hash = useHash();
+  const wide = useWideViewport();
   const linkToken = hash === discarded ? '' : hash;
   const hydrated = useHydrated();
 
@@ -62,6 +79,8 @@ export function InviteForm() {
 
   const failure = state && !state.ok ? state : null;
   const refused = failure?.reason === 'refused';
+  // Em 375 px o campo do convite e a faixa acima do botão não cabem juntos; no desktop aparecem juntos, sem repetir.
+  const repeatRefused = refused && !wide;
   // Os erros somem durante o envio: se voltarem iguais, o leitor de tela lê de novo.
   const errors = !pending && failure?.reason === 'fields' ? failure.fields : {};
   const formError = !pending && failure && failure.reason !== 'fields' ? failure.error : null;
@@ -72,7 +91,7 @@ export function InviteForm() {
     if (!state || state.ok) return;
     const firstInvalid = formRef.current?.querySelector<HTMLInputElement>('[aria-invalid="true"]');
     if (state.reason === 'fields') firstInvalid?.focus();
-    if (state.reason === 'refused') {
+    if (state.reason === 'refused' && !window.matchMedia(WIDE_QUERY).matches) {
       // No celular, a faixa do erro e o campo do convite não cabem juntos: sobe até o título e o foco vai para o campo.
       firstInvalid?.focus({ preventScroll: true });
       window.scrollTo({ top: 0, behavior: 'instant' });
@@ -128,8 +147,8 @@ export function InviteForm() {
             label="Código ou link do convite"
             htmlFor="token"
             hint="Cole o link completo que você recebeu ou só o código."
-            error={refused ? formError : errors.token}
-            quietError={refused}
+            error={repeatRefused ? formError : errors.token}
+            quietError={repeatRefused}
           >
             {/* Nasce com foco quando abre no lugar da caixa do link: o botão apertado sumiu. */}
             {(aria) => (
