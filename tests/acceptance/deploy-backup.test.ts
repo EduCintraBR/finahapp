@@ -60,7 +60,8 @@ esac
 echo "docker $*" >> "$T/calls"
 case "$*" in
   "image inspect -f "*) echo sha256:atual ;;
-  "compose exec -T backup backup.sh") exec sh "$T/backup.sh" ;;
+  # o registro do contêiner vira um arquivo: o teste não escreve no processo 1 da máquina
+  "compose exec -T backup sh -c "*) exec sh -c "\${7//\\/proc\\/1\\/fd\\/1/$T/registro}" ;;
   "image inspect finah:"*) [ -f "$T/images/\${3#finah:}" ] ;;
   "tag finah:"*) [ -z "\${TAG_FAILS:-}" ] && cp "$T/images/\${2#finah:}" "$T/images/\${3#finah:}" ;;
   "compose build") [ -z "\${BUILD_FAILS:-}" ] && echo nova > "$T/images/local" ;;
@@ -71,6 +72,7 @@ case "$*" in
   "compose ps"*) echo "app running healthy" ;;
   *) echo "docker: não esperado: $*" >&2; exit 98 ;;
 esac`,
+  'backup.sh': 'exec sh "$T/backup.sh"',
   pg_dump:
     '[ -z "${DUMP_FAILS:-}" ] || exit 1\nfor a; do case "$a" in --file=*) echo dump > "${a#--file=}";; esac; done',
   pg_restore: '[ -z "${VALIDATION_FAILS:-}" ]',

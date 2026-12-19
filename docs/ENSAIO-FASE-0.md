@@ -1,6 +1,6 @@
 # Ensaio e plano de volta — Fase 0 (papéis do Postgres)
 
-Este documento descreve o ensaio obrigatório da fase 0 (`EDU-79`) numa cópia isolada do último dump de produção e o plano de volta caso seja necessário reverter após a publicação.
+Este documento descreve o ensaio obrigatório da fase 0 (`EDU-79`) numa cópia isolada de um dump de produção, indicado por quem roda, e o plano de volta caso seja necessário reverter após a publicação.
 
 A fase 0 não altera nenhuma tela: ela cria os papéis `finah_app`, `finah_provisioner` e `finah_admin` (`EDU-76`), passa `app` e `worker` para `finah_app` e `migrate` para `finah_provisioner` (`EDU-77`), e bloqueia `db:seed` em produção (`EDU-78`).
 
@@ -38,7 +38,7 @@ Antes de rodar, `grep -F` por ele mostra se a cópia do script é nova o bastant
 ## Pré-requisitos antes do ensaio
 
 1. PRs da fase 0 (`EDU-76`, `EDU-77` e `EDU-78`) revisados, com CI verde e mesclados na `dev`.
-2. Backup diário recente disponível na VPS (`/opt/finah/backups/daily/finah-*.dump`).
+2. Backup diário recente disponível na VPS, escolhido por você e informado em `--dump`. Enquanto a produção não tiver Famílias registradas, ele fica em `/opt/finah/backups/daily/`; a partir da primeira Família, em `/opt/finah/backups/households/<household_id>/daily/`, e a pasta antiga para de receber cópias novas. Serve só a cópia do banco único da produção atual, nunca a do banco central nem a de uma Família com banco próprio: o script não confere a origem do arquivo. Confira também a data antes de rodar.
 3. Uma cópia do código da fase 0 numa pasta separada na VPS (ex.: `/tmp/finah-fase0`), **nunca** dentro de `/opt/finah`. Ela precisa trazer `scripts/publicar.sh` e `scripts/deploy-guard.sh`: o ensaio publica e volta com eles.
 4. Espaço livre em disco para o banco temporário da cópia (~2x o tamanho do banco + 1 GB) e para o build da imagem efêmera.
 5. `python3` instalado na VPS (o script lê o Compose renderizado com ele).
@@ -51,12 +51,14 @@ O ensaio deve ser executado pelo operador como `root` na VPS, em projeto Compose
 ```bash
 sudo bash /tmp/finah-fase0/scripts/ensaio-fase-0.sh \
   --prod-dir /opt/finah \
-  --new-dir /tmp/finah-fase0
+  --new-dir /tmp/finah-fase0 \
+  --dump /opt/finah/backups/<pasta>/daily/<arquivo>.dump
 ```
+
+`--dump <arquivo>` é obrigatório: o script nunca escolhe o dump sozinho e, sem essa opção, para antes de criar qualquer coisa. O arquivo é somente leitura; o ensaio usa uma cópia dele na pasta temporária.
 
 Opções úteis:
 
-- `--dump <arquivo>`: usa um dump específico (somente leitura; o script faz uma cópia local dentro da pasta temporária).
 - `--old-image <img:tag>`: imagem da versão atual em produção (padrão: `finah:local`).
 - `--new-image <img:tag>`: usa uma imagem já construída da fase 0 em vez de fazer build durante o ensaio. Sem essa opção, o script sempre constrói `<projeto>-app:new` e **falha** se essa etiqueta já existir (sobra de execução morta): remova com `docker rmi` e rode de novo.
 - `--project <nome>`: nome do projeto Compose separado (padrão: `finah-ensaio-f0`).
@@ -71,6 +73,7 @@ Antes de criar qualquer pasta, arquivo, volume ou contêiner, o script recusa a 
 
 - `--project` (ou `COMPOSE_PROJECT_NAME`) igual a `finah`, `finah-prod`, `finah-dev`, `prod`, `production` ou ao campo `name:` do `docker-compose.yml` de produção;
 - `--project` sem `ensaio` no nome;
+- `--dump` ausente, inexistente ou ilegível;
 - `--new-dir` sem `scripts/publicar.sh` e `scripts/deploy-guard.sh`;
 - `--project` igual ao projeto de qualquer contêiner associado a `/opt/finah` ou a `--prod-dir`;
 - `--project` já existente em qualquer contêiner Docker da máquina;

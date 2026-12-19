@@ -113,10 +113,20 @@ O serviço `migrate` garante os papéis do banco (`dist/roles.mjs` com o superus
 
 A cópia das contas de `users` para o banco central (`backfill`, EDU-81) fica num perfil próprio do Compose (`profiles: [backfill]`) e nunca roda no `up` nem no `migrate`. Só rodar em produção depois de o backup do central estar ativo (EDU-88) e na mesma janela do deploy que liga o login pelo central (EDU-82), sem ninguém trocar senha nem 2FA no intervalo:
 
+**Na produção** (`/opt/finah`):
+
 ```bash
 docker compose --profile backfill run --rm backfill
 docker compose --profile backfill run --rm backfill --conferir
 ```
+
+**Na dev** (`/opt/finah-dev`) o projeto Compose é `finah-dev`, não `finah`. O `docker-compose.yml` fixa `name: finah`; sem `-p`, o comando age no projeto errado. Escreva `-p finah-dev` em **todo** comando desta seção (a cópia, o `--conferir` e os dois com `--titular`) e use a imagem da dev, `FINAH_IMAGE=finah-dev:local` (sem isso o Compose procura `finah:local`):
+
+```bash
+FINAH_IMAGE=finah-dev:local docker compose -p finah-dev --profile backfill run --rm backfill --conferir --titular "$TITULAR"
+```
+
+O exemplo usa `--titular "$TITULAR"` porque o banco da dev nasceu do seed (datas empatadas, veja abaixo); rode antes o `read -r TITULAR` do bloco mais adiante. Na dev, a cópia também só roda com ordem escrita do CEO no dia. O `--conferir` não grava nada.
 
 O `--conferir` compara o conteúdo das colunas de login e mostra `IGUAL` ou `DIFERENTE`, contagens e papéis (só primeiro nome). A cópia também mostra `IGUAL` ou `DIFERENTE`, e os dois comandos saem com código 1 quando dá `DIFERENTE`. **Se der `DIFERENTE`, não publique a EDU-82.** Depois que a migração da EDU-82 grava a marca `backfill_closed` em `central_meta`, novas execuções do `backfill` recusam sem gravar nada.
 
@@ -126,7 +136,7 @@ O `--conferir` compara o conteúdo das colunas de login e mostra `IGUAL` ou `DIF
 read -r TITULAR
 ```
 
-Depois, no mesmo terminal:
+Depois, no mesmo terminal. Os dois comandos abaixo estão na forma da produção; na dev, use `FINAH_IMAGE=finah-dev:local` e `-p finah-dev`, como explicado acima. Em qualquer servidor, a cópia só roda com ordem escrita do CEO no dia:
 
 ```bash
 docker compose --profile backfill run --rm backfill --titular "$TITULAR"
@@ -283,17 +293,13 @@ Em produção usamos **nginx no host** com Let's Encrypt (Certbot), e não o Cad
 
 O dev **não roda na VPS de produção**: roda numa **VPS própria de dev** (`finah-dev` na tailnet), isolada da produção, e é acessado só pela tailnet em **`https://finah-dev.<tailnet>.ts.net`** (quem não está no Tailscale não chega lá; não há porta do app aberta na internet). O HTTPS vem do próprio Tailscale (`tailscale serve --bg --https=443 http://127.0.0.1:3001`, que volta sozinho após reiniciar). Até 28/11/2026 o dev rodava no servidor local `servidor-local` (D91), que foi desligado. O domínio `dev.finahapp.com` não é mais usado: o DNS dele ainda aponta para a VPS, que não tem mais containers nem vhost para ele (por isso dá erro de TLS), então pode ser removido no provedor do domínio.
 
-Na VPS de dev: código em `/opt/finah-dev` (checkout git da `dev`; dono: usuário `deploy`), projeto Compose `finah-dev` (`docker compose -p finah-dev ...`), **Postgres e volume próprios** (banco `finah_dev`), app em `127.0.0.1:3001`, imagem `finah-dev:local` e `.env` próprio (segredos diferentes e sem backup no Drive).
+Na VPS de dev: código em `/opt/finah-dev` (checkout git da `dev`; dono: usuário `deploy`), projeto Compose `finah-dev` (`docker compose -p finah-dev ...`), **Postgres e volume próprios**, app em `127.0.0.1:3001`, imagem `finah-dev:local` e `.env` próprio (segredos diferentes e sem backup no Drive).
 
-- **Deploy**: todo push na `dev` roda o CI e publica aqui (`deploy-dev.yml`) a partir de um runner da GitHub, que entra na tailnet como nó efêmero `tag:ci` (a ACL só libera a porta 22 deste servidor) e manda por SSH só o SHA do commit. A chave de deploy tem _forced command_: só roda `/usr/local/bin/finah-dev-deploy` (cópia de `scripts/deploy-dev-remote.sh`), que confere o SHA contra a `origin/dev`, faz checkout, build, espera os healthchecks e volta para a versão anterior se falhar, sem backup prévio (ambiente descartável). Não há runner self-hosted (repo público). Configuração, segredos e remoção do runner antigo: [DEPLOY-DEV.md](DEPLOY-DEV.md).
+- **Deploy**: todo push na `dev` roda o CI e publica aqui (`deploy-dev.yml`) a partir de um runner da GitHub, que entra na tailnet como nó efêmero `tag:ci` (a ACL só libera a porta 22 deste servidor) e manda por SSH só o SHA do commit. A chave de deploy tem _forced command_: só roda `/usr/local/bin/finah-dev-deploy` (cópia de `scripts/deploy-dev-remote.sh`), que confere o SHA contra a `origin/dev`, faz checkout, build, espera os healthchecks e volta para a versão anterior se falhar. O deploy não faz backup antes: o que está na dev conta como dado real (veja **Dados**). Não há runner self-hosted (repo público). Configuração, segredos e remoção do runner antigo: [DEPLOY-DEV.md](DEPLOY-DEV.md).
 
-- **Dados**: só **dados fictícios** (seed com usuários e senhas de teste, diferentes da produção). Nunca copie o banco de produção para cá: o dev existe para testar, não para guardar dados reais. Para zerar (o servidor de dev só tem Docker, sem Node nem pnpm), em `/opt/finah-dev`:
+- **Dados**: trate o que está na dev **como dados reais**, não como dados de teste. Ela começou com dados de teste (seed com usuários e senhas de teste, diferentes da produção), mas nome, e-mail e valores que estiverem lá não vão para chat, ata, log compartilhado, issue nem PR. Quem testa com dados **inventados** é o ensaio do Actions (o `compose-smoke.sh` do CI sobe um banco novo, faz seed e derruba tudo no fim); a dev não é isso. Nunca copie o banco de produção para cá.
 
-  ```bash
-  docker compose -p finah-dev down -v
-  docker compose -p finah-dev up -d --build
-  bash scripts/seed-dev.sh finah-dev
-  ```
+  **Zerar a dev apaga o banco e o volume dela: só com ordem escrita do CEO no dia e cópia conferida antes**, feito pelo DevOps. O comando não fica neste guia, para ninguém rodar por engano. Quem não tem essa ordem não zera, não recria nem refaz o seed da dev. Na ordem do CEO, o seed roda com `bash scripts/seed-dev.sh finah-dev` em `/opt/finah-dev` (o servidor de dev só tem Docker, sem Node nem pnpm).
 
   O `seed-dev.sh` faz o build do estágio `build` do Dockerfile (o seed não vai na imagem final) e roda o seed com `NODE_ENV=development` em dois passos mínimos (nunca superusuário): primeiro registra a Família no `finah_central` como `finah_provisioner`, depois grava os usuários, categorias, conta principal e as contas/vínculos no `finah_central` como `finah_app`, com os `SEED_*` do `.env` de dev (o mesmo caminho do `compose-smoke.sh`). Ele só aceita o projeto `finah-dev` ou `finah-dev-<nome>` (lista permitida: `finah`, da produção, ensaios como `finah-ensaio-f0` e qualquer outro nome são recusados) e recusa também um `.env` com `NODE_ENV=production` e um projeto sem o app no ar. As senhas do `finah_app` e do `finah_provisioner` vão codificadas na URL do banco, então caracteres especiais não quebram a conexão. O login também pede 2FA: cada um cadastra um autenticador de dev no 1º login.
 
@@ -334,6 +340,8 @@ Para usar a imagem publicada pelo workflow `Imagem` (amd64 + arm64): `FINAH_IMAG
 - **Chaves que só você tem**: a chave SSH do seu PC (`~/.ssh/id_ed25519`), a **chave privada dos backups** (age) e os códigos de recuperação. Guarde as três no gerenciador de senhas e numa cópia offline.
 
 ## Backup
+
+Rodar `backup.sh` à mão, em qualquer passo desta seção, só com ordem escrita do CEO: é um backup de verdade, grava, limpa cópias antigas e envia. Em servidor, `restore.sh` e `ensaio.sh` à mão também só com ordem escrita do CEO no dia: os dois copiam dados reais para outro banco e usam disco e processador. O `ensaio.sh` apaga esse banco no fim. O `restore.sh` não apaga: o banco fica no servidor até alguém remover, e um banco que já exista com o nome do destino é substituído.
 
 Cada execução grava o resultado em `/ops-status/backup/backup-status.json` (volume `ops_status`), que o app expõe em `GET /api/health/ops` para a monitoria. Alertas de backup falho, worker parado e app fora do ar: [MONITORAMENTO.md](MONITORAMENTO.md).
 
