@@ -66,9 +66,8 @@ test('com o link: abrir e recarregar não usa o convite; criar a conta usa uma v
 
   await fill(page, email);
   await submit(page).dblclick();
-  const title = page.getByRole('heading', { name: 'Conta criada' });
-  await expect(title).toBeFocused();
-  await expect(page).toHaveURL('/convite');
+  await expect(page).toHaveURL('/verificacao');
+  await expect(page.getByTestId('totp-secret')).toBeVisible();
   expect(await usedAt()).not.toBeNull();
   expect(await countAccounts(email)).toBe(1);
 
@@ -167,7 +166,7 @@ test('código colado: `?token=` não vale, os erros saem juntos no campo e o rec
 
   await tokenField(page).fill(`  ${e2eEnv.baseURL}/convite#${token} `);
   await submit(page).click();
-  await expect(page.getByRole('heading', { name: 'Conta criada' })).toBeVisible();
+  await expect(page).toHaveURL('/verificacao');
   expect(await countAccounts(email)).toBe(1);
 });
 

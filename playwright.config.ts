@@ -74,6 +74,8 @@ export default defineConfig({
       DATABASE_URL: e2eEnv.databaseUrl,
       CENTRAL_DATABASE_URL: e2eEnv.centralDatabaseUrl,
       AUTH_SECRET: e2eEnv.authSecret,
+      // O POST de preparo confere a origem. O navegador local usa HTTP.
+      AUTH_URL: e2eEnv.baseURL,
       NEXT_TELEMETRY_DISABLED: '1',
       NEXT_DIST_DIR: '.next-e2e',
     },

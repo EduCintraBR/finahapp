@@ -1,0 +1,288 @@
+import { randomUUID } from 'node:crypto';
+import { expect, type Page, test } from '@playwright/test';
+import { eq, sql } from 'drizzle-orm';
+import { migrate } from 'drizzle-orm/postgres-js/migrator';
+import postgres from 'postgres';
+import { createDb } from '../../src/db/client';
+import { bankAccounts, users } from '../../src/db/schema';
+import { today } from '../../src/domain/dates';
+import { CENTRAL_LOGIN_PASSWORD_MARKER } from '../../src/server/auth/password';
+import { createCentralDb } from '../../src/db/central-client';
+import { accounts, households, invites, memberships, provisionRetries } from '../../src/db/central-schema';
+import { newInviteToken } from '../../src/server/titular-invites';
+import { totpCode, totpStep } from '../../src/server/auth/totp';
+import { e2eEnv, E2E_SCHEMA_VERSION } from './env';
+import { fillPassword } from './login';
+
+const { db, client } = createCentralDb(e2eEnv.centralDatabaseUrl, { max: 1 });
+test.afterAll(() => client.end());
+
+const password = 'cinco livros verdes';
+const code = (page: Page) => page.getByLabel('Código de 6 dígitos', { exact: true });
+const codes = (page: Page) => page.getByTestId('recovery-codes').locator('li');
+
+async function signup(page: Page, name: string) {
+  const email = 'verificacao-' + name + '@e2e.test';
+  const { token, tokenHash } = newInviteToken();
+  await db.insert(invites).values({ tokenHash, kind: 'titular', expiresAt: new Date(Date.now() + 3600000) });
+  await page.goto('/convite#' + token);
+  await expect(page.getByText('Convite recebido pelo link.')).toBeVisible();
+  await page.getByLabel('Seu nome').fill('Pessoa de Teste');
+  await page.getByLabel('E-mail').fill(email);
+  await page.getByLabel('Senha', { exact: true }).fill(password);
+  await page.getByLabel('Repita a senha').fill(password);
+  await page.getByRole('button', { name: 'Criar conta e continuar' }).click();
+  await expect(page).toHaveURL('/verificacao');
+  await expect(code(page)).toBeEditable();
+  const [account] = await db.select({ id: accounts.id }).from(accounts).where(eq(accounts.email, email));
+  return { id: account!.id, email, password };
+}
+
+async function confirm(page: Page) {
+  const key = await page.getByTestId('totp-secret').textContent();
+  const digits = totpCode(key!, totpStep(Date.now()));
+  await code(page).fill(digits.slice(0, 3) + ' ' + digits.slice(3));
+  await code(page).press('Enter');
+  await expect(codes(page)).toHaveCount(10);
+  await expect(page.getByRole('heading', { name: 'Guarde os seus códigos de recuperação' })).toBeFocused();
+  await expect(page.getByTestId('totp-secret')).toHaveCount(0);
+}
+
+async function proceed(page: Page) {
+  await page.getByRole('checkbox').check();
+  await page.getByRole('button', { name: 'Continuar', exact: true }).click();
+}
+
+test('sem tíquete, não antecipa o preparo nem abre o aplicativo', async ({ page }) => {
+  await page.goto('/verificacao');
+  await expect(page).toHaveURL('/login');
+  await page.goto('/preparando');
+  await expect(page.getByText('Preparando sua Família')).toHaveCount(0);
+  await expect(page).toHaveURL('/login');
+});
+
+test('mesma chave ao recarregar, erro com foco e dez códigos até a confirmação de guarda', async ({
+  page,
+}) => {
+  await signup(page, 'guardar');
+  const secret = page.getByTestId('totp-secret');
+  const key = await secret.textContent();
+  const qr = page.getByRole('img', { name: /QR code/ });
+  const src = await qr.getAttribute('src');
+  await page.reload();
+  await expect(code(page)).toBeEditable();
+  await expect(secret).toHaveText(key!);
+  await expect(qr).toHaveAttribute('src', src!);
+  await code(page).fill('123');
+  await code(page).press('Enter');
+  await expect(code(page)).toHaveAccessibleDescription('Digite os 6 dígitos do aplicativo autenticador.');
+  const step = totpStep(Date.now());
+  const valid = [-1, 0, 1, 2].map((offset) => totpCode(key!, step + offset));
+  const invalid = ['000000', '111111', '222222', '333333', '444444'].find((v) => !valid.includes(v))!;
+  await code(page).fill(invalid);
+  await code(page).press('Enter');
+  await expect(page.getByText(/Código inválido/)).toBeVisible();
+  await expect(code(page)).toBeFocused();
+  await expect(code(page)).toHaveValue('');
+  await expect(secret).toHaveText(key!);
+  await confirm(page);
+  await page.getByRole('button', { name: 'Continuar' }).click();
+  await expect(page.getByRole('checkbox')).toBeFocused();
+  await expect(page.getByText(/Marque que você guardou/)).toBeVisible();
+  await page.context().clearCookies({ name: 'finah-prepare' });
+  await expect(codes(page)).toHaveCount(10);
+  await proceed(page);
+  await expect(page).toHaveURL('/login');
+});
+
+test('sair e retomar pelo login mantém prazo e informa a troca da chave', async ({ page }) => {
+  const user = await signup(page, 'retomar');
+  const deadline = await page.getByText(/^Termine até/).textContent();
+  await page.getByRole('link', { name: 'Sair e continuar depois' }).click();
+  await expect(page).toHaveURL('/login');
+  await expect
+    .poll(async () => (await page.context().cookies()).some((c) => c.name === 'finah-verify'))
+    .toBe(false);
+  await fillPassword(page, user);
+  await expect(page.getByText(/Falta só ligar/)).toBeVisible();
+  await expect(page.getByText(/apague a entrada antiga/)).toBeVisible();
+  await expect(page.getByText(/^Termine até/)).toHaveText(deadline!);
+  await page.context().clearCookies({ name: 'finah-verify' });
+  await code(page).fill('123456');
+  await code(page).press('Enter');
+  await expect(page.getByText(/Esta etapa venceu/)).toBeVisible();
+  await expect(page.getByTestId('totp-secret')).toHaveCount(0);
+});
+
+test('cadastro vencido substitui o formulário', async ({ page }) => {
+  const user = await signup(page, 'vencido');
+  await db
+    .update(invites)
+    .set({ usedAt: sql`now()-interval '73 hours'` })
+    .where(eq(invites.usedByAccountId, user.id));
+  await page.reload();
+  await expect(page.getByText(/Este cadastro venceu/)).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Já tenho um convite novo' })).toHaveAttribute(
+    'href',
+    '/convite',
+  );
+  await expect(code(page)).toHaveCount(0);
+});
+
+test('recarregar não mostra os códigos de novo e a conta volta pelo login com segundo fator', async ({
+  page,
+}) => {
+  const user = await signup(page, 'recarregar');
+  await confirm(page);
+  const recovery = await codes(page).first().textContent();
+  await page.reload();
+  await expect(page).toHaveURL('/preparando');
+  await expect(codes(page)).toHaveCount(0);
+  await expect(page.getByText('Preparando sua Família')).toBeVisible();
+  await page.getByRole('link', { name: 'Sair', exact: true }).click();
+  await expect(page).toHaveURL('/login');
+  expect((await page.context().cookies()).some((c) => c.name === 'finah-prepare')).toBe(false);
+  await fillPassword(page, user);
+  await page.getByLabel('Código').fill(recovery!);
+  await page.getByRole('button', { name: 'Entrar' }).click();
+  await expect(page).toHaveURL('/preparando');
+  await expect(page.getByText('Preparando sua Família')).toBeVisible();
+});
+
+test('preparo acompanha demora, falha, pedido único e limites do banco de teste', async ({ page }) => {
+  const user = await signup(page, 'preparo');
+  await confirm(page);
+  await proceed(page);
+  const retry = page.getByRole('button', { name: 'Tentar de novo' });
+  await expect(page.getByText('Preparando sua Família')).toBeVisible();
+  await db
+    .update(accounts)
+    .set({ totpEnabledAt: sql`now()-interval '3 minutes'` })
+    .where(eq(accounts.id, user.id));
+  await expect(page.getByText('Está demorando mais que o normal')).toBeVisible();
+  await expect(retry).toHaveCount(0);
+  const [row] = await db
+    .insert(households)
+    .values({ provisionFailedAt: new Date(), provisionAttempts: 3 })
+    .returning({ id: households.id });
+  const householdId = row!.id;
+  await db.insert(memberships).values({ householdId, accountId: user.id, role: 'titular' });
+  await expect(retry).toBeVisible();
+  await page.route('**/api/preparo', (route) => route.abort(), { times: 1 });
+  await retry.click();
+  await expect(page.getByText(/Não foi possível enviar/)).toBeVisible();
+  const posts: string[] = [];
+  page.on('request', (r) => {
+    if (r.url().endsWith('/api/preparo') && r.method() === 'POST') posts.push(r.postDataJSON().acao);
+  });
+  // Voltar à aba inicia uma leitura. Segure a resposta até o clique.
+  let release!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(
+    '**/api/preparo',
+    async (route) => {
+      await waiting;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  const reading = page.waitForRequest((r) => r.url().endsWith('/api/preparo') && r.method() === 'GET');
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await reading;
+  try {
+    await retry.dblclick();
+    await expect(page.getByRole('button', { name: 'Tentando…' })).toBeDisabled();
+  } finally {
+    release();
+  }
+  await expect(page.getByText('Preparando sua Família')).toBeVisible();
+  expect(posts).toEqual(['tentar']);
+  await db
+    .update(households)
+    .set({ provisionFailedAt: sql`clock_timestamp()` })
+    .where(eq(households.id, householdId));
+  await expect(page.getByText(/cerca de 10 minutos/)).toBeVisible();
+  await expect(retry).toHaveCount(0);
+  await db
+    .insert(provisionRetries)
+    .values([1, 2].map(() => ({ householdId, requestedByAccountId: user.id })));
+  await db
+    .update(households)
+    .set({ provisionFailedAt: sql`clock_timestamp()` })
+    .where(eq(households.id, householdId));
+  await page.reload();
+  await expect(page.getByText(/limite de 3 tentativas/)).toBeVisible();
+  await expect(retry).toHaveCount(0);
+});
+
+test('sem rede no Continuar, reconecta no preparo sem mostrar falha de criação', async ({ page }) => {
+  await signup(page, 'rede');
+  await confirm(page);
+  await page.route('**/api/preparo', (route) => route.abort(), { times: 2 });
+  await proceed(page);
+  await expect(page.getByText(/Tentando reconectar/)).toBeVisible();
+  await expect(page.getByText(/O responsável já foi avisado/)).toHaveCount(0);
+  await expect(page.getByText('Preparando sua Família')).toBeVisible();
+});
+
+// Banco descartável e exclusivo deste teste. A criação pelo provisioner é testada em separado.
+for (const when of ['antes', 'depois'] as const) {
+  test('abre o Início uma vez se a Família ficar pronta ' + when + ' de continuar', async ({ page }) => {
+    const user = await signup(page, 'pronta-' + when);
+    await confirm(page);
+    const posts: string[] = [];
+    page.on('request', (request) => {
+      if (request.url().endsWith('/api/preparo') && request.method() === 'POST')
+        posts.push(request.postDataJSON().acao);
+    });
+    if (when === 'depois') {
+      await proceed(page);
+      await expect(page.getByText('Preparando sua Família')).toBeVisible();
+    }
+
+    const name = 'finah_e2e_' + randomUUID().replaceAll('-', '');
+    const admin = postgres(e2eEnv.adminUrl, { max: 1 });
+    try {
+      await admin`CREATE DATABASE ${admin(name)}`;
+      try {
+        const url = new URL(e2eEnv.databaseUrl);
+        url.pathname = '/' + name;
+        const family = createDb(url.href, { max: 1 });
+        try {
+          await migrate(family.db, { migrationsFolder: 'drizzle' });
+          await family.db.insert(users).values({
+            id: user.id,
+            email: user.email,
+            name: 'Pessoa de Teste',
+            passwordHash: CENTRAL_LOGIN_PASSWORD_MARKER,
+          });
+          await family.db
+            .insert(bankAccounts)
+            .values({ name: 'Conta principal', isPrimary: true, openingBalanceDate: today() });
+        } finally {
+          await family.client.end();
+        }
+        const [household] = await db
+          .insert(households)
+          .values({ dbName: name, status: 'active', schemaVersion: E2E_SCHEMA_VERSION })
+          .returning({ id: households.id });
+        await db
+          .insert(memberships)
+          .values({ accountId: user.id, householdId: household!.id, role: 'titular' });
+        if (when === 'antes') await proceed(page);
+        await expect(page.getByRole('heading', { name: 'Início', exact: true })).toBeVisible();
+        expect(posts).toEqual(when === 'antes' ? ['entrar'] : ['entrar', 'entrar']);
+        await page.goto('/preparando');
+        await expect(page).toHaveURL('/');
+      } finally {
+        await db.delete(memberships).where(eq(memberships.accountId, user.id));
+        await db.delete(households).where(eq(households.dbName, name));
+        await admin`DROP DATABASE ${admin(name)} WITH (FORCE)`;
+      }
+    } finally {
+      await admin.end();
+    }
+  });
+}
