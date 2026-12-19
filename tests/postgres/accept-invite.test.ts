@@ -5,7 +5,7 @@
 import { randomBytes } from 'node:crypto';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SYSTEM_DATABASES } from '@/db/central';
 import * as centralSchema from '@/db/central-schema';
 import { runCentralStep } from '@/db/central-setup';
@@ -42,6 +42,7 @@ describe('corridas do aceite do convite de titular (EDU-104)', () => {
   let app: postgres.Sql;
   let systemDbsToRestore: string[] = [];
   let n = 0;
+  let holds: (() => Promise<void>)[] = [];
 
   beforeAll(async () => {
     admin = postgres(urlFor('postgres'), { max: 1, onnotice: () => {} });
@@ -69,6 +70,12 @@ describe('corridas do aceite do convite de titular (EDU-104)', () => {
 
   beforeEach(async () => {
     await central.unsafe('TRUNCATE invites, memberships, households, accounts, account_audit CASCADE');
+  });
+
+  // Teste que falha no meio solta a própria trava: sem isto o TRUNCATE seguinte esperaria para sempre.
+  afterEach(async () => {
+    for (const release of holds) await release();
+    holds = [];
   });
 
   afterAll(async () => {
@@ -133,10 +140,12 @@ describe('corridas do aceite do convite de titular (EDU-104)', () => {
       await gate;
     });
     await Promise.race([ready, done]);
-    return async () => {
+    const letGo = async () => {
       release();
       await done;
     };
+    holds.push(letGo);
+    return letGo;
   }
 
   const countVacancies = async (sql: postgres.Sql | postgres.TransactionSql) =>
