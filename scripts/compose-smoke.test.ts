@@ -25,6 +25,34 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 const SCRIPTS = ['compose-smoke.sh', 'seed-refusal.sh'];
 const FERRAMENTAS = ['cat', 'cut', 'dirname', 'grep', 'mktemp', 'rm', 'sed', 'seq', 'sleep', 'tail'];
 const PROJETO = 'finah-smoke';
+/** O que toda chamada do Docker precisa receber. Vazio conta como definido: ausente, o valor do .env valeria. */
+const DO_TESTE: Record<string, string> = {
+  COMPOSE_PROJECT_NAME: PROJETO,
+  COMPOSE_FILE: 'docker-compose.yml',
+  COMPOSE_PROFILES: '',
+  FINAH_IMAGE: 'finah-smoke:local',
+  BACKUP_DIR: './backups/smoke',
+  APP_BIND: '127.0.0.1',
+  APP_PORT: '13900',
+  DB_PORT: '15900',
+  RCLONE_REMOTE: '',
+  BACKUP_AGE_RECIPIENT: '',
+  RCLONE_CONFIG_DIR: './backups/smoke-rclone',
+};
+/** Valores inventados no lugar dos de uma instalação de verdade. Nenhum pode chegar ao Docker. */
+const DE_FORA: Record<string, string> = {
+  COMPOSE_PROJECT_NAME: 'finah',
+  COMPOSE_FILE: 'docker-compose.yml:outro.yml',
+  COMPOSE_PROFILES: 'vps',
+  FINAH_IMAGE: 'finah:local',
+  BACKUP_DIR: './backups',
+  APP_BIND: '0.0.0.0',
+  APP_PORT: '3000',
+  DB_PORT: '5432',
+  RCLONE_REMOTE: 'destino-inventado:pasta',
+  BACKUP_AGE_RECIPIENT: 'age1inventada',
+  RCLONE_CONFIG_DIR: './docker/backup/rclone',
+};
 
 const noSistema = (nome: string) => {
   const achado = ['/usr/bin', '/bin'].map((d) => join(d, nome)).find((f) => existsSync(f));
@@ -50,15 +78,10 @@ beforeEach(() => {
   mkdirSync(join(dir, 'scripts'));
   for (const f of SCRIPTS) copyFileSync(join(import.meta.dirname, f), join(dir, 'scripts', f));
   for (const f of FERRAMENTAS) symlinkSync(noSistema(f), join(bin, f));
-  // Dados inventados. Projeto, imagem, pasta e portas daqui não podem valer no teste.
   writeFileSync(
     join(dir, '.env'),
     [
-      'COMPOSE_PROJECT_NAME=finah',
-      'FINAH_IMAGE=finah:local',
-      'BACKUP_DIR=./backups',
-      'APP_PORT=3000',
-      'DB_PORT=5432',
+      ...Object.entries(DE_FORA).map(([nome, valor]) => `${nome}=${valor}`),
       'POSTGRES_PASSWORD=inventada1',
       'FINAH_APP_DB_PASSWORD=inventada2',
       'FINAH_PROVISIONER_DB_PASSWORD=inventada3',
@@ -71,10 +94,12 @@ beforeEach(() => {
   executavel(
     join(bin, 'docker'),
     `if [ "\${1:-}" = quem-responde ]; then echo "${senha}"; exit 0; fi
-echo "\${COMPOSE_PROJECT_NAME-}|\${FINAH_IMAGE-}|\${BACKUP_DIR-}|\${APP_PORT-}|\${DB_PORT-}|$*" >> "${dir}/chamadas"
+echo "${Object.keys(DO_TESTE)
+      .map((nome) => `\${${nome}-ausente}|`)
+      .join('')}$*" >> "${dir}/chamadas"
 `,
   );
-  executavel(join(bin, 'curl'), 'exit 0\n');
+  executavel(join(bin, 'curl'), `echo "$*" >> "${dir}/enderecos"\n`);
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -104,16 +129,17 @@ const smoke = (extra: Record<string, string> = {}, path = bin) => {
   preparar(env);
   return spawnSync(BASH, ['scripts/compose-smoke.sh'], { cwd: dir, encoding: 'utf8', env, timeout: 20_000 });
 };
+const linhas = (arquivo: string) =>
+  existsSync(join(dir, arquivo)) ? readFileSync(join(dir, arquivo), 'utf8').split('\n').filter(Boolean) : [];
 const chamadas = () =>
-  existsSync(join(dir, 'chamadas'))
-    ? readFileSync(join(dir, 'chamadas'), 'utf8')
-        .split('\n')
-        .filter(Boolean)
-        .map((linha) => {
-          const [projeto, imagem, copias, porta, portaBanco, ...args] = linha.split('|');
-          return { projeto, imagem, copias, porta, portaBanco, args: args.join('|') };
-        })
-    : [];
+  linhas('chamadas').map((linha) => {
+    const partes = linha.split('|');
+    const nomes = Object.keys(DO_TESTE);
+    return {
+      ambiente: Object.fromEntries(nomes.map((nome, i) => [nome, partes[i]])),
+      args: partes.slice(nomes.length).join('|'),
+    };
+  });
 
 describe('a proteção deste teste', () => {
   it('outro docker no PATH: para antes de chamá-lo e antes do script', () => {
@@ -160,13 +186,7 @@ describe('compose-smoke.sh: passa da trava só com valores do teste', () => {
     ['só o .env com outro projeto', {}],
     [
       'ambiente com outro projeto',
-      {
-        COMPOSE_PROJECT_NAME: 'finah-dev',
-        FINAH_IMAGE: 'finah:local',
-        BACKUP_DIR: './backups',
-        APP_PORT: '3000',
-        DB_PORT: '5432',
-      },
+      { ...DE_FORA, COMPOSE_PROJECT_NAME: 'finah-dev', BASE_URL: 'https://outro.example.com' },
     ],
   ];
   it.each(confirmacoes.flatMap(([c, a]) => ambientes.map(([n, b]) => [c, n, { ...a, ...b }] as const)))(
@@ -181,15 +201,8 @@ describe('compose-smoke.sh: passa da trava só com valores do teste', () => {
       for (const inicio of ['compose exec', 'build', 'compose ps', 'run', 'compose logs'])
         expect(args.some((a) => a.startsWith(inicio))).toBe(true);
       expect(args.slice(-2)).toEqual(['rmi -f finah-seed-smoke:local', 'compose down -v --remove-orphans']);
-      for (const c of feitas) {
-        expect(c).toMatchObject({
-          projeto: PROJETO,
-          imagem: 'finah-smoke:local',
-          copias: './backups/smoke',
-          porta: '13900',
-          portaBanco: '15900',
-        });
-      }
+      for (const c of feitas) expect(c.ambiente).toEqual(DO_TESTE);
+      expect(linhas('enderecos')).toEqual(['-fsS http://127.0.0.1:13900/api/health']);
     },
   );
 
