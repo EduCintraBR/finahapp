@@ -33,6 +33,8 @@ describe('Verificação em duas etapas', () => {
     expect(input).toContain('autocomplete="one-time-code"');
     expect(input).toContain('maxlength="10"');
     expect(input).not.toMatch(/placeholder=|name=/);
+    expect(input).toContain('readonly');
+    expect(html).toMatch(/<button[^>]* disabled=[^>]*>Confirmar código/);
   });
 
   it.each([
@@ -73,5 +75,13 @@ describe('Guardar códigos', () => {
     expect(html).toMatch(/<input[^>]*type="checkbox"[^>]*required/);
     expect(html).not.toMatch(/totp-secret|Termine até|href="\/sair"/);
     expect(html).toContain(pending ? 'Verificando…' : 'Continuar');
+  });
+});
+
+describe('Aviso de limite antes do formulário', () => {
+  it('não apresenta chave ou campo se a consulta inicial atingiu o limite', () => {
+    const html = render(h(VerificationScreen, { reason: 'muitas-tentativas' }));
+    expect(html).toContain('Muitas tentativas. Aguarde alguns minutos e tente de novo.');
+    expect(html).not.toMatch(/<form|<input|<img|totp-secret|recovery-codes/);
   });
 });
