@@ -90,11 +90,7 @@ export function HideValuesToggle({
       aria-keyshortcuts={inDialog ? undefined : 'V'}
       title={inDialog ? label : `${label} (V)`}
       data-shortcut={inDialog ? undefined : 'hide-values'}
-      className={cn(
-        'border border-transparent text-foreground',
-        hidden && 'border-rule-strong bg-card',
-        className,
-      )}
+      className={cn('border border-transparent text-foreground', hidden && 'border-input bg-card', className)}
       onClick={() => changeHideValues(!hidden)}
     >
       <Icon className="size-5" aria-hidden />
