@@ -330,7 +330,7 @@ export default async function ForecastPage({ searchParams }: PageProps<'/resumo/
           </ul>
           <Link
             href={`/relatorios/projecao?ate=${toMonthParam(addMonths(current, 12))}`}
-            className="inline-flex min-h-11 w-fit items-center text-sm font-semibold underline decoration-rule-strong underline-offset-4"
+            className="inline-flex min-h-11 w-fit items-center text-sm font-semibold underline underline-offset-4"
           >
             Ver a projeção completa
           </Link>
