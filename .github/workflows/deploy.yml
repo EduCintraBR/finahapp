@@ -96,11 +96,17 @@ jobs:
 
       - name: Guarda a imagem atual (para voltar atrás)
         id: imagem
-        # guardada=sim só quando a finah:previous é a versão que está no ar agora; se não der para guardar, o deploy para.
+        # Sem a imagem finah:local no servidor não há o que guardar e a volta automática não existiria: o deploy PARA
+        # aqui, antes de mexer na produção. Só segue com a imagem guardada como finah:previous (guardada=sim). Este
+        # passo só vê se a imagem existe; se é a dos containers no ar, a leitura do dia confere. Servidor novo, sem
+        # imagem, é instalado à mão pelo GUIA antes do primeiro deploy automático.
         run: |
-          guardada=$(ssh vps "if docker image inspect finah:local >/dev/null 2>&1; then docker tag finah:local finah:previous && echo sim; else echo nao; fi")
-          echo "imagem atual guardada: $guardada"
-          echo "guardada=$guardada" >> "$GITHUB_OUTPUT"
+          if ! ssh vps "docker image inspect finah:local >/dev/null 2>&1 && docker tag finah:local finah:previous"; then
+            echo "::error::Não consegui guardar a imagem atual (finah:local): o deploy parou antes de mexer na produção."
+            exit 1
+          fi
+          echo "imagem atual guardada: sim"
+          echo "guardada=sim" >> "$GITHUB_OUTPUT"
 
       - name: Marca publicação em andamento
         # Só some com deploy bom ou volta boa. Job cancelado ou SSH caído deixa a marca, e o próximo deploy é recusado:

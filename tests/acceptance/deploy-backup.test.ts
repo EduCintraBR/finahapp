@@ -283,9 +283,15 @@ describe('deploy de produção e backup', () => {
     expect(read('calls')).not.toContain('compose up');
   });
 
-  it('sem imagem atual para guardar, uma falha não traz de volta uma imagem antiga', () => {
+  it('sem imagem atual para guardar: para antes de enviar o código e não traz de volta uma imagem antiga', () => {
     rmSync(join(T, 'images/local'));
-    expect(deploy({ HTTP_CODE: '502' })).toMatchObject({ ok: false, rolledBack: false, previous: 'antiga' });
+    expect(deploy()).toMatchObject({
+      ok: false,
+      rolledBack: false,
+      running: 'atual',
+      previous: 'antiga',
+      sentCode: false,
+    });
   });
 
   it.each([
