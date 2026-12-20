@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { RecoveryScreen } from './recovery-screen';
 import { VerificationScreen } from './verification-screen';
 
+vi.mock('@/app/sair/actions', () => ({ signOutAction: vi.fn() }));
+
 const enrollment = {
   prazo: '20/12/2026 às 15:10',
   qr: 'data:image/png;base64,',
@@ -22,7 +24,8 @@ describe('Verificação em duas etapas', () => {
     expect(copy.includes('Falta só ligar')).toBe(!!retomada);
     expect(copy.includes('apague a entrada antiga')).toBe(retomada === 'nova');
     expect(copy).toContain(enrollment.chave);
-    expect(html).toContain('href="/sair"');
+    expect(html).not.toContain('href="/sair"');
+    expect(html).toMatch(/<form[^>]*><button[^>]*type="submit"[^>]*>Sair/);
     expect(html).not.toContain('recovery-codes');
   });
 
@@ -73,7 +76,7 @@ describe('Guardar códigos', () => {
     for (const code of codes) expect(html.split(code)).toHaveLength(2);
     expect(html).toContain('Copiar códigos');
     expect(html).toMatch(/<input[^>]*type="checkbox"[^>]*required/);
-    expect(html).not.toMatch(/totp-secret|Termine até|href="\/sair"/);
+    expect(html).not.toMatch(/totp-secret|Termine até|Sair|href="\/sair"/);
     expect(html).toContain(pending ? 'Verificando…' : 'Continuar');
   });
 });
@@ -82,6 +85,7 @@ describe('Aviso de limite antes do formulário', () => {
   it('não apresenta chave ou campo se a consulta inicial atingiu o limite', () => {
     const html = render(h(VerificationScreen, { reason: 'muitas-tentativas' }));
     expect(html).toContain('Muitas tentativas. Aguarde alguns minutos e tente de novo.');
-    expect(html).not.toMatch(/<form|<input|<img|totp-secret|recovery-codes/);
+    expect(html).toContain('Sair e continuar depois');
+    expect(html).not.toMatch(/<input|<img|totp-secret|recovery-codes/);
   });
 });

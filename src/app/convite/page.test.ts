@@ -1,6 +1,9 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { signOutAction } from '@/app/sair/actions';
 import InvitePage from './page';
+
+vi.mock('@/app/sair/actions', () => ({ signOutAction: vi.fn() }));
 
 const state = vi.hoisted(() => ({ user: null as { name: string } | null }));
 vi.mock('@/server/session', () => ({ currentUser: async () => state.user }));
@@ -28,7 +31,9 @@ describe('/convite', () => {
     const html = await render();
     expect(html).toContain('Você já está conectado');
     expect(html).toContain('Pessoa Fictícia');
-    expect(html).toContain('href="/sair"');
-    expect(html).not.toContain('<form');
+    expect(html).not.toContain('href="/sair"');
+    expect(html).toMatch(/<form[^>]*><button[^>]*type="submit"[^>]*>Sair/);
+    expect(html).not.toContain('id="email"');
+    expect(signOutAction).not.toHaveBeenCalled();
   });
 });

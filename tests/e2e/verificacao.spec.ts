@@ -98,7 +98,7 @@ test('mesma chave ao recarregar, erro com foco e dez códigos até a confirmaç�
 test('sair e retomar pelo login mantém prazo e informa a troca da chave', async ({ page }) => {
   const user = await signup(page, 'retomar');
   const deadline = await page.getByText(/^Termine até/).textContent();
-  await page.getByRole('link', { name: 'Sair e continuar depois' }).click();
+  await page.getByRole('button', { name: 'Sair e continuar depois' }).click();
   await expect(page).toHaveURL('/login');
   await expect
     .poll(async () => (await page.context().cookies()).some((c) => c.name === 'finah-verify'))
@@ -139,7 +139,7 @@ test('recarregar não mostra os códigos de novo e a conta volta pelo login com 
   await expect(page).toHaveURL('/preparando');
   await expect(codes(page)).toHaveCount(0);
   await expect(page.getByText('Preparando sua Família')).toBeVisible();
-  await page.getByRole('link', { name: 'Sair', exact: true }).click();
+  await page.getByRole('button', { name: 'Sair', exact: true }).click();
   await expect(page).toHaveURL('/login');
   expect((await page.context().cookies()).some((c) => c.name === 'finah-prepare')).toBe(false);
   await fillPassword(page, user);

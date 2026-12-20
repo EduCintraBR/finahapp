@@ -3,6 +3,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { PreparationScreen } from './preparation-screen';
 
+vi.mock('@/app/sair/actions', () => ({ signOutAction: vi.fn() }));
+
 function render(state: ComponentProps<typeof PreparationScreen>['state'], offline = false) {
   return renderToStaticMarkup(h(PreparationScreen, { state, offline }));
 }
@@ -22,8 +24,9 @@ describe('Preparo da Família', () => {
     expect(html).toContain(title);
     expect(html).toContain('role="status"');
     expect(html).toContain('aria-live="polite"');
-    expect(html).toContain('href="/sair"');
-    expect(html).not.toMatch(/<button|role="alert"|aria-valuenow/);
+    expect(html).not.toContain('href="/sair"');
+    expect(html).toMatch(/<form[^>]*><button[^>]*type="submit"[^>]*>Sair/);
+    expect(html).not.toMatch(/Tentar de novo|role="alert"|aria-valuenow/);
   });
 
   it.each([
@@ -36,20 +39,20 @@ describe('Preparo da Família', () => {
     expect(html).toContain(message);
     expect(html).toContain('role="alert"');
     expect(html).toContain('O responsável já foi avisado.');
-    expect(html).not.toContain('<button');
+    expect(html).not.toContain('Tentar de novo');
   });
 
-  it('limite diário não oferece botão', () => {
+  it('limite diário não oferece nova tentativa', () => {
     const html = render({ situacao: 'limite-do-dia' });
     expect(html).toContain('limite de 3 tentativas por hoje');
     expect(html).toContain('tente de novo amanhã');
-    expect(html).not.toContain('<button');
+    expect(html).not.toContain('Tentar de novo');
   });
 
   it('falta de conexão não vira falha no preparo', () => {
     for (const html of [render(null, true), render({ situacao: 'demorando' }, true)]) {
       expect(html).toContain('Sem conexão no momento. Tentando reconectar…');
-      expect(html).not.toMatch(/<button|role="alert"|já foi avisado/);
+      expect(html).not.toMatch(/Tentar de novo|role="alert"|já foi avisado/);
     }
   });
 

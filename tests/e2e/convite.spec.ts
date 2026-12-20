@@ -214,13 +214,39 @@ test('375px: sem rolagem lateral, nem com texto a 200%, e alvos de 44px', async 
 test('com sessão aberta: avisa, não usa o convite e só sai quando a pessoa pede', async ({ page }) => {
   const { token, usedAt } = await newInvite();
   await login(page, e2eEnv.users.rodrigo);
+  const tickets = [
+    { name: 'finah-verify', path: '/verificacao' },
+    { name: 'finah-prepare', path: '/api/preparo' },
+  ];
+  await page.context().addCookies(
+    tickets.map((ticket) => ({
+      ...ticket,
+      domain: new URL(e2eEnv.baseURL).hostname,
+      value: 'ficticio',
+      httpOnly: true,
+      secure: true,
+      sameSite: 'Strict' as const,
+    })),
+  );
+  const remaining = async () =>
+    (await page.context().cookies()).filter((cookie) =>
+      tickets.some((ticket) => ticket.name === cookie.name),
+    );
   await page.goto(`/convite#${token}`);
+  await page.reload();
   await expect(page.getByRole('heading', { name: 'Você já está conectado' })).toBeVisible();
   await expect(form(page)).toHaveCount(0);
   expect(await usedAt()).toBeNull();
 
-  await page.getByRole('link', { name: 'Sair desta conta' }).click();
+  expect(await remaining()).toHaveLength(2);
+  await Promise.all([
+    page.waitForRequest((r) => r.method() === 'POST' && new URL(r.url()).pathname === '/convite'),
+    page.getByRole('button', { name: 'Sair desta conta' }).click(),
+  ]);
   await expect(page).toHaveURL('/login');
+  expect(await remaining()).toHaveLength(0);
+  await page.goto('/');
+  await expect(page).toHaveURL(/\/login\?callbackUrl=/);
 });
 
 test.describe('sem JavaScript', () => {

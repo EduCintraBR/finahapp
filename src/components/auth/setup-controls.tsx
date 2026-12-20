@@ -1,8 +1,25 @@
 import type { ReactNode } from 'react';
+import { signOutAction } from '@/app/sair/actions';
 import { Button } from '@/components/ui/button';
 
-// Link comum: /sair só pode ser chamado quando a pessoa escolher sair, nunca por prefetch.
-export function SetupLink({ href, children }: { href: '/sair' | '/convite'; children: ReactNode }) {
+// A saída só pode ser chamada quando a pessoa escolher sair, nunca por prefetch.
+export function SetupSignOut({ children, outline = false }: { children: ReactNode; outline?: boolean }) {
+  return (
+    <form action={signOutAction}>
+      <Button
+        type="submit"
+        variant={outline ? 'outline' : 'link'}
+        className={
+          outline ? 'w-full' : 'mx-auto flex h-auto min-h-11 min-w-11 font-semibold whitespace-normal'
+        }
+      >
+        {children}
+      </Button>
+    </form>
+  );
+}
+
+export function SetupLink({ href, children }: { href: '/convite'; children: ReactNode }) {
   return (
     <a
       href={href}

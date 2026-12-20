@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { AuthFrame } from '@/components/auth/auth-frame';
+import { SetupSignOut } from '@/components/auth/setup-controls';
 import { Button } from '@/components/ui/button';
 import { currentUser } from '@/server/session';
 import { InviteForm } from './invite-form';
@@ -37,10 +38,7 @@ function AlreadySignedIn({ name }: { name: string }) {
             Voltar ao Finah
           </Link>
         </Button>
-        <Button asChild variant="outline" className="w-full">
-          {/* <a> comum: a rota encerra a sessão, e o <Link> poderia chamá-la antes do clique */}
-          <a href="/sair">Sair desta conta</a>
-        </Button>
+        <SetupSignOut outline>Sair desta conta</SetupSignOut>
       </div>
     </AuthFrame>
   );

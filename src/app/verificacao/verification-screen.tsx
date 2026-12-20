@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AuthFrame } from '@/components/auth/auth-frame';
 import { AuthenticatorKeyBlocks, AuthenticatorQr } from '@/components/auth/authenticator-key';
 import { CopyButton } from '@/components/auth/copy-button';
-import { SetupButton, SetupLink } from '@/components/auth/setup-controls';
+import { SetupButton, SetupLink, SetupSignOut } from '@/components/auth/setup-controls';
 import { Field, FormError } from '@/components/forms/fields';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -60,7 +60,7 @@ function VerificationNotice({ reason }: Notice) {
     return (
       <div className="mt-4 space-y-4">
         <FormError message={errors[reason]} />
-        <SetupLink href="/sair">Sair e continuar depois</SetupLink>
+        <SetupSignOut>Sair e continuar depois</SetupSignOut>
       </div>
     );
   }
@@ -170,7 +170,7 @@ function EnrollmentForm({ prazo, qr, chave, error, pending, onConfirm }: Enrollm
         </SetupButton>
       </form>
       <div className="mt-3 space-y-1">
-        <SetupLink href="/sair">Sair e continuar depois</SetupLink>
+        <SetupSignOut>Sair e continuar depois</SetupSignOut>
         <p className="text-center text-meta leading-relaxed text-muted-foreground">
           Seu e-mail e sua senha já estão salvos. Quando entrar de novo, você volta para esta tela. O prazo
           continua valendo até {prazo}.

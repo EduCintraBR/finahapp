@@ -1,7 +1,7 @@
 'use client';
 
 import { AuthFrame } from '@/components/auth/auth-frame';
-import { SetupButton, SetupLink } from '@/components/auth/setup-controls';
+import { SetupButton, SetupSignOut } from '@/components/auth/setup-controls';
 import { FormError } from '@/components/forms/fields';
 import styles from './preparation-screen.module.css';
 
@@ -82,7 +82,7 @@ export function PreparationScreen({ state, offline }: { state: Preparation | nul
             Sem conexão no momento. Tentando reconectar…
           </p>
         )}
-        {(title || offline) && <SetupLink href="/sair">Sair</SetupLink>}
+        {(title || offline) && <SetupSignOut>Sair</SetupSignOut>}
       </div>
     </AuthFrame>
   );
