@@ -1,5 +1,6 @@
 /**
- * Testes do scripts/ci-confere-ensaio-fase-1.sh (EDU-176): a CI só aceita a saída exata do ensaio da fase 1.
+ * Testes do scripts/ci-confere-ensaio-fase-1.sh (EDU-176 / EDU-89): a CI só aceita a saída exata do ensaio da fase 1
+ * com saída 0, RESULTADO: PASS e passo 4g funcional (nunca mais PARCIAL/código 3).
  * A saída de verdade do script é conferida em ensaio-fase-1.test.ts ("com empate de created_at").
  */
 import { spawnSync } from 'node:child_process';
@@ -25,7 +26,8 @@ passo 3 (copia das contas): pass (conferir=IGUAL contas=2 schema_version=da_imag
   4d_env_app_worker: pass
   4e_central_fora: pass
   4f_bloqueios: pass
-  4g_provisioner: não se aplica (o código ensaiado não cria Família; EDU-87)
+  4g_provisioner: pass (ativacao, isolamento, recusa, repeticao, limpeza)
+  4h_backup_novo_na_1a: pass
   4h_volta_automatica_para_edu81: pass
 passo 4 (corte para o central): pass tempo_publicacao_fase1_s=31
 passo 5 (backup e restauracao): pass (tabelas_central=3 saldos_familia=5 tempo_s=9)
@@ -34,7 +36,7 @@ passo 5 (backup e restauracao): pass (tabelas_central=3 saldos_familia=5 tempo_s
 passo 6 (volta para a fase 0): pass tempo_volta_s=22
 passo 7 (reaplica a fase 1): pass (login, DML, geracao diaria, totais iguais, nginx=ausente)
 passo 8 (limpeza): pass (containers=0 volumes=0 redes=0)
-RESULTADO: PARCIAL (falta: passo 4g/EDU-87)
+RESULTADO: PASS
 `.replace(/^(?=.)/gm, '[ensaio-f1] ');
 
 let T: string;
@@ -45,7 +47,7 @@ afterAll(() => {
   rmSync(T, { recursive: true, force: true });
 });
 
-function conferir(saida: string, code = '3') {
+function conferir(saida: string, code = '0') {
   const log = join(T, 'ensaio.log');
   writeFileSync(log, saida);
   const res = spawnSync('bash', [SCRIPT, code, log], { encoding: 'utf8' });
@@ -60,43 +62,55 @@ function trocar(de: string | RegExp, para: string) {
 }
 
 describe('ci-confere-ensaio-fase-1.sh', () => {
-  it('aceita a saída esperada', () => {
+  it('aceita a saída esperada com código 0 e passo 4g', () => {
     const r = conferir(CERTA);
-    expect(r.out).toContain('confere-ensaio: pass (19 linhas conferidas');
+    expect(r.out).toContain('confere-ensaio: pass (21 linhas conferidas; passo 4g incluído)');
     expect(r.code).toBe(0);
   });
 
-  it.each(['0', '1', '2', ''])('recusa a saída certa com código "%s"', (code) => {
+  it.each(['1', '2', '3', ''])('recusa a saída certa com código "%s" (PARCIAL legado não vale)', (code) => {
     const r = conferir(CERTA, code);
-    expect(r.out).toContain(`código de saída ${code} (esperado 3)`);
+    expect(r.out).toContain(`código de saída ${code} (esperado 0)`);
     expect(r.code).toBe(1);
   });
 
-  const RESULTADO = '[ensaio-f1] RESULTADO: PARCIAL (falta: passo 4g/EDU-87)\n';
-  const SEM_4G = '[ensaio-f1]   4g_provisioner: não se aplica (o código ensaiado não cria Família; EDU-87)\n';
+  const RESULTADO = '[ensaio-f1] RESULTADO: PASS\n';
+  const PASS_4G = '[ensaio-f1]   4g_provisioner: pass (ativacao, isolamento, recusa, repeticao, limpeza)\n';
 
   it.each([
-    ['FAIL com código 3', RESULTADO, '[ensaio-f1] RESULTADO: FAIL\n', 'linha RESULTADO'],
-    ['PARCIAL citando outro item', '4g/EDU-87)\n', '4g/EDU-87, passo 5)\n', 'linha RESULTADO'],
-    ['PARCIAL só com outro item', 'passo 4g/EDU-87)\n', 'passo 5)\n', 'linha RESULTADO'],
+    ['FAIL com código 0', RESULTADO, '[ensaio-f1] RESULTADO: FAIL\n', 'linha RESULTADO'],
+    [
+      'PARCIAL do lote 4 com código 0',
+      RESULTADO,
+      '[ensaio-f1] RESULTADO: PARCIAL (falta: passo 4g/EDU-87)\n',
+      'linha RESULTADO',
+    ],
     ['sem RESULTADO', RESULTADO, '', 'linha RESULTADO'],
     ['RESULTADO repetido', RESULTADO, RESULTADO + RESULTADO, 'linha RESULTADO'],
     ['dois resultados', RESULTADO, `${RESULTADO}[ensaio-f1] RESULTADO: FAIL\n`, 'linha RESULTADO'],
     [
-      '4g pendente',
-      SEM_4G,
-      '[ensaio-f1]   4g_provisioner: PENDENTE (EDU-87)\n',
-      'passo 4g não foi conferido',
+      '4g não se aplica (dispensa antiga do lote 4)',
+      PASS_4G,
+      '[ensaio-f1]   4g_provisioner: não se aplica (o código ensaiado não cria Família; EDU-87)\n',
+      'falha, trava, pendência ou parcial',
     ],
-    ['sem a linha do 4g', SEM_4G, '', 'passo 4g não foi conferido'],
-    ['outra pendência', 'empate: sim', 'passo 9: PENDENTE', 'falha, trava ou pendência'],
-    ['linha FALHA', 'empate: sim', 'FALHA: algo', 'falha, trava ou pendência'],
-    ['linha TRAVA', 'empate: sim', 'TRAVA: algo', 'falha, trava ou pendência'],
-    ['linha fail', 'empate: sim', 'passo 9: fail', 'falha, trava ou pendência'],
-    ['erro inesperado', 'empate: sim', 'erro inesperado na linha 3', 'falha, trava ou pendência'],
-    ['pass a mais', 'empate: sim', 'passo 9: pass', '20 linhas pass (esperado 19)'],
+    [
+      '4g pendente',
+      PASS_4G,
+      '[ensaio-f1]   4g_provisioner: PENDENTE (EDU-87)\n',
+      'falha, trava, pendência ou parcial',
+    ],
+    ['4g incompleto (sem limpeza)', ', limpeza)', ')', 'linha pass nº 12 não é a esperada'],
+    ['sem a linha do 4g', PASS_4G, '', '20 linhas pass (esperado 21)'],
+    ['outra pendência', 'empate: sim', 'passo 9: PENDENTE', 'falha, trava, pendência ou parcial'],
+    ['linha PARCIAL solta', 'empate: sim', 'PARCIAL', 'falha, trava, pendência ou parcial'],
+    ['linha FALHA', 'empate: sim', 'FALHA: algo', 'falha, trava, pendência ou parcial'],
+    ['linha TRAVA', 'empate: sim', 'TRAVA: algo', 'falha, trava, pendência ou parcial'],
+    ['linha fail', 'empate: sim', 'passo 9: fail', 'falha, trava, pendência ou parcial'],
+    ['erro inesperado', 'empate: sim', 'erro inesperado na linha 3', 'falha, trava, pendência ou parcial'],
+    ['pass a mais', 'empate: sim', 'passo 9: pass', '22 linhas pass (esperado 21)'],
     ['nenhum usuário', 'usuarios=2', 'usuarios=0', 'linha pass nº 2 não é a esperada'],
-    ['nenhum saldo conferido', 'saldos_familia=5', 'saldos_familia=0', 'linha pass nº 14 não é a esperada'],
+    ['nenhum saldo conferido', 'saldos_familia=5', 'saldos_familia=0', 'linha pass nº 16 não é a esperada'],
     ['tabela apagada sem a contagem', ' (linhas_antes=0)', '', 'linha pass nº 8 não é a esperada'],
     ['texto a mais no fim', 'schema_version=da_imagem)', 'schema_version=da_imagem) x', 'linha pass nº 5'],
   ])('recusa: %s', (_, de, para, motivo) => {
@@ -106,10 +120,22 @@ describe('ci-confere-ensaio-fase-1.sh', () => {
     expect(r.code).toBe(1);
   });
 
+  it('recusa saída PARCIAL completa do lote 4 com código 3', () => {
+    const parcialLote4 = CERTA.replace(
+      PASS_4G,
+      '[ensaio-f1]   4g_provisioner: não se aplica (o código ensaiado não cria Família; EDU-87)\n',
+    )
+      .replace('[ensaio-f1]   4h_backup_novo_na_1a: pass\n', '')
+      .replace(RESULTADO, '[ensaio-f1] RESULTADO: PARCIAL (falta: passo 4g/EDU-87)\n');
+    const r = conferir(parcialLote4, '3');
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('código de saída 3 (esperado 0)');
+  });
+
   const passes = CERTA.split('\n').filter((l) => /\bpass\b/.test(l));
 
   it('recusa quando falta, repete ou sai de ordem qualquer linha pass', () => {
-    expect(passes).toHaveLength(19);
+    expect(passes).toHaveLength(21);
     passes.forEach((linha, i) => {
       expect(conferir(trocar(`${linha}\n`, '')).code, `sem: ${linha}`).toBe(1);
       const outra = passes[(i + 1) % passes.length]!;
@@ -119,7 +145,7 @@ describe('ci-confere-ensaio-fase-1.sh', () => {
 
   it('recusa saída vazia e uso errado', () => {
     expect(conferir('').code).toBe(1);
-    expect(spawnSync('bash', [SCRIPT, '3', join(T, 'nao-existe')]).status).toBe(2);
-    expect(spawnSync('bash', [SCRIPT, '3']).status).toBe(2);
+    expect(spawnSync('bash', [SCRIPT, '0', join(T, 'nao-existe')]).status).toBe(2);
+    expect(spawnSync('bash', [SCRIPT, '0']).status).toBe(2);
   });
 });

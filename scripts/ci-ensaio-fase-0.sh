@@ -189,6 +189,6 @@ code=0
 sudo bash "$ROOT/fase1/scripts/ensaio-fase-1.sh" --prod-dir "$ROOT/fase0" --mid-dir "$ROOT/meio" \
   --new-dir "$ROOT/fase1" --dump "$DUMP_FASE0" --old-image finah-ci-fase0:local \
   --new-image finah-ensaio-f1-app:ci 2>&1 | tee "$LOG" || code="${PIPESTATUS[0]}"
-# O código 3 sozinho não prova nada: a saída inteira tem que ser a esperada.
+# O código 0 sozinho não prova nada: a saída inteira (incluindo passo 4g e compatibilidade na 1a) tem que ser a esperada.
 bash "$NEW_DIR/scripts/ci-confere-ensaio-fase-1.sh" "$code" "$LOG" || die "o ensaio da fase 1 não passou"
 echo "ci-ensaio: pass"
