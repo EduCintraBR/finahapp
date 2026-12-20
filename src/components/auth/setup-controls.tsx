@@ -6,7 +6,7 @@ export function SetupLink({ href, children }: { href: '/sair' | '/convite'; chil
   return (
     <a
       href={href}
-      className="mx-auto flex min-h-11 w-fit min-w-11 items-center justify-center text-center text-sm font-semibold underline decoration-rule-strong underline-offset-4 hover:decoration-2"
+      className="mx-auto flex min-h-11 w-fit min-w-11 items-center justify-center text-center text-sm font-semibold underline underline-offset-4 hover:decoration-2"
     >
       {children}
     </a>
