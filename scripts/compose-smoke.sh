@@ -344,13 +344,18 @@ docker compose exec -T worker sh -c 'touch /ops-status/x' 2>/dev/null && fail "o
 [ "$(docker compose exec -T backup stat -c '%a' /etc/backup.env)" = 600 ] || fail "/etc/backup.env deveria ser 0600"
 echo "✓ backup-status.json ok; app só lê; worker não grava fora de /ops-status/worker; backup.env 0600"
 
+# shellcheck source=scripts/smoke-provisioner.sh
+. "$(dirname "$0")/smoke-provisioner.sh"
+smoke_provisioner
+
 step "GET /api/health/ops depois do backup"
 r="$(ops_health "$OPS_HEALTH_TOKEN")"
 [ "${r%% *}" = 200 ] || fail "depois do backup deveria dar 200: $r"
 echo "$r" | grep -q '^200 {"ok":true' || fail "payload deveria ter ok:true: $r"
 echo "$r" | grep -q '"jobs":{"ok":true,"status":"ok"' || fail "a geração de fixos e benefícios deveria estar ok: $r"
+echo "$r" | grep -q '"provisioner":{"ok":true,"status":"ok"' || fail "o provisioner deveria estar ok em /api/health/ops: $r"
 r="$(ops_health -)"; [ "${r%% *}" = 401 ] || fail "sem token deveria seguir 401: $r"
-echo "✓ 200 com ok:true (worker + backup → volume ops_status → app)"
+echo "✓ 200 com ok:true (worker + backup + provisioner → volume ops_status → app)"
 
 step "Ensaio mensal de restauração: bom passa; corrompido, tabela a menos e saldo diferente falham"
 sql() { docker compose exec -T backup psql -v ON_ERROR_STOP=1 -qtAc "$1"; }
