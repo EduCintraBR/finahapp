@@ -107,10 +107,10 @@ async function forgetExtraMigration(when: number): Promise<void> {
   }
 }
 
-/** Cria uma cópia de `drizzle/` em `/tmp` com uma migração adicional no fim do journal. */
-function makeTempMigrationsWithExtra(tag: string, sqlBody: string): string {
+/** Cria uma cópia das migrações em `/tmp` com uma migração adicional no fim do journal. */
+function makeTempMigrationsWithExtra(tag: string, sqlBody: string, source = 'drizzle'): string {
   const dir = mkdtempSync(join(tmpdir(), 'finah-hhm-'));
-  cpSync('drizzle', dir, { recursive: true });
+  cpSync(source, dir, { recursive: true });
   const journalPath = join(dir, 'meta', '_journal.json');
   const journal = JSON.parse(readFileSync(journalPath, 'utf8')) as {
     entries: { idx: number; version: string; when: number; tag: string; breakpoints: boolean }[];
@@ -803,38 +803,78 @@ DROP FUNCTION IF EXISTS "public"."gatilho_antigo"();`,
     }
   });
 
-  it('lock_timeout: tabela presa numa Família falha só ela (55P03) e o laço segue nas outras', async () => {
-    const tempDir = makeTempMigrationsWithExtra(
+  // EDU-171: confere o valor exato na sessão que pede a trava. O tempo medido inclui também
+  // conexões e as outras Famílias, por isso tem folga. Sem limite, o ROLLBACK de emergência solta a tabela.
+  async function withBlockedMigration(
+    db: string,
+    table: 'users' | 'accounts',
+    run: (dir: string) => Promise<void>,
+  ) {
+    const dir = makeTempMigrationsWithExtra(
       '0099_trava_tabela',
-      `LOCK TABLE "public"."users" IN SHARE MODE;`,
+      `DO $$ BEGIN
+         IF (SELECT setting::int FROM pg_settings WHERE name = 'lock_timeout') <> 5000 THEN
+           RAISE EXCEPTION 'lock_timeout diferente de 5 s';
+         END IF;
+       END $$;
+       --> statement-breakpoint
+       LOCK TABLE public."${table}" IN SHARE MODE;`,
+      db === CENTRAL ? 'drizzle-central' : 'drizzle',
     );
-    const when = extraMigrationWhen(tempDir);
-    const holder = postgres(urlFor(OK_A), { max: 1, onnotice: () => {} });
-    const reserved = await holder.reserve();
+    const when = extraMigrationWhen(dir);
     try {
-      await reserved.unsafe('BEGIN');
-      await reserved.unsafe(`LOCK TABLE "public"."users" IN ACCESS EXCLUSIVE MODE`);
+      await withDb(db, async (holder) => {
+        await holder.unsafe('BEGIN');
+        await holder.unsafe(`LOCK TABLE public."${table}" IN ROW EXCLUSIVE MODE`);
+        const release = setTimeout(() => void holder.unsafe('ROLLBACK').catch(() => {}), 12_000);
+        try {
+          const started = performance.now();
+          await run(dir);
+          const elapsed = performance.now() - started;
+          expect(elapsed).toBeGreaterThanOrEqual(4_800);
+          expect(elapsed).toBeLessThan(10_000);
+        } finally {
+          clearTimeout(release);
+          await holder.unsafe('ROLLBACK');
+        }
+      });
+      const rows = await withDb(
+        db,
+        (sql) => sql`SELECT 1 FROM drizzle.__drizzle_migrations WHERE created_at = ${when}`,
+      );
+      expect(rows).toHaveLength(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      if (db === CENTRAL) {
+        await withDb(db, (sql) => sql`DELETE FROM drizzle.__drizzle_migrations WHERE created_at = ${when}`);
+      } else {
+        await forgetExtraMigration(when);
+      }
+    }
+  }
+
+  it('lock_timeout: a Família presa falha em 5 s (55P03) e o laço segue nas outras', async () => {
+    await withBlockedMigration(OK_A, 'users', async (migrationsFolder) => {
       const lines: string[] = [];
-      const started = Date.now();
       const report = await migrateAllHouseholds(provisionerUrl(), {
         centralDb: CENTRAL,
-        migrationsFolder: tempDir,
-        lockTimeoutMs: 300,
+        migrationsFolder,
         log: (l) => lines.push(l),
       });
-      expect(Date.now() - started).toBeLessThan(10_000);
       expect(report.failed.map((f) => [f.dbName, f.migration, f.code])).toEqual([
         [OK_A, '0099_trava_tabela', '55P03'],
       ]);
       expect(report.migrated.map((m) => m.dbName)).toEqual([BROKEN, BLOCKED]);
       expect(lines.join('\n')).toContain('code=55P03');
-    } finally {
-      await reserved.unsafe('ROLLBACK').catch(() => {});
-      reserved.release();
-      await holder.end();
-      rmSync(tempDir, { recursive: true, force: true });
-      await forgetExtraMigration(when);
-    }
+    });
+  });
+
+  it('lock_timeout: central-setup falha em 5 s (55P03) sem registrar a migração', async () => {
+    await withBlockedMigration(CENTRAL, 'accounts', async (migrationsFolder) => {
+      await expect(
+        runCentralStep('migrate', provisionerUrl(), { dbName: CENTRAL, migrationsFolder }),
+      ).rejects.toMatchObject({ migration: '0099_trava_tabela', cause: { code: '55P03' } });
+    });
   });
 
   it('grants com imagem mais antiga que o banco não rebaixa schema_version (comparação pelo journal)', async () => {

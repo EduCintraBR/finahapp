@@ -39,7 +39,7 @@ import {
   verifyDatabaseCatalog,
 } from './catalog-audit';
 import { assertDatabaseName, CENTRAL_DB } from './central';
-import { centralDatabaseUrl } from './central-setup';
+import { centralDatabaseUrl, MIGRATION_LOCK_TIMEOUT_MS } from './central-setup';
 import {
   HOUSEHOLD_MIGRATE_LOCK_KEY,
   HouseholdMigrationLockError,
@@ -61,7 +61,7 @@ export function isHouseholdStep(value: string | undefined): value is HouseholdSt
 export const MIGRATED_HOUSEHOLD_STATUSES = ['active', 'blocked'] as const;
 
 /** `lock_timeout` padrão das conexões de Família: uma tabela presa falha só aquela Família, não trava o laço. */
-export const HOUSEHOLD_LOCK_TIMEOUT_MS = 30_000;
+export const HOUSEHOLD_LOCK_TIMEOUT_MS = MIGRATION_LOCK_TIMEOUT_MS;
 
 /** Todas as tabelas do esquema da Família em `src/db/schema.ts`, para conferência fechada em `grants` (E2). */
 export const HOUSEHOLD_SCHEMA_TABLES: readonly string[] = Object.values(householdSchema)
@@ -243,8 +243,8 @@ export interface HouseholdMigrationOptions {
   log?: (line: string) => void;
 }
 
-/** Conexão de uma Família com `lock_timeout`: esperar uma trava além do limite falha só aquela Família (55P03). */
-function openHouseholdDb(databaseUrl: string, dbName: string, lockTimeoutMs = HOUSEHOLD_LOCK_TIMEOUT_MS) {
+/** Limita a espera tanto no central quanto em cada Família. A opção por Família não altera o central. */
+function openMigrationDb(databaseUrl: string, dbName: string, lockTimeoutMs = HOUSEHOLD_LOCK_TIMEOUT_MS) {
   return postgres(centralDatabaseUrl(databaseUrl, dbName), {
     max: 1,
     onnotice: () => {},
@@ -263,11 +263,9 @@ export async function migrateAllHouseholds(
   const migrationsFolder = options.migrationsFolder ?? process.env.MIGRATIONS_DIR ?? 'drizzle';
   const centralDb = options.centralDb ?? CENTRAL_DB;
   const version = readSchemaVersion(migrationsFolder);
-  const open = (dbName: string) =>
-    postgres(centralDatabaseUrl(databaseUrl, dbName), { max: 1, onnotice: () => {} });
   const password = URL.canParse(databaseUrl) ? new URL(databaseUrl).password : '';
 
-  const central = open(centralDb);
+  const central = openMigrationDb(databaseUrl, centralDb);
   try {
     return await withCentralAdvisoryLock(central, async (conn) => {
       const [ctx] = await conn.unsafe<{ is_superuser: boolean; role_name: string }[]>(
@@ -285,7 +283,7 @@ export async function migrateAllHouseholds(
           centralDb,
           listHouseholds: () => listHouseholdsFromCentral(conn),
           migrateHousehold: async (household) => {
-            const hhConn = openHouseholdDb(databaseUrl, household.dbName, options.lockTimeoutMs);
+            const hhConn = openMigrationDb(databaseUrl, household.dbName, options.lockTimeoutMs);
             try {
               const [hhCtx] = await hhConn.unsafe<{ db_name: string; is_superuser: boolean }[]>(
                 `SELECT current_database() AS db_name, current_setting('is_superuser') = 'on' AS is_superuser`,
@@ -479,11 +477,9 @@ export async function applyAllHouseholdGrants(
   const log = options.log ?? (() => {});
   const verifyCatalog = options.verifyCatalog ?? true;
   const stepName = options.stepName ?? 'grants';
-  const open = (dbName: string) =>
-    postgres(centralDatabaseUrl(databaseUrl, dbName), { max: 1, onnotice: () => {} });
   const password = URL.canParse(databaseUrl) ? new URL(databaseUrl).password : '';
 
-  const central = open(centralDb);
+  const central = openMigrationDb(databaseUrl, centralDb);
   try {
     return await withCentralAdvisoryLock(central, async (conn) => {
       const [ctx] = await conn.unsafe<{ is_superuser: boolean }[]>(
@@ -497,7 +493,7 @@ export async function applyAllHouseholdGrants(
       for (const household of await listHouseholdsFromCentral(conn)) {
         try {
           assertHouseholdDatabaseName(household.dbName, centralDb);
-          const hhConn = openHouseholdDb(databaseUrl, household.dbName, options.lockTimeoutMs);
+          const hhConn = openMigrationDb(databaseUrl, household.dbName, options.lockTimeoutMs);
           let hasMigrations = false;
           let lastWhen: number | null = null;
           try {

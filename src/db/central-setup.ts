@@ -23,6 +23,9 @@ import {
 } from './central';
 import { sanitizeErrorMessage } from './roles';
 
+/** Limite por espera de trava, inclusive nas consultas que antecedem as migrações. */
+export const MIGRATION_LOCK_TIMEOUT_MS = 5_000;
+
 export const CENTRAL_STEPS = ['prepare', 'migrate', 'grants'] as const;
 export type CentralStep = (typeof CENTRAL_STEPS)[number];
 
@@ -93,7 +96,8 @@ export async function runCentralStep(
   options: CentralStepOptions = {},
 ): Promise<void> {
   const dbName = options.dbName ?? CENTRAL_DB;
-  const open = (url: string) => postgres(url, { max: 1, onnotice: () => {} });
+  const open = (url: string) =>
+    postgres(url, { max: 1, onnotice: () => {}, connection: { lock_timeout: MIGRATION_LOCK_TIMEOUT_MS } });
 
   if (step === 'prepare') {
     const cluster = open(databaseUrl);
