@@ -6,7 +6,7 @@ import { ROLES } from '../db/roles';
 import { errorCode } from '../server/error-code';
 import { runAttempt } from './attempt';
 import { claimSignup, cleanSignup } from './requests';
-import { publishStatus } from './status';
+import { reportStatus } from './status';
 
 async function main() {
   const url = centralDatabaseUrl(process.env.CENTRAL_DATABASE_URL ?? '');
@@ -38,13 +38,7 @@ async function main() {
           cleanupAt = Date.now() + 900_000;
         }
         const full = (await claimSignup(sql)) === 'full' ? 1 : 0;
-        const report = async () => {
-          try {
-            await publishStatus(sql, file, full);
-          } catch (err) {
-            console.error(`[provision] status code=${errorCode(err)}`);
-          }
-        };
+        const report = () => reportStatus(sql, file, full, console.error);
         await runAttempt(sql, { url, report, log: console.error });
         await report();
       } catch (err) {

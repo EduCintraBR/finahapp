@@ -1,5 +1,20 @@
 import { rename, writeFile } from 'node:fs/promises';
 import type postgres from 'postgres';
+import { errorCode } from '../server/error-code';
+
+/** A pasta pode ainda não existir na primeira subida. A próxima chamada tenta gravar de novo. */
+export async function reportStatus(
+  sql: postgres.Sql,
+  file: string,
+  full: number,
+  log: (line: string) => void,
+) {
+  try {
+    await publishStatus(sql, file, full);
+  } catch (err) {
+    log(`[provision] status code=${errorCode(err)}`);
+  }
+}
 
 export async function publishStatus(
   sql: postgres.Sql,
