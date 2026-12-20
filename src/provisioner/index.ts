@@ -1,6 +1,7 @@
 import { setTimeout as wait } from 'node:timers/promises';
 import postgres from 'postgres';
 import { centralDatabaseUrl } from '../db/central-setup';
+import { PROVISION_CENTRAL_LOCK_TIMEOUT_MS } from '../db/provision-household';
 import { ROLES } from '../db/roles';
 import { errorCode } from '../server/error-code';
 import { runAttempt } from './attempt';
@@ -12,7 +13,11 @@ async function main() {
   const file = process.env.PROVISIONER_STATUS_FILE;
   if (!file) throw new Error('Configuração ausente.');
   // Uma conexão segura a trava de sessão e outra atualiza o estado.
-  const sql = postgres(url, { max: 2, onnotice: () => {} });
+  const sql = postgres(url, {
+    max: 2,
+    onnotice: () => {},
+    connection: { lock_timeout: PROVISION_CENTRAL_LOCK_TIMEOUT_MS },
+  });
   let running = true;
   process.once('SIGTERM', () => {
     running = false;

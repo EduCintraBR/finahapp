@@ -2,7 +2,7 @@
  * Cria o banco de uma Família nova (EDU-87, fatia F1-8a): só a biblioteca, sem serviço no Compose e sem job.
  *
  * Roda como `finah_provisioner` (CREATEDB, nunca superusuário), com a mesma trava global do migrate das Famílias
- * no central e o mesmo `lock_timeout`:
+ * no central. O central limita a espera por trava a 5 s. A Família usa o mesmo `lock_timeout` do migrate:
  *
  *   1. valida o nome do banco;
  *   2. `CREATE DATABASE ... TEMPLATE template0` (dono: `finah_provisioner`);
@@ -20,7 +20,7 @@ import { CENTRAL_LOGIN_PASSWORD_MARKER } from '@/server/auth/password';
 import { applySqlMigrations } from './apply-migrations';
 import { normalizeFunctionSignature, verifyDatabaseCatalog } from './catalog-audit';
 import { CENTRAL_DB } from './central';
-import { centralDatabaseUrl } from './central-setup';
+import { centralDatabaseUrl, MIGRATION_LOCK_TIMEOUT_MS } from './central-setup';
 import {
   assertHouseholdDatabaseName,
   buildHouseholdCatalogSpec,
@@ -33,6 +33,9 @@ import { withCentralAdvisoryLock } from './migrate-lock';
 import { applyDatabasePrivileges, quoteIdent, ROLES } from './roles';
 import { readSchemaVersion } from './schema-version';
 import { seedCategories } from './seed-data';
+
+/** Vale tanto para a consulta periódica quanto para a conexão que cria o banco. */
+export const PROVISION_CENTRAL_LOCK_TIMEOUT_MS = MIGRATION_LOCK_TIMEOUT_MS;
 
 export const PROVISION_STEPS = [
   'validate',
@@ -128,7 +131,11 @@ export async function provisionHouseholdDatabase(
   const dbIdent = quoteIdent(dbName);
 
   step = 'connect';
-  const central = postgres(centralDatabaseUrl(databaseUrl, centralDb), { max: 1, onnotice: () => {} });
+  const central = postgres(centralDatabaseUrl(databaseUrl, centralDb), {
+    max: 1,
+    onnotice: () => {},
+    connection: { lock_timeout: PROVISION_CENTRAL_LOCK_TIMEOUT_MS },
+  });
   try {
     return await withCentralAdvisoryLock(central, async (conn) => {
       const [ctx] = await conn.unsafe<{ is_superuser: boolean; role_name: string }[]>(
