@@ -136,5 +136,161 @@ describe('SQL do ensaio da fase 1 no esquema real', () => {
     // O aviso de versão da fase 1 (4h): sobe a versão das sessões no central.
     const bump = await exec('update public.accounts set session_version', ';');
     expect(bump.affectedRows).toBe(2);
+    await central.pg.close();
+    await pg.close();
+  });
+
+  it('SQL do passo 4g no esquema central com as colunas da migração 0004', async () => {
+    const central = await freshCentralDb();
+    // Estrutura mínima acrescida pela migração 0004 (PR A da EDU-104) sobre o esquema da dev atual.
+    await central.pg.exec(`
+      ALTER TABLE public.households
+        ADD COLUMN IF NOT EXISTS provision_failed_at timestamptz,
+        ADD COLUMN IF NOT EXISTS provision_attempts integer NOT NULL DEFAULT 0,
+        ADD COLUMN IF NOT EXISTS provision_last_try_at timestamptz;
+      ALTER TABLE public.invites
+        ADD COLUMN IF NOT EXISTS used_by_account_id uuid REFERENCES public.accounts(id) ON DELETE SET NULL,
+        ADD COLUMN IF NOT EXISTS signup_deleted_at timestamptz;
+      CREATE TABLE IF NOT EXISTS public.provision_retries (
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        household_id uuid NOT NULL REFERENCES public.households(id),
+        requested_by_account_id uuid REFERENCES public.accounts(id) ON DELETE SET NULL,
+        requested_by_admin_id uuid REFERENCES public.admin_users(id),
+        created_at timestamptz NOT NULL DEFAULT clock_timestamp()
+      );
+    `);
+
+    const sub = (sql: string, vars: Record<string, string>) =>
+      Object.entries(vars).reduce((acc, [k, v]) => acc.replaceAll(k, v), sql);
+
+    const hex = 'a1b2c3d4e5f6';
+    const acctSem2fa = (
+      await central.pg.query<{ id: string }>(
+        sub(
+          sqlDoScript('insert into public.accounts (email, name, password_hash, status)', 'returning id;'),
+          {
+            '${HEX_4G}': hex,
+          },
+        ),
+      )
+    ).rows[0]!.id;
+    const invSem2fa = (
+      await central.pg.query<{ id: string }>(
+        sub(
+          sqlDoScript(
+            'insert into public.invites (token_hash, kind, expires_at, used_at, used_by_account_id)',
+            'returning id;',
+          ),
+          { '${HEX_4G}': hex, '${ACCT_4G_SEM2FA}': acctSem2fa },
+        ),
+      )
+    ).rows[0]!.id;
+
+    const acct1 = (
+      await central.pg.query<{ id: string }>(
+        sub(
+          sqlDoScript(
+            'insert into public.accounts (email, name, password_hash, totp_enabled_at, totp_secret, status)',
+            'returning id;',
+          ),
+          { '${HEX_4G}': hex },
+        ),
+      )
+    ).rows[0]!.id;
+    const inv1 = (
+      await central.pg.query<{ id: string }>(
+        sub(
+          sqlDoScript("values (repeat('b', 52)", 'returning id;').replace(
+            /^/,
+            'insert into public.invites (token_hash, kind, expires_at, used_at, used_by_account_id)\n',
+          ),
+          { '${HEX_4G}': hex, '${ACCT_4G}': acct1 },
+        ),
+      )
+    ).rows[0]!.id;
+
+    // Simula a Família criada pelo provisioner para conferir a consulta de ativação do 4g.
+    const hh1 = (
+      await central.pg.query<{ id: string }>(
+        "insert into public.households (db_name, status, schema_version) values ('hh_a1b2c3d4e5f6', 'active', '0013_fase1') returning id",
+      )
+    ).rows[0]!.id;
+    await central.pg.query(
+      `insert into public.memberships (account_id, household_id, role) values ('${acct1}', '${hh1}', 'titular')`,
+    );
+    const ativada = await central.pg.query<Record<string, string>>(
+      sub(sqlDoScript("select h.id || '|' || h.db_name", 'and m.left_at is null;'), { '${ACCT_4G}': acct1 }),
+    );
+    expect(Object.values(ativada.rows[0]!)[0]).toBe(`${hh1}|hh_a1b2c3d4e5f6|active|0013_fase1`);
+
+    // Caso de recusa + repetição via provision_retries + limpeza.
+    const acctBad = (
+      await central.pg.query<{ id: string }>(
+        sub(
+          sqlDoScript("values ('ensaio-4g-bad-", 'returning id;').replace(
+            /^/,
+            'insert into public.accounts (email, name, password_hash, totp_enabled_at, totp_secret, status)\n',
+          ),
+          { '${HEX_4G}': hex },
+        ),
+      )
+    ).rows[0]!.id;
+    const invBad = (
+      await central.pg.query<{ id: string }>(
+        sub(
+          sqlDoScript("values (repeat('c', 52)", 'returning id;').replace(
+            /^/,
+            'insert into public.invites (token_hash, kind, expires_at, used_at, used_by_account_id)\n',
+          ),
+          { '${HEX_4G}': hex, '${ACCT_4G_BAD}': acctBad },
+        ),
+      )
+    ).rows[0]!.id;
+    const hhBad = (
+      await central.pg.query<{ id: string }>(
+        sqlDoScript('insert into public.households (db_name, status, provision_attempts)', 'returning id;'),
+      )
+    ).rows[0]!.id;
+    await central.pg.query(
+      sub(sqlDoScript('insert into public.memberships (account_id, household_id, role)', "titular');"), {
+        '${ACCT_4G_BAD}': acctBad,
+        '${HH_4G_BAD}': hhBad,
+      }),
+    );
+    await central.pg.query(
+      sub(sqlDoScript("update public.households set db_name = '${DB_4G_RETRY}'", ';'), {
+        '${DB_4G_RETRY}': `hh_4gr_${hex}`,
+        '${HH_4G_BAD}': hhBad,
+      }),
+    );
+    await central.pg.query(
+      sub(sqlDoScript('insert into public.provision_retries (household_id, requested_by_account_id)', ';'), {
+        '${HH_4G_BAD}': hhBad,
+        '${ACCT_4G_BAD}': acctBad,
+      }),
+    );
+    const retryRow = await central.pg.query<Record<string, string>>(
+      sub(sqlDoScript("select status || '|' || coalesce(provision_failed_at::text, '')", "'${HH_4G_BAD}'"), {
+        '${HH_4G_BAD}': hhBad,
+      }),
+    );
+    expect(Object.values(retryRow.rows[0]!)[0]).toBe('provisioning|');
+
+    await central.pg.exec(
+      sub(sqlDoScript('delete from public.provision_retries where household_id in', "'${ACCT_4G_BAD}');"), {
+        '${HH_4G}': hh1,
+        '${HH_4G_BAD}': hhBad,
+        '${INV_4G}': inv1,
+        '${INV_4G_SEM2FA}': invSem2fa,
+        '${INV_4G_BAD}': invBad,
+        '${ACCT_4G}': acct1,
+        '${ACCT_4G_SEM2FA}': acctSem2fa,
+        '${ACCT_4G_BAD}': acctBad,
+      }),
+    );
+    expect(
+      (await central.pg.query<{ c: number }>('select count(*)::int as c from public.households')).rows,
+    ).toEqual([{ c: 0 }]);
+    await central.pg.close();
   });
 });

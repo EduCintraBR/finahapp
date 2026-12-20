@@ -5,7 +5,7 @@
 
 **Também se perdem na volta:** os códigos de recuperação do 2FA já gastos depois da publicação voltam a valer. Depois da volta, gere códigos novos para as duas contas.
 
-**Situação: RASCUNHO (`EDU-89`).** O ensaio na CI usa dados inventados (ver "Ensaio na CI") e não substitui o ensaio numa cópia real: este ainda não foi feito. O passo 4g não se aplica enquanto o código publicado não criar Famílias.
+**Situação: RASCUNHO (`EDU-89`).** O ensaio na CI usa dados inventados (ver "Ensaio na CI") e não substitui o ensaio numa cópia real: este ainda não foi feito. O passo 4g cobre a criação de Família pelo serviço `provisioner` com dados fictícios (opção B, consulta ao central pós-2FA).
 
 A fase 1 passa o login das contas para um banco central (`finah_central`). Este documento descreve o ensaio numa cópia isolada de um dump de produção, indicado por quem roda, a ordem da janela de publicação e o plano de volta para a fase 0.
 
@@ -57,7 +57,7 @@ Antes de criar qualquer pasta, volume ou contêiner, o script sai com código `2
 - a pasta temporária já existir, tiver `..` ou ficar dentro de uma pasta de produção ou de código;
 - uma porta colidir com as da produção, ou uma etiqueta de imagem for de produção ou já existir;
 - as pastas `--mid-dir` e `--new-dir` não forem clones limpos do `root` (ver os pré-requisitos);
-- a pasta `docker/backup` for diferente entre `--mid-dir` e `--new-dir`;
+- a pasta `docker/backup` diferir entre `--mid-dir` e `--new-dir` fora da inicialização revisada de `/ops-status/provisioner` em `entrypoint.sh` (opção B);
 - faltar o diário de migrações (`drizzle/meta/_journal.json`) numa das três versões de código;
 - `--dump` faltar, ou o arquivo indicado não existir ou não puder ser lido.
 
@@ -67,37 +67,37 @@ Depois, antes de subir cada etapa, confere o Compose renderizado: projeto, lista
 
 Só `pass`, `FALHA`, contagens e tempos em segundos. Nenhum valor financeiro, nome, e-mail, senha, chave, hash de 64 caracteres ou endereço interno. O dump copiado é apagado logo depois da restauração.
 
-| Código | Significado                                                        |
-| ------ | ------------------------------------------------------------------ |
-| `3`    | `PARCIAL`: todos os passos passaram, menos o 4g, que não se aplica |
-| `2`    | trava: nada foi criado                                             |
-| `1`    | falha num passo                                                    |
+| Código | Significado                                               |
+| ------ | --------------------------------------------------------- |
+| `0`    | `PASS`: todos os passos passaram (incluindo 4g e limpeza) |
+| `2`    | trava: nada foi criado                                    |
+| `1`    | falha num passo                                           |
 
-Enquanto houver passo que não se aplica, o script nunca sai com `0`. Uma falha sai sempre com `1`, qualquer que seja o código do comando que falhou. O código `3` sozinho não aprova nada: a saída inteira tem que ser a esperada. Para conferir, guarde a saída num arquivo e rode `bash scripts/ci-confere-ensaio-fase-1.sh <código> <arquivo>`. Ele espera o que a CI monta: empate na data de criação e máquina sem `nginx`. Na VPS, as linhas `3_empate_sem_titular_recusado` (só existe com empate) e `nginx=igual` podem ser diferentes: confira essas duas à mão.
+Uma falha sai sempre com `1`, qualquer que seja o código do comando que falhou. O código `0` sozinho não aprova nada: a saída inteira tem que ser a esperada (saída `3` / `PARCIAL` do lote 4 não vale mais). Para conferir, guarde a saída num arquivo e rode `bash scripts/ci-confere-ensaio-fase-1.sh <código> <arquivo>`. Ele espera o que a CI monta: empate na data de criação e máquina sem `nginx`. Na VPS, as linhas `3_empate_sem_titular_recusado` (só existe com empate) e `nginx=igual` podem ser diferentes: confira essas duas à mão.
 
 ## Etapas do ensaio
 
-| Passo | O que faz                                                                                                                                                                                                                             | Situação            |
-| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
-| 0     | Travas                                                                                                                                                                                                                                | pronto              |
-| 1     | Fase 0 com a cópia do dump; usuários trocados por dados de teste; login com 2FA; retrato T0 (contagens por tabela e hash dos saldos)                                                                                                  | pronto              |
-| 2     | Publicação 1 como no deploy. Depois, publicação 2 antes da cópia: o `migrate` é **recusado**, `app` e `worker` não são trocados e a volta repõe imagem e Compose sem tocar neles                                                      | pronto              |
-| 3     | Versão do meio: com empate, a cópia sem `--titular` é recusada sem gravar; cópia das contas, `--conferir` igual, segunda rodada sem mudar nada; `migrate` de novo, `schema_version` igual à versão da imagem e `--conferir` outra vez | pronto              |
-| 4a    | Depois da fase 1, a cópia das contas é recusada sem gravar                                                                                                                                                                            | pronto              |
-| 4b/4c | Login pelo banco central; totais iguais a T0; guarda uma sessão da fase 1                                                                                                                                                             | pronto              |
-| 4d    | `app` e `worker` sem credencial privilegiada                                                                                                                                                                                          | pronto              |
-| 4e    | Banco central fora do ar: login e sessão recusados (a prova falha se o login for aceito); ao religar, saúde, worker e geração diária ok                                                                                               | pronto              |
-| 4f    | Conta bloqueada recusada; Família bloqueada recusada também nas telas `/` e `/lancamentos`                                                                                                                                            | pronto              |
-| 4h    | Volta automática `fase 1 → meio` (EDU-81) depois da troca, sem `migrate`; depois app e worker parados, salto nas sessões, cookie da fase 1 recusado, login novo, totais iguais a T0                                                   | pronto              |
-| 4g    | Criação de uma Família de teste. Não se aplica enquanto o código ensaiado não cria Famílias, e o script confere isso (ver abaixo)                                                                                                     | não se aplica ainda |
-| 5     | Backup do banco central e da Família 1 com a imagem da fase 1, cada um na sua pasta e com retrato, sem envio externo; `ensaio.sh` restaura os dois                                                                                    | pronto              |
-| 6     | Volta para a fase 0 pelo plano manual, sem `migrate` (app e worker parados, salto nas sessões, só então religa); sessão da fase 1 recusada; login novo; totais iguais a T0; backup conferido                                          | pronto              |
-| 7     | Reaplica a fase 1 na cópia (login só com código de recuperação, ver abaixo): login, escrita no banco, geração diária, totais iguais, `nginx` igual                                                                                    | pronto              |
-| 8     | Limpeza (roda também quando um passo falha)                                                                                                                                                                                           | pronto              |
+| Passo | O que faz                                                                                                                                                                                                                                             | Situação |
+| ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| 0     | Travas                                                                                                                                                                                                                                                | pronto   |
+| 1     | Fase 0 com a cópia do dump; usuários trocados por dados de teste; login com 2FA; retrato T0 (contagens por tabela e hash dos saldos)                                                                                                                  | pronto   |
+| 2     | Publicação 1 como no deploy. Depois, publicação 2 antes da cópia: o `migrate` é **recusado**, `app` e `worker` não são trocados e a volta repõe imagem e Compose sem tocar neles                                                                      | pronto   |
+| 3     | Versão do meio: com empate, a cópia sem `--titular` é recusada sem gravar; cópia das contas, `--conferir` igual, segunda rodada sem mudar nada; `migrate` de novo, `schema_version` igual à versão da imagem e `--conferir` outra vez                 | pronto   |
+| 4a    | Depois da fase 1, a cópia das contas é recusada sem gravar                                                                                                                                                                                            | pronto   |
+| 4b/4c | Login pelo banco central; totais iguais a T0; guarda uma sessão da fase 1                                                                                                                                                                             | pronto   |
+| 4d    | `app` e `worker` sem credencial privilegiada                                                                                                                                                                                                          | pronto   |
+| 4e    | Banco central fora do ar: login e sessão recusados (a prova falha se o login for aceito); ao religar, saúde, worker e geração diária ok                                                                                                               | pronto   |
+| 4f    | Conta bloqueada recusada; Família bloqueada recusada também nas telas `/` e `/lancamentos`                                                                                                                                                            | pronto   |
+| 4g    | Serviço `provisioner` (consulta ao central pós-2FA, dados fictícios): credenciais/UID `1002:1002`, isolamento de `/ops-status`, ativação, banco fechado (`C3`/`G4`), recusa de `finah_*` e conta sem 2FA, repetição via `provision_retries` e limpeza | pronto   |
+| 4h    | Volta automática `fase 1 → meio` (EDU-81) depois da troca, sem `migrate`; depois app e worker parados, salto nas sessões, cookie da fase 1 recusado, login novo, totais iguais a T0 e backup novo conferido na 1a                                     | pronto   |
+| 5     | Backup do banco central e da Família 1 com a imagem da fase 1, cada um na sua pasta e com retrato, sem envio externo; `ensaio.sh` restaura os dois                                                                                                    | pronto   |
+| 6     | Volta para a fase 0 pelo plano manual, sem `migrate` (app e worker parados, salto nas sessões, só então religa); sessão da fase 1 recusada; login novo; totais iguais a T0; backup conferido                                                          | pronto   |
+| 7     | Reaplica a fase 1 na cópia (login só com código de recuperação, ver abaixo): login, escrita no banco, geração diária, totais iguais, `nginx` igual                                                                                                    | pronto   |
+| 8     | Limpeza (roda também quando um passo falha)                                                                                                                                                                                                           | pronto   |
 
-**Passo 4g.** Antes de construir as imagens, e de novo no passo 4, o script confere que o código de `--new-dir` não cria Famílias: o Compose, com todos os perfis, só pode ter `db`, `migrate`, `backfill`, `app`, `worker`, `backup` e `caddy`, e nada em `src/`, fora dos testes, pode usar `provision-household`. Apareceu algo: o ensaio falha (código `1`). O teste de criação de Família (`EDU-87`) é obrigatório no primeiro PR que ligar a criação por qualquer caminho: serviço, trabalho no worker, comando ou tela. A dispensa vale só para esta publicação.
+**Passo 4g.** Antes de construir as imagens, e de novo no passo 4, o script exige que `--new-dir` tenha o serviço `provisioner` no Compose (sem perfil extra, na lista fechada `db`, `migrate`, `backfill`, `app`, `worker`, `provisioner`, `backup`, `caddy`) e uso real de `provision-household` em `src/`. Na etapa 4g, testa com dados fictícios (nunca da Família 1): credenciais mínimas, UID `1002:1002` distinto do `worker`, escrita isolada em `/ops-status`, ativação por consulta pós-2FA, banco criado fechado para `PUBLIC` e `finah_admin` (`C3`) e sem DDL/`UPDATE audit_log` para `finah_app` (`G4`), recusa de conta sem 2FA e de `db_name` `finah_*`, repetição via `provision_retries` e limpeza completa antes de 4h e do passo 5.
 
-O ensaio que vale para a produção usa em `--mid-dir` e `--new-dir` os mesmos commits que serão publicados. O passo 5 precisa do backup por Família (`EDU-88` e `EDU-92`) em `--new-dir`: sem ele, reprova. A pasta `docker/backup` tem que ser igual em `--mid-dir` e `--new-dir`: a imagem de backup ensaiada é a que a publicação 1 leva.
+O ensaio que vale para a produção usa em `--mid-dir` e `--new-dir` os mesmos commits que serão publicados. O passo 5 precisa do backup por Família (`EDU-88` e `EDU-92`) em `--new-dir`: sem ele, reprova. Cada etapa constrói sua imagem de backup pelo SHA (`backup:mid` e `backup:new`), admitindo entre `--mid-dir` e `--new-dir` apenas a inicialização revisada de `/ops-status/provisioner` em `docker/backup/entrypoint.sh` (opção B, §5.8/W3 + §7.2/A5).
 
 **Retrato T0 e `bot_messages`.** As contagens por tabela e o hash dos totais têm que ser iguais a T0 nos passos 4b, 4h, 6 e 7. Só uma diferença é aceita, escrita por extenso no script: a migração `0013` apaga `public.bot_messages`. Vale só quando a `0013` está no diário do meio e não no da fase 0. Nesse caso a tabela tem que existir em T0 e tem que sumir: se ela ficar, o ensaio reprova. A linha `4b_bot_messages_apagada_pela_0013` mostra quantas linhas ela tinha. Qualquer outra tabela que suma, apareça ou mude de contagem reprova.
 
@@ -111,7 +111,7 @@ O ensaio que vale para a produção usa em `--mid-dir` e `--new-dir` os mesmos c
 
 `scripts/ci-ensaio-fase-0.sh` (workflow `ensaio-fase-0`, nas três versões do Docker Compose) monta um banco com dados inventados e roda este ensaio inteiro em Docker real. A fase 0 e a versão do meio têm o commit fixo no script; a fase 1 é o código do PR. O ponto de partida é o de produção: banco criado pelo código da fase 0 e imagem de backup da fase 0. Quando a publicação 1 tiver o commit final, trocar `MEIO_SHA`: a pasta `docker/backup` dela tem que ser igual à da fase 1, senão o ensaio para na trava.
 
-O job só passa se `scripts/ci-confere-ensaio-fase-1.sh` aceitar a saída: código `3`, uma única linha `RESULTADO` citando só o passo 4g, todas as linhas `pass` esperadas, na ordem, e nenhuma linha de falha, trava ou pendência. Mudou uma linha de resultado no ensaio, mude a lista lá. Quando `FASE0_SHA` passar a um commit que já tem a migração `0013`, a linha `4b_bot_messages_apagada_pela_0013` deixa de sair: tire-a da lista no mesmo commit, senão o job reprova.
+O job só passa se `scripts/ci-confere-ensaio-fase-1.sh` aceitar a saída: código `0`, uma única linha `RESULTADO: PASS`, todas as linhas `pass` esperadas (incluindo `4g_provisioner` e `4h_backup_novo_na_1a`), na ordem, e nenhuma linha de falha, trava, pendência ou `PARCIAL`. Mudou uma linha de resultado no ensaio, mude a lista lá. Quando `FASE0_SHA` passar a um commit que já tem a migração `0013`, a linha `4b_bot_messages_apagada_pela_0013` deixa de sair: tire-a da lista no mesmo commit, senão o job reprova.
 
 ### Limpeza manual
 
