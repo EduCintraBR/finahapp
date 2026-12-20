@@ -54,10 +54,16 @@ describe('Verificação em duas etapas', () => {
 
   it.each([
     ['etapa-expirada', 'Esta etapa venceu por tempo.', '/login', '/convite'],
-    ['cadastro-vencido', 'Este cadastro venceu e foi apagado.', '/convite', '/login'],
+    [
+      'cadastro-vencido',
+      'Este cadastro venceu. Peça um convite novo a quem enviou o link.',
+      '/convite',
+      '/login',
+    ],
   ] as const)('%s substitui o formulário e oferece só a saída correta', (reason, message, href, other) => {
     const html = render(h(VerificationScreen, { reason }));
     expect(html).toContain(message);
+    expect(html).not.toContain('apagado');
     expect(html).toContain(`href="${href}"`);
     expect(html).not.toContain(`href="${other}"`);
     expect(html).not.toMatch(/<form|<input|<img|totp-secret|recovery-codes/);

@@ -64,15 +64,15 @@ function VerificationNotice({ reason }: Notice) {
       </div>
     );
   }
-  const deleted = reason === 'cadastro-vencido';
+  const expiredSignup = reason === 'cadastro-vencido';
   return (
     <div className="mt-4 space-y-4">
       <p role="alert" className="rounded-md border bg-background px-3 py-2.5 text-sm leading-relaxed">
-        {deleted
-          ? 'Este cadastro venceu e foi apagado. Peça um convite novo a quem enviou o link.'
+        {expiredSignup
+          ? 'Este cadastro venceu. Peça um convite novo a quem enviou o link.'
           : 'Esta etapa venceu por tempo. Entre com o seu e-mail e senha para continuar daqui.'}
       </p>
-      {deleted ? (
+      {expiredSignup ? (
         <SetupLink href="/convite">Já tenho um convite novo</SetupLink>
       ) : (
         <Button asChild className="h-auto min-h-11 w-full py-2 whitespace-normal">
@@ -101,7 +101,7 @@ function EnrollmentForm({ prazo, qr, chave, error, pending, onConfirm }: Enrollm
         Além da senha, o Finah pede um código de um aplicativo autenticador. Sem isso, a conta não abre.
       </p>
       <p className="mt-2 text-sm leading-relaxed">
-        Termine até {prazo}. Depois disso o cadastro é apagado e você precisa de um convite novo.
+        Termine até {prazo}. Depois desse prazo, você precisará de um convite novo.
       </p>
       <div className="mt-4 space-y-3">
         <p className="text-sm leading-relaxed">

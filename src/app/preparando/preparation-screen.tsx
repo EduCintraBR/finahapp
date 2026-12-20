@@ -50,7 +50,7 @@ export function PreparationScreen({ state, offline }: { state: Preparation | nul
         )}
         {state?.situacao === 'falhou' && (
           <>
-            <FormError message="Não deu para preparar sua Família agora. O responsável já foi avisado." />
+            <FormError message="Não deu para preparar sua Família agora." />
             <p className="text-sm leading-relaxed text-muted-foreground">
               Sua conta e a verificação em duas etapas estão salvas. Você não precisa de um convite novo.
             </p>
@@ -68,11 +68,10 @@ export function PreparationScreen({ state, offline }: { state: Preparation | nul
               message={
                 state.situacao === 'aguarde'
                   ? waitMessage(state.minutos)
-                  : 'Você atingiu o limite de 3 tentativas por hoje. O responsável já foi avisado. Aguarde o retorno ou tente de novo amanhã.'
+                  : 'Você atingiu o limite de 3 tentativas por hoje. Tente de novo amanhã.'
               }
             />
             <p className="text-sm leading-relaxed text-muted-foreground">
-              {state.situacao === 'aguarde' && 'O responsável já foi avisado. '}
               Sua conta e a verificação em duas etapas continuam salvas. Você não precisa de um convite novo.
             </p>
           </>

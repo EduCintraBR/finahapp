@@ -38,14 +38,15 @@ describe('Preparo da Família', () => {
     const html = render({ situacao: 'aguarde', minutos });
     expect(html).toContain(message);
     expect(html).toContain('role="alert"');
-    expect(html).toContain('O responsável já foi avisado.');
+    expect(html).not.toMatch(/avisado|aguarde o retorno/i);
     expect(html).not.toContain('Tentar de novo');
   });
 
   it('limite diário não oferece nova tentativa', () => {
     const html = render({ situacao: 'limite-do-dia' });
     expect(html).toContain('limite de 3 tentativas por hoje');
-    expect(html).toContain('tente de novo amanhã');
+    expect(html).toContain('Tente de novo amanhã.');
+    expect(html).not.toMatch(/avisado|aguarde o retorno/i);
     expect(html).not.toContain('Tentar de novo');
   });
 
@@ -59,7 +60,8 @@ describe('Preparo da Família', () => {
   it('oferece uma tentativa, bloqueia durante o envio e permite repetir em caso de erro', () => {
     const failure = { situacao: 'falhou', onRetry: vi.fn() } as const;
     const html = render(failure);
-    expect(html).toContain('O responsável já foi avisado.');
+    expect(html).not.toMatch(/avisado|aguarde o retorno/i);
+    expect(html).toContain('Não deu para preparar sua Família agora.');
     expect(html).toContain('Tentar de novo');
     expect(render({ ...failure, retry: 'pending' })).toMatch(/<button[^>]* disabled=[^>]*>Tentando…/);
     const failed = render({ ...failure, retry: 'failed' });
