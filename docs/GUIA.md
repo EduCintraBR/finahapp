@@ -350,7 +350,7 @@ Cópia off-site opcional: coloque um `rclone.conf` em `docker/backup/rclone/` e 
 
 **A cópia off-site sai cifrada** (age) para a chave pública `BACKUP_AGE_RECIPIENT` do `.env`: o Drive só guarda arquivos `.dump.age`, ilegíveis sem a chave privada (`AGE-SECRET-KEY-...`), que fica **só com você** (gerenciador de senhas + cópia offline), nunca na VPS. Com `RCLONE_REMOTE` e a chave pública ausente ou inválida, o backup faz as cópias locais de todos os bancos, não envia nada e termina com erro (a monitoria avisa e o deploy para). Os dumps locais da VPS (`./backups/central/` e `./backups/households/`) ficam sem cifra, para restaurar rápido.
 
-**Restaurar um backup do Drive**: baixe o `.dump.age`, copie-o e a chave privada para `/opt/finah/backups/` na VPS e rode `docker compose exec -e AGE_IDENTITY=/backups/chave.txt backup restore.sh /backups/<arquivo>.dump.age` (restaura num banco novo e compara as contagens). **Apague a chave da VPS em seguida** (`rm /opt/finah/backups/chave.txt`). Para só decifrar na sua máquina: `age -d -i chave.txt -o backup.dump arquivo.dump.age`.
+**Restaurar um backup do Drive**: baixe o `.dump.age` e decifre **no seu computador**, onde está a chave privada: `age -d -i chave.txt -o arquivo.dump arquivo.dump.age`, mantendo o nome original, só sem o `.age` (o `restore.sh` descobre pelo nome com qual banco comparar). A chave nunca vai para a VPS. Copie para `/opt/finah/backups/` na VPS só o `.dump` aberto, com permissão 600, e rode `docker compose exec backup restore.sh /backups/<arquivo>.dump <banco_novo>` (restaura num banco novo e compara as contagens). **Apague o `.dump` aberto nos dois lugares em seguida**, no computador e na VPS (`rm /opt/finah/backups/<arquivo>.dump`): ele não tem cifra. Na VPS, copiar e apagar nessa pasta é como root, porque o backup a deixa com permissão 700.
 
 **Produção (Google Drive):** `RCLONE_REMOTE=gdrive:finah-backups`, com escopo `drive.file` (o backup só enxerga os arquivos que ele mesmo criou, nunca o resto do Drive). O Drive **não apaga** backups antigos sozinho: de vez em quando, limpe a pasta `finah-backups`.
 
@@ -402,16 +402,24 @@ O ensaio da VPS não prova que a cópia do Drive abre com a sua chave. A cada 3 
 
 ### Restaurar
 
-O `restore.sh` nunca toca em nenhum banco em uso (Família ou `finah_central`). Para testar o último backup do central num banco novo: `docker compose exec backup restore.sh latest:finah_central finah_central_restore` (ou `latest:<household_id>` para uma Família específica). O banco que ele cria (e o do ensaio) nasce do `template0` e fechado para `PUBLIC` e `finah_admin`; o nome do destino aceita só letras minúsculas, números e `_`. **Restaurar de verdade** (desastre; o `up -d` do fim roda o `migrate`, que libera o app no banco novo):
+O `restore.sh` nunca toca em nenhum banco em uso (Família ou `finah_central`). Para testar o último backup do central num banco novo: `docker compose exec backup restore.sh latest:finah_central finah_central_restore` (ou `latest:<household_id>` para uma Família específica). O banco que ele cria (e o do ensaio) nasce do `template0` e fechado para `PUBLIC` e `finah_admin`; o nome do destino aceita só letras minúsculas, números e `_`. Ele serve para **testar uma cópia**, não para a troca de um banco em uso. Se já existir um banco com o nome de destino e ele não estiver em uso, o `restore.sh` o apaga e recria sem perguntar: nunca use como destino o nome de um banco guardado.
 
-```bash
-docker compose stop app worker
-docker compose exec backup psql -d postgres -v ON_ERROR_STOP=1 -c 'drop database finah' -c 'create database finah template template0' -c 'revoke all on database finah from public'
-docker compose exec backup pg_restore --no-owner --no-privileges --exit-on-error -d finah /backups/households/<id>/daily/<arquivo>.dump
-docker compose up -d
-```
+**Restaurar de verdade** (desastre) **nunca começa apagando o banco em uso.** O caminho é sempre o mesmo: restaurar o backup num banco **separado**, conferir, só então trocar os nomes e, se a troca falhar, voltar. Nenhum passo apaga o banco anterior: ele fica guardado, fechado, até ordem escrita do CEO.
 
-Em desastre total com o banco central ativo (fase 1), restaure primeiro o `finah_central` com o mesmo padrão (trocando `finah` por `finah_central` e o dump correspondente), depois cada banco de Família, e só então rode `docker compose up -d` para o `migrate` reaplicar papéis e conferências.
+Em servidor, tudo isto só com **ordem escrita do CEO no dia**, executado por quem ele indicar, com os blocos conferidos do roteiro de volta do dado (que ficam fora do repositório). Esses blocos são **de cada versão**: foram feitos e ensaiados para um banco só, e comparam senha e segundo fator, e encerram as sessões, no banco da Família. Com o `finah_central` ativo (fase 1) eles não servem: é preciso um roteiro próprio, revisado e ensaiado antes, e sem ele não há restauração de verdade, salvo decisão escrita do CEO. **Não digite estes passos à mão.** O que o GUIA descreve é o desenho, para saber o que esperar:
+
+1. **Escolher a cópia.** Um `.dump` de `/backups` e o `.retrato` que o acompanha (o retrato nunca sai da VPS, então só essa cópia pode ser conferida contra ele). Antes de qualquer outra coisa, fazer uma cópia protegida desses dois arquivos, fora da limpeza automática: a limpeza conta arquivos e pode apagar justamente a cópia escolhida. Se só restar a cópia do Drive, decifre-a no computador do dono (a chave privada nunca vai para a VPS); ela vem sem `.retrato`, e o CEO decide como conferir antes de seguir.
+2. **Restaurar num banco novo**, com nome que ainda não existe, sem tocar no banco em uso. Antes, conferir que há espaço em disco para o banco novo.
+3. **Conferir antes de trocar:** que a restauração terminou sem erro, que as contagens e os saldos batem com o `.retrato` e que o número de migrações é o esperado. Qualquer diferença para aqui e nada muda no banco em uso.
+4. **Guardar o estado atual.** Fazer um backup do banco em uso e protegê-lo também. É o que existe de mais recente se for preciso voltar.
+5. **Trocar por renomear**, com app, worker e backup parados e sem nenhuma conexão aberta: o banco em uso passa a ter um nome de "guardado" e o restaurado assume o nome de uso, tudo numa única operação. O banco guardado fica fechado para o app. O que foi lançado depois da cópia só existe nele.
+6. **Subir e conferir.** Aplicar as migrações, conferir o resultado e só então subir app e worker. Todas as sessões são encerradas e cada pessoa entra de novo. Senhas e segundo fator trocados depois da cópia **não podem voltar a valer**: a conferência compara os dois bancos e, se diferirem, o app não sobe.
+7. **Se a troca falhar,** voltar: devolver os nomes ao que eram (o banco guardado volta a ser o de uso), levando antes para ele a senha, o segundo fator e as sessões encerradas no banco novo, e subir de novo. A volta não roda migrações. O que foi lançado no banco novo fica só nele, para refazer à mão. Só então se decide o destino do banco que falhou, depois de copiá-lo.
+8. **Limpeza só depois,** por ordem escrita do CEO: apagar um banco guardado é um passo separado, de propósito.
+
+Se o banco em uso se perdeu, os passos 4 a 7 não têm banco para guardar nem para onde voltar: o CEO decide como seguir. Migrar, conferir e encerrar as sessões antes de subir o app continua valendo.
+
+Em desastre total não há banco em uso para comparar nem guardar, e a proteção do passo 6 não existe. Esta troca ainda não foi ensaiada com o `finah_central` e várias Famílias: antes de fazê-la é preciso um roteiro próprio, revisado e ensaiado. Restaure primeiro o `finah_central`, depois cada banco de Família, todos da mesma data. Rode o `migrate`, confira e, **antes de subir app e worker**, encerre todas as sessões. Depois, cada pessoa troca a senha e refaz o segundo fator, porque os do backup podem ser antigos.
 
 ## Estrutura
 
