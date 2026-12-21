@@ -20,4 +20,6 @@ export const ACOES_DISPENSADAS: Record<string, string> = {
     'botão "Sair": não recebe nada e não abre banco de Família nenhuma',
   'src/components/layout/maintenance-screen.tsx#inline1':
     'o mesmo botão "Sair", na tela "Em manutenção": não recebe nada e não abre banco de Família nenhuma',
+  'src/app/verificacao/actions.ts#clearVerificationTicketAction':
+    'não recebe nada nem devolve dado: só lê o central pelo tíquete de verificação (o mesmo de confirmVerificationAction, que tem caso), sem Família, e no máximo apaga esse cookie',
 };
