@@ -1,5 +1,6 @@
+import { NextRequest } from 'next/server';
 import { describe, expect, it } from 'vitest';
-import { isPublicPath } from './auth.config';
+import { authConfig, isPublicPath } from './auth.config';
 
 describe('isPublicPath', () => {
   it('libera o login, o convite e a página de privacidade', () => {
@@ -49,4 +50,46 @@ describe('isPublicPath', () => {
       expect(isPublicPath(path)).toBe(false);
     },
   );
+});
+
+describe.each(['/verificacao', '/preparando', '/api/preparo'])('rota pública %s', (path) => {
+  it('libera somente o caminho exato', () => {
+    expect(isPublicPath(path)).toBe(true);
+    for (const variant of [
+      path + '/',
+      path + '/x',
+      path + '/../ajustes',
+      path + 'x',
+      path + '.rsc',
+      path + ';x',
+      path + '%2Fx',
+      path.toUpperCase(),
+      '/' + path,
+      '/x' + path,
+      '/api' + path,
+      path.replace('p', '%70').replace('v', '%76'),
+    ]) {
+      expect(isPublicPath(variant), variant).toBe(false);
+    }
+  });
+});
+
+describe.each(['finah-verify', 'finah-prepare'])('sem sessão, com %s', (name) => {
+  function authorize(path: string) {
+    const request = new NextRequest('https://example.test' + path, {
+      headers: { cookie: name + '=ficticio' },
+    });
+    return authConfig.callbacks.authorized({ auth: null, request });
+  }
+
+  it.each(['/', '/ajustes', '/lancamentos'])('nega a página %s', (path) => {
+    expect(authorize(path)).toBe(false);
+  });
+
+  it.each(['/api/entries', '/api/preparo/x'])('nega a API %s', async (path) => {
+    const response = authorize(path);
+    if (!(response instanceof Response)) throw new Error('Esperava uma resposta HTTP');
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({ ok: false, error: 'Não autenticado.' });
+  });
 });

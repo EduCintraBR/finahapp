@@ -61,6 +61,35 @@ test('sem tíquete, não antecipa o preparo nem abre o aplicativo', async ({ pag
   await expect(page).toHaveURL('/login');
 });
 
+// Envia o tíquete de teste explicitamente, mesmo fora do caminho do cookie.
+// Assim a prova não depende só da filtragem feita pelo navegador.
+async function expectPrivateRoutesDenied(page: Page, name: 'finah-verify' | 'finah-prepare') {
+  const ticket = (await page.context().cookies()).find((cookie) => cookie.name === name);
+  if (!ticket?.value) throw new Error('Faltou o tíquete de teste');
+  const options = { headers: { Cookie: name + '=' + ticket.value }, maxRedirects: 0 };
+  for (const path of ['/', '/ajustes']) {
+    const res = await page.request.get(path, options);
+    expect(res.status()).toBe(307);
+    const target = new URL(res.headers().location!, e2eEnv.baseURL);
+    expect(target.pathname).toBe('/login');
+    expect(target.searchParams.get('callbackUrl')).toBe(path);
+  }
+  for (const path of ['/api/entries', '/api/preparo/x']) {
+    const res = await page.request.get(path, options);
+    expect(res.status()).toBe(401);
+    expect(await res.json()).toEqual({ ok: false, error: 'Não autenticado.' });
+  }
+}
+
+test('C19: nenhum dos dois tíquetes abre páginas ou APIs privadas', async ({ page }) => {
+  await signup(page, 'privadas');
+  await expectPrivateRoutesDenied(page, 'finah-verify');
+  await confirm(page);
+  await proceed(page);
+  await expect(page.getByText('Preparando sua Família')).toBeVisible();
+  await expectPrivateRoutesDenied(page, 'finah-prepare');
+});
+
 test('mesma chave ao recarregar, erro com foco e dez códigos até a confirmação de guarda', async ({
   page,
 }) => {
@@ -227,8 +256,60 @@ test('sem rede no Continuar, reconecta no preparo sem mostrar falha de criação
   await expect(page.getByText('Preparando sua Família')).toBeVisible();
 });
 
+async function expectNewHome(page: Page) {
+  await expect(page).toHaveURL('/');
+  await expect(page.getByRole('heading', { name: 'Início', exact: true })).toBeVisible();
+  await expect(page.getByText('Conta principal não configurada')).toHaveCount(0);
+  await expect(page.getByText('Saldo atual, Conta principal')).toBeVisible();
+  await expect(page.getByTestId('balance-main')).toHaveText(/^R\$\s0,00$/);
+}
+
+async function sessionVersion(id: string) {
+  const [row] = await db
+    .select({ version: accounts.sessionVersion })
+    .from(accounts)
+    .where(eq(accounts.id, id));
+  return row!.version;
+}
+
+// Libera os dois POSTs juntos, sem simular respostas nem escolher a aba vencedora.
+async function simultaneousExchange(page: Page, other: Page, id: string) {
+  const before = await sessionVersion(id);
+  let release!: () => void;
+  const both = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const requests = new Set<Page>();
+  const tabs = [page, other];
+  for (const tab of tabs) {
+    await tab.route('**/api/preparo', async (route) => {
+      if (route.request().method() === 'POST') {
+        requests.add(tab);
+        if (requests.size === 2) release();
+        await both;
+      }
+      await route.continue();
+    });
+  }
+  return async () => {
+    try {
+      const responses = await Promise.all(
+        tabs.map((tab) =>
+          tab.waitForResponse((r) => r.url().endsWith('/api/preparo') && r.request().method() === 'POST'),
+        ),
+      );
+      expect(responses.map((r) => r.status()).sort()).toEqual([200, 401]);
+      for (const res of responses) expect(res.request().postDataJSON()).toEqual({ acao: 'entrar' });
+      await Promise.all(tabs.map(expectNewHome));
+      expect(await sessionVersion(id)).toBe(before + 1);
+    } finally {
+      release();
+    }
+  };
+}
+
 // Banco descartável e exclusivo deste teste. A criação pelo provisioner é testada em separado.
-for (const when of ['antes', 'depois'] as const) {
+for (const when of ['antes', 'depois', 'em duas abas'] as const) {
   test('abre o Início uma vez se a Família ficar pronta ' + when + ' de continuar', async ({ page }) => {
     const user = await signup(page, 'pronta-' + when);
     await confirm(page);
@@ -237,11 +318,17 @@ for (const when of ['antes', 'depois'] as const) {
       if (request.url().endsWith('/api/preparo') && request.method() === 'POST')
         posts.push(request.postDataJSON().acao);
     });
-    if (when === 'depois') {
+    if (when !== 'antes') {
       await proceed(page);
       await expect(page.getByText('Preparando sua Família')).toBeVisible();
     }
 
+    const other = when === 'em duas abas' ? await page.context().newPage() : null;
+    if (other) {
+      await other.goto('/preparando');
+      await expect(other.getByText('Preparando sua Família')).toBeVisible();
+    }
+    const checkExchange = other && (await simultaneousExchange(page, other, user.id));
     const name = 'finah_e2e_' + randomUUID().replaceAll('-', '');
     const admin = postgres(e2eEnv.adminUrl, { max: 1 });
     try {
@@ -272,8 +359,11 @@ for (const when of ['antes', 'depois'] as const) {
           .insert(memberships)
           .values({ accountId: user.id, householdId: household!.id, role: 'titular' });
         if (when === 'antes') await proceed(page);
-        await expect(page.getByRole('heading', { name: 'Início', exact: true })).toBeVisible();
-        expect(posts).toEqual(when === 'antes' ? ['entrar'] : ['entrar', 'entrar']);
+        if (checkExchange) await checkExchange();
+        else {
+          await expectNewHome(page);
+          expect(posts).toEqual(when === 'antes' ? ['entrar'] : ['entrar', 'entrar']);
+        }
         await page.goto('/preparando');
         await expect(page).toHaveURL('/');
       } finally {
@@ -282,6 +372,7 @@ for (const when of ['antes', 'depois'] as const) {
         await admin`DROP DATABASE ${admin(name)} WITH (FORCE)`;
       }
     } finally {
+      await other?.close();
       await admin.end();
     }
   });
