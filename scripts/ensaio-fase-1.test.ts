@@ -212,6 +212,9 @@ if (cmd === 'ps') {
     out(st.logs.join('\\n'));
   } else if (sub === 'down') {
     fs.appendFileSync(path.join(dir, 'calls.log'), 'DOWN\\n');
+  } else if (sub === 'run' && args.includes('migrate') && args.includes('node') && args.some((a) => a.includes('.when'))) {
+    // \`when\` da última migração: com f1Ahead a imagem da fase 1 tem migração mais nova que a do meio
+    out(cfg.badWhen ? '' : codigo === 'f1' && cfg.f1Ahead ? '1766300000000' : '1766200000000');
   } else if (sub === 'run' && args.includes('migrate') && args.includes('node')) {
     out(cfg.badImageVersion ? '' : versao);
   } else if (sub === 'run' && args.includes('migrate')) {
@@ -228,7 +231,11 @@ if (cmd === 'ps') {
       if (cfg.migrateAgainFails) die('migrate falhou');
       if (cfg.migrateAgainLeaks) out('a'.repeat(64));
       st.migratedAgain = true;
-      if (!cfg.schemaStaysNull) st.central.schema = cfg.schemaStale ? '0001_antiga' : versao;
+      if (cfg.f1Ahead) {
+        // o passo 2 já levou o banco da Família à fase 1: o grants do meio não rebaixa e deixa nula
+        if (!cfg.semLinhaGrants) out('[households] grants manteve schema_version household=' + HH + ': banco à frente de ' + versao + '.');
+        if (cfg.aheadSchemaSet) st.central.schema = versao;
+      } else if (!cfg.schemaStaysNull) st.central.schema = cfg.schemaStale ? '0001_antiga' : versao;
     }
   } else if (sub === 'run') {
     const conferir = args.includes('--conferir');
@@ -401,6 +408,7 @@ if (cmd === 'ps') {
         st.central.accounts = cfg.p4gLeftoverAcc ? 3 : 2;
       }
       else if (sql.includes('where datname in')) out(cfg.p4gLeftoverDb ? '1' : '0');
+      else if (sql.includes('schema_version is null')) out(st.central.schema == null ? '1' : '0');
       else if (sql.includes('schema_version =')) out(st.central.schema === sql.match(/schema_version = '([^']*)'/)[1] ? '1' : '0');
       else if (sql.trim() === 'select count(*) from public.households') out(String(st.p4g.households));
       else if (sql.includes('select id from public.households')) out(cfg.noHousehold ? '' : HH);
@@ -1404,6 +1412,36 @@ describe('fluxo completo', () => {
     });
     expect(r.out).toContain('passo 6: sessão da fase 1 continuou valendo após a volta');
     expect(r.out).toContain('4h_volta_automatica_para_edu81: pass');
+    expect(r.code).toBe(1);
+  });
+
+  it('com a imagem da fase 1 à frente da do meio, o passo 3 aceita schema_version nula e o passo 4 exige a da fase 1', () => {
+    const r = run({ cfg: { f1Ahead: true } });
+    expect(r.out).toContain(
+      'passo 3 (copia das contas): pass (conferir=IGUAL contas=2 schema_version=nula_banco_a_frente)',
+    );
+    expect(r.out).toContain('passo 7 (reaplica a fase 1): pass');
+    expect(r.code).toBe(0);
+  });
+
+  it.each([
+    [
+      { f1Ahead: true, semLinhaGrants: true },
+      'passo 3: banco à frente da imagem do meio, mas o grants não manteve schema_version',
+    ],
+    [
+      { f1Ahead: true, aheadSchemaSet: true },
+      'passo 3: banco à frente da imagem do meio, mas schema_version da Família 1 não ficou nula',
+    ],
+    [
+      { f1Ahead: true, f1SchemaStale: true },
+      'passo 4: schema_version da Família 1 diferente da versão da imagem',
+    ],
+    [{ badWhen: true }, 'passo 3: não consegui ler a versão da imagem'],
+  ])('banco à frente: reprova %o', (cfg, motivo) => {
+    const r = run({ cfg });
+    expect(r.out).toContain(motivo);
+    expect(r.out).toContain('RESULTADO: FAIL');
     expect(r.code).toBe(1);
   });
 

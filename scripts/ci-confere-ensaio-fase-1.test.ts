@@ -68,6 +68,12 @@ describe('ci-confere-ensaio-fase-1.sh', () => {
     expect(r.code).toBe(0);
   });
 
+  it('aceita o passo 3 com o banco à frente da imagem do meio (schema_version nula)', () => {
+    const r = conferir(trocar('schema_version=da_imagem)', 'schema_version=nula_banco_a_frente)'));
+    expect(r.out).toContain('confere-ensaio: pass (21 linhas conferidas');
+    expect(r.code).toBe(0);
+  });
+
   it.each(['1', '2', '3', ''])('recusa a saída certa com código "%s" (PARCIAL legado não vale)', (code) => {
     const r = conferir(CERTA, code);
     expect(r.out).toContain(`código de saída ${code} (esperado 0)`);
@@ -113,6 +119,13 @@ describe('ci-confere-ensaio-fase-1.sh', () => {
     ['nenhum saldo conferido', 'saldos_familia=5', 'saldos_familia=0', 'linha pass nº 16 não é a esperada'],
     ['tabela apagada sem a contagem', ' (linhas_antes=0)', '', 'linha pass nº 8 não é a esperada'],
     ['texto a mais no fim', 'schema_version=da_imagem)', 'schema_version=da_imagem) x', 'linha pass nº 5'],
+    ['schema_version de outro jeito', 'schema_version=da_imagem)', 'schema_version=nula)', 'linha pass nº 5'],
+    [
+      'banco à frente com texto a mais',
+      'schema_version=da_imagem)',
+      'schema_version=nula_banco_a_frente) x',
+      'linha pass nº 5',
+    ],
   ])('recusa: %s', (_, de, para, motivo) => {
     const r = conferir(trocar(de, para));
     expect(r.out).toContain(motivo);
