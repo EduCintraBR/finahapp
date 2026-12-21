@@ -1,11 +1,11 @@
 # Finah — stack completa. Uso:
 #   cp .env.example .env   (preencha)
-#   docker compose up -d --build                  # app, db, worker, backup (+ migrate one-shot)
+#   docker compose up -d --build                  # app, db, worker, provisioner, backup (+ migrate one-shot)
 #   docker compose --profile vps up -d --build    # + caddy com HTTPS (VPS com domínio)
 #   seed (só dev, fica fora da imagem): bash scripts/seed-dev.sh <projeto>   (ver docs/GUIA.md)
 name: finah
 
-# Rotação dos logs de TODOS os serviços (db, migrate, app, worker, backup, caddy): sem isso o json-file do Docker
+# Rotação dos logs de TODOS os serviços (db, migrate, app, worker, provisioner, backup, caddy): sem isso o json-file do Docker
 # cresce sem limite e pode encher o disco. Até 5 arquivos de 10 MB por container (~50 MB).
 x-logging: &logging
   driver: json-file
@@ -163,6 +163,7 @@ services:
       WORKER_JOBS_STATUS_FILE: /ops-status/worker/worker-jobs.json
       BACKUP_STATUS_FILE: /ops-status/backup/backup-status.json
       DRILL_STATUS_FILE: /ops-status/backup/restore-drill.json
+      PROVISIONER_STATUS_FILE: /ops-status/provisioner/provisioner-status.json
       TZ: America/Sao_Paulo
     volumes:
       # `nocopy`: só o worker copia /ops-status da imagem para o volume vazio. Se app e worker copiassem juntos, um
@@ -203,6 +204,20 @@ services:
       timeout: 10s
       start_period: 90s
       retries: 3
+
+  # Criação de Família (EDU-87): consulta o central depois do 2FA e cria/ativa a Família como finah_provisioner.
+  # Usuário próprio 1002:1002 (app e worker usam 1001): só grava em /ops-status/provisioner, pasta que o backup prepara.
+  # Ambiente enxuto: só a URL do central como finah_provisioner (nunca POSTGRES_PASSWORD, finah_app nem AUTH_SECRET).
+  provisioner:
+    <<: *app
+    command: [node, dist/provisioner.mjs]
+    user: '1002:1002'
+    environment:
+      CENTRAL_DATABASE_URL: postgres://finah_provisioner:${FINAH_PROVISIONER_DB_PASSWORD:?}@db:5432/finah_central
+      PROVISIONER_STATUS_FILE: /ops-status/provisioner/provisioner-status.json
+      TZ: America/Sao_Paulo
+    volumes:
+      - ops_status:/ops-status:nocopy
 
   backup:
     build: docker/backup
