@@ -18,7 +18,7 @@ import {
   templatePeople,
 } from './pessoas-seed';
 
-const { eduardo, viviane } = e2eEnv.users;
+const { rodrigo, tatiane } = e2eEnv.users;
 const LEFT = `${LEFT_NAME} (saiu da Família)`;
 
 let before: Date | null;
@@ -53,16 +53,16 @@ async function expectCouple(page: Page) {
   await page.goto('/lancamentos/novo');
   await expect(page.getByLabel('De quem é').locator('option')).toHaveText([
     'Casal',
-    eduardo.name,
-    viviane.name,
+    rodrigo.name,
+    tatiane.name,
   ]);
   await page.goto('/lancamentos');
   const filters = await openDialog(page, 'Mais filtros');
   expect(await optionsOf(filters.getByRole('region', { name: 'De quem é' }))).toEqual([
     'De qualquer um',
     'Do casal',
-    `De ${eduardo.name}`,
-    `De ${viviane.name}`,
+    `De ${rodrigo.name}`,
+    `De ${tatiane.name}`,
   ]);
   await expect(filters.getByRole('region', { name: 'Quem lançou' })).toBeVisible();
 }
@@ -91,7 +91,7 @@ async function expectSolo(page: Page) {
 
 test('de 2 para 1 e de volta para 2: "Casal" e os campos de pessoa somem e voltam', async ({ page }) => {
   await setSecondPerson(new Date());
-  await login(page, eduardo);
+  await login(page, rodrigo);
   await expectCouple(page);
   // quem ainda não confirmou a entrada não conta como pessoa
   await setSecondPerson(null);
@@ -107,7 +107,7 @@ test.describe('com alguém que saiu da Família', () => {
     await removeLeftPerson();
     left = await createLeftPerson();
     await setSecondPerson(null);
-    await login(page, eduardo);
+    await login(page, rodrigo);
   });
 
   test.afterEach(async () => {
