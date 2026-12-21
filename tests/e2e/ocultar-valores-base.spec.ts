@@ -113,9 +113,23 @@ test('atalho V: alterna fora de campo; dentro de campo é texto; com painel aber
 
   await page.goto('/lancamentos');
   await ready(page);
-  await page.keyboard.press('/');
+  // O "/" só vale com o listener ligado e o campo já à vista: o React pode revelar o conteúdo transmitido depois do
+  // load (até ~300 ms, num `div hidden`), e o atalho não foca um campo oculto nem tenta de novo quando ele já existe.
   const search = page.getByRole('searchbox', { name: 'Buscar descrição' });
-  await expect(search).toBeFocused();
+  await expect(search).toBeVisible();
+  await page.keyboard.press('/');
+  // se o foco não vier, a mensagem mostra onde ele ficou e o estado da página logo após a tecla
+  const after = await page.evaluate(() => {
+    const el = document.activeElement;
+    return {
+      active: el
+        ? `${el.tagName.toLowerCase()}${el.getAttribute('name') ? `[name=${el.getAttribute('name')}]` : ''}`
+        : null,
+      dataset: { ...document.documentElement.dataset },
+      hiddenSearch: document.querySelector('[hidden] input[type="search"]') !== null,
+    };
+  });
+  await expect(search, `foco após "/": ${JSON.stringify(after)}`).toBeFocused();
   await page.keyboard.type('v');
   await expect(search).toHaveValue('v');
   await expect(show(page)).toBeVisible();
