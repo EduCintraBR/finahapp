@@ -29,7 +29,9 @@ const code = (page: Page) => page.getByLabel('Código de 6 dígitos', { exact: t
 const codes = (page: Page) => page.getByTestId('recovery-codes').locator('li');
 
 async function signup(page: Page, name: string) {
-  const email = 'verificacao-' + name + '@e2e.test';
+  // Com --repeat-each, cada repetição cria a própria conta no mesmo banco.
+  const repeat = test.info().repeatEachIndex;
+  const email = 'verificacao-' + name + (repeat ? '-' + repeat : '') + '@e2e.test';
   const { token, tokenHash } = newInviteToken();
   await db.insert(invites).values({ tokenHash, kind: 'titular', expiresAt: new Date(Date.now() + 3600000) });
   await page.goto('/convite#' + token);
