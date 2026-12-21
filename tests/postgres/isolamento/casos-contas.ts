@@ -419,12 +419,22 @@ const PRIMEIROS_PASSOS: CasoAcao[] = [
 
 // ─────────── tour guiado (EDU-162) ───────────
 
+/** O seed nasce com o tour visto (EDU-162): sem zerar, a ação não teria o que gravar. Só a pessoa da sessão em A. */
+async function tourPendenteEmA({ A, comoSuper }: Mundo): Promise<void> {
+  const n = await comoSuper('A', async (sql) => {
+    const r = await sql`UPDATE users SET tour_visto_em = NULL WHERE id = ${A.ids.pessoa}`;
+    return r.count;
+  });
+  if (n !== 1) throw new Error('preparo do tour não achou a pessoa da sessão em A');
+}
+
 const TOUR: CasoAcao[] = [
   {
     acao: inicio('markTourSeenAction'),
     formulario: () => formularioCom({}),
     argumentos: () => [],
     semId: 'marca só a linha da pessoa da sessão (ctx.userId), sem nada do navegador',
+    preparo: tourPendenteEmA,
     muda: ['users'],
   },
 ];
