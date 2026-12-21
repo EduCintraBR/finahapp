@@ -26,7 +26,7 @@ if [ -n "${BACKUP_STATUS_FILE:-}" ]; then
 fi
 
 # O cron não herda o ambiente do container: salva as variáveis que o backup usa (0600 pelo umask).
-env | grep -E '^(PG|BACKUP_|RCLONE_|TZ=)' | sed "s/'/'\\\\''/g; s/=\(.*\)/='\1'/; s/^/export /" > /etc/backup.env
+env | grep -E '^(PG|BACKUP_|RCLONE_|REMOTE_RETENTION_|TZ=)' | sed "s/'/'\\\\''/g; s/=\(.*\)/='\1'/; s/^/export /" > /etc/backup.env
 
 {
   echo "${BACKUP_CRON:-0 3 * * *} . /etc/backup.env && /usr/local/bin/backup.sh > /proc/1/fd/1 2>&1"
