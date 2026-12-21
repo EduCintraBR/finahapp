@@ -14,7 +14,7 @@ import { today } from '../../src/domain/dates';
 import { hashPassword } from '../../src/server/auth/password';
 import { hashRecoveryCode } from '../../src/server/auth/recovery-codes';
 import { deriveKey, deriveRecoveryKey, seal } from '../../src/server/auth/secret-box';
-import { e2eEnv } from './env';
+import { E2E_SCHEMA_VERSION, e2eEnv } from './env';
 import { E2E_TOTP_SECRET, RECOVERY_POOL } from './login';
 
 const DB_NAME = 'finah_e2e_nova';
@@ -81,7 +81,10 @@ export async function createNewHousehold() {
     return person!.id;
   });
   await withCentral(async (db) => {
-    await db.insert(households).values({ id: HOUSEHOLD_ID, dbName: DB_NAME, status: 'active' });
+    // Versão da imagem: nula ou diferente abre "Em manutenção" (EDU-128), não o primeiro acesso
+    await db
+      .insert(households)
+      .values({ id: HOUSEHOLD_ID, dbName: DB_NAME, status: 'active', schemaVersion: E2E_SCHEMA_VERSION });
     await db.insert(accounts).values({
       id: personId,
       email: newPerson.email,
