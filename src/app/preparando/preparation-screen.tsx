@@ -6,7 +6,7 @@ import { AuthFrame } from '@/components/auth/auth-frame';
 import { SetupSignOut } from '@/components/auth/setup-controls';
 import { FormError } from '@/components/forms/fields';
 import { ActionButton } from './action-button';
-import type { ActionStatus } from './messages';
+import { type ActionStatus, REPLACED } from './messages';
 import styles from './preparation-screen.module.css';
 
 // A situação vem pronta. O relógio do aparelho não decide prazos nem libera tentativas.
@@ -14,7 +14,13 @@ type Preparation =
   | { situacao: 'preparando' | 'demorando' | 'limite-do-dia' | 'pronta' }
   | { situacao: 'aguarde'; minutos?: number }
   | { situacao: 'falhou'; onRetry: () => void; retry?: ActionStatus }
-  | { situacao: 'codigos-pendentes'; onGenerate?: () => void; generate?: ActionStatus };
+  | {
+      situacao: 'codigos-pendentes';
+      onGenerate?: () => void;
+      generate?: ActionStatus;
+      // Os códigos que estavam na tela foram trocados em outra aba.
+      replaced?: boolean;
+    };
 
 function waitMessage(minutes?: number) {
   if (minutes === undefined) return 'Aguarde 10 minutos para tentar de novo.';
@@ -104,6 +110,7 @@ export function PreparationScreen({
             <p className="rounded-md border bg-background px-3 py-2.5 text-meta leading-relaxed">
               Os códigos antigos deixam de valer. Se você guardou algum, pode apagar.
             </p>
+            {state.replaced && <FormError message={REPLACED} />}
             <ActionButton
               action="novos-codigos"
               status={state.generate}

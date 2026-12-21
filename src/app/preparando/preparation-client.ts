@@ -4,8 +4,7 @@ import type { Preparation as ResponseState } from '@/server/auth/preparation';
 export type Preparation =
   | { situacao: Exclude<ResponseState['situacao'], 'aguarde' | 'falhou' | 'codigos-pendentes'> }
   | { situacao: 'falhou' }
-  | { situacao: 'codigos-pendentes' }
-  | Extract<ResponseState, { situacao: 'aguarde' }>;
+  | Extract<ResponseState, { situacao: 'aguarde' | 'codigos-pendentes' }>;
 
 export type Action = 'entrar' | 'tentar' | 'guardei' | 'novos-codigos';
 
@@ -35,6 +34,10 @@ function isCodes(value: unknown): value is string[] {
   );
 }
 
+export function isCodeSet(value: unknown): value is string {
+  return typeof value === 'string' && /^[A-Za-z0-9_-]{22}$/.test(value);
+}
+
 function parse(value: unknown): Answer | 'unknown' {
   if (!value || typeof value !== 'object' || !('situacao' in value)) return 'unknown';
   const { situacao } = value;
@@ -47,8 +50,11 @@ function parse(value: unknown): Answer | 'unknown' {
     case 'falhou':
       return { situacao };
     case 'codigos-pendentes': {
-      if (!('codigos' in value)) return { situacao };
-      return isCodes(value.codigos) ? { situacao, codigos: value.codigos } : 'unknown';
+      // A marca do conjunto vai de volta no "Guardei": sem ela, a resposta não serve.
+      const conjunto = 'conjunto' in value ? value.conjunto : null;
+      if (!isCodeSet(conjunto)) return 'unknown';
+      if (!('codigos' in value)) return { situacao, conjunto };
+      return isCodes(value.codigos) ? { situacao, conjunto, codigos: value.codigos } : 'unknown';
     }
     case 'aguarde': {
       const minutos = 'minutos' in value ? value.minutos : null;
@@ -65,7 +71,8 @@ export function isLimited(result: unknown): result is Limited {
   return typeof result === 'object' && result !== null && 'limitado' in result;
 }
 
-export async function requestPreparation(acao?: Action): Promise<Result> {
+/** `conjunto` só vai no "Guardei": a marca do conjunto de códigos que a tela mostrou. */
+export async function requestPreparation(acao?: Action, conjunto?: string): Promise<Result> {
   try {
     const response = await fetch('/api/preparo', {
       cache: 'no-store',
@@ -74,7 +81,7 @@ export async function requestPreparation(acao?: Action): Promise<Result> {
       ...(acao && {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ acao }),
+        body: JSON.stringify(acao === 'guardei' ? { acao, conjunto } : { acao }),
       }),
     });
     if (response.status === 401) return 'unauthorized';

@@ -5,6 +5,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+// Dado fictício no formato do servidor: 22 caracteres [A-Za-z0-9_-].
+const CONJUNTO = 'conjuntoFicticio_A-123';
+
 describe('Consulta e troca por sessão', () => {
   it.each(['preparando', 'demorando', 'falhou', 'pronta', 'limite-do-dia'] as const)(
     'consulta %s sem gravar',
@@ -20,24 +23,26 @@ describe('Consulta e troca por sessão', () => {
     },
   );
 
-  it.each(['entrar', 'tentar', 'guardei', 'novos-codigos'] as const)(
-    'envia só a ação %s no POST',
-    async (acao) => {
-      const fetch = vi.fn().mockResolvedValue(Response.json({ situacao: 'preparando' }));
-      vi.stubGlobal('fetch', fetch);
-      await requestPreparation(acao);
-      expect(fetch).toHaveBeenCalledWith(
-        '/api/preparo',
-        expect.objectContaining({
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ acao }),
-          cache: 'no-store',
-          mode: 'same-origin',
-        }),
-      );
-    },
-  );
+  it.each([
+    ['entrar', { acao: 'entrar' }],
+    ['tentar', { acao: 'tentar' }],
+    ['novos-codigos', { acao: 'novos-codigos' }],
+    ['guardei', { acao: 'guardei', conjunto: CONJUNTO }],
+  ] as const)('no POST de %s, só o Guardei leva a marca do conjunto', async (acao, body) => {
+    const fetch = vi.fn().mockResolvedValue(Response.json({ situacao: 'preparando' }));
+    vi.stubGlobal('fetch', fetch);
+    await requestPreparation(acao, CONJUNTO);
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/preparo',
+      expect.objectContaining({
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        cache: 'no-store',
+        mode: 'same-origin',
+      }),
+    );
+  });
 
   it('trata 401 sem tentar ler o corpo', async () => {
     const response = new Response(null, { status: 401 });
@@ -84,17 +89,30 @@ describe('Consulta e troca por sessão', () => {
 describe('Códigos pendentes', () => {
   const codigos = Array.from({ length: 10 }, (_, i) => `abcd-efg${i}`);
 
-  it('aceita o estado sem códigos e com os dez códigos novos', async () => {
+  it('aceita o estado sem códigos e com os dez códigos novos, sempre com a marca do conjunto', async () => {
+    const conjunto = CONJUNTO;
     vi.stubGlobal(
       'fetch',
       vi
         .fn()
-        .mockResolvedValueOnce(Response.json({ situacao: 'codigos-pendentes' }))
-        .mockResolvedValueOnce(Response.json({ situacao: 'codigos-pendentes', codigos })),
+        .mockResolvedValueOnce(Response.json({ situacao: 'codigos-pendentes', conjunto }))
+        .mockResolvedValueOnce(Response.json({ situacao: 'codigos-pendentes', conjunto, codigos })),
     );
-    expect(await requestPreparation()).toEqual({ situacao: 'codigos-pendentes' });
-    expect(await requestPreparation('novos-codigos')).toEqual({ situacao: 'codigos-pendentes', codigos });
+    expect(await requestPreparation()).toEqual({ situacao: 'codigos-pendentes', conjunto });
+    expect(await requestPreparation('novos-codigos')).toEqual({
+      situacao: 'codigos-pendentes',
+      conjunto,
+      codigos,
+    });
   });
+
+  it.each([undefined, '', 'curto', 'conjunto com espaço  1', `${CONJUNTO}x`, 22])(
+    'recusa marca de conjunto fora do formato (%j)',
+    async (conjunto) => {
+      vi.stubGlobal('fetch', async () => Response.json({ situacao: 'codigos-pendentes', conjunto, codigos }));
+      expect(await requestPreparation('novos-codigos')).toBe('unknown');
+    },
+  );
 
   it.each([
     [codigos.slice(1)],
@@ -103,7 +121,9 @@ describe('Códigos pendentes', () => {
     [[...codigos.slice(1), '']],
     ['abcd'],
   ])('recusa códigos fora do formato (%#)', async (value) => {
-    vi.stubGlobal('fetch', async () => Response.json({ situacao: 'codigos-pendentes', codigos: value }));
+    vi.stubGlobal('fetch', async () =>
+      Response.json({ situacao: 'codigos-pendentes', conjunto: CONJUNTO, codigos: value }),
+    );
     expect(await requestPreparation('novos-codigos')).toBe('unknown');
   });
 });

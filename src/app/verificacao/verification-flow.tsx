@@ -3,6 +3,7 @@
 import { startTransition, useActionState, useEffect, useRef, useState } from 'react';
 import { AuthFrame } from '@/components/auth/auth-frame';
 import type { ActionStatus } from '../preparando/messages';
+import { PreparationFlow } from '../preparando/preparation-flow';
 import { isLimited, requestPreparation } from '../preparando/preparation-client';
 import { confirmVerificationAction, type VerificationState } from './actions';
 import type { loadVerification } from './data';
@@ -42,6 +43,7 @@ export function VerificationFlow({
 }) {
   const [result, submit, pending] = useActionState(confirm, null);
   const [status, setStatus] = useState<ActionStatus>();
+  const [replaced, setReplaced] = useState(false);
   const cleared = useRef(false);
   const expiredOnLoad = data?.situacao === 'cadastro-vencido' || data?.situacao === 'etapa-expirada';
 
@@ -66,10 +68,10 @@ export function VerificationFlow({
 
   // O servidor só cria a Família depois de gravar o "Guardei".
   // Se o pedido não chegar, os códigos ficam na tela: no preparo, eles teriam de ser trocados.
-  async function proceed() {
+  async function proceed(conjunto: string) {
     if (status === 'pending' || typeof status === 'object') return;
     setStatus('pending');
-    const saved = await requestPreparation('guardei');
+    const saved = await requestPreparation('guardei', conjunto);
     if (saved === 'unauthorized') return window.location.replace('/login');
     if (isLimited(saved)) {
       // O botão volta só quando acaba a espera pedida pelo servidor.
@@ -79,6 +81,8 @@ export function VerificationFlow({
       return;
     }
     if (typeof saved !== 'object') return setStatus('failed');
+    // Outra aba gerou códigos novos: nada gravado. Tire estes da tela e ofereça gerar de novo.
+    if (saved.situacao === 'codigos-pendentes') return setReplaced(true);
     const answer = saved.situacao === 'pronta' ? await requestPreparation('entrar') : saved;
     if (answer === 'unauthorized') window.location.replace('/login');
     else if (typeof answer === 'object' && 'situacao' in answer && answer.situacao === 'pronta')
@@ -86,8 +90,12 @@ export function VerificationFlow({
     else window.location.replace('/preparando');
   }
 
+  if (replaced) return <PreparationFlow replaced />;
   if (result?.situacao === 'ok') {
-    return <RecoveryScreen codes={result.recoveryCodes} status={status} onContinue={proceed} />;
+    const { conjunto } = result;
+    return (
+      <RecoveryScreen codes={result.recoveryCodes} status={status} onContinue={() => proceed(conjunto)} />
+    );
   }
   if (result?.situacao === 'cadastro-vencido' || result?.situacao === 'etapa-expirada')
     return <VerificationScreen reason={result.situacao} />;

@@ -8,12 +8,15 @@ import { PreparationScreen } from './preparation-screen';
 
 type Status = { action: Clickable; status: ActionStatus };
 
-export function PreparationFlow() {
+export function PreparationFlow({ replaced: replacedOnOpen = false }: { replaced?: boolean } = {}) {
   const [state, setState] = useState<Preparation | null>(null);
   const [offline, setOffline] = useState(false);
   const [codes, setCodes] = useState<string[] | null>(null);
   const [status, setStatus] = useState<Status>();
   const [focusTitle, setFocusTitle] = useState(false);
+  // Os códigos mostrados foram trocados em outra aba: aviso acima de "Gerar novos códigos".
+  const [replaced, setReplaced] = useState(replacedOnOpen);
+  const openedReplaced = useRef(replacedOnOpen);
   const run = useRef<(action: Clickable) => void>(undefined);
 
   useEffect(() => {
@@ -22,6 +25,10 @@ export function PreparationFlow() {
     let queued: Clickable | undefined;
     let current: Preparation | null = null;
     let showingCodes = false;
+    // Marca do conjunto que está na tela. Vai no "Guardei".
+    let shownSet: string | undefined;
+    // Chegou da Tela 2 com os códigos trocados: o título da C1 recebe o foco quando aparecer.
+    let focusNext = openedReplaced.current;
     let timer: number;
 
     // Cada clique só vale no estado em que o botão aparece.
@@ -59,8 +66,10 @@ export function PreparationFlow() {
       if (action) {
         setStatus({ action, status: 'pending' });
         setFocusTitle(false);
+        setReplaced(false);
+        focusNext = false;
       }
-      let result = await requestPreparation(action);
+      let result = await requestPreparation(action, action === 'guardei' ? shownSet : undefined);
       if (stopped) return;
       const ready = typeof result === 'object' && !isLimited(result) && result.situacao === 'pronta';
       if (ready) result = await requestPreparation('entrar');
@@ -90,13 +99,20 @@ export function PreparationFlow() {
         if (action) setStatus(sendFailed ? { action, status: 'failed' } : undefined);
         if (answer && !noCodes) {
           const { codigos, ...rest } = answer;
-          if (codigos) {
+          if (codigos && rest.situacao === 'codigos-pendentes') {
             showingCodes = true;
+            shownSet = rest.conjunto;
             setCodes(codigos);
           } else if (action === 'guardei') {
             // Os códigos só existem na memória desta tela: some com eles ao confirmar.
+            // Ainda pendente = outra aba gerou códigos novos e o "Guardei" não gravou nada.
             showingCodes = false;
+            shownSet = undefined;
             setCodes(null);
+            setReplaced(rest.situacao === 'codigos-pendentes');
+            setFocusTitle(true);
+          } else if (focusNext) {
+            focusNext = false;
             setFocusTitle(true);
           }
           current = rest;
@@ -150,6 +166,7 @@ export function PreparationFlow() {
             ? {
                 ...state,
                 generate: statusOf('novos-codigos'),
+                replaced,
                 onGenerate: () => run.current?.('novos-codigos'),
               }
             : state

@@ -101,6 +101,16 @@ describe('Códigos de recuperação não confirmados', () => {
     expect(html).toMatch(/<form[^>]*><button[^>]*type="submit"[^>]*>Sair/);
   });
 
+  it('com os códigos trocados em outra aba, avisa acima do botão, que segue ativo', () => {
+    const html = render({ ...pending, replaced: true });
+    expect(html).toMatch(
+      /role="alert"[^>]*>Foram gerados códigos novos em outra tela, e os que estavam aqui deixaram de valer.<\/p>.*Gerar novos códigos/s,
+    );
+    const button = html.match(/<button[^>]*>Gerar novos códigos/)?.[0] ?? '';
+    expect(button).not.toMatch(/ (aria-)?disabled=/);
+    expect(render(pending)).not.toContain('Foram gerados códigos novos');
+  });
+
   it.each([
     ['pending', 'Gerando…', / disabled=/],
     ['failed', 'Não foi possível gerar os códigos agora. Confira a internet e tente de novo.', null],

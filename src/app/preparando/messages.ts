@@ -12,6 +12,8 @@ const FAILED: Record<Clickable, string> = {
 
 export const TOO_MANY = 'Muitas tentativas. Tente de novo em instantes.';
 export const RELEASED = 'Você já pode tentar de novo.';
+// "Guardei" recusado: outra aba ou aparelho gerou códigos novos depois dos que estavam na tela.
+export const REPLACED = 'Foram gerados códigos novos em outra tela, e os que estavam aqui deixaram de valer.';
 
 export function isActionError(status: ActionStatus | undefined): status is ActionError {
   return status === 'failed' || typeof status === 'object';
