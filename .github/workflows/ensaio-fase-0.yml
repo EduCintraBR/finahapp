@@ -18,6 +18,9 @@ on:
       - src/db/**
       - drizzle/**
       - drizzle-central/**
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
 
 permissions:
   contents: read
