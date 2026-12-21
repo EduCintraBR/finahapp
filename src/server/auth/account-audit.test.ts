@@ -11,6 +11,7 @@ describe('accountAuditAfterSchema', () => {
     { mfa: 'reset_by_operator' },
     { security: 'password_changed' },
     { security: 'logout_everywhere' },
+    { signup: 'invite_accepted' },
   ])('aceita marcador fechado: %j', (value) => {
     expect(accountAuditAfterSchema.parse(value)).toEqual(value);
   });
@@ -26,6 +27,8 @@ describe('accountAuditAfterSchema', () => {
     { security: 'password_changed', passwordHash: 'hash' },
     { security: 'logout_everywhere', email: 'a@b.test' },
     { mfa: 'enabled', totpSecret: 'v1:segredo' },
+    { signup: 'outro' },
+    { signup: 'invite_accepted', email: 'a@b.test' },
     { before: { password: 'x' } },
   ])('recusa campo fora da lista fechada: %j', (value) => {
     expect(() => accountAuditAfterSchema.parse(value)).toThrow();

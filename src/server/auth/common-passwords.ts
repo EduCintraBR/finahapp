@@ -1,0 +1,162 @@
+/**
+ * Senhas comuns recusadas no cadastro (EDU-104). Só servidor. Só entradas de 12 caracteres ou mais, porque as menores já
+ * são recusadas pelo tamanho; tudo em minúsculas, porque a comparação ignora maiúsculas.
+ *
+ * `PUBLIC_LIST`: entradas presentes em pelo menos duas listas do SecLists (100k-most-used-passwords-NCSC, xato-net top 1M
+ * e Pwdb top 100k), commit 9e869e944d309a0e779d73be15ad9aae8797601f, https://github.com/danielmiessler/SecLists.
+ * `BRAZILIAN_LIST`: acréscimo nosso.
+ *
+ * SecLists, licença MIT. Copyright (c) 2018 Daniel Miessler
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+ * documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+ * rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
+ * persons to whom the Software is furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+ * Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+ * WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+ * COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+ * OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ */
+const BRAZILIAN_LIST = `
+brasil123456 brasilbrasil corinthians1 corinthians123 corinthians1910 deusefiel123 euteamo12345 familia12345
+flamengo1234 flamengo12345 minhasenha12 minhasenha123 palmeiras123 palmeiras1914 saopaulo1234 saopaulo12345
+senha1234567 senha12345678 senha123456789 senha1234567890 senhasenha12 senhasenha123 senhasenhasenha
+trocarsenha123 vascodagama1 vascodagama123 finah1234567 finah12345678 minhafamilia minhafamilia123
+`;
+
+const PUBLIC_LIST = `
+000000000000 000000000000000 0000000000000000 00000000000000000000 007jamesbond 010203010203 010203040506
+010203040506070809 012345678910 014702580369 07061985nina 102030102030 102030405060 102030405060708090
+110331rahili 111111111111 1111111111111 11111111111111 111111111111111 1111111111111111 11111111111111111111
+111111222222 111122223333 111222333000 111222333444 111222333444555 111222tianya 112233112233 112233332211
+112233445566 11223344556677 1122334455667788 112233445566778899 11223344556677889900 112233qqwwee 112358132134
+11235813213455 11qq22ww33ee 121212121212 1213141516171819 122333444455555 123012301230 123045607890
+123123123123 123123123123123 123123123qwe 123123321321 123123456456 123123asdasd 123123qweqwe 123321123321
+1233211234567 123321456654 123321qweewq 123412341234 123451234512345 123456123456 123456654321 12345671234567
+1234567654321 12345677654321 1234567812345678 1234567887654321 1234567890-= 123456789000 1234567890098765
+12345678900987654321 123456789012 1234567890123 123456789012345 1234567890123456 12345678901234567890
+1234567890987654321 1234567890abc 1234567890as 1234567890asd 1234567890qaz 1234567890qq 1234567890qw
+1234567890qwe 1234567890qwer 1234567890qwert 1234567890qwerty 1234567890qwertyuiop 1234567890zxc 123456789101
+1234567891011 123456789101112 12345678910a 12345678910q 123456789123 1234567891234 12345678912345
+123456789123456 1234567891234567 123456789123456789 123456789456 123456789789 123456789852 12345678987654321
+123456789987 1234567899876543 123456789987654321 123456789aaa 123456789abc 123456789abcd 123456789alex
+123456789asd 123456789asdf 123456789dima 123456789leo 123456789lol 123456789love 123456789qaz 123456789qqq
+123456789qwe 123456789qwer 123456789qwert 123456789qwerty 123456789qwertyu 123456789qwertyuio
+123456789qwertyuiop 123456789www 123456789zxc 123456789zxcvbnm 123456789zzz 12345678qwer 12345678qwertyu
+12345678qwertyui 1234567qwerty 1234567qwertyu 123456abcdef 123456asdfgh 123456qazwsx 123456qweasd 123456qwerty
+123456zxcvbn 12345qwertasdfg 1234qwer1234 1234qwerasdf 1234qwerasdfzxcv 123654123654 123abc123abc 123admin321a
+123asd123asd 123ewqasdcxz 123qazwsxedc 123qwe123qwe 123qwe456asd 123qwe456rty 123qweasd123 123qweasdyxc
+123qweasdzxc 123qweasdzxc123 123qwerty123 123qwertyuiop 123zxc123zxc 12qw34er56ty 1324354657687980
+134679134679 147258369123 159357159357 159357258456 159357456258 159357852456 159753123456 159753159753
+159753258456 159753456852 159753852456 159951357753 198719871987 199819981998 1a2a3a4a5a6a 1a2b3c4d5e6f
+1a2s3d4f5g6h 1q2q3q4q5q6q 1q2w3e1q2w3e 1q2w3e3e2w1q 1q2w3e4r5t6y 1q2w3e4r5t6y7 1q2w3e4r5t6y7u 1q2w3e4r5t6y7u8
+1q2w3e4r5t6y7u8i 1q2w3e4r5t6y7u8i9o 1q2w3e4r5t6y7u8i9o0p 1q2w3e4r5t6z 1qa2ws3ed4rf 1qa2ws3ed4rf5tg
+1qaz1qaz1qaz 1qaz2wsx3edc 1qaz2wsx3edc4rfv 1qaz2wsx3edc4rfv5tgb 1qazxsw23edc 1qazxsw23edcvfr4 1qw23er45ty6
+1z2x3c4v5b6n 1z2x3c4v5b6n7m 222222222222 2gether4ever 30secondstomars 32615948worms 333333333333
+4815162342lost 5532361cnjqrf 555555555555 555555555555555 654321123456 654321654321 666666666666
+6666666666empulgara 6y5t4r3e2w1q 741085209630 742617000027 753951456852 753951753951 753951852456 777777777777
+789456123qwe 7e9lnkd3fc01 827ccb0eea8a706c4c 852456753951 852456852456 852456951753 8602229096klo 89216279708a
+951753852456 9749676621ok 987654321123 987654321123456789 999999999999 a1a2a3a4a5a6 a1b2c3d4e5f6 a1s2d3f4g5h6
+a1s2d3f4g5h6j7 aaaaaaaaaaaa aaaaaaaaaaaaaa aaaaaaaaaaaaaaa aaaaaaaaaaaaaaaa aaaaaaaaaaaaaaaaaaaa abc123456789
+abc123abc123 abc123def456 abcdef123456 abcdefg12345 abcdefghijkl abcdefghijklmnop abretesesamo accountblock
+administrator adventuretime aezakmiaezakmi ageofempires akucintakamu akusayangkamu al#ks3!ksj0xx alejandro123
+alex123456789 alexander123 alhamdulillah ali123456789 allahisgreat alleniverson amazinggrace amerikanblend
+amominhafamilia anastasija3010 angelofdeath aq1sw2de3fr4 architecture arquitectura arschloch123 asd123456789
+asd123asd123 asdasd123123 asdasdasd123 asdasdasdasd asdfasdfasdf asdfgh123456 asdfghjkl123 asdfghjkl1234
+asdfghjkl12345 asdfghjkl123456 asdfghjkl456 asdfghjklzxcvbnm asdfqwer1234 ashleytisdale asiamarketing
+assassinscreed avadakedavra avenged7fold avengedsevenfold avrillavigne awesomesauce azerty123456 azertyazerty
+azertyuiop123 azsxdcfvgbhn azsxdcfvgbhnjm backstreetboys bananaroof674 barcelona123 basketball10 basketball11
+basketball12 basketball123 basketball13 basketball14 basketball22 basketball23 basketball33 battlefield2
+battlefield3 battlefront2 besiktas1903 bilbobaggins biochemistry biotechnology bismillah123 bismillah786
+blablabla123 blackandwhite blackdiamond blackpanther blacksabbath blahblahblah blessthefall bobthebuilder
+bodybuilding bootylicious borderlands2 bountyhunter britneyspears butterfinger butterfly123 butterscotch
+californication callofduty123 cartoonnetwork chaoscontrol charliebrown cheekymonkey cheerleading cheeseburger
+chesterfield chicagobulls chingatumadre chiyeuminhem chocolate123 christian123 christopher1 chunkymonkey
+ciaociaociao civilization cjdthitycndj cod12qw75rqyi59n combat123654 communication confidencial confidential
+confirmation construction cookiemonster coolermaster cosmopolitan counterstrik counterstrike cradleoffilth
+cristianoronaldo crosscountry cxzdsaewq321 d41d8cd98f00 d41d8cd98f00b204e980 dallascowboys dancingqueen
+danieldaniel darkmagician davidbeckham dddddddddddd deathbringer deathnote123 deepfrequency demon1q2w3e4r
+demon1q2w3e4r5t determination devilmaycry4 dfg5fhg5vgfh1 dirtydancing dkflbvbhjdbx dkflbvbhjdyf dragonballgt
+dragonballz1 dragondragon dragonmaster dragonslayer dreamcatcher dreamtheater drm199019902323
+e10adc3949ba59abbe56 easytocrack1 edwardcullen elizabeth123 elvispresley encyclopedia entersandman
+entertainment euamominhamae euteamomuito evangelion01 fakepassword fenerbahce1907 fernandotorres feuerwehr112
+ffffffffffff finalfantasy finalfantasy7 findaupair007 fisioterapia fkmnthyfnbdf fktrcfylhjdbx fktrcfylhjdyf
+flvbybcnhfnjh foreveralone foreveryoung frankenstein freightliner freundschaft friedchicken friends4ever
+friendsforever fuckfuckfuck fuckingbitch fuckthepolice fuckthesystem fucktheworld fuckthisshit fuckyoubitch
+g00dpa$$w0rd g13916055158 gabriel12345 galatasaray1905 gettherefast gfhjkmgfhjkm gggggggggggg ghbdtnghbdtn
+ghbdtnrfrltkf ghhh47hj7649 ghjcnjgfhjkm ghjcnjghjcnj ghjcnjqgfhjkm ghjcnjrdfibyj ghostbusters gofuckyourself
+goodcharlotte googlecheckout grandchildren grandtheftauto greenlantern gtasanandreas guilherme123 gunsandroses
+gv5235523532 gygypyfyyyposhy hackerowned123 hakunamatata hannahmontana hannamontana happybirthday happygolucky
+happynewyear harleydavidson harrypotter1 harrypotter123 hastalavista hastings1066 haveaniceday hd764nw5d7e1vb1
+heartbreaker hedimaptfcorp hellogoodbye hellokitty123 herrderringe hesoyamhesoyam hhhhhhhhhhhh holacomoestas
+holidaysecure123 holidaysecure123$ homersimpson homesweethome huddersfield hunterhunter i234i234i234
+ichliebedich ihatehackers ilikechicken iliketurtles iloveboobies ilovefootball ilovejessica ilovemyfamily
+ilovemyfriends ilovemyindia ilovemymommy ilovemymother ilovethisgame iloveyou1234 iloveyou4ever iloveyoubabe
+iloveyoubaby iloveyouforever iloveyousomuch independence independiente indianajones informatique ingodwetrust
+intelligence internacional international internazionale intervention iseedeadpeople islcollective istanbul1453
+itachiuchiha iwillkillyou jabbawockeez jackinthebox jacksonville jafjkshf7y6w34rjd jakethesnake jamesbond007
+jefferson123 jeremiah2911 jesuschrist1 jesuslovesme jh5thrwgefsdfs jollyrancher jonasbrothers juggalo4life
+jundian2011xr justinbieber juventus1897 khuljasimsim killerkiller killingspree killkillkill kindergarten
+kingdomheart kingdomhearts kingdomhearts2 kobebryant24 komltptfcorp kuroshitsuji l33tsupah4x0r ladiesman217
+lassmichrein lavidaesbella lavieestbelle leavemealone lebronjames23 legendkiller lhbjkjubz2957704 linkedin2011
+livelaughlove liverpool123 liverpool1892 liveyourlife lol123456789 lol123lol123 lollollol123 lollollollol
+lolsmileyface loop1206ssdsff lordoftherings lost4815162342 lostprophets louisvuitton love123456789
+love777321777 loveandpeace loveisintheair lovelovelove loveofmylife loveyouforever lpz93ssskqw8q
+lucas123456789 lulu889jdddd lydcc20091314 mademoiselle mama123456789 mamanjetaime manchester12 manchester123
+manchesterunited maprchem56458 marcoantonio mariaeduarda mariafernanda marijuana420 marilynmanson marinamarina
+massimiliano masterblaster masterchief1 mastermaster max123456789 medalofhonor mediterraneo megaparol12345
+memyselfandi mercedesbenz metallica123 metallica666 michaeljackson michaeljordan michelangelo mickeymouse1
+microbiology middlesbrough migrationschool milko12345677 mimamamemima minecraft123 minecraft1234 misericordia
+mississippi1 modernwarfare modernwarfare2 modernwarfare3 monkeydluffy monkeymonkey monsterhunter monstertruck
+mortalkombat moshimonsters motherfucker motherfucker1 mustanggt500 mybestfriend mychemicalromance mynameiskhan
+mypassphrase naruto123456 narutonaruto narutouzumaki nastyanastya necronomicon needforspeed neversaynever
+nevershoutnever nevertarget7 newfoundland newpassword1 nhfycajhvths nightcrawler nightmare123 nikitanikita
+nineinchnails nissanskyline njhygtftb567 nopainnogain nuttertools1 obiwankenobi oceanography odnoklassniki
+onedirection optimusprime orlandobloom over2yangshuo pakistan1234 pakistan12345 pakistan1947 panasonic123
+panathinaikos paralelepipedo password1234 password12345 password123456 password1234567 password123456789
+password2000 password2009 password2010 password2011 password@123 passwordpassword peaceandlove peanutbutter
+pedrohenrique pepperonipizza perfectworld philadelphia pincopallino playboybunny playstation1 playstation2
+playstation3 pokemon12345 polatalemdar polikloh00000 polniypizdec0211 polniypizdec1102 polniypizdec110211
+popokatepetl poseinfopass powerrangers praisethelord prettyinpink professional professionaltools
+projectsadminx ptybnxtvgbjy punksnotdead pussycatdolls q1a2z3w4s5x6 q1q2q3q4q5q6 q1w2e3q1w2e3 q1w2e3r4t5y6
+q1w2e3r4t5y6u7 q1w2e3r4t5y6u7i8 q1w2e3r4t5y6u7i8o9 q1w2e3r4t5y6u7i8o9p0 q2w3e4r5t6y7 q7w8e9a4s5d6 qa27111985qa
+qawsedrftgyh qawsedrftgyhujik qaz123456789 qaz123qaz123 qaz123wsx456 qaz1wsx2edc3 qazwsx123123 qazwsx123456
+qazwsx741852 qazwsxedc123 qazwsxedc1234 qazwsxedc12345 qazwsxedcrfv qazwsxedcrfv1 qazwsxedcrfv123
+qazwsxedcrfvtgb qazwsxedcrfvtgby qazwsxqazwsx qazxswedc123 qazxswedcvfr qazxswedcvfrtgb qazxswqazxsw
+qqqqqqqqqqqq queteimporta qw12er34ty56 qwaszxerdfcv qwaszxqwaszx qwe123456789 qwe123asd456 qwe123qwe123
+qwe123rty456 qwe1asd2zxc3 qweasdqweasd qweasdzxc123 qweasdzxc12345 qweasdzxcrfv qweewq123321 qwegta13091990
+qwepoiasdlkj qweqwe123123 qweqweqwe123 qwer1234qwer qwerasdf1234 qwerasdfzxcv qwerfdsazxcv qwerqwerqwer
+qwertasdfgzxcvb qwerty123321 qwerty123456 qwerty1234567 qwerty12345678 qwerty123456789 qwerty1234567890
+qwerty123qwerty qwerty654321 qwertyasdfgh qwertyhgfdsa qwertyqwerty qwertyu1234567 qwertyuiop09 qwertyuiop11
+qwertyuiop12 qwertyuiop123 qwertyuiop1234 qwertyuiop12345 qwertyuiop123456 qwertyuiop123456789
+qwertyuiop1234567890 qwertyuiop789 qwertyuiop[] qwertyuiopas qwertyuiopasdf qwertyuiopasdfg qwertyuiopasdfgh
+qwertyuiopasdfghjkl qwertyuiopasdfghjklzxcvbnm qwertyytrewq rachmaninoff radhakrishna radhekrishna
+registration relationship residentevil residentevil4 residentevil5 resurrection riodejaneiro robertpattinson
+rollercoaster rollingstone rollingstones ronaldinho10 ronaldinho80 runescape123 s9qxa9yn9cc= sagopakajmer
+samsung12345 sanfrancisco sasukeuchiha satisfaction saun24865709 schmetterling sdf7asdf6asdg8df
+sdf7asdf6asdg8df1 sebastian123 secretpassword sectumsempra senbonzakura seniseviyoru seniseviyorum
+seo21saafd23 serialkiller sexonthebeach shadowmaster shahrukhkhan sharpshooter sherlockholmes shootingstar
+showmethemoney silentkiller silmarillion silverbullet silversurfer skateboarding smokeweed420 snowboarding
+sobrenatural sojdlg123aljg sonnenschein sonyericsson spiderman123 spidermonkey splintercell spongebob123
+ssssssssssss startfinding stephanie123 stevengerrard stonecold316 stormbringer stratocaster stratovarius
+strawberries streetfighter supernatural superstar123 swaminarayan systemofadown taskforce141 telechargement
+tempesth1941 temppassword tequieromucho thecakeisalie thereisnospoon theundertaker thisisapassword
+thisismypassword threedaysgrace thunderbirds thunderstorm thunderstruck tinkerbell12 tivogliobene
+tobeornottobe transformers troublemaker typetogether uchihasasuke ukflbfnjh12345 underground1 underground2
+unitedkingdom unitedstates universitario uzumakinaruto valentina123 velociraptor venividivici ver4594gss45
+vfrcbvvfrcbv vfvfvskfhfve vtuf36jhufpv wangwang2013 warhammer123 warhammer40000 warhammer40k webmaster123
+welcome12345 werderbremen whatpassword whosyourdaddy whysoserious williamsburg windowsvista winniethepooh
+winnipeg2612 witspass1234 wocao5201314 worldoftanks worldofwarcraft wrestlemania xtseo2011tdx xxxxxxxxxxxx
+y6t5r4e3w2q1 yfdbufnjh10305070 youcantseeme z1x2c3v4b5n6 z1x2c3v4b5n6m7 zaq12wsxcde3 zaq1xsw2cde3 zaqwsxcde123
+zaqwsxcderfv zaqxswcde123 zaqxswcdevfr zcfvfzkexifz zcfvfzrhfcbdfz zmx870919123 zxc123456789 zxc123asd456
+zxc123zxc123 zxcasdqwe123 zxcdsaqwe321 zxcvasdfqwer zxcvbn123456 zxcvbnm12345 zxcvbnm123456 zxcvbnm1234567
+zxcvbnm123456789 zxcvbnmasdfghjkl zxcvbnmmnbvcxz zxcvbnmzxcvbnm zxcvbnzxcvbn
+`;
+
+const COMMON_PASSWORDS: ReadonlySet<string> = new Set(`${BRAZILIAN_LIST} ${PUBLIC_LIST}`.trim().split(/\s+/));
+
+export const isCommonPassword = (password: string) => COMMON_PASSWORDS.has(password.toLowerCase());

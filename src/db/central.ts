@@ -14,6 +14,7 @@ import {
   CENTRAL_ALLOWED_SCHEMAS,
   CENTRAL_ALLOWED_TRIGGERS,
   CENTRAL_DEFAULT_ACL_GRANTS,
+  CENTRAL_OPTIONAL_TRIGGERS,
   columnGrantKey,
   DEFAULT_ALLOWED_EXTENSIONS,
   type ExpectedTrigger,
@@ -166,7 +167,15 @@ const ACCOUNT_LOGIN_UPDATE = [
 ] as const;
 
 /** Colunas de `accounts` sem segredo (o painel nunca vê hash de senha, 2FA nem códigos). */
-const ACCOUNT_PUBLIC_COLUMNS = ['id', 'email', 'name', 'status', 'created_at', 'last_seen_at'] as const;
+const ACCOUNT_PUBLIC_COLUMNS = [
+  'id',
+  'email',
+  'name',
+  'status',
+  'totp_enabled_at', // só a data
+  'created_at',
+  'last_seen_at',
+] as const;
 
 /** `invites` sem o hash do token. */
 const INVITE_PUBLIC_COLUMNS = [
@@ -177,7 +186,9 @@ const INVITE_PUBLIC_COLUMNS = [
   'created_by_admin_id',
   'expires_at',
   'used_at',
+  'used_by_account_id',
   'revoked_at',
+  'signup_deleted_at',
   'created_at',
 ] as const;
 
@@ -198,13 +209,13 @@ const admin = ROLES.admin;
 /**
  * Lista fechada de privilégios no central (condição C1). Tudo o que não está aqui fica sem acesso:
  * - `finah_app` não toca em `admin_users` nem `admin_audit`, e só lê `households` (não troca o `db_name`);
+ * - `finah_app` não apaga conta nem vínculo: sair da Família é `left_at`, e o vínculo só some junto com a conta, pela FK;
  * - `finah_admin` só faz INSERT em `admin_audit` (sem SELECT, UPDATE nem DELETE) e não lê segredos de `accounts`.
  */
 export const CENTRAL_GRANTS: readonly CentralGrant[] = [
   { table: 'accounts', role: app, privilege: 'SELECT' },
   { table: 'accounts', role: app, privilege: 'INSERT' },
   { table: 'accounts', role: app, privilege: 'UPDATE', columns: ACCOUNT_LOGIN_UPDATE },
-  { table: 'accounts', role: app, privilege: 'DELETE' },
   // Só de acréscimo (sem id/created_at e sem UPDATE/DELETE); finah_admin e PUBLIC sem acesso nesta fase (EDU-82).
   { table: 'account_audit', role: app, privilege: 'SELECT' },
   {
@@ -218,10 +229,22 @@ export const CENTRAL_GRANTS: readonly CentralGrant[] = [
   { table: 'memberships', role: app, privilege: 'SELECT' },
   { table: 'memberships', role: app, privilege: 'INSERT' },
   { table: 'memberships', role: app, privilege: 'UPDATE', columns: ['left_at'] },
-  { table: 'memberships', role: app, privilege: 'DELETE' },
   { table: 'invites', role: app, privilege: 'SELECT' },
   { table: 'invites', role: app, privilege: 'INSERT' },
-  { table: 'invites', role: app, privilege: 'UPDATE', columns: ['used_at', 'revoked_at'] },
+  {
+    table: 'invites',
+    role: app,
+    privilege: 'UPDATE',
+    columns: ['used_at', 'used_by_account_id', 'revoked_at'],
+  },
+  // Só de acréscimo, sem escolher a hora. O gatilho `provision_retries_guard` confere quem pede.
+  { table: 'provision_retries', role: app, privilege: 'SELECT' },
+  {
+    table: 'provision_retries',
+    role: app,
+    privilege: 'INSERT',
+    columns: ['household_id', 'requested_by_account_id'],
+  },
   { table: 'deletion_requests', role: app, privilege: 'SELECT' },
   // Pedido nasce `pending` (default): o app não grava status, datas de conclusão nem prova. O trigger
   // `deletion_requests_guard` só deixa o app ir de pending a cancelled; aprovar e concluir é do painel e do job.
@@ -240,6 +263,13 @@ export const CENTRAL_GRANTS: readonly CentralGrant[] = [
   { table: 'invites', role: admin, privilege: 'SELECT', columns: INVITE_PUBLIC_COLUMNS },
   { table: 'invites', role: admin, privilege: 'INSERT' },
   { table: 'invites', role: admin, privilege: 'UPDATE', columns: ['revoked_at'] },
+  { table: 'provision_retries', role: admin, privilege: 'SELECT' },
+  {
+    table: 'provision_retries',
+    role: admin,
+    privilege: 'INSERT',
+    columns: ['household_id', 'requested_by_admin_id'],
+  },
   { table: 'deletion_requests', role: admin, privilege: 'SELECT' },
   { table: 'deletion_requests', role: admin, privilege: 'UPDATE', columns: ['status'] },
   { table: 'admin_users', role: admin, privilege: 'SELECT' },
@@ -337,6 +367,7 @@ export function buildCentralCatalogSpec(
     securityDefinerFunctions: options.securityDefinerFunctions ?? CENTRAL_SECURITY_DEFINER_FUNCTIONS,
     allowedExtensions: options.allowedExtensions ?? DEFAULT_ALLOWED_EXTENSIONS,
     allowedTriggers: options.allowedTriggers ?? CENTRAL_ALLOWED_TRIGGERS,
+    optionalTriggers: CENTRAL_OPTIONAL_TRIGGERS,
     allowedDefaultAclGrants: CENTRAL_DEFAULT_ACL_GRANTS,
   };
 }

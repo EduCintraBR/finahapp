@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   assertDatabaseName,
@@ -104,6 +106,36 @@ describe('CENTRAL_GRANTS (condição C1)', () => {
     ]);
   });
 
+  it('finah_app não apaga nada no central (EDU-104)', () => {
+    expect(CENTRAL_GRANTS.filter((g) => g.privilege === 'DELETE')).toEqual([]);
+  });
+
+  it('nenhum código do produto apaga de accounts ou memberships: o app não tem essa permissão (EDU-104)', () => {
+    const deletes =
+      /delete\s+from\s+(only\s+)?("?public"?\.)?"?(accounts|memberships)\b|\.delete\(\s*(\w+\.)?(accounts|memberships)\b/i;
+    for (const sample of [
+      'DELETE FROM accounts',
+      'delete from "public"."memberships"',
+      'db.delete(accounts)',
+      'tx.delete(central.memberships)',
+    ]) {
+      expect(sample).toMatch(deletes);
+    }
+    const files = ['src', 'scripts'].flatMap((dir) =>
+      readdirSync(dir, { recursive: true, encoding: 'utf8' })
+        .filter((f) => /\.(ts|tsx|mjs|js|sh|sql)$/.test(f) && !/\.test\.tsx?$/.test(f))
+        .map((f) => join(dir, f)),
+    );
+    expect(files.length).toBeGreaterThan(100);
+    // Só a limpeza das 72 h (EDU-105) apaga conta, sempre rodando como `finah_provisioner` (nunca `finah_app`).
+    expect(files.filter((f) => deletes.test(readFileSync(f, 'utf8')))).toEqual([
+      'src/provisioner/requests.ts',
+    ]);
+    const deletesMemberships =
+      /delete\s+from\s+(only\s+)?("?public"?\.)?"?memberships\b|\.delete\(\s*(\w+\.)?memberships\b/i;
+    expect(files.filter((f) => deletesMemberships.test(readFileSync(f, 'utf8')))).toEqual([]);
+  });
+
   it('monta GRANT de tabela e de coluna com identificadores entre aspas', () => {
     expect(grantStatement({ table: 'households', role: 'finah_app', privilege: 'SELECT' })).toBe(
       'GRANT SELECT ON TABLE "public"."households" TO "finah_app"',
@@ -116,5 +148,14 @@ describe('CENTRAL_GRANTS (condição C1)', () => {
         columns: ['used_at', 'revoked_at'],
       }),
     ).toBe('GRANT UPDATE ("used_at", "revoked_at") ON TABLE "public"."invites" TO "finah_app"');
+  });
+});
+
+describe('migração 0004 do central (EDU-104)', () => {
+  it('termina com o mesmo SQL dos gatilhos que a conferência do catálogo já conhece', () => {
+    const migration = readFileSync('drizzle-central/0004_convites_e_criacao_familia.sql', 'utf8');
+    const triggers = readFileSync('tests/postgres/fixtures/central-optional-triggers.sql', 'utf8');
+    expect(triggers).toContain('CREATE TRIGGER');
+    expect(migration.endsWith(`--> statement-breakpoint\n${triggers}`)).toBe(true);
   });
 });
