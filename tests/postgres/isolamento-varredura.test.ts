@@ -76,6 +76,10 @@ describe('varredura: tudo que existe tem caso (EDU-90)', () => {
     expect(ROTAS.filter((c) => c.rota in ROTAS_DISPENSADAS)).toEqual([]);
     expect(ACOES.filter((c) => c.acao in ACOES_DISPENSADAS)).toEqual([]);
   });
+  it('as páginas dispensadas são só estas (EDU-211)', () => {
+    // Trocar um caso por dispensa muda esta lista, e a mudança passa pela revisão do Arquiteto e da Cibersecurity.
+    expect(Object.keys(PAGINAS_DISPENSADAS).sort()).toEqual(['src/app/privacy/page.tsx']);
+  });
 
   it('M5: página, rota e ação novas sem caso são acusadas pelo nome', () => {
     const raiz = mkdtempSync(join(tmpdir(), 'edu90-'));
