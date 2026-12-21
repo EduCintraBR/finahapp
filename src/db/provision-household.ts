@@ -13,7 +13,7 @@
  *
  * Nunca apaga banco. Se um passo falha, o banco fica fechado como está e a nova tentativa continua dele: banco que
  * já existe com dono `finah_provisioner` segue os passos; com outro dono, recusa sem tocar nele.
- * Não grava nada no central (a troca `provisioning` → `active` é da fatia seguinte).
+ * Não grava nada no central: quem troca `provisioning` → `active` é o UPDATE em `src/provisioner/attempt.ts`.
  */
 import postgres from 'postgres';
 import { CENTRAL_LOGIN_PASSWORD_MARKER } from '@/server/auth/password';
