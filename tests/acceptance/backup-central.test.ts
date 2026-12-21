@@ -1740,6 +1740,22 @@ describe('poda local só depois do envio, por alvo (EDU-93, K3)', () => {
     expect(restantes(b)).toBe(0);
   });
 
+  it('poda remota recusada depois do envio ok: offsite error e o alvo em failed_targets', () => {
+    const { dir, res } = cenario({ ...COM_REMOTO, FAIL_RCLONE_LSF: `households/${HH_A}` });
+    expect(res.status).toBe(75);
+    const st = JSON.parse(readFileSync(path.join(dir, 'status/backup-status.json'), 'utf8')) as Record<
+      string,
+      unknown
+    >;
+    expect(st).toMatchObject({
+      status: 'error',
+      local: 'ok',
+      offsite: 'error',
+      failed_count: 1,
+      failed_targets: [HH_A],
+    });
+  });
+
   it.each([
     ['chave ausente', { BACKUP_AGE_RECIPIENT: '' }],
     ['chave fora do formato', { BACKUP_AGE_RECIPIENT: 'age1_invalida' }],
