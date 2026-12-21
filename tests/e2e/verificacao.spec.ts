@@ -44,7 +44,10 @@ async function confirm(page: Page) {
   await code(page).fill(digits.slice(0, 3) + ' ' + digits.slice(3));
   await code(page).press('Enter');
   await expect(codes(page)).toHaveCount(10);
-  await expect(page.getByRole('heading', { name: 'Guarde os seus códigos de recuperação' })).toBeFocused();
+  await expect(
+    page.getByRole('heading', { name: 'Guarde os seus novos códigos de recuperação' }),
+  ).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Sair', exact: true })).toHaveCount(0);
   await expect(page.getByTestId('totp-secret')).toHaveCount(0);
 }
 
@@ -158,24 +161,43 @@ test('cadastro vencido substitui o formulário', async ({ page }) => {
   await expect(code(page)).toHaveCount(0);
 });
 
-test('recarregar não mostra os códigos de novo e a conta volta pelo login com segundo fator', async ({
+test('recarregar antes do Guardei não mostra os códigos de novo e pede códigos novos, que trocam os anteriores', async ({
   page,
 }) => {
   const user = await signup(page, 'recarregar');
+  const key = await page.getByTestId('totp-secret').textContent();
   await confirm(page);
-  const recovery = await codes(page).first().textContent();
+  const lost = await codes(page).allTextContents();
   await page.reload();
   await expect(page).toHaveURL('/preparando');
   await expect(codes(page)).toHaveCount(0);
-  await expect(page.getByText('Preparando sua Família')).toBeVisible();
+  await expect(page.getByText('Falta guardar os seus códigos de recuperação')).toBeVisible();
+  await expect(page.getByText('Preparando sua Família')).toHaveCount(0);
   await page.getByRole('button', { name: 'Sair', exact: true }).click();
   await expect(page).toHaveURL('/login');
   expect((await page.context().cookies()).some((c) => c.name === 'finah-prepare')).toBe(false);
+
+  // Volta pelo login com o autenticador e chega ao mesmo ponto: sem Guardei, a Família não começa.
   await fillPassword(page, user);
-  await page.getByLabel('Código').fill(recovery!);
+  await page.getByLabel('Código').fill(totpCode(key!, totpStep(Date.now())));
   await page.getByRole('button', { name: 'Entrar' }).click();
   await expect(page).toHaveURL('/preparando');
+  const posts: string[] = [];
+  page.on('request', (r) => {
+    if (r.url().endsWith('/api/preparo') && r.method() === 'POST') posts.push(r.postDataJSON().acao);
+  });
+  await page.getByRole('button', { name: 'Gerar novos códigos' }).click();
+  await expect(codes(page)).toHaveCount(10);
+  await expect(
+    page.getByRole('heading', { name: 'Guarde os seus novos códigos de recuperação' }),
+  ).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Sair', exact: true })).toHaveCount(0);
+  const fresh = await codes(page).allTextContents();
+  expect(fresh.filter((c) => lost.includes(c))).toEqual([]);
+  await proceed(page);
   await expect(page.getByText('Preparando sua Família')).toBeVisible();
+  await expect(codes(page)).toHaveCount(0);
+  expect(posts).toEqual(['novos-codigos', 'guardei']);
 });
 
 test('preparo acompanha demora, falha, pedido único e limites do banco de teste', async ({ page }) => {
@@ -246,14 +268,66 @@ test('preparo acompanha demora, falha, pedido único e limites do banco de teste
   await expect(retry).toHaveCount(0);
 });
 
-test('sem rede no Continuar, reconecta no preparo sem mostrar falha de criação', async ({ page }) => {
+test('sem rede no Guardei, mantém os códigos na tela e envia de novo', async ({ page }) => {
   await signup(page, 'rede');
   await confirm(page);
-  await page.route('**/api/preparo', (route) => route.abort(), { times: 2 });
+  const shown = await codes(page).allTextContents();
+  await page.route('**/api/preparo', (route) => route.abort(), { times: 1 });
   await proceed(page);
-  await expect(page.getByText(/Tentando reconectar/)).toBeVisible();
-  await expect(page.getByText(/O responsável já foi avisado/)).toHaveCount(0);
+  await expect(
+    page.getByText('Não foi possível confirmar agora. Confira a internet e tente de novo.'),
+  ).toBeVisible();
+  await expect(page).toHaveURL('/verificacao');
+  expect(await codes(page).allTextContents()).toEqual(shown);
+  await page.getByRole('button', { name: 'Continuar', exact: true }).click();
+  await expect(page).toHaveURL('/preparando');
   await expect(page.getByText('Preparando sua Família')).toBeVisible();
+  await expect(page.getByText('Falta guardar os seus códigos de recuperação')).toHaveCount(0);
+});
+
+test('com o limite de pedidos, espera o Retry-After e segue sem perder o tíquete', async ({ page }) => {
+  await signup(page, 'limite');
+  await confirm(page);
+  await page.route(
+    '**/api/preparo',
+    (route) => route.fulfill({ status: 429, headers: { 'Retry-After': '2', 'Cache-Control': 'no-store' } }),
+    { times: 1 },
+  );
+  await proceed(page);
+  await expect(page.getByText('Muitas tentativas. Tente de novo em instantes.')).toBeVisible();
+  const again = page.getByRole('button', { name: 'Continuar', exact: true });
+  // Parado sem perder o foco: aria-disabled, não disabled.
+  await expect(again).toHaveAttribute('aria-disabled', 'true');
+  await expect(again).toBeEnabled();
+  await expect(again).not.toHaveAttribute('aria-disabled', /.*/, { timeout: 5000 });
+  expect((await page.context().cookies()).some((c) => c.name === 'finah-prepare')).toBe(true);
+  await again.click();
+  await expect(page.getByText('Preparando sua Família')).toBeVisible();
+});
+
+test('aba escondida não consulta o preparo; a volta da aba consulta de novo', async ({ page }) => {
+  await signup(page, 'aba');
+  await confirm(page);
+  await proceed(page);
+  await expect(page.getByText('Preparando sua Família')).toBeVisible();
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  // Espera a consulta que já estava em andamento terminar, depois conta.
+  await page.waitForTimeout(3000);
+  let reads = 0;
+  page.on('request', (r) => {
+    if (r.url().endsWith('/api/preparo')) reads++;
+  });
+  await page.waitForTimeout(6000);
+  expect(reads).toBe(0);
+  const back = page.waitForRequest((r) => r.url().endsWith('/api/preparo') && r.method() === 'GET');
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await back;
 });
 
 async function expectNewHome(page: Page) {
@@ -362,7 +436,7 @@ for (const when of ['antes', 'depois', 'em duas abas'] as const) {
         if (checkExchange) await checkExchange();
         else {
           await expectNewHome(page);
-          expect(posts).toEqual(when === 'antes' ? ['entrar'] : ['entrar', 'entrar']);
+          expect(posts).toEqual(['guardei', 'entrar']);
         }
         await page.goto('/preparando');
         await expect(page).toHaveURL('/');
