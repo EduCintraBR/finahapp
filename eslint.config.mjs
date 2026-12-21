@@ -374,6 +374,7 @@ export const SHARED_FILES = [
     'auth',
     'context.ts',
     'error-code.ts',
+    'internal-path.ts',
     'ops-health.ts',
     'session.ts',
     'titular-invites.ts',
