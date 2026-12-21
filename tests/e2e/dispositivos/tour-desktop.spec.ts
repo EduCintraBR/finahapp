@@ -33,7 +33,7 @@ test.beforeAll(async ({ browser }, testInfo) => {
   testInfo.setTimeout(150_000);
   page = await browser.newPage();
   // rodando sozinho (--project), o `next dev` ainda está frio: repete o login se a 1ª hidratação limpar o digitado
-  await expect(async () => login(page, e2eEnv.users.eduardo)).toPass({ timeout: 120_000 });
+  await expect(async () => login(page, e2eEnv.users.rodrigo)).toPass({ timeout: 120_000 });
 });
 test.beforeEach(() => page.setViewportSize(DESKTOP));
 test.afterAll(async () => page.close());
