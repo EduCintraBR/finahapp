@@ -24,6 +24,22 @@ import { fillPassword } from './login';
 const { db, client } = createCentralDb(e2eEnv.centralDatabaseUrl, { max: 1 });
 test.afterAll(() => client.end());
 
+// O `next dev` compila cada rota no primeiro acesso, e numa máquina carregada isso leva vários segundos.
+// Aquece as rotas do cadastro aqui, com prazo próprio, para a compilação não cair no tempo medido dos testes.
+test.beforeAll(async ({ browser }) => {
+  test.setTimeout(180_000);
+  const page = await browser.newPage();
+  const url = (path: string) => new URL(path, e2eEnv.baseURL).href;
+  await page.goto(url('/convite'), { timeout: 60_000 });
+  // Sem tíquete: /verificacao passa por /preparando (GET /api/preparo) e termina no /login.
+  await page.goto(url('/verificacao'), { timeout: 60_000 });
+  await page.waitForURL(url('/login'), { timeout: 60_000 });
+  // Sem Origin, o POST para antes da cota e do banco: só compila a rota.
+  const res = await page.request.post(url('/api/preparo'), { timeout: 60_000 });
+  expect(res.status()).toBe(403);
+  await page.close();
+});
+
 const password = 'cinco livros verdes';
 const code = (page: Page) => page.getByLabel('Código de 6 dígitos', { exact: true });
 const codes = (page: Page) => page.getByTestId('recovery-codes').locator('li');
