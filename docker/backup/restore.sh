@@ -5,6 +5,7 @@
 #   docker compose exec backup restore.sh latest                                     # último diário da Família principal → finah_restore
 #   docker compose exec backup restore.sh latest:finah_central finah_central_restore # último diário do central
 #   docker compose exec backup restore.sh latest:<household_id> hh_restore           # último diário de uma Família por UUID
+#   docker compose exec backup restore.sh latest:legado finah_legado_restore         # último diário legado em /backups/daily (explícito)
 #   docker compose exec backup restore.sh /backups/households/<id>/daily/X.dump meu_teste [origem]
 #   docker compose exec -e AGE_IDENTITY=/backups/chave.txt backup restore.sh /backups/X.dump.age [destino] [origem]
 #
@@ -12,7 +13,7 @@
 set -eu
 umask 077
 
-src="${1:?uso: restore.sh <arquivo.dump|latest|latest:banco|latest:household_id> [banco_destino] [banco_origem]}"
+src="${1:?uso: restore.sh <arquivo.dump|latest|latest:banco|latest:household_id|latest:legado> [banco_destino] [banco_origem]}"
 target="${2:-finah_restore}"
 origem="${3:-}"
 . "$(dirname "$0")/banco-novo.sh"
@@ -40,6 +41,11 @@ case "$src" in
     latest_arg="${origem:-${PGDATABASE:-finah}}"
     [ -n "$origem" ] || origem="$latest_arg"
     ;;
+  latest:legado)
+    latest_kind=legado
+    latest_arg="${origem:-${PGDATABASE:-finah}}"
+    [ -n "$origem" ] || origem="$latest_arg"
+    ;;
   latest:*)
     latest_arg="${src#latest:}"
     if uuid_valido "$latest_arg"; then
@@ -48,7 +54,7 @@ case "$src" in
       latest_kind=db
       [ -n "$origem" ] || origem="$latest_arg"
     else
-      echo "[restore] alvo inválido em latest:<banco|household_id>: $latest_arg"
+      echo "[restore] alvo inválido em latest:<banco|household_id|legado>: $latest_arg"
       exit 1
     fi
     ;;
@@ -81,12 +87,30 @@ case "$latest_kind" in
     fi
     src=""
     if [ -n "$sub" ] && [ "$sub" != "." ]; then
-      src="$(ls -1t "$(alvo_caminho /backups "$sub")/daily/$latest_arg"-*.dump 2>/dev/null | head -n 1)"
-    fi
-    if [ -z "$src" ]; then
+      pasta_nova="$(alvo_caminho /backups "$sub")/daily"
+      src="$(ls -1t "$pasta_nova/$latest_arg"-*.dump 2>/dev/null | head -n 1)"
+      [ -n "$src" ] || {
+        echo "[restore] nenhum backup em $pasta_nova para $latest_arg (para backup legado, use latest:legado ou informe o arquivo)"
+        exit 1
+      }
+    elif [ "$sub" = "." ]; then
+      # Com backup já nas pastas novas, o de /backups/daily pode estar velho: exigir o alvo explícito.
+      for novo in /backups/central/*/*.dump /backups/households/*/*/*.dump; do
+        [ ! -e "$novo" ] || {
+          echo "[restore] há backup em central/ ou households/: use latest:<household_id> ou latest:legado"
+          exit 1
+        }
+      done
       src="$(ls -1t /backups/daily/"$latest_arg"-*.dump 2>/dev/null | head -n 1)"
+      [ -n "$src" ] || { echo "[restore] nenhum backup local encontrado em /backups/daily para $latest_arg"; exit 1; }
+    else
+      echo "[restore] nenhum backup mapeado para $latest_arg (informe o caminho do arquivo ou use latest:legado)"
+      exit 1
     fi
-    [ -n "$src" ] || { echo "[restore] nenhum backup local encontrado para $latest_arg"; exit 1; }
+    ;;
+  legado)
+    src="$(ls -1t /backups/daily/"$latest_arg"-*.dump 2>/dev/null | head -n 1)"
+    [ -n "$src" ] || { echo "[restore] nenhum backup legado em /backups/daily para $latest_arg"; exit 1; }
     ;;
   uuid)
     src="$(ls -1t "/backups/households/$latest_arg/daily/"*.dump 2>/dev/null | head -n 1)"

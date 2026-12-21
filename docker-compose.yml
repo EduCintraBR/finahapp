@@ -216,6 +216,7 @@ services:
       BACKUP_CRON: ${BACKUP_CRON:-0 3 * * *}
       BACKUP_KEEP_DAILY: ${BACKUP_KEEP_DAILY:-14}
       BACKUP_KEEP_WEEKLY: ${BACKUP_KEEP_WEEKLY:-8}
+      REMOTE_RETENTION_DAYS: ${REMOTE_RETENTION_DAYS:-60}
       RCLONE_REMOTE: ${RCLONE_REMOTE:-}
       # chave PÚBLICA do age (age1...): a cópia off-site sai cifrada para ela
       BACKUP_AGE_RECIPIENT: ${BACKUP_AGE_RECIPIENT:-}
