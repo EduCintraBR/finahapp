@@ -229,7 +229,7 @@ test('recarregar antes do Guardei não mostra os códigos de novo e pede código
 
   // Volta pelo login com o autenticador e chega ao mesmo ponto: sem Guardei, a Família não começa.
   await fillPassword(page, user);
-  await page.getByLabel('Código').fill(totpCode(key!, totpStep(Date.now())));
+  await page.getByLabel('Código').fill(totpCode(key!, totpStep(Date.now()) + 1));
   await page.getByRole('button', { name: 'Entrar' }).click();
   await expect(page).toHaveURL('/preparando');
   const posts: string[] = [];
