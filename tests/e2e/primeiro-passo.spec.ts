@@ -109,7 +109,7 @@ test('"Agora não" avisa no saldo e "Dispensar" tira só os passos', async ({ pa
 });
 
 test('quem já usava o app não vê nada disso', async ({ page }) => {
-  await login(page, e2eEnv.users.eduardo);
+  await login(page, e2eEnv.users.rodrigo);
   await expect(steps(page)).toBeHidden();
   await expect(notice(page)).toBeHidden();
 });
