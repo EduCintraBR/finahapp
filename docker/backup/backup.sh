@@ -4,7 +4,8 @@
 #   /backups/households/<household_id>/{daily,weekly}/
 # (e no Drive sob /central/ e /households/<household_id>/, sempre cifrado com age).
 # Backups legados do banco único em /backups/{daily,weekly}/ permanecem intactos.
-# Retenção local por pasta de BACKUP_KEEP_DAILY diários e BACKUP_KEEP_WEEKLY semanais (somente após dump validado),
+# Retenção local por pasta de BACKUP_KEEP_DAILY diários e BACKUP_KEEP_WEEKLY semanais (somente após dump validado e,
+# com RCLONE_REMOTE, só depois do envio completo daquele alvo: falha de envio, de cifra ou de configuração não poda nada),
 # cópia off-site opcional via rclone copy (nunca sync/purge) e retenção remota por pasta (REMOTE_RETENTION_DAYS,
 # padrão 60 dias, piso rígido 14 dias, mantendo as 7 cópias mais novas, exigindo cópia < 48 h e --drive-use-trash=false).
 # A cópia off-site é SEMPRE cifrada com age para a chave pública BACKUP_AGE_RECIPIENT: o Drive/B2 só vê
@@ -281,11 +282,6 @@ SQL
     echo "[backup] cópia semanal criada ($db)"
   fi
 
-  if ! prune "$daily_dir" "$db" "$KEEP_DAILY" || ! prune "$weekly_dir" "$db" "$KEEP_WEEKLY"; then
-    echo "[backup] ERRO: não consegui remover cópias antigas ($db)"
-    return 1
-  fi
-
   echo "[backup] ok $db ($(du -h "$file" | cut -f1))"
 }
 
@@ -305,15 +301,46 @@ cifrar_banco() { # cifrar_banco <tipo_alvo> <db> <subpasta>: prepara a cópia of
     add_failed_target "$(alvo_id_de "$1" "$subpasta")"
     exit 1
   fi
-  mv "$enc.partial" "$enc"
-  CUR_ENC_PARTIAL=""
-  chmod 600 "$enc"
-  if [ "$dow" = "7" ]; then
-    cp "$enc" "$offsite_weekly/"
-    chmod 600 "$offsite_weekly/$(basename "$enc")"
+  if ! mv "$enc.partial" "$enc" || ! chmod 600 "$enc"; then
+    rm -f "$enc.partial"
+    CUR_ENC_PARTIAL=""
+    echo "[backup] ERRO: não consegui finalizar a cópia cifrada de $db; nada foi enviado. Os backups locais estão preservados em $DIR"
+    add_failed_target "$(alvo_id_de "$1" "$subpasta")"
+    exit 1
   fi
-  pruneage "$offsite_daily" "$db" "$KEEP_DAILY"
-  pruneage "$offsite_weekly" "$db" "$KEEP_WEEKLY"
+  CUR_ENC_PARTIAL=""
+  if [ "$dow" = "7" ]; then
+    _w="$offsite_weekly/$(basename "$enc")"
+    CUR_ENC_PARTIAL="$_w.partial"
+    if ! cp "$enc" "$_w.partial" || ! chmod 600 "$_w.partial" || ! mv "$_w.partial" "$_w"; then
+      rm -f "$_w.partial"
+      CUR_ENC_PARTIAL=""
+      echo "[backup] ERRO: cópia semanal cifrada de $db falhou; nada foi enviado. Os backups locais estão preservados em $DIR"
+      add_failed_target "$(alvo_id_de "$1" "$subpasta")"
+      exit 1
+    fi
+    CUR_ENC_PARTIAL=""
+  fi
+}
+
+# Retenção local (.dump/.retrato e, com off-site, a pasta cifrada) por alvo. Só roda depois do envio completo do alvo
+# (ou sem RCLONE_REMOTE): com falha de envio, de cifra ou de configuração o histórico local fica intacto (K3).
+podar_local() { # podar_local <tipo_alvo> <db> <subpasta> [com_offsite]
+  _p_db="$2"
+  _p_base="$(alvo_caminho "$DIR" "$3")"
+  if ! prune "$_p_base/daily" "$_p_db" "$KEEP_DAILY" || ! prune "$_p_base/weekly" "$_p_db" "$KEEP_WEEKLY"; then
+    echo "[backup] ERRO: não consegui remover cópias antigas ($_p_db)"
+    local_status=error
+    local_failed=$((local_failed + 1))
+    ok_count=$((ok_count - 1))
+    add_failed_target "$(alvo_id_de "$1" "$3")"
+    return 0
+  fi
+  if [ -n "${4:-}" ]; then
+    _p_off="$(alvo_caminho "$DIR/offsite" "$3")"
+    pruneage "$_p_off/daily" "$_p_db" "$KEEP_DAILY"
+    pruneage "$_p_off/weekly" "$_p_db" "$KEEP_WEEKLY"
+  fi
 }
 
 copiar_banco() { # copiar_banco <tipo_alvo> <db> <subpasta>: cópia local; a falha de um banco não para os outros
@@ -534,6 +561,7 @@ podar_remoto() { # podar_remoto <remote_norm> <subpasta> <alvo_id>
 # Chamada fora de "if": cada passo que pode falhar fica dentro de uma condição, para o set -e não encerrar o laço.
 enviar_banco() { # enviar_banco <tipo_alvo> <db> <subpasta>
   _o_sub="$3"
+  _o_antes="$offsite_failed"
   _o_id="$(alvo_id_de "$1" "$_o_sub")"
   if [ "$_o_sub" = "." ]; then
     # Legado na raiz: copia só daily/ (e weekly/ se houver), sem invadir central/ nem households/ e sem poda remota (K5).
@@ -555,6 +583,11 @@ enviar_banco() { # enviar_banco <tipo_alvo> <db> <subpasta>
     offsite_failed=$((offsite_failed + 1))
     add_failed_target "$_o_id"
   fi
+  if [ "$offsite_failed" -eq "$_o_antes" ]; then
+    podar_local "$1" "$2" "$3" com_offsite
+  else
+    echo "[backup] poda local pulada ($_o_id): envio ou retenção off-site não terminou; histórico local intacto"
+  fi
 }
 
 _nl='
@@ -567,6 +600,8 @@ alvos_ok=""
 # Primeiro as cópias locais de todos os bancos; só depois cifra e envia. Problema no off-site nunca tira a cópia local.
 para_cada_alvo "$alvos" copiar_banco
 [ "$local_failed" -gt 0 ] || local_status=ok
+# Sem off-site a poda local segue como sempre. Com RCLONE_REMOTE ela espera o envio de cada alvo (enviar_banco).
+[ -n "${RCLONE_REMOTE:-}" ] || para_cada_alvo "$alvos_ok" podar_local
 
 if [ -n "${RCLONE_REMOTE:-}" ] && [ "$ok_count" -gt 0 ]; then
   # Erro de configuração, não falha de envio: sai com 1 (o deploy para), nunca com 75.

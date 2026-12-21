@@ -637,7 +637,7 @@ describe('backup, retenção remota e ensaio por Família (EDU-88, EDU-92 e EDU-
     },
   );
 
-  it('retenção das cópias cifradas só roda depois da cifra nova do mesmo banco (EDU-182)', () => {
+  it('falha de cifra em um banco: nenhuma retenção das cópias cifradas roda em nenhum alvo (EDU-182, K3)', () => {
     const { dir, run } = createSandbox();
     const offsite = path.join(dir, 'backups/offsite');
     const antigas = (pasta: string, db: string) => {
@@ -659,10 +659,10 @@ describe('backup, retenção remota e ensaio por Família (EDU-88, EDU-92 e EDU-
     });
     expect(status).toBe(1);
     expect(calls).not.toMatch(/^rclone /m);
-    // Central cifrou: fica só a nova. Os outros não têm cifra nova: as antigas continuam.
-    const novas = readdirSync(central.daily);
+    // O central cifrou (ganhou a cópia nova), mas com a cifra de outro banco falha nada é podado (K3): as antigas ficam em todos.
+    const novas = readdirSync(central.daily).filter((n) => !central.nomes.includes(n));
     expect(novas).toHaveLength(1);
-    expect(central.nomes).not.toContain(novas[0]);
+    expect(readdirSync(central.daily).sort()).toEqual([...central.nomes, ...novas].sort());
     expect(readdirSync(hh1.daily).sort()).toEqual(hh1.nomes);
     expect(readdirSync(hhA.daily).sort()).toEqual(hhA.nomes);
   });
@@ -1680,5 +1680,106 @@ podar_remoto gdrive:finah-backups "$1" alvo
     expect(listErr.stdout).toContain('não consegui listar tabelas');
 
     expect(existsSync(path.join(dir, 'status/backup-status.json'))).toBe(true);
+  });
+});
+
+describe('poda local só depois do envio, por alvo (EDU-93, K3)', () => {
+  const ROWS = `${HH_A}|hh_familia_a\n${HH_B}|hh_familia_b\n`;
+  const COM_REMOTO = { RCLONE_REMOTE: 'gdrive:finah-backups', BACKUP_AGE_RECIPIENT: 'age1teste' };
+
+  // Histórico fictício de uma Família, com KEEP=1: o que o K3 protege (diário e semanal mais antigos, .dump/.retrato e
+  // .dump.age) e, de cada pasta, a cópia mais nova do histórico, que a retenção sempre mantém.
+  function semear(dir: string, hh: string, db: string) {
+    const local = path.join(dir, `backups/households/${hh}`);
+    const cifrada = path.join(dir, `backups/offsite/households/${hh}`);
+    const protegidos = [
+      `${local}/daily/${db}-20260101-030000.dump`,
+      `${local}/daily/${db}-20260101-030000.retrato`,
+      `${local}/weekly/${db}-20251225-030000.dump`,
+      `${local}/weekly/${db}-20251225-030000.retrato`,
+      `${cifrada}/daily/${db}-20260101-030000.dump.age`,
+      `${cifrada}/weekly/${db}-20251225-030000.dump.age`,
+    ];
+    for (const f of protegidos) writeAgedFile(f, 'historico-ficticio', 97);
+    for (const f of [
+      `${local}/weekly/${db}-20260101-030000.dump`,
+      `${local}/weekly/${db}-20260101-030000.retrato`,
+      `${cifrada}/weekly/${db}-20260101-030000.dump.age`,
+    ]) {
+      writeAgedFile(f, 'historico-ficticio', 90);
+    }
+    return protegidos;
+  }
+  const restantes = (arquivos: string[]) => arquivos.filter((f) => existsSync(f)).length;
+
+  function cenario(env: Record<string, string>) {
+    const { dir, run } = createSandbox();
+    const a = semear(dir, HH_A, 'hh_familia_a');
+    const b = semear(dir, HH_B, 'hh_familia_b');
+    const res = run('backup.sh', [], {
+      HOUSEHOLDS_ROWS: ROWS,
+      BACKUP_KEEP_DAILY: '1',
+      BACKUP_KEEP_WEEKLY: '1',
+      ...env,
+    });
+    return { dir, a, b, res };
+  }
+
+  it('falha de envio em 1 de 2: o histórico local dela fica; a que enviou é podada; sai 75', () => {
+    const { a, b, res } = cenario({ ...COM_REMOTO, FAIL_RCLONE_COPY: `households/${HH_A}` });
+    expect(res.status).toBe(75);
+    expect(restantes(a)).toBe(6);
+    expect(restantes(b)).toBe(0);
+    expect(res.stdout).toContain('poda local pulada');
+  });
+
+  it('poda remota recusada depois do envio ok: sem poda local daquele alvo', () => {
+    const { a, b, res } = cenario({ ...COM_REMOTO, FAIL_RCLONE_LSF: `households/${HH_A}` });
+    expect(res.status).toBe(75);
+    expect(restantes(a)).toBe(6);
+    expect(restantes(b)).toBe(0);
+  });
+
+  it.each([
+    ['chave ausente', { BACKUP_AGE_RECIPIENT: '' }],
+    ['chave fora do formato', { BACKUP_AGE_RECIPIENT: 'age1_invalida' }],
+    ['RCLONE_REMOTE sem caminho', { RCLONE_REMOTE: 'gdrive:' }],
+    ['RCLONE_REMOTE na raiz', { RCLONE_REMOTE: 'gdrive:/' }],
+    ['falha do age no 2º alvo', { FAIL_AGE_DB: 'hh_familia_b' }],
+    ['falha do age no 1º alvo', { FAIL_AGE_DB: 'hh_familia_a' }],
+  ] as const)('%s: sai 1 e nenhum alvo perde histórico local', (_nome, falha) => {
+    const { a, b, res } = cenario({ ...COM_REMOTO, ...falha });
+    expect(res.status).toBe(1);
+    expect(restantes(a)).toBe(6);
+    expect(restantes(b)).toBe(6);
+    expect(res.calls).not.toMatch(/^rclone (copy|delete|lsf) /m);
+  });
+
+  it('sem RCLONE_REMOTE a poda local segue como sempre: todos os alvos', () => {
+    const { a, b, res } = cenario({});
+    expect(res.status).toBe(0);
+    // Sem off-site a pasta cifrada não é tocada (2 dos 6 ficam); o resto é podado.
+    expect(restantes(a)).toBe(2);
+    expect(restantes(b)).toBe(2);
+    expect(res.calls).not.toMatch(/^(age|rclone) /m);
+  });
+
+  it('tudo certo com off-site: poda local de todos os alvos, cifrados inclusive', () => {
+    const { a, b, res } = cenario({ ...COM_REMOTO });
+    expect(res.status).toBe(0);
+    expect(restantes(a)).toBe(0);
+    expect(restantes(b)).toBe(0);
+  });
+
+  it('falha da poda local depois do envio: sai 1, local error e o alvo em failed_targets', () => {
+    const { dir, a, b, res } = cenario({ ...COM_REMOTO, FAIL_RM: '*hh_familia_a-20260101-030000.dump*' });
+    expect(res.status).toBe(1);
+    expect(restantes(b)).toBe(0);
+    expect(restantes(a)).toBeGreaterThan(0);
+    const st = JSON.parse(readFileSync(path.join(dir, 'status/backup-status.json'), 'utf8')) as Record<
+      string,
+      unknown
+    >;
+    expect(st).toMatchObject({ status: 'error', local: 'error', failed_count: 1, failed_targets: [HH_A] });
   });
 });
