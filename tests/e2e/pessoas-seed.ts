@@ -1,5 +1,5 @@
 /**
- * Massa do EDU-107 (uma ou duas pessoas): muda a situação da Viviane no central e cria "quem saiu" só no banco da
+ * Massa do EDU-107 (uma ou duas pessoas): muda a situação da Tatiane no central e cria "quem saiu" só no banco da
  * Família (sem vínculo no central). Nomes inventados. `restore` devolve tudo, para as specs seguintes não mudarem.
  */
 import { and, eq, isNull } from 'drizzle-orm';
@@ -36,22 +36,22 @@ async function withHousehold<T>(run: (db: ReturnType<typeof createDb>['db']) => 
   }
 }
 
-const vivianeAccount = eq(accounts.email, e2eEnv.users.viviane.email);
+const tatianeAccount = eq(accounts.email, e2eEnv.users.tatiane.email);
 
 export const secondPersonSince = () =>
   withCentral(async (db) => {
-    const [a] = await db.select({ at: accounts.totpEnabledAt }).from(accounts).where(vivianeAccount);
+    const [a] = await db.select({ at: accounts.totpEnabledAt }).from(accounts).where(tatianeAccount);
     return a!.at;
   });
 
-/** Data: a Viviane é a 2ª pessoa ativa. Nulo: ela ainda espera confirmação e o app fica com uma pessoa só. */
+/** Data: a Tatiane é a 2ª pessoa ativa. Nulo: ela ainda espera confirmação e o app fica com uma pessoa só. */
 export const setSecondPerson = (since: Date | null) =>
-  withCentral((db) => db.update(accounts).set({ totpEnabledAt: since }).where(vivianeAccount));
+  withCentral((db) => db.update(accounts).set({ totpEnabledAt: since }).where(tatianeAccount));
 
 export type LeftSeed = { personId: string; entryId: string; templateId: string };
 
 async function context(db: ReturnType<typeof createDb>['db']) {
-  const [user] = await db.select().from(users).where(eq(users.email, e2eEnv.users.eduardo.email));
+  const [user] = await db.select().from(users).where(eq(users.email, e2eEnv.users.rodrigo.email));
   return { db, userId: user!.id, householdId: FOUNDING_HOUSEHOLD_ID, today: today() };
 }
 
