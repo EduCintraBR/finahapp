@@ -18,10 +18,9 @@ ANTES_SHA=bcce7557503f124aadd7091043adf5231f058c55 # release/fase-0 antes da EDU
 # ensaio no servidor. Quando ela já tiver a migração 0013, tire também a linha 4b_bot_messages_apagada_pela_0013 da
 # lista de ci-confere-ensaio-fase-1.sh (e do teste dela): o ensaio deixa de escrevê-la e, sem isso, o job reprova.
 FASE0_SHA=0a20b17b0c86d05f687578c1534bc0c3b6326ee8 # main com a fase 0
-# Publicação 1a. Trocar pelo commit final da 1a quando existir. O docker/backup dela tem que ser idêntico ao deste código
-# ou diferir apenas pela inicialização revisada de /ops-status/provisioner em entrypoint.sh: se o ensaio parar nessa trava,
-# atualize esta linha; não afrouxe a trava.
-MEIO_SHA=32dabffd05e508ef166dd6e6d655f94d1797a879
+# Publicação 1a. Trocar pelo commit final da 1a quando existir. O docker/backup dela tem que ser igual ao deste código:
+# se o ensaio parar nessa trava, atualize esta linha; não afrouxe a trava.
+MEIO_SHA=92cc76fc2ad1e5cd812c04056b4426358dd57e0f
 NEW_DIR="$PWD"
 # Só avisa: a main pode andar por um motivo que não tem a ver com o PR em teste.
 [ "$(git rev-parse -q --verify origin/main || true)" = "$FASE0_SHA" ] ||
