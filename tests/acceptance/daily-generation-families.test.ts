@@ -11,6 +11,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { AnyCentralDB } from '@/db/central-client';
 import { households } from '@/db/central-schema';
 import type { AnyDB } from '@/db/client';
+import { EXPECTED_SCHEMA_VERSION } from '@/db/schema-version';
 import { seed, seedConfigFromEnv } from '@/db/seed';
 import { generateBenefitCredits } from '@/server/benefits';
 import { invalidateDailyGeneration, runOncePerDay } from '@/server/daily-generation';
@@ -176,6 +177,7 @@ describe('worker: status da Família decide quem gera (EDU-166)', () => {
         id: f.id,
         dbName: f.dbName,
         status: statuses[i],
+        schemaVersion: EXPECTED_SCHEMA_VERSION, // migrada: fora da manutenção
         createdAt: new Date(Date.UTC(2026, 8, 1 + i)),
       });
     }
