@@ -729,10 +729,14 @@ describe('provisioner, limpeza e corridas em Postgres real (EDU-105)', () => {
     expect(cnt!.n).toBe(1);
 
     // 4º do dia é recusado (`limite-do-dia`), mas pedido do painel passa!
+    // Os dois extras ficam no início do dia de São Paulo: o teste não depende da hora em que roda.
     await central`
+      WITH dia AS (
+        SELECT date_trunc('day', clock_timestamp() AT TIME ZONE 'America/Sao_Paulo')
+          AT TIME ZONE 'America/Sao_Paulo' AS inicio)
       INSERT INTO provision_retries (household_id, requested_by_account_id, created_at)
-      VALUES (${h!.id}, ${acc.id}, clock_timestamp() - interval '20 minutes'),
-             (${h!.id}, ${acc.id}, clock_timestamp() - interval '35 minutes')`;
+      SELECT ${h!.id}, ${acc.id}, least(clock_timestamp(), dia.inicio + s * interval '1 second')
+      FROM dia, (VALUES (0), (1)) AS v(s)`;
     expect(await preparation(appDb(), ticket, true)).toEqual({ situacao: 'limite-do-dia' });
 
     const [admin] = await central<{ id: string }[]>`
