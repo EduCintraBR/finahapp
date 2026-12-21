@@ -388,6 +388,16 @@ describe('mutações da prova de isolamento (EDU-90)', () => {
       ]);
     });
 
+    it('sucesso sem valor: objeto de erro é acusado, e o campo não anda junto com destino', async () => {
+      const caso = falsa('erroComoObjeto', { sucessoSemValor: 'motivo' });
+      expect(await controleDaAcao(mundo, caso)).toEqual([
+        `não deu certo: ${JSON.stringify({ tipo: 'respondeu', valor: { form: 'x' } })}`,
+      ]);
+      expect(await controleDaAcao(mundo, { ...caso, destino: /^\/$/ })).toEqual([
+        'caso declara destino e sucessoSemValor',
+      ]);
+    });
+
     it('recusa que muda a conta de A no central é acusada, e o molde desfaz a mudança', async () => {
       const formulario = (f: Fixtura) => formularioCom({ id: f.ids.cartao });
       const caso = falsa('recusaEMudaCentral', { formulario });
