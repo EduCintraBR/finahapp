@@ -4,7 +4,11 @@ import type { NextAuthConfig } from 'next-auth';
 export function isPublicPath(pathname: string): boolean {
   return (
     pathname === '/login' ||
+    pathname === '/verificacao' ||
+    pathname === '/preparando' ||
+    pathname === '/api/preparo' ||
     pathname === '/privacy' || // só o caminho exato: /privacy/x e variações exigem login
+    pathname === '/convite' || // cadastro por convite (EDU-104): também só o caminho exato
     pathname.startsWith('/api/auth/') ||
     pathname === '/api/health' ||
     pathname.startsWith('/api/health/')

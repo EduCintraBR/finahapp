@@ -15,6 +15,7 @@ import {
   timestamp,
   jsonb,
   index,
+  uniqueIndex,
   check,
 } from 'drizzle-orm/pg-core';
 
@@ -89,6 +90,10 @@ export const households = pgTable(
       .default(sql`('hh_' || left(replace(gen_random_uuid()::text, '-', ''), 12))`),
     status: householdStatus('status').notNull().default('provisioning'),
     schemaVersion: text('schema_version'),
+    // Criação da Família (EDU-105): só o provisioner grava; a tela "Preparando" lê.
+    provisionFailedAt: timestamp('provision_failed_at', { withTimezone: true }),
+    provisionAttempts: integer('provision_attempts').notNull().default(0),
+    provisionLastTryAt: timestamp('provision_last_try_at', { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -133,7 +138,12 @@ export const adminUsers = pgTable(
   (t) => [check('admin_users_email_lower', sql`${t.email} = lower(${t.email})`)],
 );
 
-/** Só o hash do token fica gravado. Convite de titular não tem Família; de cônjuge, tem. */
+/**
+ * Só o hash do token fica gravado. Convite de titular não tem Família; de cônjuge, tem.
+ * `used_by_account_id` liga o convite de titular à conta criada por ele (EDU-104). `signup_deleted_at` é a marca da
+ * limpeza de quem não terminou o cadastro, gravada na transação que apaga a conta. Quem muda o quê em cada convite
+ * está no gatilho `invites_update_guard` (migração 0004).
+ */
 export const invites = pgTable(
   'invites',
   {
@@ -145,7 +155,9 @@ export const invites = pgTable(
     createdByAdminId: uuid('created_by_admin_id').references(() => adminUsers.id, { onDelete: 'set null' }),
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
     usedAt: timestamp('used_at', { withTimezone: true }),
+    usedByAccountId: uuid('used_by_account_id').references(() => accounts.id, { onDelete: 'set null' }),
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    signupDeletedAt: timestamp('signup_deleted_at', { withTimezone: true }),
     createdAt: createdAt(),
   },
   (t) => [
@@ -153,8 +165,36 @@ export const invites = pgTable(
       'invites_household_by_kind',
       sql`(${t.kind} = 'titular' AND ${t.householdId} IS NULL) OR (${t.kind} = 'conjuge' AND ${t.householdId} IS NOT NULL)`,
     ),
+    check('invites_signup_deleted_used', sql`${t.signupDeletedAt} IS NULL OR ${t.usedAt} IS NOT NULL`),
     index('invites_household_idx').on(t.householdId),
+    // Uma conta nasce de um convite só.
+    uniqueIndex('invites_used_by_account_uq')
+      .on(t.usedByAccountId)
+      .where(sql`${t.usedByAccountId} IS NOT NULL`),
   ],
+);
+
+/**
+ * Pedidos de "Tentar de novo" na criação da Família (EDU-105), só de acréscimo. `created_at` usa `clock_timestamp()`:
+ * com `now()`, um pedido que esperou uma trava nasceria mais antigo que a falha e seria ignorado.
+ * Quem pode pedir está no gatilho `provision_retries_guard` (migração 0004).
+ */
+export const provisionRetries = pgTable(
+  'provision_retries',
+  {
+    id: pk(),
+    householdId: uuid('household_id')
+      .notNull()
+      .references(() => households.id),
+    requestedByAccountId: uuid('requested_by_account_id').references(() => accounts.id, {
+      onDelete: 'set null',
+    }),
+    requestedByAdminId: uuid('requested_by_admin_id').references(() => adminUsers.id),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .default(sql`clock_timestamp()`),
+  },
+  (t) => [index('provision_retries_household_created_idx').on(t.householdId, t.createdAt)],
 );
 
 /** Pedido de exclusão da Família ou de saída do cônjuge. `proof` guarda só contagens, sem dado pessoal. */
@@ -211,10 +251,10 @@ export const centralMeta = pgTable('central_meta', {
 });
 
 /**
- * Auditoria de eventos de segurança da conta (EDU-82): troca de senha, 2FA, recuperação e logout global.
+ * Auditoria de eventos de segurança da conta (EDU-82): criação pelo convite, troca de senha, 2FA, recuperação e logout global.
  * Gravada na mesma transação central da mudança em `accounts`. `account_id` fica sem FK para não bloquear
- * a exclusão da conta (LGPD). `after` só guarda os marcadores fechados (`mfa`, `security`, `remaining`),
- * nunca senha, hash, segredo/código TOTP, código de recuperação, token ou e-mail.
+ * a exclusão da conta (LGPD). `after` só guarda os marcadores fechados (`mfa`, `security`, `signup`,
+ * `remaining`), nunca senha, hash, segredo/código TOTP, código de recuperação, token ou e-mail.
  */
 export const accountAudit = pgTable(
   'account_audit',

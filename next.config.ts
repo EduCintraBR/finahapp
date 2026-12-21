@@ -23,6 +23,8 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       { source: '/:path*', headers: SECURITY_HEADERS },
+      // Depois da regra global, que é `same-origin`: o endereço do convite não vai para lugar nenhum (EDU-104).
+      { source: '/convite', headers: [{ key: 'Referrer-Policy', value: 'no-referrer' }] },
       {
         source: '/sw.js',
         headers: [

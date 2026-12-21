@@ -8,6 +8,7 @@ import { build } from 'esbuild';
 await build({
   entryPoints: {
     worker: 'src/worker/index.ts',
+    provisioner: 'src/provisioner/index.ts',
     migrate: 'src/db/migrate.ts',
     seed: 'src/db/seed.ts',
     'backfill-central': 'src/db/backfill-central.ts',

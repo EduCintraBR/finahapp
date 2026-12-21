@@ -27,7 +27,9 @@ const stateFile = path.join(dir, 'state.json');
 const st = fs.existsSync(stateFile)
   ? JSON.parse(fs.readFileSync(stateFile, 'utf8'))
   : { stage: '', envf: '', logs: [], tags: {}, gen: 0, users: { sv: 1, codes: {} },
-      central: { accounts: 0, sv: 1, codes: {}, closed: false, down: false, accountBlocked: false, householdBlocked: false } };
+      central: { accounts: 0, sv: 1, codes: {}, closed: false, down: false, accountBlocked: false, householdBlocked: false },
+      p4g: { seq: 0, hh1: '', db1: '', acct1: '', acctSem2fa: '', hhBad: '', acctBad: '', dbRetry: '', badFailed: false, retryDone: false, cleaned: false, households: 1, opsFailedPolls: 0 },
+      backupImage: '' };
 const total = (codes) => Object.values(codes).reduce((n, list) => n + list.length, 0);
 const save = () => fs.writeFileSync(stateFile, JSON.stringify(st));
 const out = (s) => process.stdout.write(s + '\\n');
@@ -44,13 +46,15 @@ const cmd = argv[0];
 // Que versão do código cada etiqueta guarda (a de produção é a fase 0).
 const idDe = (t) => st.tags[t] ?? (t.endsWith('-app:mid') ? 'meio' : t.endsWith('-app:new') ? 'f1' : t === 'finah:local' ? 'f0' : t);
 if (cmd === 'ps') {
-  if (all.includes('label=com.docker.compose.project=')) {
+  if (all.includes('label=com.docker.compose.service=provisioner')) {
+    if (cfg.provOrphanRollback === st.stage) out('cid-provisioner');
+  } else if (all.includes('label=com.docker.compose.project=')) {
     if (cfg.existing && all.includes('project=' + cfg.existing)) out('cid-1');
   } else if (cfg.prodLine) out(cfg.prodLine);
 } else if (cmd === 'volume' || cmd === 'network') {
 } else if (cmd === 'image') {
   if (argv[1] === 'inspect' && /-app:(mid|new)$/.test(argv[2]) && !cfg.imageExists) process.exit(1);
-  if (argv[1] === 'inspect' && /-backup:(fase0|new)$/.test(argv[2]) && cfg.backupImageExists !== argv[2]) process.exit(1);
+  if (argv[1] === 'inspect' && /-backup:(fase0|mid|new)$/.test(argv[2]) && cfg.backupImageExists !== argv[2]) process.exit(1);
   if (argv[1] === 'inspect' && argv[2] === 'finah-backup:local' && cfg.noBackupImage) process.exit(1);
   if (argv[1] === 'inspect' && /-app:(live|previous)$/.test(argv[2]) && !st.tags[argv[2]] && cfg.leftover !== argv[2])
     process.exit(1);
@@ -61,12 +65,26 @@ if (cmd === 'ps') {
 } else if (cmd === 'inspect') {
   if (all.includes('State.Health')) out('healthy');
   else if (all.includes('State.ExitCode')) out('0');
+  else if (all.includes('Config.Image')) out(cfg.wrongBackupImageIn4h ? 'finah-ensaio-f1-backup:mid' : st.backupImage || '');
   else if (all.includes('Config.Env')) {
     const env = envOf(st.envf);
-    const url = 'postgres://finah_app:' + env.FINAH_APP_DB_PASSWORD + '@db:5432/';
-    out('DATABASE_URL=' + url + 'finah');
-    out('CENTRAL_DATABASE_URL=' + url + 'finah_central');
-    if (cfg.leakSuper) out('POSTGRES_PASSWORD=' + env.POSTGRES_PASSWORD);
+    if (all.includes('cid-provisioner')) {
+      const pUrl = cfg.provBadUrl
+        ? 'postgres://finah_app:outra-senha-ficticia@db:5432/finah_central'
+        : 'postgres://finah_provisioner:' + env.FINAH_PROVISIONER_DB_PASSWORD + '@db:5432/finah_central';
+      out('CENTRAL_DATABASE_URL=' + pUrl);
+      out('PROVISIONER_STATUS_FILE=/ops-status/provisioner/provisioner-status.json');
+      if (cfg.provLeakSuper) out('EXTRA=' + env.POSTGRES_PASSWORD);
+      if (cfg.provLeakApp) out('EXTRA=' + env.FINAH_APP_DB_PASSWORD);
+      if (cfg.provLeakAuth) out('EXTRA=' + env.AUTH_SECRET);
+      if (cfg.provLeakOpsToken) out('EXTRA=' + env.OPS_HEALTH_TOKEN);
+      if (cfg.provForbiddenVar) out(cfg.provForbiddenVar === true ? 'AUTH_SECRET=valor' : cfg.provForbiddenVar);
+    } else {
+      const url = 'postgres://finah_app:' + env.FINAH_APP_DB_PASSWORD + '@db:5432/';
+      out('DATABASE_URL=' + url + 'finah');
+      out('CENTRAL_DATABASE_URL=' + url + 'finah_central');
+      if (cfg.leakSuper) out('POSTGRES_PASSWORD=' + env.POSTGRES_PASSWORD);
+    }
   }
 } else if (cmd === 'compose') {
   const opt = {};
@@ -101,10 +119,14 @@ if (cmd === 'ps') {
     [env.POSTGRES_PASSWORD, env.FINAH_APP_DB_PASSWORD, env.FINAH_PROVISIONER_DB_PASSWORD, env.AUTH_SECRET, env.OPS_HEALTH_TOKEN]));
   if (process.env.BACKUP_DIR || process.env.COMPOSE_PROFILES) die('ambiente do shell vazou para o compose');
   if (sub === 'config' && args.includes('--services') && perfil === '*') {
-    out(['db', 'migrate', 'app', 'worker', 'backup', ...(cfg.perfisFechados ? [] : ['backfill', 'caddy']),
+    out(['db', 'migrate', 'app', 'worker', 'backup',
+      ...(cfg.semProvisioner ? [] : ['provisioner']),
+      ...(cfg.perfisFechados ? [] : ['backfill', 'caddy']),
       ...(cfg.servicoExtra ? [cfg.servicoExtra] : [])].join('\\n'));
   } else if (sub === 'config' && args.includes('--services')) {
-    out(['db', 'migrate', 'app', 'worker', 'backup', ...(cfg.backfillNoProfile && codigo !== 'f0' ? ['backfill'] : [])].join('\\n'));
+    out(['db', 'migrate', 'app', 'worker', 'backup',
+      ...(codigo === 'f1' && !cfg.semProvisioner && !cfg.provisionerComPerfil ? ['provisioner'] : []),
+      ...(cfg.backfillNoProfile && codigo !== 'f0' ? ['backfill'] : [])].join('\\n'));
   } else if (sub === 'config') {
     const comoApp = { environment: { DATABASE_URL: 'postgres://finah_app:x@db:5432/finah' } };
     const services = {
@@ -119,13 +141,42 @@ if (cmd === 'ps') {
     if (codigo !== 'f0') services.backfill = { ...(cfg.backfillNoProfile ? {} : { profiles: ['backfill'] }),
       environment: { APP_DATABASE_URL: 'a', PROVISIONER_DATABASE_URL: 'p', TZ: 'America/Sao_Paulo',
         ...(cfg.backfillSuper ? { POSTGRES_PASSWORD: 'x' } : {}) } };
-    if (cfg.provisionerSemPerfil && codigo === 'f1') services.provisioner = {};
+    if (codigo === 'f1' && !cfg.semProvisioner) {
+      services.provisioner = {
+        ...(cfg.provisionerComPerfil ? { profiles: ['prov'] } : {}),
+        ...(cfg.provOpenPort ? { ports: [{ host_ip: '127.0.0.1', published: '3099' }] } : {}),
+        ...(cfg.provNoNewPrivs ? {} : { security_opt: ['no-new-privileges:true'] }),
+        ...(cfg.provNoCapDrop ? {} : { cap_drop: ['ALL'] }),
+        volumes: cfg.provNoOpsVolume
+          ? []
+          : [
+              {
+                type: 'volume',
+                source: cfg.provBadVolSource || 'ops_status',
+                target: cfg.provBadVolTarget || '/ops-status',
+                ...(cfg.provVolReadOnly ? { read_only: true } : {}),
+                ...(cfg.provNoNocopy ? {} : { volume: { nocopy: true } }),
+              },
+              ...(cfg.provExtraVolume ? [{ type: 'volume', source: cfg.provExtraVolume, target: '/extra' }] : []),
+            ],
+        environment: {
+          ...(cfg.provNoCentralEnv ? {} : { CENTRAL_DATABASE_URL: 'postgres://finah_provisioner:p@db:5432/finah_central' }),
+          PROVISIONER_STATUS_FILE: '/ops-status/provisioner/provisioner-status.json',
+          TZ: 'America/Sao_Paulo',
+          ...(cfg.provEnvExtra ? { POSTGRES_PASSWORD: 'x' } : {}),
+        },
+      };
+    }
+    if (cfg.provisionerEmMeio && codigo === 'meio') services.provisioner = {};
     out(JSON.stringify({ name: project, services,
-      volumes: { pgdata: { name: project + '_pgdata', external: Boolean(cfg.externalVolume),
+      volumes: { ops_status: { name: project + '_ops_status' }, pgdata: { name: project + '_pgdata', external: Boolean(cfg.externalVolume),
         ...(cfg.driverOpts ? { driver_opts: { type: 'none', o: 'bind', device: '/opt/finah/backups' } } : {}) } },
       networks: { default: { name: project + '_default' } } }));
   } else if (sub === 'up') {
-    if (args.includes('backup')) st.backup = backupImage.split(':').at(-1);
+    if (args.includes('backup')) {
+      st.backup = backupImage.split(':').at(-1);
+      st.backupImage = backupImage;
+    }
     if (args.includes('app')) {
       if (st.stage !== codigo || args.includes('--force-recreate')) st.gen += 1;
       st.stage = codigo;
@@ -134,7 +185,10 @@ if (cmd === 'ps') {
     if (args.includes('migrate') && fs.existsSync(path.join(path.dirname(projectDir), 'origem.dump')))
       fs.appendFileSync(path.join(dir, 'calls.log'), 'DUMP-AINDA-NO-DISCO\\n');
   } else if (sub === 'stop') {
-    if (args.includes('backup')) st.backup = null;
+    if (args.includes('backup')) {
+      st.backup = null;
+      st.backupImage = '';
+    }
     else if (!cfg.stopFails) st.appStopped = true;
   } else if (sub === 'ps') {
     if (args.includes('--status')) {
@@ -143,9 +197,18 @@ if (cmd === 'ps') {
     }
     else if (args.includes('-q') && ['app', 'worker'].includes(args.at(-1)))
       out(st.appStopped ? '' : 'cid-' + args.at(-1) + '-' + st.gen);
+    else if (args.includes('-q') && args.at(-1) === 'provisioner') {
+      const ativo = st.stage === 'f1';
+      out(!ativo || cfg.semCidProv ? '' : 'cid-provisioner');
+    }
     else if (args.includes('-q')) out('cid-' + args.at(-1));
-    else out('app running healthy\\ndb running healthy\\nworker running healthy');
+    else out('app running healthy\\ndb running healthy\\nworker running healthy' + (codigo === 'f1' ? '\\nprovisioner running healthy' : ''));
   } else if (sub === 'logs') {
+    // Para provar o filtro do diagnóstico: uma linha benigna e uma por segredo ou dado sensível.
+    if (cfg.logsComSegredo) out(['[provision] linha benigna do log',
+      'senha=' + env.POSTGRES_PASSWORD, 'app=' + env.FINAH_APP_DB_PASSWORD, 'prov=' + env.FINAH_PROVISIONER_DB_PASSWORD,
+      'auth=' + env.AUTH_SECRET, 'ops=' + env.OPS_HEALTH_TOKEN,
+      'conta ensaio-f1-1@finah.invalid', 'url postgres://finah_app:senha-ficticia@db:5432/finah', 'hash $argon2id$v=19$abc'].join('\\n'));
     out(st.logs.join('\\n'));
   } else if (sub === 'down') {
     fs.appendFileSync(path.join(dir, 'calls.log'), 'DOWN\\n');
@@ -192,7 +255,7 @@ if (cmd === 'ps') {
     // "f1:new" = imagem nova na fase 1; "f0:new" = imagem nova com o Compose da fase 0; "f0:fase0" = imagem guardada.
     if (!st.backup) die('service "backup" is not running');
     const key = stage + ':' + st.backup;
-    const novo = st.backup === 'new';
+    const novo = st.backup === 'new' || st.backup === 'mid';
     if (args.includes('backup.sh')) {
       if (cfg.backupFails === key) die('[backup] FALHOU');
       const n = String((st.nBackup = (st.nBackup || 0) + 1)).padStart(6, '0');
@@ -224,10 +287,26 @@ if (cmd === 'ps') {
       if (cfg.ensaioSemFim !== key) fim('PASSOU');
     }
   } else if (sub === 'exec') {
+    const cmdStr = args.join(' ');
     if (args.includes('node')) out('$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA');
+    else if (args.includes('provisioner') && cmdStr.includes('rclone')) process.exit(cfg.provHasRclone ? 0 : 1);
+    else if (args.includes('provisioner') && cmdStr.includes('id -u')) out(cfg.provUid || '1002:1002');
+    else if (args.includes('worker') && cmdStr.includes('id -u')) out(cfg.workerUid || '1001:1001');
+    else if (args.includes('app') && cmdStr.includes('id -u')) out(cfg.appUid || '1001:1001');
+    else if (args.includes('app') && cmdStr.includes('stat -c')) out(cfg.provDirMeta || '1002:1002 755');
+    else if (args.includes('app') && cmdStr.includes('test -r /ops-status/provisioner/provisioner-status.json'))
+      process.exit(cfg.provNoStatusFile ? 1 : 0);
+    else if (cmdStr.includes('touch /ops-status/')) {
+      const svc = args[args.indexOf('-T') + 1];
+      const target = cmdStr.match(/touch (\\/ops-status[^'\\s]*)/)[1];
+      process.exit(cfg.allowOpsWrite === svc + ':' + target ? 0 : 1);
+    }
     else if (args.includes('sh')) fs.readFileSync(0);
     else {
       const sql = fs.readFileSync(0, 'utf8');
+      const role = args[args.indexOf('-U') + 1];
+      if (sql.includes('pg_roles where rolname = current_user') && role !== 'finah_provisioner') die('papel errado');
+      if (args.includes(st.p4g.db1) && role !== 'finah_app') die('papel errado no banco da Família');
       if (sql.includes('set name =')) {
         const codes = [...sql.matchAll(/'([0-9a-f]{64})'/g)].map((m) => m[1]);
         st.users.codes = { 1: codes, 2: codes };
@@ -242,7 +321,88 @@ if (cmd === 'ps') {
         if (m) st.users.sv += (m[1] === '+' ? 1 : -1) * Number(m[2]);
         out(String(cfg.sqlPartial ? 1 : 2));
       }
+      else if (sql.includes('insert into public.accounts') && sql.includes('ensaio-4g-sem2fa-')) {
+        st.p4g.acctSem2fa = '00000000-0000-4000-8000-000000000011';
+        st.central.accounts += 1;
+        out(st.p4g.acctSem2fa);
+      }
+      else if (sql.includes('insert into public.accounts') && sql.includes('ensaio-4g-bad-')) {
+        st.p4g.acctBad = '00000000-0000-4000-8000-000000000013';
+        st.central.accounts += 1;
+        out(st.p4g.acctBad);
+      }
+      else if (sql.includes('insert into public.accounts') && sql.includes('ensaio-4g-')) {
+        st.p4g.acct1 = '00000000-0000-4000-8000-000000000012';
+        st.p4g.hh1 = '00000000-0000-4000-8000-000000000112';
+        st.p4g.db1 = cfg.p4gBadDbName || 'hh_a1b2c3d4e5f6';
+        st.central.accounts += 1;
+        out(st.p4g.acct1);
+      }
+      else if (sql.includes('insert into public.invites')) {
+        if (st.p4g.acctBad && sql.includes(st.p4g.acctBad) && !st.p4g.linked) die('convite antes do vínculo');
+        st.p4g.seq += 1;
+        out('00000000-0000-4000-8000-00000000021' + st.p4g.seq);
+      }
+      else if (sql.includes('insert into public.households') && sql.includes('finah_ensaio_proibido') && sql.includes('provision_last_try_at') && sql.includes("2, now() - interval '5 minutes'")) {
+        st.p4g.hhBad = '00000000-0000-4000-8000-000000000113';
+        st.p4g.households += 1;
+        st.p4g.badFailed = !cfg.p4gBadNotFailed;
+        out(st.p4g.hhBad);
+      }
+      else if (sql.includes('insert into public.memberships')) {
+        st.p4g.linked = true;
+      }
+      else if (sql.includes('pg_roles where rolname = current_user')) {
+        out(cfg.provRole || 'finah_provisioner|finah_central|false|false|false');
+      }
+      else if (sql.includes("select h.id || '|' || h.db_name")) {
+        if (cfg.p4gNeverActivates) out('');
+        else {
+          if (st.p4g.households === 1) st.p4g.households = 2;
+          out(st.p4g.hh1 + '|' + st.p4g.db1 + '|active|' + (cfg.p4gBadVer || versao));
+        }
+      }
+      else if (sql.includes('from public.memberships where account_id =')) {
+        if (sql.includes(st.p4g.acctSem2fa)) out(cfg.p4gSem2faMember ? '1' : '0');
+        else out(cfg.p4gDupMember ? '2' : '1');
+      }
+      else if (sql.includes('has_database_privilege')) {
+        const m = sql.match(/'([^']+)', 'CONNECT'/);
+        const target = m ? m[1] : '';
+        if (target === st.p4g.db1 && cfg.p4gOpenDb) out('t');
+        else if (target === st.p4g.dbRetry && cfg.p4gOpenRetryDb) out('t');
+        else out('f');
+      }
+      else if (sql.includes("password_hash = 'login-no-central' and totp_secret is null")) out(cfg.p4gNoTitular ? '0' : '1');
+      else if (sql.trim() === 'select count(*) from public.bank_accounts where is_primary = true')
+        out(cfg.p4gNoPrimaryAccount ? '0' : '1');
+      else if (sql.trim() === 'select count(*) from public.categories') out(cfg.p4gNoCats ? '0' : '12');
+      else if (sql.includes('create table _ensaio_4g_proibido')) process.exit(cfg.p4gAppDdl ? 0 : 1);
+      else if (sql.includes('update public.audit_log set action = action')) process.exit(cfg.p4gAppAudit ? 0 : 1);
+      else if (sql.includes('delete from public.audit_log where false')) process.exit(cfg.p4gAppDeleteAudit ? 0 : 1);
+      else if (sql.includes('from drizzle.__drizzle_migrations')) process.exit(cfg.p4gAppReadMigrations ? 0 : 1);
+      else if (sql.includes('provision_failed_at::text') && !sql.includes('status ||')) out(st.p4g.badFailed ? '2026-12-20 04:00:00+00' : '');
+      else if (sql.includes("datname = 'finah_ensaio_proibido'")) out(cfg.p4gBadDbCreated ? '1' : '0');
+      else if (sql.includes('select status from public.households')) out(cfg.p4gBadActive ? 'active' : 'provisioning');
+      else if (sql.includes('update public.households set db_name =')) st.p4g.dbRetry = sql.match(/db_name = '([^']+)'/)[1];
+      else if (sql.includes('insert into public.provision_retries')) {
+        st.p4g.retryDone = !cfg.p4gRetryFails;
+        if (st.p4g.retryDone) st.p4g.badFailed = false;
+      }
+      else if (sql.includes("select status || '|' || coalesce(provision_failed_at::text")) {
+        out(st.p4g.retryDone ? 'active|' : 'provisioning|2026-12-20 04:00:00+00');
+      }
+      else if (sql.includes('drop database if exists')) {
+      }
+      else if (sql.includes('delete from public.provision_retries')) {
+        st.p4g.cleaned = true;
+        st.p4g.badFailed = false;
+        st.p4g.households = cfg.p4gLeftoverHh ? 2 : 1;
+        st.central.accounts = cfg.p4gLeftoverAcc ? 3 : 2;
+      }
+      else if (sql.includes('where datname in')) out(cfg.p4gLeftoverDb ? '1' : '0');
       else if (sql.includes('schema_version =')) out(st.central.schema === sql.match(/schema_version = '([^']*)'/)[1] ? '1' : '0');
+      else if (sql.trim() === 'select count(*) from public.households') out(String(st.p4g.households));
       else if (sql.includes('select id from public.households')) out(cfg.noHousehold ? '' : HH);
       else if (sql.includes('from pg_database')) out(cfg.tmpDbLeft ? '1' : '0');
       else if (sql.includes('update public.accounts set session_version')) st.central.sv += 1;
@@ -311,9 +471,26 @@ else if (url === '/api/auth/callback/credentials') {
   }
 } else if (url === '/api/auth/session') body = valid() ? '{"user":{"name":"Ensaio F1 ' + jar.n + '"}}' : '{}';
 else if (url === '/api/health') code = f1 && central.down ? 503 : 200;
-else if (url === '/api/health/ops')
-  body = cfg.opsBadAfterRelink && central.relinked ? '{"ok":false,"worker":{"ok":false}}'
-    : '{"ok":true,"worker":{"ok":true},"jobs":{"ok":true,"status":"ok"}}';
+else if (url === '/api/health/ops') {
+  if (cfg.opsBadAfterRelink && central.relinked) {
+    code = 503;
+    body = '{"ok":false,"worker":{"ok":false}}';
+  } else if (st.p4g.badFailed && !cfg.p4gOpsIgnoresFailed) {
+    st.p4g.opsFailedPolls = (st.p4g.opsFailedPolls || 0) + 1;
+    if (cfg.p4gOpsDelayedFailed && st.p4g.opsFailedPolls === 1) {
+      code = 200;
+      body = '{"ok":true,"worker":{"ok":true},"jobs":{"ok":true,"status":"ok"},"provisioner":{"ok":true,"status":"ok"}}';
+    } else {
+      code = cfg.p4gOpsReturns200 ? 200 : 503;
+      body = '{"ok":false,"worker":{"ok":true},"jobs":{"ok":true,"status":"ok"},"provisioner":{"ok":false,"status":"failed"}}';
+    }
+  } else if (cfg.opsProvBad && f1) {
+    code = 503;
+    body = '{"ok":false,"worker":{"ok":true},"jobs":{"ok":true,"status":"ok"},"provisioner":{"ok":false,"status":"missing"}}';
+  } else {
+    body = '{"ok":true,"worker":{"ok":true},"jobs":{"ok":true,"status":"ok"},"provisioner":{"ok":true,"status":"ok"}}';
+  }
+}
 else {
   code = valid() ? 200 : 307;
   if (code === 200) body = cfg.telaComErroRx ? '<html>$RX("B:0","1")</html>' : cfg.telaComErro ? '<html data-dgst="1">erro</html>' : '<html>ok</html>';
@@ -393,6 +570,35 @@ let WORK: string;
 const dirs = () => ({ prod: join(T, 'prod'), mid: join(T, 'meio'), novo: join(T, 'fase1') });
 const copiaDiaria = () => join(dirs().prod, 'backups', 'daily', 'finah-20261211-030000.dump');
 
+// A inicialização real antes e depois da inclusão da pasta do provisioner.
+const ENTRYPOINT_BASE = `#!/bin/sh
+set -eu
+umask 077
+if [ -n "\${BACKUP_STATUS_FILE:-}" ]; then
+  backup_dir="$(dirname "$BACKUP_STATUS_FILE")" # /ops-status/backup
+  ops_root="$(dirname "$backup_dir")"           # /ops-status
+  mkdir -p "$backup_dir" "$ops_root/worker"
+  chown root:root "$ops_root" "$backup_dir" && chmod 755 "$ops_root" "$backup_dir"
+  chown -h "\${OPS_STATUS_WORKER_OWNER:-1001:1001}" "$ops_root/worker" && chmod 755 "$ops_root/worker" \\
+    || echo "[backup] aviso: não consegui ajustar $ops_root/worker"
+fi
+exec crond -f -l 8
+`;
+const ENTRYPOINT_PROVISIONER = ENTRYPOINT_BASE.replace(
+  '\nfi\n',
+  `
+
+  # O provisioner grava o próprio sinal de vida; o app precisa apenas lê-lo.
+  # Ajusta só a pasta, inclusive em volumes existentes, preservando o último sinal.
+  provisioner_dir="$ops_root/provisioner"
+  {
+    [ ! -L "$provisioner_dir" ] && mkdir -p "$provisioner_dir" &&
+      chmod 755 "$provisioner_dir" && chown -h 1002:1002 "$provisioner_dir"
+  } || echo "[backup] aviso: não consegui preparar a pasta de estado do provisioner" >&2
+fi
+`,
+);
+
 beforeEach(() => {
   T = mkdtempSync(join(tmpdir(), 'finah-ensaio-f1-test-'));
   BIN = join(T, 'bin');
@@ -409,6 +615,7 @@ beforeEach(() => {
   for (const d of [mid, novo]) {
     mkdirSync(join(d, 'docker', 'backup'), { recursive: true });
     writeFileSync(join(d, 'docker', 'backup', 'Dockerfile'), 'FROM postgres:16-alpine\n');
+    writeFileSync(join(d, 'docker', 'backup', 'entrypoint.sh'), ENTRYPOINT_BASE);
   }
   writeFileSync(copiaDiaria(), 'PGDMP-fake');
   writeFileSync(join(mid, 'drizzle-central', '0000.sql'), 'CREATE TABLE central_meta (key text);\n');
@@ -417,10 +624,11 @@ beforeEach(() => {
     "INSERT INTO central_meta VALUES ('backfill_closed');\n",
   );
   writeFileSync(join(T, 'nginx.conf'), 'server { listen 443 ssl; }\n');
-  // só um teste usa o provisionamento: é o caso do código que ainda não cria Famílias
+  // o código da fase 1b liga a criação de Famílias (provisioner importa provision-household)
   mkdirSync(join(novo, 'src', 'db'), { recursive: true });
+  mkdirSync(join(novo, 'src', 'provisioner'), { recursive: true });
   writeFileSync(join(novo, 'src', 'db', 'provision-household.ts'), 'export {};\n');
-  writeFileSync(join(novo, 'src', 'db', 'a.test.ts'), "import './provision-household';\n");
+  writeFileSync(join(novo, 'src', 'provisioner', 'attempt.ts'), "import '../db/provision-household';\n");
   // um Compose diferente na fase 1, para a volta ter o que repor
   writeFileSync(join(novo, 'docker-compose.yml'), `${COMPOSE}# fase 1\n`);
   for (const d of [mid, novo]) {
@@ -471,6 +679,7 @@ function run({ cfg = {}, args = [], env = {}, script = SCRIPT, semDump = false }
         ENS_PROJECT: '',
         WAIT_TRIES: '2',
         WAIT_SLEEP: '0',
+        OPS_WAIT_SLEEP: '0',
         ...env,
       },
     },
@@ -656,7 +865,20 @@ describe('isolamento do Compose renderizado', () => {
     [{ pidHost: true }, 'worker: pid não é permitido'],
     [{ devices: true }, 'db: devices não é permitido'],
     [{ driverOpts: true }, 'pasta do servidor (driver_opts)'],
-    [{ provisionerSemPerfil: true }, 'servicos fora do ensaio: provisioner'],
+    [{ provisionerEmMeio: true }, 'servicos fora do ensaio: provisioner'],
+    [{ semProvisioner: true }, 'serviço provisioner ausente'],
+    [{ provisionerComPerfil: true }, 'provisioner não pode depender de perfil'],
+    [{ provNoCentralEnv: true }, 'provisioner sem CENTRAL_DATABASE_URL'],
+    [{ provEnvExtra: true }, 'provisioner recebe variável que não deveria'],
+    [{ provOpenPort: true }, 'provisioner: porta publicada fora'],
+    [{ provNoNewPrivs: true }, 'provisioner sem no-new-privileges:true'],
+    [{ provNoCapDrop: true }, 'provisioner sem cap_drop ALL'],
+    [{ provNoOpsVolume: true }, 'provisioner deve montar apenas o volume ops_status'],
+    [{ provExtraVolume: 'pgdata' }, 'provisioner deve montar apenas o volume ops_status'],
+    [{ provBadVolSource: 'backups' }, 'provisioner com montagem inválida de volume'],
+    [{ provBadVolTarget: '/config/rclone' }, 'provisioner com montagem inválida de volume'],
+    [{ provVolReadOnly: true }, 'provisioner com montagem inválida de volume'],
+    [{ provNoNocopy: true }, 'provisioner sem nocopy no volume ops_status'],
   ])('reprova %o', (cfg, motivo) => {
     const r = run({ cfg });
     expect(r.out).toContain(motivo);
@@ -666,7 +888,32 @@ describe('isolamento do Compose renderizado', () => {
   });
 });
 
-describe('passo 4g: só não se aplica enquanto o código ensaiado não cria Famílias', () => {
+it('na falha do esperar_ops mostra o que faltou, os containers e o fim dos logs, sem segredo', () => {
+  const r = run({ cfg: { opsProvBad: true, logsComSegredo: true } });
+  expect(r.code).toBe(1);
+  expect(r.out).toContain('diagnóstico (f1): faltou=provisioner');
+  expect(r.out).toContain('diagnóstico: containers (serviço estado saúde)');
+  expect(r.out).toContain('"provisioner":{"ok":false,"status":"missing"}');
+  expect(r.out).toContain('diagnóstico: últimas 40 linhas de provisioner');
+  const segredos = JSON.parse(readFileSync(join(BIN, 'segredos.json'), 'utf8')) as string[];
+  expect(segredos).toHaveLength(5);
+  for (const s of segredos) expect(r.out).not.toContain(s);
+  // O stub pôs no log uma linha benigna e uma por segredo ou dado sensível: só a benigna pode passar.
+  expect(r.out).toContain('[provision] linha benigna do log');
+  for (const proibido of [
+    'senha=',
+    'app=',
+    'prov=',
+    'auth=',
+    'ops=',
+    '@finah.invalid',
+    'postgres://',
+    '$argon2',
+  ])
+    expect(r.out).not.toContain(proibido);
+});
+
+describe('passo 4g: exige serviço provisioner fechado e código de criação ligado', () => {
   const reprova = (motivo: string, cfg: Opts['cfg'] = {}) => {
     const r = run({ cfg });
     expect(r.out).toContain(motivo);
@@ -677,18 +924,17 @@ describe('passo 4g: só não se aplica enquanto o código ensaiado não cria Fam
     expect(conferir(r).status).toBe(1);
   };
 
-  it.each(['provisioner', 'criar-familia'])('reprova o Compose com o serviço "%s"', (servicoExtra) =>
-    reprova(`serviço fora da lista fechada (${servicoExtra})`, { servicoExtra }),
-  );
+  it('reprova o Compose com serviço extra fora da lista fechada', () =>
+    reprova('serviço fora da lista fechada (criar-familia)', { servicoExtra: 'criar-familia' }));
 
   it('reprova se a lista não trouxe os serviços de todos os perfis', () =>
-    reprova('não consegui listar os serviços de todos os perfis', { perfisFechados: true }));
+    reprova('serviço obrigatório ausente ou perfis não listados', { perfisFechados: true }));
 
-  it('reprova src/ que usa provision-household, e --new-dir sem src/', () => {
+  it('reprova src/ sem uso de provision-household, e --new-dir sem src/', () => {
     const { novo } = dirs();
-    writeFileSync(join(novo, 'src', 'acao.ts'), "import { x } from '@/db/provision-household';\n");
+    rmSync(join(novo, 'src', 'provisioner'), { recursive: true });
     commitar(novo);
-    reprova('src/ usa provision-household');
+    reprova('src/ não usa provision-household');
     rmSync(join(novo, 'src'), { recursive: true });
     commitar(novo);
     reprova('--new-dir sem src/');
@@ -696,7 +942,7 @@ describe('passo 4g: só não se aplica enquanto o código ensaiado não cria Fam
 });
 
 describe('fluxo completo', () => {
-  it('passa os passos prontos, sai PARCIAL (3), limpa tudo e não vaza segredo nem valor', () => {
+  it('passa todos os passos (incluindo 4g), sai com 0 (PASS), limpa tudo e não vaza segredo nem valor', () => {
     // variáveis do shell não chegam ao compose (o stub falha se chegarem)
     const r = run({ env: { BACKUP_DIR: '/opt/finah/backups', COMPOSE_PROFILES: 'vps' } });
     for (const linha of [
@@ -711,7 +957,8 @@ describe('fluxo completo', () => {
       '4d_env_app_worker: pass',
       '4e_central_fora: pass',
       '4f_bloqueios: pass',
-      '4g_provisioner: não se aplica (o código ensaiado não cria Família; EDU-87)',
+      '4g_provisioner: pass (ativacao, isolamento, recusa, repeticao, limpeza)',
+      '4h_backup_novo_na_1a: pass',
       '4h_volta_automatica_para_edu81: pass',
       'passo 5 (backup e restauracao): pass (tabelas_central=3 saldos_familia=5',
       '6a_backup_novo_no_compose_fase0: pass',
@@ -719,11 +966,11 @@ describe('fluxo completo', () => {
       'passo 6 (volta para a fase 0): pass tempo_volta_s=',
       'passo 7 (reaplica a fase 1): pass',
       'passo 8 (limpeza): pass',
-      'RESULTADO: PARCIAL (falta: passo 4g/EDU-87)',
+      'RESULTADO: PASS',
     ]) {
       expect(r.out).toContain(linha);
     }
-    expect(r.code).toBe(3);
+    expect(r.code).toBe(0);
     expect(r.calls).toContain('DOWN');
     expect(existsSync(WORK)).toBe(false);
     // o SQL das sessões roda duas vezes (4h e passo 6), sempre com app e worker parados
@@ -735,13 +982,19 @@ describe('fluxo completo', () => {
     expect(r.calls.match(/^guarda rollback$/gm)).toHaveLength(2);
     // depois da fase 0 no ar, nada de `up` que rode o migrate
     expect(r.calls.match(/ up -d .* migrate( |$)/gm)).toHaveLength(1);
-    // passo 5 e passo 6 (imagem nova e imagem guardada): três backups, cada um com restauração
-    expect(r.calls.match(/exec -T backup backup\.sh$/gm)).toHaveLength(3);
-    expect(r.calls.match(/exec -T backup ensaio\.sh$/gm)).toHaveLength(3);
-    // a etiqueta da produção é só lida (copiada), nunca construída nem apagada
+    // 4h (backup novo na 1a), passo 5 e passo 6 (imagem nova e imagem guardada): quatro backups com restauração
+    expect(r.calls.match(/exec -T backup backup\.sh$/gm)).toHaveLength(4);
+    expect(r.calls.match(/exec -T backup ensaio\.sh$/gm)).toHaveLength(4);
+    // a etiqueta da produção é só lida (copiada), nunca construída nem apagada; 1a e 1b constroem sua imagem própria
     expect(r.calls).toContain('docker tag finah-backup:local finah-ensaio-f1-backup:fase0');
+    expect(r.calls).toContain(
+      `docker build -q -t finah-ensaio-f1-backup:mid ${join(dirs().mid, 'docker', 'backup')}`,
+    );
+    expect(r.calls).toContain(
+      `docker build -q -t finah-ensaio-f1-backup:new ${join(dirs().novo, 'docker', 'backup')}`,
+    );
     expect(r.calls).not.toMatch(/^docker (build .*-t|image rm -f) finah-backup:local/m);
-    for (const img of ['backup:fase0', 'backup:new', 'app:live', 'app:previous'])
+    for (const img of ['backup:fase0', 'backup:mid', 'backup:new', 'app:live', 'app:previous'])
       expect(r.calls).toContain(`docker image rm -f finah-ensaio-f1-${img}`);
 
     const segredos = JSON.parse(readFileSync(join(BIN, 'segredos.json'), 'utf8')) as string[];
@@ -757,7 +1010,7 @@ describe('fluxo completo', () => {
 
   const EMAIL = '--titular ensaio-f1-1@finah.invalid';
 
-  it('comando interno que sai com 3 é falha (1), nunca PARCIAL', () => {
+  it('comando interno que sai com 3 é falha (1), nunca PASS', () => {
     const r = run({ cfg: { psqlSai3: true } });
     expect(r.out).toContain('erro inesperado');
     expect(r.out).toContain('RESULTADO: FAIL');
@@ -775,7 +1028,7 @@ describe('fluxo completo', () => {
     expect(r.out).toContain('3_empate_sem_titular_recusado: pass');
     expect(r.out).toContain('passo 3 (copia das contas): pass');
     expect(r.out).not.toContain('@');
-    expect(r.code).toBe(3);
+    expect(r.code).toBe(0);
     const conferencias = r.calls.split('\n').filter((l) => l.includes('--conferir'));
     expect(conferencias).toHaveLength(2);
     for (const l of conferencias) expect(l).toContain(`--conferir ${EMAIL}`);
@@ -834,7 +1087,95 @@ describe('fluxo completo', () => {
     [{ loginFallback: true }, 'login aceito com o central fora'],
     [{ sessionFallback: true }, 'sessão aceita com o central fora'],
     [{ loginWhenBlocked: true }, 'conta bloqueada conseguiu entrar'],
-    [{ opsBadAfterRelink: true }, 'geração diária não ficaram ok'],
+    [{ opsBadAfterRelink: true }, 'geração diária ou provisioner não ficaram ok'],
+    [{ opsProvBad: true }, 'geração diária ou provisioner não ficaram ok'],
+    // Passo 4g (EDU-87/EDU-89): casos negativos de credenciais, papel, UID, ops-status, ativação, privilégios, recusa, repetição e limpeza
+    [{ semCidProv: true }, 'passo 4g: container provisioner não encontrado'],
+    [{ provLeakSuper: true }, 'passo 4g: provisioner recebeu credencial indevida'],
+    [{ provLeakApp: true }, 'passo 4g: provisioner recebeu credencial indevida'],
+    [{ provLeakAuth: true }, 'passo 4g: provisioner recebeu credencial indevida'],
+    [{ provForbiddenVar: 'RCLONE_REMOTE=drive:x' }, 'passo 4g: provisioner recebeu variável proibida'],
+    [{ provLeakOpsToken: true }, 'passo 4g: provisioner recebeu credencial indevida'],
+    [{ provForbiddenVar: 'AUTH_SECRET=valor' }, 'passo 4g: provisioner recebeu variável proibida'],
+    [{ provForbiddenVar: 'DATABASE_URL=postgres://x' }, 'passo 4g: provisioner recebeu variável proibida'],
+    [{ provForbiddenVar: 'OPS_HEALTH_TOKEN=valor' }, 'passo 4g: provisioner recebeu variável proibida'],
+    [{ provForbiddenVar: 'BACKUP_AGE_RECIPIENT=age1x' }, 'passo 4g: provisioner recebeu variável proibida'],
+    [{ provBadUrl: true }, 'passo 4g: CENTRAL_DATABASE_URL do provisioner não usa finah_provisioner'],
+    [
+      { provRole: 'finah|finah_central|true|false|false' },
+      'passo 4g: papel finah_provisioner no central inválido',
+    ],
+    [
+      { provRole: 'finah_provisioner|finah_central|false|true|false' },
+      'passo 4g: papel finah_provisioner no central inválido',
+    ],
+    [
+      { provRole: 'finah_provisioner|finah_central|false|false|true' },
+      'passo 4g: papel finah_provisioner no central inválido',
+    ],
+    [{ provHasRclone: true }, 'passo 4g: provisioner não deveria ter rclone'],
+    [{ appUid: '1002:1002' }, 'passo 4g: app e worker deveriam rodar com UID:GID 1001:1001'],
+    [{ workerUid: '1002:1002' }, 'passo 4g: app e worker deveriam rodar com UID:GID 1001:1001'],
+    [{ provUid: '1001:1001' }, 'passo 4g: provisioner deveria rodar com UID:GID 1002:1002'],
+    [{ provDirMeta: '1001:1001 777' }, 'passo 4g: /ops-status/provisioner deveria ser 1002:1002 755'],
+    [
+      { provNoStatusFile: true },
+      'passo 4g: app não conseguiu ler /ops-status/provisioner/provisioner-status.json',
+    ],
+    [
+      { allowOpsWrite: 'app:/ops-status/provisioner/x' },
+      'passo 4g: app não deveria gravar em /ops-status/provisioner',
+    ],
+    [
+      { allowOpsWrite: 'worker:/ops-status/provisioner/x' },
+      'passo 4g: worker não deveria gravar em /ops-status/provisioner',
+    ],
+    [
+      { allowOpsWrite: 'provisioner:/ops-status/x' },
+      'passo 4g: provisioner não deveria gravar na raiz de /ops-status',
+    ],
+    [
+      { allowOpsWrite: 'provisioner:/ops-status/worker/x' },
+      'passo 4g: provisioner não deveria gravar em /ops-status/worker',
+    ],
+    [
+      { allowOpsWrite: 'provisioner:/ops-status/backup/x' },
+      'passo 4g: provisioner não deveria gravar em /ops-status/backup',
+    ],
+    [{ p4gNeverActivates: true }, 'passo 4g: provisioner não ativou a Família fictícia'],
+    [{ p4gBadVer: '0001_antiga' }, 'passo 4g: provisioner não ativou a Família fictícia'],
+    [{ p4gBadDbName: 'finah_errado' }, 'passo 4g: db_name fora do padrão hh_'],
+    [{ p4gSem2faMember: true }, 'passo 4g: conta sem 2FA recebeu vínculo de Família'],
+    [{ p4gOpenDb: true }, 'passo 4g: banco criado ficou aberto para PUBLIC ou finah_admin'],
+    [{ p4gNoTitular: true }, 'passo 4g: titular não foi semeado'],
+    [{ p4gNoPrimaryAccount: true }, 'passo 4g: conta principal ausente'],
+    [{ p4gNoCats: true }, 'passo 4g: categorias padrão ausentes'],
+    [{ p4gAppDdl: true }, 'passo 4g: finah_app conseguiu rodar CREATE TABLE'],
+    [{ p4gAppAudit: true }, 'passo 4g: finah_app conseguiu rodar UPDATE em audit_log'],
+    [{ p4gAppDeleteAudit: true }, 'passo 4g: finah_app conseguiu rodar DELETE em audit_log'],
+    [{ p4gAppReadMigrations: true }, 'passo 4g: finah_app conseguiu ler drizzle.__drizzle_migrations'],
+    [
+      { p4gBadNotFailed: true },
+      'passo 4g: provisioner não marcou falha ao recusar db_name finah_ensaio_proibido',
+    ],
+    [{ p4gBadDbCreated: true }, 'passo 4g: banco proibido finah_ensaio_proibido foi criado'],
+    [{ p4gBadActive: true }, 'passo 4g: Família com db_name proibido mudou de provisioning'],
+    [{ p4gOpsIgnoresFailed: true }, 'passo 4g: /api/health/ops não devolveu 503 com falha do provisioner'],
+    [{ p4gOpsReturns200: true }, 'passo 4g: /api/health/ops não devolveu 503 com falha do provisioner'],
+    [{ p4gRetryFails: true }, 'passo 4g: repetição via provision_retries não ativou a Família'],
+    [{ p4gOpenRetryDb: true }, 'passo 4g: banco criado na repetição ficou aberto'],
+    [{ p4gDupMember: true }, 'passo 4g: idempotência falhou'],
+    [{ p4gLeftoverDb: true }, 'passo 4g: sobrou banco descartável após a limpeza'],
+    [{ p4gLeftoverHh: true }, 'passo 4g: households não voltou a ter só a Família 1'],
+    [{ p4gLeftoverAcc: true }, 'passo 4g: accounts não voltou à contagem original'],
+    [{ provOrphanRollback: 'meio' }, 'passo 4h: provisioner órfão continuou no ar'],
+    [{ provOrphanRollback: 'f0' }, 'passo 6: provisioner órfão continuou no ar'],
+    [
+      { wrongBackupImageIn4h: true },
+      'passo 4h (backup novo na 1a): contêiner backup não está usando a imagem nova',
+    ],
+    [{ backupFails: 'live:new' }, 'passo 4h (backup novo na 1a): backup.sh falhou'],
+    [{ ensaioFails: 'live:new' }, 'passo 4h (backup novo na 1a): ensaio.sh reprovou'],
     [{ blockIgnored: true }, 'Família bloqueada abriu'],
     [{ telaComErro: true }, 'início não abriu após login'],
     [{ telaComErroRx: true }, 'início não abriu após login'],
@@ -876,7 +1217,7 @@ describe('fluxo completo', () => {
     [{ noRetrato: 'f0:fase0:daily' }, 'dump de finah sem retrato'],
     [{ ensaioFails: 'f0:fase0' }, 'passo 6 (backup da fase 0): ensaio.sh reprovou'],
     [{ ensaioSemSaldos: 'f0:fase0' }, 'ensaio.sh não conferiu os saldos'],
-  ])('reprova %o', (cfg, motivo) => {
+  ])('reprova %j', (cfg, motivo) => {
     const r = run({ cfg });
     expect(r.out).toContain(motivo);
     expect(r.out).toContain('passo 8 (limpeza): pass');
@@ -905,14 +1246,14 @@ describe('fluxo completo', () => {
     diario(dirs().prod, true);
     const r = run({ cfg: { botFica: true } });
     expect(r.out).not.toContain('4b_bot_messages');
-    expect(r.out).toContain('RESULTADO: PARCIAL');
-    expect(r.code).toBe(3);
+    expect(r.out).toContain('RESULTADO: PASS');
+    expect(r.code).toBe(0);
   });
 
   it('sem a exigência de sumir, a tabela que fica com a 0013 passaria', () => {
     const r = run({ cfg: { botFica: true }, script: mutar('|| ! tem_bot "$2" ||', '|| true "$2" ||') });
     expect(r.out).not.toContain('continua no banco');
-    expect(r.code).toBe(3);
+    expect(r.code).toBe(0);
   });
 
   it('SQL das sessões que falha ou para no meio: nada sobe depois dele', () => {
@@ -931,10 +1272,11 @@ describe('fluxo completo', () => {
     expect(r.calls).not.toContain('SQL-SESSOES');
   });
 
-  it('recusa --new-dir sem a imagem de backup, imagem da fase 0 ausente e sobra de etiqueta', () => {
+  it('recusa --new-dir ou --mid-dir sem a imagem de backup, imagem da fase 0 ausente e sobra de etiqueta', () => {
     for (const [cfg, motivo] of [
       [{ noBackupImage: true }, 'imagem do backup da fase 0 não encontrada'],
       [{ backupImageExists: 'finah-ensaio-f1-backup:fase0' }, "docker rmi finah-ensaio-f1-backup:fase0'"],
+      [{ backupImageExists: 'finah-ensaio-f1-backup:mid' }, "docker rmi finah-ensaio-f1-backup:mid'"],
       [{ backupImageExists: 'finah-ensaio-f1-backup:new' }, "docker rmi finah-ensaio-f1-backup:new'"],
     ] as const) {
       const r = run({ cfg });
@@ -949,33 +1291,66 @@ describe('fluxo completo', () => {
     expect(r.code).toBe(2);
   });
 
-  it('recusa docker/backup diferente entre a publicação 1 e a fase 1', () => {
+  it('aceita exatamente o bloco revisado em entrypoint.sh para /ops-status/provisioner e recusa qualquer contorno', () => {
     const { mid, novo } = dirs();
-    const recusado = (dir: string) => {
+    // Bloco literal revisado em entrypoint.sh passa (inclusive com espera pelo 503 de falha no 4g).
+    writeFileSync(join(novo, 'docker', 'backup', 'entrypoint.sh'), ENTRYPOINT_PROVISIONER);
+    commitar(novo);
+    const ok = run({ cfg: { p4gOpsDelayedFailed: true } });
+    expect(ok.code, ok.out).toBe(0);
+    expect(ok.out).toContain('4h_backup_novo_na_1a: pass');
+    expect(ok.out).toContain('RESULTADO: PASS');
+
+    const recusado = (dir: string, motivo: string) => {
       commitar(dir);
       const r = run();
-      expect(r.out).toContain('docker/backup difere');
+      expect(r.out).toContain(motivo);
       expect(r.code).toBe(2);
       expect(existsSync(WORK)).toBe(false);
     };
-    // arquivo só na fase 1
+    // Mudança fora do bloco ops_status (ex.: crond) é recusada.
+    writeFileSync(join(novo, 'docker', 'backup', 'entrypoint.sh'), `${ENTRYPOINT_PROVISIONER}# extra\n`);
+    recusado(novo, 'fora do bloco revisado de ops_status');
+
+    // Mutações e tentativas de contorno dentro do bloco ops_status têm que ser recusadas pela allowlist fechada.
+    for (const mutacao of [
+      ENTRYPOINT_PROVISIONER.replace('1002:1002', '1001:1001'),
+      ENTRYPOINT_PROVISIONER.replace('chmod 755 "$provisioner_dir"', 'chmod 775 "$provisioner_dir"'),
+      ENTRYPOINT_PROVISIONER.replace('chmod 755 "$provisioner_dir"', 'chmod 777 "$provisioner_dir"'),
+      ENTRYPOINT_PROVISIONER.replace('[ ! -L "$provisioner_dir" ] && ', ''),
+      ENTRYPOINT_PROVISIONER.replace('chown -h 1002:1002', 'chown -R 1002:1002'),
+      ENTRYPOINT_PROVISIONER.replace('fi\n', '  chmod a+w "$ops_root/backup" # provisioner\nfi\n'),
+      ENTRYPOINT_PROVISIONER.replace('fi\n', '  cp /etc/backup.env "$ops_root/provisioner/x"\nfi\n'),
+      ENTRYPOINT_PROVISIONER.replace('fi\n', '  env > "$ops_root/provisioner/env.txt"\nfi\n'),
+      ENTRYPOINT_PROVISIONER.replace('  mkdir -p "$backup_dir" "$ops_root/worker"\n', ''),
+    ]) {
+      writeFileSync(join(novo, 'docker', 'backup', 'entrypoint.sh'), mutacao);
+      recusado(novo, 'fora da lista fechada revisada para /ops-status/provisioner');
+    }
+
+    // Volta entrypoint.sh válido e testa alteração em outro arquivo (backup.sh).
+    writeFileSync(join(novo, 'docker', 'backup', 'entrypoint.sh'), ENTRYPOINT_BASE);
     writeFileSync(join(novo, 'docker', 'backup', 'backup.sh'), 'novo\n');
-    recusado(novo);
-    // mesmo nome, conteúdo diferente
+    recusado(novo, 'docker/backup difere');
     writeFileSync(join(mid, 'docker', 'backup', 'backup.sh'), 'velho\n');
-    recusado(mid);
-    // publicação 1 sem a pasta
+    recusado(mid, 'fora da mudança revisada de entrypoint.sh');
+    // Publicação 1 sem a pasta docker/backup.
     rmSync(join(mid, 'docker'), { recursive: true });
-    recusado(mid);
+    recusado(mid, '--mid-dir sem docker/backup');
   });
 
-  it('sem a comparação de docker/backup, o ensaio aceita imagem que não é a da publicação 1', () => {
+  it('sem a comparação de docker/backup, o ensaio aceita imagem alterada fora do entrypoint revisado', () => {
     const { novo } = dirs();
     writeFileSync(join(novo, 'docker', 'backup', 'backup.sh'), 'novo\n');
     commitar(novo);
-    const r = run({ script: mutar('diff -rq "$MID_DIR', 'true "$MID_DIR') });
+    const r = run({
+      script: mutar(
+        'conferir_diferenca_backup "$MID_DIR/docker/backup" "$NEW_DIR/docker/backup"',
+        'true "$MID_DIR/docker/backup" "$NEW_DIR/docker/backup"',
+      ),
+    });
     expect(r.out).not.toContain('docker/backup difere');
-    expect(r.code).toBe(3);
+    expect(r.code).toBe(0);
   });
 
   it('sem o SQL de encerrar sessões, a prova de sessão reprova', () => {
@@ -1005,7 +1380,7 @@ describe('fluxo completo', () => {
     // Com a correção: bloqueio certo passa mesmo com o formato $RX.
     const ok = run({ cfg: { blockRx: true } });
     expect(ok.out).toContain('4f_bloqueios: pass');
-    expect(ok.code).toBe(3);
+    expect(ok.code).toBe(0);
   });
 
   it('sem o `$RX(` no script, a tela de erro do formato $RX conta como aberta e o 4f reprova', () => {

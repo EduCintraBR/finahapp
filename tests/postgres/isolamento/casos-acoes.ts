@@ -16,8 +16,12 @@ export const ACOES: CasoAcao[] = [
 
 /** Ação sem caso → motivo. */
 export const ACOES_DISPENSADAS: Record<string, string> = {
+  'src/app/sair/actions.ts#signOutAction':
+    'saída do cadastro: não recebe dados nem acessa bancos de Família, como o botão Sair dos Ajustes',
   'src/app/(app)/ajustes/page.tsx#inline1':
     'botão "Sair": não recebe nada e não abre banco de Família nenhuma',
   'src/components/layout/maintenance-screen.tsx#inline1':
     'o mesmo botão "Sair", na tela "Em manutenção": não recebe nada e não abre banco de Família nenhuma',
+  'src/app/verificacao/actions.ts#clearVerificationTicketAction':
+    'não recebe nada nem devolve dado: só lê o central pelo tíquete de verificação (o mesmo de confirmVerificationAction, que tem caso), sem Família, e no máximo apaga esse cookie',
 };

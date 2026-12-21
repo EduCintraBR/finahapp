@@ -44,6 +44,8 @@ const guard = auth(async (req, _event: NextFetchEvent) => {
   requestHeaders.set('Content-Security-Policy', csp);
   const res = NextResponse.next({ request: { headers: requestHeaders } });
   res.headers.set('Content-Security-Policy', csp);
+  if (['/verificacao', '/preparando', '/api/preparo'].includes(pathname))
+    res.headers.set('Cache-Control', 'no-store');
   return res;
 });
 

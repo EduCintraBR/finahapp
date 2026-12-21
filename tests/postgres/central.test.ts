@@ -144,12 +144,15 @@ const EXPECTED_PRIVILEGES = [
   'finah_admin INSERT admin_audit(household_id)',
   'finah_admin INSERT admin_audit(target_account_id)',
   'finah_admin INSERT invites',
+  'finah_admin INSERT provision_retries(household_id)',
+  'finah_admin INSERT provision_retries(requested_by_admin_id)',
   'finah_admin SELECT accounts(created_at)',
   'finah_admin SELECT accounts(email)',
   'finah_admin SELECT accounts(id)',
   'finah_admin SELECT accounts(last_seen_at)',
   'finah_admin SELECT accounts(name)',
   'finah_admin SELECT accounts(status)',
+  'finah_admin SELECT accounts(totp_enabled_at)',
   'finah_admin SELECT admin_users',
   'finah_admin SELECT deletion_requests',
   'finah_admin SELECT households',
@@ -161,8 +164,11 @@ const EXPECTED_PRIVILEGES = [
   'finah_admin SELECT invites(id)',
   'finah_admin SELECT invites(kind)',
   'finah_admin SELECT invites(revoked_at)',
+  'finah_admin SELECT invites(signup_deleted_at)',
   'finah_admin SELECT invites(used_at)',
+  'finah_admin SELECT invites(used_by_account_id)',
   'finah_admin SELECT memberships',
+  'finah_admin SELECT provision_retries',
   'finah_admin UPDATE accounts(status)',
   'finah_admin UPDATE admin_users(password_hash)',
   'finah_admin UPDATE admin_users(recovery_code_hashes)',
@@ -174,8 +180,6 @@ const EXPECTED_PRIVILEGES = [
   'finah_admin UPDATE admin_users(updated_at)',
   'finah_admin UPDATE deletion_requests(status)',
   'finah_admin UPDATE invites(revoked_at)',
-  'finah_app DELETE accounts',
-  'finah_app DELETE memberships',
   'finah_app INSERT account_audit(account_id)',
   'finah_app INSERT account_audit(action)',
   'finah_app INSERT account_audit(after)',
@@ -186,6 +190,8 @@ const EXPECTED_PRIVILEGES = [
   'finah_app INSERT deletion_requests(requested_by_account_id)',
   'finah_app INSERT invites',
   'finah_app INSERT memberships',
+  'finah_app INSERT provision_retries(household_id)',
+  'finah_app INSERT provision_retries(requested_by_account_id)',
   'finah_app SELECT account_audit',
   'finah_app SELECT accounts',
   'finah_app SELECT central_meta',
@@ -193,6 +199,7 @@ const EXPECTED_PRIVILEGES = [
   'finah_app SELECT households',
   'finah_app SELECT invites',
   'finah_app SELECT memberships',
+  'finah_app SELECT provision_retries',
   'finah_app UPDATE accounts(last_seen_at)',
   'finah_app UPDATE accounts(name)',
   'finah_app UPDATE accounts(password_hash)',
@@ -207,6 +214,7 @@ const EXPECTED_PRIVILEGES = [
   'finah_app UPDATE deletion_requests(status)',
   'finah_app UPDATE invites(revoked_at)',
   'finah_app UPDATE invites(used_at)',
+  'finah_app UPDATE invites(used_by_account_id)',
   'finah_app UPDATE memberships(left_at)',
 ];
 
@@ -301,7 +309,7 @@ describe('banco central e permissões C1 (EDU-80)', () => {
     }
   });
 
-  it('cria as 9 tabelas, com finah_provisioner como dono', async () => {
+  it('cria as 10 tabelas, com finah_provisioner como dono', async () => {
     const tables = await central<{ relname: string; owner: string }[]>`
       SELECT c.relname, pg_get_userbyid(c.relowner) AS owner
         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -319,6 +327,7 @@ describe('banco central e permissões C1 (EDU-80)', () => {
         'households',
         'invites',
         'memberships',
+        'provision_retries',
       ].map((relname) => ({ relname, owner: 'finah_provisioner' })),
     );
   });
@@ -542,8 +551,8 @@ describe('banco central e permissões C1 (EDU-80)', () => {
     await expectInsufficientPrivilege(() => appDb`DELETE FROM account_audit WHERE account_id = ${id}`);
     await expectInsufficientPrivilege(() => appDb`TRUNCATE account_audit`);
 
-    // Excluir a conta com auditoria existente funciona (account_id sem FK) e preserva a auditoria.
-    await appDb`DELETE FROM accounts WHERE id = ${id}`;
+    // Excluir a conta com auditoria existente funciona (account_id sem FK) e preserva a auditoria. O app não apaga conta.
+    await central`DELETE FROM accounts WHERE id = ${id}`;
     const kept = await appDb<{ n: number }[]>`
       SELECT count(*)::int AS n FROM account_audit WHERE account_id = ${id}
     `;
@@ -648,7 +657,7 @@ describe('banco central e permissões C1 (EDU-80)', () => {
       { security: 'logout_everywhere' },
     ]);
 
-    await appCentral.delete(centralSchema.accounts).where(eq(centralSchema.accounts.id, id));
+    await central`DELETE FROM accounts WHERE id = ${id}`;
   });
 
   it('admin_audit: o painel não grava created_at nem id; a hora é a do banco', async () => {
@@ -839,7 +848,7 @@ describe('banco central e permissões C1 (EDU-80)', () => {
     });
   });
 
-  it('as travas não bloqueiam a cascata: o app apaga a conta com convite e pedido ligados', async () => {
+  it('as travas não bloqueiam a cascata: o provisioner apaga a conta com convite e pedido ligados', async () => {
     const [acc] = await appDb<{ id: string }[]>`
       INSERT INTO accounts (email, name, password_hash)
       VALUES ('cascata@central.invalid', 'Cascata', 'hash-ficticio')
@@ -855,11 +864,237 @@ describe('banco central e permissões C1 (EDU-80)', () => {
       VALUES ('saida', ${householdId}, ${otherId}, now() + interval '30 days')
       RETURNING id
     `;
-    await appDb`DELETE FROM accounts WHERE id = ${otherId}`;
+    await central.begin(async (tx) => {
+      await tx.unsafe(`SET LOCAL ROLE ${ROLES.provisioner}`);
+      await tx`DELETE FROM accounts WHERE id = ${otherId}`;
+    });
     const [row] = await central<{ requested_by_account_id: string | null; status: string }[]>`
       SELECT requested_by_account_id, status FROM deletion_requests WHERE id = ${req!.id}
     `;
     expect(row).toEqual({ requested_by_account_id: null, status: 'pending' });
+  });
+
+  describe('convite de titular e nova tentativa, com as permissões reais (EDU-104)', () => {
+    const ACCOUNT = '00000000-0000-4000-8000-000000000a01';
+    const OTHER_ACCOUNT = '00000000-0000-4000-8000-000000000a02';
+    const ADMIN_USER = '00000000-0000-4000-8000-000000000a03';
+    const REFUSED = '42501';
+
+    type Result = string | number;
+    type Row = Record<string, unknown>;
+
+    /**
+     * Monta os dados como superusuário, roda `statement` como `role` só com as permissões de verdade e desfaz tudo.
+     * Devolve o código do erro ou o número de linhas, e o que `check` lê depois (como superusuário).
+     */
+    async function runAs(
+      role: string,
+      setup: string,
+      statement: string,
+      check?: string,
+    ): Promise<{ result: Result; rows: Row[] }> {
+      const undo = new Error('rollback');
+      let result: Result = 'não rodou';
+      let rows: Row[] = [];
+      await central
+        .begin(async (tx) => {
+          await tx.unsafe(`
+            INSERT INTO accounts (id, email, name, password_hash) VALUES
+              ('${ACCOUNT}', 'edu104-a@central.invalid', 'Pessoa A', 'hash-ficticio'),
+              ('${OTHER_ACCOUNT}', 'edu104-b@central.invalid', 'Pessoa B', 'hash-ficticio');
+            INSERT INTO memberships (account_id, household_id, role) VALUES ('${ACCOUNT}', '${householdId}', 'titular');
+            INSERT INTO admin_users (id, email, password_hash)
+              VALUES ('${ADMIN_USER}', 'edu104-painel@central.invalid', 'hash-ficticio');
+            ${setup}
+          `);
+          await tx.unsafe(`SET LOCAL ROLE ${role}`);
+          result = await tx
+            .savepoint((sp) => sp.unsafe(statement))
+            .then(
+              (r) => r.count,
+              (err: unknown) => pgErrorCode(err) ?? String(err),
+            );
+          await tx.unsafe('RESET ROLE');
+          if (check) rows = (await tx.unsafe(check)).map((r) => ({ ...r }));
+          throw undo;
+        })
+        .catch((err: unknown) => {
+          if (err !== undo) throw err;
+        });
+      return { result, rows };
+    }
+
+    const invite = (kind: 'titular' | 'conjuge', extra: Record<string, string> = {}) => {
+      const values: Record<string, string> = {
+        token_hash: `'hash-edu104'`,
+        kind: `'${kind}'`,
+        household_id: kind === 'conjuge' ? `'${householdId}'` : 'NULL',
+        expires_at: `now() + interval '1 day'`,
+        ...extra,
+      };
+      return `INSERT INTO invites (${Object.keys(values).join(', ')}) VALUES (${Object.values(values).join(', ')});`;
+    };
+    const USE = `used_at = now(), used_by_account_id = '${ACCOUNT}'`;
+    const USED = { used_at: 'now()', used_by_account_id: `'${ACCOUNT}'` };
+    const EXPIRED = { expires_at: `now() - interval '1 second'` };
+    const REVOKED = { revoked_at: 'now()' };
+
+    it.each<[string, string, 'titular' | 'conjuge', Record<string, string>, string, Result]>([
+      ['app usa o de titular com a conta', ROLES.app, 'titular', {}, USE, 1],
+      ['app usa o revogado', ROLES.app, 'titular', REVOKED, USE, REFUSED],
+      ['app usa o vencido', ROLES.app, 'titular', EXPIRED, USE, REFUSED],
+      ['app desfaz o uso', ROLES.app, 'titular', USED, 'used_at = NULL, used_by_account_id = NULL', REFUSED],
+      ['app troca a conta', ROLES.app, 'titular', USED, `used_by_account_id = '${OTHER_ACCOUNT}'`, REFUSED],
+      ['app revoga o de titular', ROLES.app, 'titular', {}, 'revoked_at = now()', REFUSED],
+      ['app usa o de cônjuge', ROLES.app, 'conjuge', {}, 'used_at = now()', 1],
+      ['app revoga o de cônjuge', ROLES.app, 'conjuge', {}, 'revoked_at = now()', 1],
+      ['app põe a marca da limpeza', ROLES.app, 'titular', USED, 'signup_deleted_at = now()', REFUSED],
+      ['app troca o token', ROLES.app, 'titular', {}, `token_hash = 'outro'`, REFUSED],
+      ['app estica o prazo', ROLES.app, 'titular', {}, `expires_at = now() + interval '9 days'`, REFUSED],
+      ['painel revoga o de titular', ROLES.admin, 'titular', {}, 'revoked_at = now()', 1],
+      ['painel revoga o vencido', ROLES.admin, 'titular', EXPIRED, 'revoked_at = now()', 1],
+      ['painel revoga o usado', ROLES.admin, 'titular', USED, 'revoked_at = now()', REFUSED],
+      ['painel revoga o de cônjuge', ROLES.admin, 'conjuge', {}, 'revoked_at = now()', REFUSED],
+      [
+        'painel troca a data da revogação',
+        ROLES.admin,
+        'titular',
+        REVOKED,
+        `revoked_at = now() + interval '1 hour'`,
+        REFUSED,
+      ],
+      ['painel desfaz a revogação', ROLES.admin, 'titular', REVOKED, 'revoked_at = NULL', REFUSED],
+      ['painel desfaz o uso', ROLES.admin, 'titular', USED, 'used_at = NULL', REFUSED],
+      ['painel troca a conta', ROLES.admin, 'titular', USED, 'used_by_account_id = NULL', REFUSED],
+      ['painel põe a marca da limpeza', ROLES.admin, 'titular', USED, 'signup_deleted_at = now()', REFUSED],
+    ])('convite: %s (%s, %s)', async (_name, role, kind, extra, set, expected) => {
+      const { result } = await runAs(
+        role,
+        `DELETE FROM invites; ${invite(kind, extra)}`,
+        `UPDATE invites SET ${set}`,
+      );
+      expect(result).toBe(expected);
+    });
+
+    const retry = (columns: string, values: string) =>
+      `INSERT INTO provision_retries (${columns}) VALUES (${values})`;
+
+    it.each<[string, string, () => string, Result]>([
+      [
+        'app, conta com vínculo',
+        ROLES.app,
+        () => retry('household_id, requested_by_account_id', `'${householdId}', '${ACCOUNT}'`),
+        1,
+      ],
+      [
+        'app, conta sem vínculo',
+        ROLES.app,
+        () => retry('household_id, requested_by_account_id', `'${householdId}', '${OTHER_ACCOUNT}'`),
+        REFUSED,
+      ],
+      [
+        'app escolhe a hora',
+        ROLES.app,
+        () =>
+          retry(
+            'household_id, requested_by_account_id, created_at',
+            `'${householdId}', '${ACCOUNT}', now() + interval '1 day'`,
+          ),
+        REFUSED,
+      ],
+      [
+        'painel, em nome de quem opera',
+        ROLES.admin,
+        () => retry('household_id, requested_by_admin_id', `'${householdId}', '${ADMIN_USER}'`),
+        1,
+      ],
+      ['painel, sem quem opera', ROLES.admin, () => retry('household_id', `'${householdId}'`), REFUSED],
+      ...[ROLES.app, ROLES.admin].flatMap((role): [string, string, () => string, Result][] => [
+        ['atualiza', role, () => `UPDATE provision_retries SET created_at = now()`, REFUSED],
+        ['apaga', role, () => `DELETE FROM provision_retries`, REFUSED],
+      ]),
+    ])('nova tentativa: %s (%s)', async (_name, role, statement, expected) => {
+      expect((await runAs(role, '', statement())).result).toBe(expected);
+    });
+
+    it('app e painel não apagam conta, vínculo nem convite; o app não grava em households', async () => {
+      for (const role of [ROLES.app, ROLES.admin]) {
+        for (const table of ['accounts', 'memberships', 'invites']) {
+          expect((await runAs(role, '', `DELETE FROM ${table}`)).result, `${role} ${table}`).toBe(REFUSED);
+        }
+      }
+      for (const set of [
+        'provision_failed_at = now()',
+        'provision_attempts = 0',
+        'provision_last_try_at = now()',
+      ]) {
+        expect((await runAs(ROLES.app, '', `UPDATE households SET ${set}`)).result, set).toBe(REFUSED);
+      }
+    });
+
+    it('o painel lê as colunas novas e segue sem ler segredo', async () => {
+      const read = (table: string, column: string) =>
+        runAs(ROLES.admin, invite('titular', USED), `SELECT ${column} FROM ${table}`).then((r) => r.result);
+      for (const [table, column] of [
+        ['accounts', 'totp_enabled_at'],
+        ['invites', 'used_by_account_id'],
+        ['invites', 'signup_deleted_at'],
+      ] as const) {
+        expect(await read(table, column), column).toBeGreaterThan(0);
+      }
+      for (const [table, column] of [
+        ['accounts', 'password_hash'],
+        ['accounts', 'totp_secret'],
+        ['accounts', 'totp_pending_secret'],
+        ['accounts', 'recovery_code_hashes'],
+        ['accounts', 'pending_recovery_code_hashes'],
+        ['invites', 'token_hash'],
+      ] as const) {
+        expect(await read(table, column), column).toBe(REFUSED);
+      }
+    });
+
+    it('apagar a conta mantém o convite e o pedido de nova tentativa, sem a referência', async () => {
+      const { result, rows } = await runAs(
+        ROLES.provisioner,
+        `DELETE FROM invites; ${invite('titular', USED)}
+         ${retry('household_id, requested_by_account_id', `'${householdId}', '${ACCOUNT}'`)};`,
+        `DELETE FROM accounts WHERE id = '${ACCOUNT}'`,
+        `SELECT i.used_by_account_id, i.used_at IS NOT NULL AS used, r.requested_by_account_id, r.household_id
+           FROM invites i CROSS JOIN provision_retries r`,
+      );
+      expect(result).toBe(1);
+      expect(rows).toEqual([
+        { used_by_account_id: null, used: true, requested_by_account_id: null, household_id: householdId },
+      ]);
+    });
+
+    it('a imagem anterior volta sobre este banco: a lista de permissões dela passa na conferência', async () => {
+      const previous = CENTRAL_GRANTS.filter((g) => g.table !== 'provision_retries').map((g) =>
+        g.columns
+          ? {
+              ...g,
+              columns: g.columns.filter(
+                (c) =>
+                  !['used_by_account_id', 'signup_deleted_at'].includes(c) &&
+                  !(g.table === 'accounts' && g.role === ROLES.admin && c === 'totp_enabled_at'),
+              ),
+            }
+          : g,
+      );
+      const withDelete: CentralGrant[] = [
+        ...previous,
+        { table: 'accounts', role: ROLES.app, privilege: 'DELETE' },
+        { table: 'memberships', role: ROLES.app, privilege: 'DELETE' },
+      ];
+      try {
+        await applyCentralGrants(central, { grants: withDelete, requireAllTables: true });
+        expect(await privilegeCatalog(central)).toContain('finah_app DELETE accounts');
+      } finally {
+        await applyCentralGrants(central, { requireAllTables: true });
+      }
+      expect(await privilegeCatalog(central)).toEqual(EXPECTED_PRIVILEGES);
+    });
   });
 
   it('funções das travas: ninguém além do dono tem EXECUTE', async () => {
@@ -872,11 +1107,13 @@ describe('banco central e permissões C1 (EDU-80)', () => {
        ORDER BY p.proname
     `;
     expect(rows).toEqual(
-      ['accounts_guard', 'deletion_requests_guard', 'invites_guard'].map((proname) => ({
-        proname,
-        app: false,
-        adm: false,
-      })),
+      [
+        'accounts_guard',
+        'deletion_requests_guard',
+        'invites_guard',
+        'invites_update_guard',
+        'provision_retries_guard',
+      ].map((proname) => ({ proname, app: false, adm: false })),
     );
   });
 

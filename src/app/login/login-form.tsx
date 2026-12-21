@@ -1,6 +1,7 @@
 'use client';
 
 import { useActionState, useState } from 'react';
+import { AuthenticatorKey, AuthenticatorQr } from '@/components/auth/authenticator-key';
 import { RecoveryCodesList } from '@/components/auth/recovery-codes-list';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -67,19 +68,10 @@ export function LoginForm({ callbackUrl }: { callbackUrl: string }) {
             1. No celular, abra um app autenticador (Google Authenticator, 1Password, Authy…) e leia o QR
             code.
           </p>
-          {/* eslint-disable-next-line @next/next/no-img-element -- QR gerado no servidor (data URL) */}
-          <img
-            src={flow.qrDataUrl}
-            alt="QR code para o app autenticador"
-            width={220}
-            height={220}
-            className="mx-auto rounded-md bg-white p-2"
-          />
+          <AuthenticatorQr src={flow.qrDataUrl} alt="QR code para o app autenticador" />
           <p className="text-muted-foreground">
             Sem câmera? Digite a chave:{' '}
-            <code data-testid="totp-secret" className="font-mono text-meta break-all text-foreground">
-              {flow.secret}
-            </code>
+            <AuthenticatorKey secret={flow.secret} className="text-meta text-foreground" />
           </p>
           <p className="text-muted-foreground">
             2. Guarde os códigos de recuperação num lugar seguro (gerenciador de senhas). Cada um entra uma

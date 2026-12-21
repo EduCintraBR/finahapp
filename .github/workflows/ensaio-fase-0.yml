@@ -12,10 +12,13 @@ on:
       - scripts/ensaio-fase-1.sh
       - scripts/publicar.sh
       - scripts/deploy-guard.sh
+      - scripts/build-scripts.mjs
       - docker/backup/**
       - docker-compose.yml
       - Dockerfile
       - src/db/**
+      - src/provisioner/**
+      - src/server/ops-health.ts
       - drizzle/**
       - drizzle-central/**
 

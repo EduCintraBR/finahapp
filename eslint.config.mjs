@@ -49,6 +49,7 @@ export const DIRECT_DB_DRIVER_FILES = [
   'src/db/household-migrate.ts',
   'src/db/migrate-lock.ts',
   'src/db/provision-household.ts',
+  'src/provisioner/index.ts',
 ];
 
 // Lista fechada (EDU-85): quem pode criar conexão própria com o central ou um resolvedor de Famílias. O app usa os
@@ -368,9 +369,16 @@ export const FINANCE_FILES = [
 // Nem finanças nem estoque: o estoque pode usar.
 export const SHARED_FILES = [
   'src/domain/dates.ts',
-  ...['audit.ts', 'auth', 'context.ts', 'error-code.ts', 'ops-health.ts', 'session.ts', 'zod-issues.ts'].map(
-    (f) => `src/server/${f}`,
-  ),
+  ...[
+    'audit.ts',
+    'auth',
+    'context.ts',
+    'error-code.ts',
+    'ops-health.ts',
+    'session.ts',
+    'titular-invites.ts',
+    'zod-issues.ts',
+  ].map((f) => `src/server/${f}`),
   ...['auth', 'coming-soon.tsx', 'dates', 'errors', 'forms', 'layout', 'pwa', 'theme', 'ui'].map(
     (d) => `src/components/${d}`,
   ),

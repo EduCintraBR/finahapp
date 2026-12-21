@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Só para a CI (EDU-176): decide se uma execução do scripts/ensaio-fase-1.sh passou.
+# Só para a CI (EDU-176 / EDU-89): decide se uma execução do scripts/ensaio-fase-1.sh passou.
 # Uso: ci-confere-ensaio-fase-1.sh <código de saída> <arquivo com a saída>
-# Exige tudo junto: código 3; uma única linha RESULTADO, citando só o passo 4g; o 4g conferido pelo ensaio; as linhas
-# `pass` da lista fechada abaixo, cada uma uma vez e nesta ordem; e nenhuma linha de falha, trava ou pendência.
+# Exige tudo junto: código 0; uma única linha RESULTADO: PASS; o passo 4g funcional e a compatibilidade do backup na 1a
+# aprovados; as linhas `pass` da lista fechada abaixo, cada uma uma vez e nesta ordem; e nenhuma linha de falha, trava,
+# pendência, PARCIAL ou "não se aplica".
 set -euo pipefail
 export LC_ALL=C.UTF-8
 
@@ -12,8 +13,7 @@ LOG="$2"
 bad=0
 erro() { echo "confere-ensaio: $*"; bad=1; }
 
-RESULTADO='[ensaio-f1] RESULTADO: PARCIAL (falta: passo 4g/EDU-87)'
-SEM_4G='[ensaio-f1]   4g_provisioner: não se aplica (o código ensaiado não cria Família; EDU-87)'
+RESULTADO='[ensaio-f1] RESULTADO: PASS'
 # Uma expressão por linha `pass`, sem o prefixo. No 5 e no 6, zero conferido não serve.
 PASSOS=(
   'passo 0 \(travas\): pass \(projeto=[a-z0-9_-]+ app_port=[0-9]+ db_port=[0-9]+\)'
@@ -27,6 +27,8 @@ PASSOS=(
   '  4d_env_app_worker: pass'
   '  4e_central_fora: pass'
   '  4f_bloqueios: pass'
+  '  4g_provisioner: pass \(ativacao, isolamento, recusa, repeticao, limpeza\)'
+  '  4h_backup_novo_na_1a: pass'
   '  4h_volta_automatica_para_edu81: pass'
   'passo 4 \(corte para o central\): pass tempo_publicacao_fase1_s=[0-9]+'
   'passo 5 \(backup e restauracao\): pass \(tabelas_central=[1-9][0-9]* saldos_familia=[1-9][0-9]* tempo_s=[0-9]+\)'
@@ -37,16 +39,14 @@ PASSOS=(
   'passo 8 \(limpeza\): pass \(containers=0 volumes=0 redes=0\)'
 )
 
-[ "$CODE" = 3 ] || erro "código de saída $CODE (esperado 3)"
+[ "$CODE" = 0 ] || erro "código de saída $CODE (esperado 0)"
 
 mapfile -t resultado < <(grep 'RESULTADO' "$LOG" || true)
 [ "${#resultado[@]}" = 1 ] && [ "${resultado[0]}" = "$RESULTADO" ] \
   || erro "a linha RESULTADO não é a esperada, ou não é única"
-mapfile -t sem4g < <(grep '4g' "$LOG" | grep -vxF -- "$RESULTADO" || true)
-[ "${#sem4g[@]}" = 1 ] && [ "${sem4g[0]}" = "$SEM_4G" ] || erro "o passo 4g não foi conferido como esperado"
 
-! grep -qE 'FALHA|TRAVA|PENDENTE|erro inesperado|(^|[^[:alnum:]_])(fail|FAIL)([^[:alnum:]_]|$)' "$LOG" \
-  || erro "há linha de falha, trava ou pendência"
+! grep -qE 'FALHA|TRAVA|PENDENTE|PARCIAL|não se aplica|erro inesperado|(^|[^[:alnum:]_])(fail|FAIL)([^[:alnum:]_]|$)' "$LOG" \
+  || erro "há linha de falha, trava, pendência ou parcial"
 
 mapfile -t pass < <(grep -E '(^|[^[:alnum:]_])pass([^[:alnum:]_]|$)' "$LOG" || true)
 [ "${#pass[@]}" = "${#PASSOS[@]}" ] || erro "${#pass[@]} linhas pass (esperado ${#PASSOS[@]})"
@@ -57,4 +57,4 @@ for i in "${!PASSOS[@]}"; do
 done
 
 [ "$bad" = 0 ] || exit 1
-echo "confere-ensaio: pass (${#PASSOS[@]} linhas conferidas; fora do ensaio: só o passo 4g)"
+echo "confere-ensaio: pass (${#PASSOS[@]} linhas conferidas; passo 4g incluído)"

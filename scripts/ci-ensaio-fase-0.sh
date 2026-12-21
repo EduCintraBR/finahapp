@@ -18,8 +18,9 @@ ANTES_SHA=bcce7557503f124aadd7091043adf5231f058c55 # release/fase-0 antes da EDU
 # ensaio no servidor. Quando ela já tiver a migração 0013, tire também a linha 4b_bot_messages_apagada_pela_0013 da
 # lista de ci-confere-ensaio-fase-1.sh (e do teste dela): o ensaio deixa de escrevê-la e, sem isso, o job reprova.
 FASE0_SHA=0a20b17b0c86d05f687578c1534bc0c3b6326ee8 # main com a fase 0
-# Publicação 1a. Trocar pelo commit final da 1a quando existir. O docker/backup dela tem que ser igual ao deste código:
-# se o ensaio parar nessa trava, atualize esta linha; não afrouxe a trava.
+# Publicação 1a. Trocar pelo commit final da 1a quando existir. O docker/backup dela tem que ser idêntico ao deste código
+# ou diferir apenas pela inicialização revisada de /ops-status/provisioner em entrypoint.sh: se o ensaio parar nessa trava,
+# atualize esta linha; não afrouxe a trava.
 MEIO_SHA=32dabffd05e508ef166dd6e6d655f94d1797a879
 NEW_DIR="$PWD"
 # Só avisa: a main pode andar por um motivo que não tem a ver com o PR em teste.
@@ -189,6 +190,6 @@ code=0
 sudo bash "$ROOT/fase1/scripts/ensaio-fase-1.sh" --prod-dir "$ROOT/fase0" --mid-dir "$ROOT/meio" \
   --new-dir "$ROOT/fase1" --dump "$DUMP_FASE0" --old-image finah-ci-fase0:local \
   --new-image finah-ensaio-f1-app:ci 2>&1 | tee "$LOG" || code="${PIPESTATUS[0]}"
-# O código 3 sozinho não prova nada: a saída inteira tem que ser a esperada.
+# O código 0 sozinho não prova nada: a saída inteira (incluindo passo 4g e compatibilidade na 1a) tem que ser a esperada.
 bash "$NEW_DIR/scripts/ci-confere-ensaio-fase-1.sh" "$code" "$LOG" || die "o ensaio da fase 1 não passou"
 echo "ci-ensaio: pass"

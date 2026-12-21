@@ -4,7 +4,11 @@ import type { CentralTx } from '@/db/central-client';
 import { accountAudit } from '@/db/central-schema';
 
 export const accountAuditAfterSchema = z.union([
-  z.object({ mfa: z.enum(['enabled', 'authenticator_changed', 'recovery_codes_regenerated']) }).strict(),
+  z
+    .object({
+      mfa: z.enum(['enabled', 'authenticator_changed', 'recovery_codes_regenerated', 'recovery_codes_saved']),
+    })
+    .strict(),
   z
     .object({
       mfa: z.literal('recovery_code_used'),
@@ -14,10 +18,11 @@ export const accountAuditAfterSchema = z.union([
   // Só pelo comando manual do docs/GUIA.md (Segurança); o app nunca grava este valor.
   z.object({ mfa: z.literal('reset_by_operator') }).strict(),
   z.object({ security: z.enum(['password_changed', 'logout_everywhere']) }).strict(),
+  z.object({ signup: z.enum(['invite_accepted', 'session_started']) }).strict(),
 ]);
 
 export type AccountAuditAfter = z.infer<typeof accountAuditAfterSchema>;
-export type AccountAuditAction = 'UPDATE';
+export type AccountAuditAction = 'INSERT' | 'UPDATE';
 
 /**
  * Grava um evento de segurança da conta em `account_audit` na mesma transação central da mudança em `accounts`.
