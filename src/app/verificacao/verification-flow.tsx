@@ -11,6 +11,24 @@ import { RecoveryScreen } from './recovery-screen';
 import { VerificationScreen } from './verification-screen';
 
 type Result = VerificationState | { situacao: 'conexao' } | null;
+type Data = Awaited<ReturnType<typeof loadVerification>>;
+type Expired = 'cadastro-vencido' | 'etapa-expirada';
+
+/**
+ * Sem tíquete (`data` nulo), a página segue para o preparo, que decide entre Família e login.
+ * Exceções: confirmação em andamento ou já respondida, e vencimento mostrado na abertura. Apagar o tíquete
+ * vencido redesenha a rota sem ele, e o aviso tem de ficar na tela.
+ */
+export function shouldLeave(data: Data, pending: boolean, result: Result, expired: Expired | null) {
+  return (
+    !data &&
+    !expired &&
+    !pending &&
+    result?.situacao !== 'ok' &&
+    result?.situacao !== 'etapa-expirada' &&
+    result?.situacao !== 'cadastro-vencido'
+  );
+}
 
 async function confirm(_previous: Result, code: string): Promise<Result> {
   const form = new FormData();
@@ -36,7 +54,7 @@ export function VerificationFlow({
   retomada,
   clearTicket,
 }: {
-  data: Awaited<ReturnType<typeof loadVerification>>;
+  data: Data;
   retomada?: 'mesma' | 'nova';
   // Apaga o tíquete vencido ao abrir. O aviso já desenhado fica na tela e nada é redirecionado.
   clearTicket?: () => Promise<void>;
@@ -45,26 +63,22 @@ export function VerificationFlow({
   const [status, setStatus] = useState<ActionStatus>();
   const [replaced, setReplaced] = useState(false);
   const cleared = useRef(false);
-  const expiredOnLoad = data?.situacao === 'cadastro-vencido' || data?.situacao === 'etapa-expirada';
+  // O vencimento visto na abertura fica congelado: o redesenho sem tíquete não pode apagar o aviso.
+  const [expired] = useState<Expired | null>(
+    data?.situacao === 'cadastro-vencido' || data?.situacao === 'etapa-expirada' ? data.situacao : null,
+  );
 
   useEffect(() => {
-    if (!expiredOnLoad || !clearTicket || cleared.current) return;
+    if (!expired || !clearTicket || cleared.current) return;
     cleared.current = true;
     clearTicket().catch(() => {
       // Sem detalhes: a próxima abertura ainda mostra o mesmo aviso.
     });
-  }, [expiredOnLoad, clearTicket]);
+  }, [expired, clearTicket]);
 
   useEffect(() => {
-    if (
-      !data &&
-      !pending &&
-      result?.situacao !== 'ok' &&
-      result?.situacao !== 'etapa-expirada' &&
-      result?.situacao !== 'cadastro-vencido'
-    )
-      window.location.replace('/preparando');
-  }, [data, pending, result]);
+    if (shouldLeave(data, pending, result, expired)) window.location.replace('/preparando');
+  }, [data, pending, result, expired]);
 
   // O servidor só cria a Família depois de gravar o "Guardei".
   // Se o pedido não chegar, os códigos ficam na tela: no preparo, eles teriam de ser trocados.
@@ -99,6 +113,7 @@ export function VerificationFlow({
   }
   if (result?.situacao === 'cadastro-vencido' || result?.situacao === 'etapa-expirada')
     return <VerificationScreen reason={result.situacao} />;
+  if (expired && !result) return <VerificationScreen reason={expired} />;
   if (!data) return <AuthFrame label="Finah">{null}</AuthFrame>;
   if (data.situacao !== 'ok') return <VerificationScreen reason={data.situacao} />;
 
