@@ -33,7 +33,7 @@ async function visibleTextLines(card: Locator) {
 
 test.describe('usuário que já viu', () => {
   test.beforeEach(async ({ page }) => {
-    await login(page, e2eEnv.users.eduardo);
+    await login(page, e2eEnv.users.rodrigo);
   });
 
   test('o Início não abre o tour sozinho', async ({ page }) => {
