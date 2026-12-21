@@ -183,7 +183,8 @@ describe('login da conta que ainda não tem Família', () => {
       [
         'sem 2FA, no prazo',
         inTime.email,
-        { ok: true, step: 'verify', subject: { id: inTime.id, sessionVersion: 1 }, replaced: true },
+        // Trocar a chave pendente sobe a versão: o tíquete de verificação anterior deixa de valer.
+        { ok: true, step: 'verify', subject: { id: inTime.id, sessionVersion: 2 }, replaced: true },
       ],
       ['sem 2FA, depois das 72 h', late.email, INVALID],
       ['com 2FA, sem prazo', withMfa.email, { ok: true, step: 'code' }],
@@ -196,6 +197,7 @@ describe('login da conta que ainda não tem Família', () => {
     }
     const [row] = await db.select().from(accounts).where(eq(accounts.id, inTime.id));
     expect(row!.totpPendingSecret).toMatch(/^v1:/);
+    expect(row!.sessionVersion).toBe(2);
   });
 
   it('B8 · sem 2FA: código certo mandado direto não liga o 2FA nem abre sessão', async () => {
