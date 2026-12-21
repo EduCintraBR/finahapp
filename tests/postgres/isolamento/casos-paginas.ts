@@ -353,14 +353,14 @@ const CASOS: CasoPagina[] = [
   { arquivo: 'src/app/login/page.tsx', semDadoDaFamilia: 'fora da sessão: pede só e-mail e senha' },
   // Cadastro (EDU-104), fora do app: o arnês abre com a sessão de quem pede.
   // Convite com sessão aberta: só o nome de quem abriu, que vem do central. O token fica no `#` e a página não o lê.
+  // O arnês abre sempre com sessão: o ramo sem sessão (o formulário do convite, sem leitura de banco) não passa por
+  // este caso. Ele é provado em tests/e2e/convite.spec.ts.
   { arquivo: 'src/app/convite/page.tsx', mostraDoCentral: ['pessoa'] },
   // Preparando: com sessão só redireciona; o estado do cadastro vem de /api/preparo, que tem caso em ROTAS.
   { arquivo: 'src/app/preparando/page.tsx', redireciona: () => '/', semDadoDaFamilia: SO_REDIRECIONA },
-  {
-    arquivo: 'src/app/verificacao/page.tsx',
-    semDadoDaFamilia:
-      'sem tíquete, moldura vazia; o segredo do 2FA só vem do cookie assinado da própria conta, no central',
-  },
+  // O caso abre sem o cookie do tíquete. O ramo com tíquete (segredo do 2FA e QR da própria conta, lidos no central)
+  // não passa por aqui: é provado em tests/acceptance/signup-flow.test.ts e tests/e2e/verificacao.spec.ts.
+  { arquivo: 'src/app/verificacao/page.tsx', semDadoDaFamilia: 'aberta sem tíquete: só a moldura vazia' },
   {
     nome: 'moldura do app',
     arquivo: 'src/app/(app)/layout.tsx',
@@ -393,8 +393,8 @@ const CASOS: CasoPagina[] = [
 const OPCAO = 'opção de uma lista fixa, não é id';
 const NUMERO = 'número, não é id';
 
-/** Parâmetro que a página lê e nenhum caso manda → motivo. */
-const CONSULTA_SEM_CASO: Record<string, Record<string, string>> = {
+/** Parâmetro que a página lê e nenhum caso manda → motivo. O teste sem banco trava a lista (EDU-212). */
+export const CONSULTA_SEM_CASO: Record<string, Record<string, string>> = {
   'src/app/(app)/cartoes/novo/page.tsx': { tipo: OPCAO },
   'src/app/(app)/casa/entrada/page.tsx': { embalagens: NUMERO },
   'src/app/(app)/casa/etiquetas/page.tsx': { n: NUMERO, inicio: NUMERO },

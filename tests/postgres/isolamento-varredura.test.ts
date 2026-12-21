@@ -8,7 +8,13 @@ import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { type CasoPagina, casoVazio, nomeDaAcao, nomeDoCaso, trocavel } from './isolamento/arnes';
 import { ACOES, ACOES_DISPENSADAS } from './isolamento/casos-acoes';
-import { PAGINAS, PAGINAS_DISPENSADAS, PARAMETRO_SEM_ID } from './isolamento/casos-paginas';
+import { resumeMode } from '@/app/verificacao/resume-mode';
+import {
+  CONSULTA_SEM_CASO,
+  PAGINAS,
+  PAGINAS_DISPENSADAS,
+  PARAMETRO_SEM_ID,
+} from './isolamento/casos-paginas';
 import { ROTAS, ROTAS_DISPENSADAS } from './isolamento/casos-rotas';
 import { diferencas, parametrosDoCaminho, varrer } from './isolamento/varredura';
 
@@ -75,6 +81,62 @@ describe('varredura: tudo que existe tem caso (EDU-90)', () => {
     expect(PAGINAS.filter((c) => c.arquivo in PAGINAS_DISPENSADAS)).toEqual([]);
     expect(ROTAS.filter((c) => c.rota in ROTAS_DISPENSADAS)).toEqual([]);
     expect(ACOES.filter((c) => c.acao in ACOES_DISPENSADAS)).toEqual([]);
+  });
+
+  it('parâmetro da consulta sem caso: a lista é só esta, e cada página tem caso (EDU-212)', () => {
+    // Declarar um parâmetro tira ele da prova com banco: a mudança desta lista passa por revisão.
+    const declarados = Object.entries(CONSULTA_SEM_CASO).flatMap(([arquivo, nomes]) =>
+      Object.keys(nomes).map((nome) => `${arquivo} [${nome}]`),
+    );
+    expect(declarados.sort()).toEqual(
+      [
+        'src/app/(app)/cartoes/novo/page.tsx [tipo]',
+        'src/app/(app)/casa/entrada/page.tsx [embalagens]',
+        'src/app/(app)/casa/etiquetas/page.tsx [inicio]',
+        'src/app/(app)/casa/etiquetas/page.tsx [n]',
+        'src/app/(app)/casa/produtos/novo/page.tsx [nome]',
+        'src/app/(app)/categorias/[id]/page.tsx [voltar]',
+        'src/app/(app)/lancamentos/[id]/page.tsx [voltar]',
+        'src/app/(app)/lancamentos/page.tsx [meio]',
+        'src/app/(app)/lancamentos/page.tsx [status]',
+        'src/app/(app)/lancamentos/page.tsx [tipo]',
+        'src/app/(app)/relatorios/categoria/[id]/page.tsx [de]',
+        'src/app/(app)/relatorios/categoria/[id]/page.tsx [meio]',
+        'src/app/(app)/relatorios/categoria/[id]/page.tsx [visao]',
+        'src/app/(app)/relatorios/page.tsx [meio]',
+        'src/app/(app)/relatorios/projecao/page.tsx [ate]',
+        'src/app/login/page.tsx [callbackUrl]',
+        'src/app/verificacao/page.tsx [chave]',
+        'src/app/verificacao/page.tsx [retomada]',
+      ].sort(),
+    );
+    const comCaso = PAGINAS.map((c) => c.arquivo);
+    expect(Object.keys(CONSULTA_SEM_CASO).filter((arquivo) => !comCaso.includes(arquivo))).toEqual([]);
+  });
+  it('verificação: a consulta lida é a declarada (EDU-212)', () => {
+    // A página só passa a consulta para `resumeMode`. Sem banco, dá para ver os nomes lidos: cada nome lido ganha os
+    // valores abaixo, em todas as combinações, até nenhum ramo ler nome novo.
+    const VALORES = ['1', 'nova', undefined];
+    const lidos = new Set<string>();
+    for (let antes = -1; lidos.size > antes;) {
+      antes = lidos.size;
+      const combinacoes = [...lidos].reduce<Record<string, string | undefined>[]>(
+        (todas, nome) => todas.flatMap((c) => VALORES.map((valor) => ({ ...c, [nome]: valor }))),
+        [{}],
+      );
+      for (const valores of combinacoes) {
+        resumeMode(
+          new Proxy(valores, {
+            get: (alvo, nome) => {
+              if (typeof nome !== 'string') return undefined;
+              lidos.add(nome);
+              return alvo[nome];
+            },
+          }),
+        );
+      }
+    }
+    expect([...lidos].sort()).toEqual(Object.keys(CONSULTA_SEM_CASO['src/app/verificacao/page.tsx']!).sort());
   });
 
   it('M5: página, rota e ação novas sem caso são acusadas pelo nome', () => {
