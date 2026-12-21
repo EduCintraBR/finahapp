@@ -50,7 +50,7 @@ const CENTRAL = 'finah_edu105_central_test';
 const FAMILY_BOOT = 'finah_edu105_boot_test';
 const APP_PASS = randomBytes(16).toString('hex');
 const PROV_PASS = randomBytes(16).toString('hex');
-const AUTH_SECRET = 'segredo-ficticio-postgres-edu-105';
+const AUTH_SECRET = randomBytes(32).toString('hex');
 const keys = deriveKeys(AUTH_SECRET);
 const CATEGORY_COUNT = seedCategories.EXPENSE.length + seedCategories.INCOME.length;
 

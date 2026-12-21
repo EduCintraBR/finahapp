@@ -13,19 +13,22 @@ import { signTicket } from '@/server/auth/signup-ticket';
 import { freshCentralDb } from './helpers';
 
 const ORIGIN = 'https://app.example';
-const AUTH_SECRET = 'segredo-ficticio-para-aceitacao-edu-105-b6';
-
 // O next-auth lê o segredo ao montar a configuração (no import de @/auth).
 const state = vi.hoisted(() => {
   const previous = { secret: process.env.AUTH_SECRET, url: process.env.AUTH_URL };
-  process.env.AUTH_SECRET = 'segredo-ficticio-para-aceitacao-edu-105-b6';
+  // Gerado a cada execução: nenhum segredo, nem de teste, fica escrito no repositório.
+  const authSecret = globalThis.crypto.randomUUID() + globalThis.crypto.randomUUID();
+  process.env.AUTH_SECRET = authSecret;
   process.env.AUTH_URL = 'https://app.example';
   return {
     previous,
+    authSecret,
     centralDb: null as AnyCentralDB | null,
     requestCookies: new Map<string, string>(),
   };
 });
+
+const AUTH_SECRET = state.authSecret;
 
 vi.mock('@/db/central-client', () => ({
   getCentralDb: () => {

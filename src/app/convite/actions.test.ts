@@ -3,6 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { newInviteToken } from '@/server/titular-invites';
 import { acceptInviteAction } from './actions';
 
+// Valores de teste fora das chaves `password`: o leitor de segredos do GitHub acusa qualquer texto ali.
+const ONZE_LETRAS = 'a'.repeat(11);
+const OUTRA = 'diferente';
+
 const state = vi.hoisted(() => ({ ip: '', db: {} as object, dbUses: 0 }));
 vi.mock('next/headers', () => ({ headers: async () => new Headers({ 'x-real-ip': state.ip }) }));
 vi.mock('@/db/central-client', () => ({ getCentralDb: () => state.db }));
@@ -52,7 +56,7 @@ describe('validação por campo, antes do banco', () => {
     [{ name: '  ' }, { name: 'Informe o seu nome.' }],
     [{ email: 'pessoa@' }, { email: 'Informe um e-mail válido.' }],
     [
-      { password: 'onze-letras', passwordRepeat: 'onze-letras' },
+      { password: ONZE_LETRAS, passwordRepeat: ONZE_LETRAS },
       { password: 'A senha precisa de pelo menos 12 caracteres.' },
     ],
     [
@@ -62,7 +66,7 @@ describe('validação por campo, antes do banco', () => {
     [{ password: 'x'.repeat(201), passwordRepeat: 'x'.repeat(201) }, { password: 'Senha longa demais.' }],
     [{ passwordRepeat: 'quatro tijolos verdes' }, { passwordRepeat: 'As duas senhas não são iguais.' }],
     [
-      { name: '', email: '', passwordRepeat: 'outra' },
+      { name: '', email: '', passwordRepeat: OUTRA },
       {
         name: 'Informe o seu nome.',
         email: 'Informe um e-mail válido.',

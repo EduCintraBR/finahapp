@@ -2,6 +2,7 @@
  * Aceitação do fluxo da EDU-105 em PGlite (C1, C2, C6, C8, C15, C19, C20, C22/T3, C23/T4, C26, C27, C28, C31).
  * Usa bancos PGlite reais (central e Família) com dados fictícios.
  */
+import { randomBytes } from 'node:crypto';
 import type { PGlite } from '@electric-sql/pglite';
 import { eq, sql } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -88,7 +89,7 @@ vi.mock('next/headers', () => ({
 
 import '@/auth';
 
-const AUTH_SECRET = 'segredo-ficticio-para-aceitacao-edu-105';
+const AUTH_SECRET = randomBytes(32).toString('hex');
 const keys = deriveKeys(AUTH_SECRET);
 const PASSWORD = 'tres castanhas verdes';
 const T0 = 1_800_000_000_000;
