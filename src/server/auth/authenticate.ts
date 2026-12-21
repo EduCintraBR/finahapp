@@ -129,7 +129,11 @@ export async function beginLogin(
     const { id, sessionVersion, totpPendingSecret } = r.user;
     const [subject] = await db
       .update(accounts)
-      .set({ totpPendingSecret: seal(generateTotpSecret(), keys.key) })
+      // A versão sobe junto: tíquete de verificação anterior não lê nem confirma a chave nova.
+      .set({
+        totpPendingSecret: seal(generateTotpSecret(), keys.key),
+        sessionVersion: sql`session_version + 1`,
+      })
       .where(
         and(
           eq(accounts.id, id),
