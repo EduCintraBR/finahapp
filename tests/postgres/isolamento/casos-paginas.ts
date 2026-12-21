@@ -351,6 +351,16 @@ const CASOS: CasoPagina[] = [
     podeMudar: GERACAO,
   }),
   { arquivo: 'src/app/login/page.tsx', semDadoDaFamilia: 'fora da sessão: pede só e-mail e senha' },
+  // Cadastro (EDU-104), fora do app: o arnês abre com a sessão de quem pede.
+  // Convite com sessão aberta: só o nome de quem abriu, que vem do central. O token fica no `#` e a página não o lê.
+  { arquivo: 'src/app/convite/page.tsx', mostraDoCentral: ['pessoa'] },
+  // Preparando: com sessão só redireciona; o estado do cadastro vem de /api/preparo, que tem caso em ROTAS.
+  { arquivo: 'src/app/preparando/page.tsx', redireciona: () => '/', semDadoDaFamilia: SO_REDIRECIONA },
+  {
+    arquivo: 'src/app/verificacao/page.tsx',
+    semDadoDaFamilia:
+      'sem tíquete, moldura vazia; o segredo do 2FA só vem do cookie assinado da própria conta, no central',
+  },
   {
     nome: 'moldura do app',
     arquivo: 'src/app/(app)/layout.tsx',
@@ -396,6 +406,7 @@ const CONSULTA_SEM_CASO: Record<string, Record<string, string>> = {
   'src/app/(app)/relatorios/categoria/[id]/page.tsx': { visao: OPCAO, de: OPCAO, meio: OPCAO },
   'src/app/(app)/relatorios/projecao/page.tsx': { ate: 'mês' },
   'src/app/login/page.tsx': { callbackUrl: 'caminho para depois do login' },
+  'src/app/verificacao/page.tsx': { retomada: OPCAO, chave: OPCAO },
 };
 
 /** Parte entre colchetes do caminho que nenhum caso troca pelo id de B → motivo. */
