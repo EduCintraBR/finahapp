@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, type Page, test } from '@playwright/test';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
 import { createDb } from '../../src/db/client';
@@ -8,7 +8,14 @@ import { bankAccounts, users } from '../../src/db/schema';
 import { today } from '../../src/domain/dates';
 import { CENTRAL_LOGIN_PASSWORD_MARKER } from '../../src/server/auth/password';
 import { createCentralDb } from '../../src/db/central-client';
-import { accounts, households, invites, memberships, provisionRetries } from '../../src/db/central-schema';
+import {
+  accountAudit,
+  accounts,
+  households,
+  invites,
+  memberships,
+  provisionRetries,
+} from '../../src/db/central-schema';
 import { newInviteToken } from '../../src/server/titular-invites';
 import { totpCode, totpStep } from '../../src/server/auth/totp';
 import { e2eEnv, E2E_SCHEMA_VERSION } from './env';
@@ -249,10 +256,20 @@ test('preparo acompanha demora, falha, pedido único e limites do banco de teste
   await proceed(page);
   const retry = page.getByRole('button', { name: 'Tentar de novo' });
   await expect(page.getByText('Preparando sua Família')).toBeVisible();
+  // O relógio do "demorando" conta do marco mais recente: ativação do 2FA e "Guardei" gravado.
   await db
     .update(accounts)
     .set({ totpEnabledAt: sql`now()-interval '3 minutes'` })
     .where(eq(accounts.id, user.id));
+  await db
+    .update(accountAudit)
+    .set({ createdAt: sql`now()-interval '3 minutes'` })
+    .where(
+      and(
+        eq(accountAudit.accountId, user.id),
+        sql`${accountAudit.after}='{"mfa":"recovery_codes_saved"}'::jsonb`,
+      ),
+    );
   await expect(page.getByText('Está demorando mais que o normal')).toBeVisible();
   await expect(retry).toHaveCount(0);
   const [row] = await db
@@ -428,7 +445,8 @@ async function simultaneousExchange(page: Page, other: Page, id: string) {
 // Banco descartável e exclusivo deste teste. A criação pelo provisioner é testada em separado.
 for (const when of ['antes', 'depois', 'em duas abas'] as const) {
   test('abre o Início uma vez se a Família ficar pronta ' + when + ' de continuar', async ({ page }) => {
-    const user = await signup(page, 'pronta-' + when);
+    // O nome vira parte do e-mail: sem espaços.
+    const user = await signup(page, 'pronta-' + when.replaceAll(' ', '-'));
     await confirm(page);
     const posts: string[] = [];
     page.on('request', (request) => {
