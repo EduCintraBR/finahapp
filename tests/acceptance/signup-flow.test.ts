@@ -19,9 +19,15 @@ import { getPrimaryAccount } from '@/db/queries/accounts';
 import { auditLog, bankAccounts, users } from '@/db/schema';
 import { acceptInvite } from '@/server/auth/accept-invite';
 import { authenticate, beginLogin } from '@/server/auth/authenticate';
-import { confirmEnrollment, loadMfaState, startEnrollment } from '@/server/auth/mfa';
+import { confirmEnrollment, loadMfaState, startEnrollment, verifyActiveFactor } from '@/server/auth/mfa';
 import { CENTRAL_LOGIN_PASSWORD_MARKER, hashPassword } from '@/server/auth/password';
-import { exchangeTicket, preparation } from '@/server/auth/preparation';
+import {
+  exchangeTicket,
+  preparation,
+  codeSetId,
+  renewPendingRecoveryCodes,
+  saveRecoveryCodes,
+} from '@/server/auth/preparation';
 import { LoginRateLimiter } from '@/server/auth/rate-limit';
 import { deriveKeys } from '@/server/auth/secret-box';
 import { validSession } from '@/server/auth/session-check';
@@ -143,8 +149,18 @@ async function confirmAccountMfa(account: { id: string; ticket: Ticket }, nowMs 
   );
   if (confirmed.situacao !== 'ok') throw new Error(`confirmação falhou: ${confirmed.situacao}`);
   const prepareTicket = parseTicket('prepare', signTicket('prepare', confirmed.subject, nowMs), nowMs)!;
+  // "Guardei" na tela dos códigos.
+  if (!(await saveRecoveryCodes(db, prepareTicket, confirmed.conjunto, nowMs)))
+    throw new Error('Guardei deveria gravar');
   return { secret: data.secret, confirmed, prepareTicket };
 }
+
+/** Relógio que devolve `before` na 1ª leitura e `after` nas seguintes (espera numa trava). */
+function steppingClock(before: number, after: number) {
+  let calls = 0;
+  return () => (calls++ === 0 ? before : after);
+}
+const MIN = 60_000;
 
 beforeEach(async () => {
   vi.stubEnv('AUTH_SECRET', AUTH_SECRET);
@@ -207,7 +223,9 @@ describe('C1, C2, C26 e C31 · confirmação do 2FA na Tela 1', () => {
     expect(row!.totpSecret).toMatch(/^v1:/);
     expect(row!.totpPendingSecret).toBeNull();
     expect(row!.totpEnabledAt).not.toBeNull();
-    expect(row!.recoveryCodeHashes).toHaveLength(10);
+    // Os códigos ficam pendentes até o "Guardei".
+    expect(row!.pendingRecoveryCodeHashes).toHaveLength(10);
+    expect(row!.recoveryCodeHashes).toEqual([]);
     expect(row!.sessionVersion).toBe(2);
 
     const audits = await db.select().from(accountAudit).where(eq(accountAudit.accountId, acc.id));
@@ -348,6 +366,12 @@ describe('C8, C19, C20, C22 (T3), C23 (T4) e C27 · preparo e troca por sessão'
       .update(accounts)
       .set({ totpEnabledAt: sql`clock_timestamp() - interval '3 minutes'` })
       .where(eq(accounts.id, acc.id));
+    // O relógio conta desde o "Guardei" (recente): ainda preparando.
+    expect(await preparation(db, prepareTicket, false, T0)).toEqual({ situacao: 'preparando' });
+    await db
+      .update(accountAudit)
+      .set({ createdAt: sql`clock_timestamp() - interval '3 minutes'` })
+      .where(eq(accountAudit.accountId, acc.id));
     expect(await preparation(db, prepareTicket, false, T0)).toEqual({ situacao: 'demorando' });
 
     // Cria Família em provisioning com falha gravada.
@@ -391,18 +415,15 @@ describe('C8, C19, C20, C22 (T3), C23 (T4) e C27 · preparo e troca por sessão'
     }
 
     // Ordem 5: 3 pedidos da pessoa no dia de São Paulo -> limite-do-dia (tem precedência sobre aguarde).
-    await db.insert(provisionRetries).values([
-      {
+    // Os dois extras ficam no início do dia de São Paulo: o teste não depende da hora em que roda.
+    await db.insert(provisionRetries).values(
+      [0, 1].map((s) => ({
         householdId: h!.id,
         requestedByAccountId: acc.id,
-        createdAt: sql`clock_timestamp() - interval '20 minutes'`,
-      },
-      {
-        householdId: h!.id,
-        requestedByAccountId: acc.id,
-        createdAt: sql`clock_timestamp() - interval '35 minutes'`,
-      },
-    ]);
+        createdAt: sql`least(clock_timestamp(), date_trunc('day', clock_timestamp() at time zone 'America/Sao_Paulo')
+          at time zone 'America/Sao_Paulo' + (${s} || ' seconds')::interval)`,
+      })),
+    );
     expect(await preparation(db, prepareTicket, false, T0)).toEqual({ situacao: 'limite-do-dia' });
     // Tentar de novo com limite atingido não grava linha extra.
     expect(await preparation(db, prepareTicket, true, T0)).toEqual({ situacao: 'limite-do-dia' });
@@ -625,5 +646,193 @@ describe('C6 e C15 · semente da Família nova prepara a conta principal com CRE
     } finally {
       await family.pg.close();
     }
+  });
+});
+
+describe('ajustes locais · versão, hora depois da trava, Guardei e virada do dia', () => {
+  it('P1 · retomar com senha troca a chave e invalida o tíquete anterior na leitura e na confirmação', async () => {
+    const acc = await createAcceptedAccount(1);
+    const limiter = new LoginRateLimiter();
+    const old = await verificationData(db, acc.ticket, limiter, '10.0.0.1', keys.key, T0);
+    expect(old.situacao).toBe('ok');
+
+    const resumed = await beginLogin(
+      db,
+      limiter,
+      { email: acc.email, password: PASSWORD, ip: '10.0.0.1' },
+      keys,
+    );
+    expect(resumed).toMatchObject({ ok: true, step: 'verify', replaced: true });
+    if (!resumed.ok || resumed.step !== 'verify') return;
+    expect(resumed.subject).toEqual({ id: acc.id, sessionVersion: acc.sessionVersion + 1 });
+    const fresh = parseTicket('verify', signTicket('verify', resumed.subject, T0), T0)!;
+    const now = await verificationData(db, fresh, limiter, '10.0.0.1', keys.key, T0);
+    expect(now.situacao).toBe('ok');
+    if (now.situacao !== 'ok' || old.situacao !== 'ok') return;
+    expect(now.secret).not.toBe(old.secret);
+
+    // O tíquete anterior não lê a chave nova nem confirma com o código certo dela.
+    expect(await verificationData(db, acc.ticket, limiter, '10.0.0.1', keys.key, T0)).toEqual({
+      situacao: 'etapa-expirada',
+    });
+    expect(
+      await confirmSignup(db, acc.ticket, limiter, '10.0.0.1', keys, codeAt(now.secret, T0), T0),
+    ).toEqual({
+      situacao: 'etapa-expirada',
+    });
+    const [still] = await db.select().from(accounts).where(eq(accounts.id, acc.id));
+    expect(still!.totpEnabledAt).toBeNull();
+
+    // O tíquete novo confirma.
+    const ok = await confirmSignup(db, fresh, limiter, '10.0.0.1', keys, codeAt(now.secret, T0), T0);
+    expect(ok.situacao).toBe('ok');
+  });
+
+  it('B1 · confirmação do 2FA: tíquete que vence durante a espera da trava não grava', async () => {
+    const acc = await createAcceptedAccount(1);
+    const data = await verificationData(db, acc.ticket, new LoginRateLimiter(), '10.0.0.1', keys.key, T0);
+    if (data.situacao !== 'ok') throw new Error('esperava ok');
+    const late = T0 + 31 * MIN;
+    const res = await confirmSignup(
+      db,
+      acc.ticket,
+      new LoginRateLimiter(),
+      '10.0.0.1',
+      keys,
+      codeAt(data.secret, late),
+      steppingClock(T0, late),
+    );
+    expect(res).toEqual({ situacao: 'etapa-expirada' });
+    const [row] = await db.select().from(accounts).where(eq(accounts.id, acc.id));
+    expect([row!.totpEnabledAt, row!.sessionVersion]).toEqual([null, acc.sessionVersion]);
+  });
+
+  it('B1 · nova tentativa e troca por sessão: tíquete que vence durante a espera não grava nada', async () => {
+    const acc = await createAcceptedAccount(1);
+    const { prepareTicket } = await confirmAccountMfa(acc, T0);
+    const [h] = await db
+      .insert(households)
+      .values({ status: 'provisioning', provisionFailedAt: sql`clock_timestamp() - interval '15 minutes'` })
+      .returning({ id: households.id });
+    await db.insert(memberships).values({ accountId: acc.id, householdId: h!.id, role: 'titular' });
+    expect(await preparation(db, prepareTicket, false, T0)).toEqual({ situacao: 'falhou' });
+
+    const late = T0 + 31 * MIN;
+    expect(await preparation(db, prepareTicket, true, steppingClock(T0, late))).toBeNull();
+    expect(await db.select().from(provisionRetries).where(eq(provisionRetries.householdId, h!.id))).toEqual(
+      [],
+    );
+
+    await db.update(households).set({ status: 'active' }).where(eq(households.id, h!.id));
+    const [before] = await db.select().from(accounts).where(eq(accounts.id, acc.id));
+    expect(await exchangeTicket(db, prepareTicket, steppingClock(T0, late))).toBeNull();
+    const [after] = await db.select().from(accounts).where(eq(accounts.id, acc.id));
+    expect(after!.sessionVersion).toBe(before!.sessionVersion);
+
+    // Com hora válida depois da trava, a mesma troca passa (o corte é a hora, não outra regra).
+    expect(await exchangeTicket(db, prepareTicket, steppingClock(T0, T0 + MIN))).not.toBeNull();
+  });
+
+  it('Guardei · códigos pendentes até a marca; novos códigos só antes dela; repetir não muda nada', async () => {
+    const acc = await createAcceptedAccount(1);
+    const limiter = new LoginRateLimiter();
+    const data = await verificationData(db, acc.ticket, limiter, '10.0.0.1', keys.key, T0);
+    if (data.situacao !== 'ok') throw new Error('esperava ok');
+    const confirmed = await confirmSignup(
+      db,
+      acc.ticket,
+      limiter,
+      '10.0.0.1',
+      keys,
+      codeAt(data.secret, T0),
+      T0,
+    );
+    if (confirmed.situacao !== 'ok') throw new Error('esperava ok');
+    const ticket = parseTicket('prepare', signTicket('prepare', confirmed.subject, T0), T0)!;
+
+    expect(await preparation(db, ticket, false, T0)).toEqual({
+      situacao: 'codigos-pendentes',
+      conjunto: confirmed.conjunto,
+    });
+    const [first] = await db.select().from(accounts).where(eq(accounts.id, acc.id));
+    expect(confirmed.conjunto).toBe(codeSetId(first!.pendingRecoveryCodeHashes));
+
+    // Resposta perdida (ou outra aba): novos códigos trocam os pendentes.
+    const renewed = await renewPendingRecoveryCodes(db, ticket, keys.recoveryKey, T0);
+    expect(renewed!.codigos).toHaveLength(10);
+    expect(renewed!.conjunto).not.toBe(confirmed.conjunto);
+    expect(await preparation(db, ticket, false, T0)).toEqual({
+      situacao: 'codigos-pendentes',
+      conjunto: renewed!.conjunto,
+    });
+    const [second] = await db.select().from(accounts).where(eq(accounts.id, acc.id));
+    expect(second!.pendingRecoveryCodeHashes).toHaveLength(10);
+    expect(second!.pendingRecoveryCodeHashes).not.toEqual(first!.pendingRecoveryCodeHashes);
+    expect(second!.recoveryCodeHashes).toEqual([]);
+
+    // Tíquete vencido durante a trava não grava a marca.
+    expect(await saveRecoveryCodes(db, ticket, renewed!.conjunto, steppingClock(T0, T0 + 31 * MIN))).toBe(
+      false,
+    );
+
+    // Antes do "Guardei", o login não aceita código de recuperação pendente.
+    const pendingState = await loadMfaState(db, acc.id);
+    expect(await verifyActiveFactor(db, pendingState!, renewed!.codigos[0]!, { ...keys, nowMs: T0 })).toBe(
+      false,
+    );
+
+    // A aba velha guarda o conjunto que não vale mais: nada muda.
+    expect(await saveRecoveryCodes(db, ticket, confirmed.conjunto, T0)).toBe(false);
+    const [stale] = await db.select().from(accounts).where(eq(accounts.id, acc.id));
+    expect(stale!.recoveryCodeHashes).toEqual([]);
+
+    expect(await saveRecoveryCodes(db, ticket, renewed!.conjunto, T0)).toBe(true);
+    const [saved] = await db.select().from(accounts).where(eq(accounts.id, acc.id));
+    expect(saved!.recoveryCodeHashes).toEqual(second!.pendingRecoveryCodeHashes);
+    expect(saved!.pendingRecoveryCodeHashes).toEqual([]);
+    const audits = await db.select().from(accountAudit).where(eq(accountAudit.accountId, acc.id));
+    expect(audits.map((a) => a.after)).toContainEqual({ mfa: 'recovery_codes_saved' });
+    // Depois dele, o mesmo código vale (uma vez) e os da aba velha não.
+    const savedState = await loadMfaState(db, acc.id);
+    expect(
+      await verifyActiveFactor(db, savedState!, confirmed.recoveryCodes[0]!, { ...keys, nowMs: T0 }),
+    ).toBe(false);
+    expect(await verifyActiveFactor(db, savedState!, renewed!.codigos[0]!, { ...keys, nowMs: T0 })).toBe(
+      true,
+    );
+
+    expect(await saveRecoveryCodes(db, ticket, renewed!.conjunto, T0)).toBe(false);
+    expect(await renewPendingRecoveryCodes(db, ticket, keys.recoveryKey, T0)).toBeNull();
+    const [same] = await db.select().from(accounts).where(eq(accounts.id, acc.id));
+    // Só saiu o código usado no login acima.
+    expect(same!.recoveryCodeHashes).toHaveLength(9);
+    expect(saved!.recoveryCodeHashes).toEqual(expect.arrayContaining(same!.recoveryCodeHashes));
+    expect(await preparation(db, ticket, false, T0)).toEqual({ situacao: 'preparando' });
+  });
+
+  it('B5 · pedidos de ontem em São Paulo não contam no limite de hoje', async () => {
+    const acc = await createAcceptedAccount(1);
+    const { prepareTicket } = await confirmAccountMfa(acc, T0);
+    const [h] = await db
+      .insert(households)
+      .values({ status: 'provisioning', provisionFailedAt: sql`clock_timestamp() - interval '2 days'` })
+      .returning({ id: households.id });
+    await db.insert(memberships).values({ accountId: acc.id, householdId: h!.id, role: 'titular' });
+    const startOfToday = sql`date_trunc('day', clock_timestamp() at time zone 'America/Sao_Paulo') at time zone 'America/Sao_Paulo'`;
+    await db.insert(provisionRetries).values(
+      [1, 2, 3].map((s) => ({
+        householdId: h!.id,
+        requestedByAccountId: acc.id,
+        // Mais de 10 min antes da meia-noite: nem a espera de 10 min entra em jogo.
+        createdAt: sql`${startOfToday} - interval '11 minutes' - (${s} || ' seconds')::interval`,
+      })),
+    );
+    await db
+      .update(households)
+      .set({ provisionFailedAt: sql`clock_timestamp() + interval '1 second'` })
+      .where(eq(households.id, h!.id));
+    // 3 pedidos ontem: hoje ainda pode pedir.
+    expect(await preparation(db, prepareTicket, false, T0)).not.toEqual({ situacao: 'limite-do-dia' });
+    expect(await preparation(db, prepareTicket, true, T0)).toEqual({ situacao: 'preparando' });
   });
 });

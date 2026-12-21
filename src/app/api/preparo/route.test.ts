@@ -9,6 +9,10 @@ const state = vi.hoisted(() => ({
   prepResult: null as unknown,
   signInCalls: 0,
   signInError: null as unknown,
+  saveCalls: 0,
+  renewCalls: 0,
+  renewResult: null as { codigos: string[]; conjunto: string } | null,
+  saveArgs: [] as unknown[],
 }));
 
 vi.mock('next/headers', () => ({
@@ -31,6 +35,15 @@ vi.mock('@/server/auth/preparation', () => ({
     state.prepCalls++;
     return state.prepResult;
   },
+  saveRecoveryCodes: async (...args: unknown[]) => {
+    state.saveCalls++;
+    state.saveArgs = args;
+    return true;
+  },
+  renewPendingRecoveryCodes: async () => {
+    state.renewCalls++;
+    return state.renewResult;
+  },
 }));
 vi.mock('@/auth', () => ({
   signIn: async () => {
@@ -47,9 +60,13 @@ vi.mock('next-auth', () => {
 });
 
 import { CredentialsSignin } from 'next-auth';
+import { PREPARATION_LIMITS, resetPreparationQuotas } from '@/server/auth/request-quota';
 import { GET, POST } from './route';
 
 const ACCOUNT_ID = '00000000-0000-4000-8000-0000000000aa';
+
+const getReq = (ip = '10.0.0.1') =>
+  new Request('https://app.example/api/preparo', { headers: { 'x-real-ip': ip } });
 
 function postReq(headers: Record<string, string>, body = JSON.stringify({ acao: 'tentar' })) {
   return new Request('https://app.example/api/preparo', { method: 'POST', headers, body });
@@ -64,6 +81,11 @@ beforeEach(() => {
   state.prepResult = null;
   state.signInCalls = 0;
   state.signInError = null;
+  state.saveCalls = 0;
+  state.renewCalls = 0;
+  state.renewResult = null;
+  state.saveArgs = [];
+  resetPreparationQuotas();
 });
 
 afterEach(() => {
@@ -141,7 +163,18 @@ describe('POST /api/preparo · T2 Origin e formato antes de ler tíquete ou banc
       expect(res.headers.get('cache-control')).toBe('no-store');
       expect(await res.text()).toBe('');
     }
-    for (const badBody of ['{', '[]', '{}', '{"acao":"outra"}', '{"acao":"tentar","extra":1}']) {
+    for (const badBody of [
+      '{',
+      '[]',
+      '{}',
+      '{"acao":"outra"}',
+      '{"acao":"tentar","extra":1}',
+      '{"acao":"guardei"}',
+      '{"acao":"guardei","conjunto":"curto"}',
+      '{"acao":"guardei","conjunto":"conjunto com espaço  1"}',
+      '{"acao":"guardei","conjunto":"conjuntoFicticio_A-123","extra":1}',
+      '{"acao":"tentar","conjunto":"conjuntoFicticio_A-123"}',
+    ]) {
       const res = await POST(
         postReq({ origin: 'https://app.example', 'content-type': 'application/json' }, badBody),
       );
@@ -154,7 +187,7 @@ describe('POST /api/preparo · T2 Origin e formato antes de ler tíquete ou banc
 
 describe('GET e POST /api/preparo · respostas e cookie', () => {
   it('sem tíquete válido devolve 401 sem corpo, no-store e apaga o cookie em /api/preparo', async () => {
-    const res = await GET();
+    const res = await GET(getReq());
     expect(res.status).toBe(401);
     expect(res.headers.get('cache-control')).toBe('no-store');
     expect(await res.text()).toBe('');
@@ -167,7 +200,7 @@ describe('GET e POST /api/preparo · respostas e cookie', () => {
 
   it('tíquete da Tela 1 não serve em /api/preparo', async () => {
     state.cookies.set('finah-prepare', signTicket('verify', { id: ACCOUNT_ID, sessionVersion: 1 }));
-    const res = await GET();
+    const res = await GET(getReq());
     expect(res.status).toBe(401);
     expect(state.prepCalls).toBe(0);
   });
@@ -214,5 +247,87 @@ describe('GET e POST /api/preparo · respostas e cookie', () => {
     );
     expect(lost.status).toBe(401);
     expect(await lost.text()).toBe('');
+  });
+});
+
+const CONJUNTO = 'conjuntoFicticio_A-123';
+const jsonPost = (acao: string, ip = '10.0.0.1') =>
+  postReq(
+    { origin: 'https://app.example', 'content-type': 'application/json', 'x-real-ip': ip },
+    JSON.stringify(acao === 'guardei' ? { acao, conjunto: CONJUNTO } : { acao }),
+  );
+
+describe('POST /api/preparo · Guardei e novos códigos', () => {
+  it('guardei grava a marca antes de ler o estado', async () => {
+    state.cookies.set('finah-prepare', signTicket('prepare', { id: ACCOUNT_ID, sessionVersion: 1 }));
+    state.prepResult = { situacao: 'preparando' };
+    const res = await POST(jsonPost('guardei'));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ situacao: 'preparando' });
+    expect([state.saveCalls, state.prepCalls]).toEqual([1, 1]);
+    expect(state.saveArgs[2]).toBe(CONJUNTO);
+  });
+
+  it('novos-codigos só devolve códigos no estado codigos-pendentes', async () => {
+    state.cookies.set('finah-prepare', signTicket('prepare', { id: ACCOUNT_ID, sessionVersion: 1 }));
+    const codigos = Array.from({ length: 10 }, (_, i) => `ficticio-${i}`);
+    state.renewResult = { codigos, conjunto: CONJUNTO };
+    state.prepResult = { situacao: 'codigos-pendentes', conjunto: CONJUNTO };
+    const pend = await POST(jsonPost('novos-codigos'));
+    expect(await pend.json()).toEqual({ situacao: 'codigos-pendentes', conjunto: CONJUNTO, codigos });
+
+    // Outra aba trocou os códigos entre a gravação e a leitura: não devolve códigos que já não valem.
+    state.prepResult = { situacao: 'codigos-pendentes', conjunto: 'outroConjuntoFicticio1' };
+    const other = await POST(jsonPost('novos-codigos'));
+    expect(await other.json()).toEqual({ situacao: 'codigos-pendentes', conjunto: 'outroConjuntoFicticio1' });
+
+    state.renewResult = null;
+    state.prepResult = { situacao: 'preparando' };
+    const done = await POST(jsonPost('novos-codigos'));
+    expect(await done.json()).toEqual({ situacao: 'preparando' });
+  });
+
+  it('sem tíquete, guardei e novos-codigos dão 401 sem gravar', async () => {
+    for (const acao of ['guardei', 'novos-codigos']) expect((await POST(jsonPost(acao))).status).toBe(401);
+    expect([state.saveCalls, state.renewCalls, state.prepCalls]).toEqual([0, 0, 0]);
+  });
+});
+
+describe('/api/preparo · cotas antes do banco', () => {
+  const expect429 = async (res: Response) => {
+    expect(res.status).toBe(429);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(Number(res.headers.get('retry-after'))).toBeGreaterThanOrEqual(1);
+    expect(Number.isInteger(Number(res.headers.get('retry-after')))).toBe(true);
+    expect(await res.text()).toBe('');
+  };
+
+  it('por conta: pedido 60 passa, 61 recebe 429 sem ler o banco nem apagar o tíquete', async () => {
+    expect(PREPARATION_LIMITS.perAccount).toBe(60);
+    state.cookies.set('finah-prepare', signTicket('prepare', { id: ACCOUNT_ID, sessionVersion: 1 }));
+    state.prepResult = { situacao: 'preparando' };
+    for (let i = 0; i < 60; i++) expect((await GET(getReq(`10.1.0.${i}`))).status).toBe(200);
+    await expect429(await GET(getReq('10.2.0.1')));
+    expect(state.prepCalls).toBe(60);
+    expect(state.setCalls).toEqual([]);
+    expect(state.cookies.has('finah-prepare')).toBe(true);
+  });
+
+  it('por IP: pedido 120 passa, 121 recebe 429 antes de ler o tíquete', async () => {
+    expect(PREPARATION_LIMITS.perIp).toBe(120);
+    for (let i = 0; i < 120; i++) expect((await GET(getReq('10.3.0.1'))).status).toBe(401);
+    const setBefore = state.setCalls.length;
+    await expect429(await GET(getReq('10.3.0.1')));
+    expect(state.setCalls.length).toBe(setBefore);
+    expect((await GET(getReq('10.3.0.2'))).status).toBe(401);
+  });
+
+  it('novos-codigos: 3 em 10 min por conta, o 4º recebe 429 sem gerar códigos', async () => {
+    state.cookies.set('finah-prepare', signTicket('prepare', { id: ACCOUNT_ID, sessionVersion: 1 }));
+    state.prepResult = { situacao: 'codigos-pendentes', conjunto: CONJUNTO };
+    state.renewResult = { codigos: ['ficticio'], conjunto: CONJUNTO };
+    for (let i = 0; i < 3; i++) expect((await POST(jsonPost('novos-codigos'))).status).toBe(200);
+    await expect429(await POST(jsonPost('novos-codigos')));
+    expect(state.renewCalls).toBe(3);
   });
 });

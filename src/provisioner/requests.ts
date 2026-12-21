@@ -53,7 +53,7 @@ async function lockCandidate(tx: postgres.TransactionSql, cleanup: boolean) {
        AND NOT EXISTS (SELECT 1 FROM memberships m WHERE m.account_id = a.id)
        AND CASE
              WHEN ${cleanup} THEN a.totp_enabled_at IS NULL AND i.used_at + interval '72 hours' <= clock_timestamp()
-             ELSE a.totp_enabled_at IS NOT NULL
+             ELSE a.totp_enabled_at IS NOT NULL AND cardinality(a.pending_recovery_code_hashes) = 0
            END
      ORDER BY i.used_at, a.id
      LIMIT 1

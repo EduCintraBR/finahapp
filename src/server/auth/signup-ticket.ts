@@ -5,6 +5,9 @@ export const ticketPaths = { verify: '/verificacao', prepare: '/api/preparo' } a
 export type Purpose = keyof typeof ticketPaths;
 export const ticketSeconds = 1800;
 export type Subject = { id: string; sessionVersion: number };
+/** Hora fixa (testes) ou relógio. Com relógio, quem espera uma trava lê a hora de novo depois dela. */
+export type Clock = number | (() => number);
+export const clockOf = (clock: Clock): (() => number) => (typeof clock === 'number' ? () => clock : clock);
 
 const schema = z.strictObject({
   purpose: z.enum(['verify', 'prepare']),

@@ -2,11 +2,12 @@ import { and, eq, sql } from 'drizzle-orm';
 import type { AnyCentralDB } from '@/db/central-client';
 import { accounts, invites, memberships } from '@/db/central-schema';
 import { recordAccountAudit } from './account-audit';
+import { codeSetId } from './preparation';
 import type { MfaKeys } from './mfa';
 import type { LoginRateLimiter } from './rate-limit';
 import { generateRecoveryCodes } from './recovery-codes';
 import { open } from './secret-box';
-import type { Ticket } from './signup-ticket';
+import { clockOf, type Clock, type Ticket } from './signup-ticket';
 import { otpauthUri, verifyTotp } from './totp';
 
 const expired = { situacao: 'etapa-expirada' } as const;
@@ -78,13 +79,15 @@ export async function confirmSignup(
   ip: string,
   keys: MfaKeys,
   code: string,
-  nowMs: number = Date.now(),
+  clock: Clock = Date.now,
 ) {
-  if (ticket.purpose !== 'verify' || ticket.expires <= nowMs) return expired;
+  const now = clockOf(clock);
+  if (ticket.purpose !== 'verify' || ticket.expires <= now()) return expired;
   if (!limiter.check(ip, '').allowed) return limited;
   return db.transaction(async (tx) => {
     await tx.select({ id: accounts.id }).from(accounts).where(eq(accounts.id, ticket.id)).for('update');
-    // Outra instrução: o prazo, a versão ou o vínculo podem ter mudado enquanto esperávamos.
+    // Outra instrução e hora lida de novo: prazo, versão ou vínculo podem ter mudado enquanto esperávamos.
+    const nowMs = now();
     const result = await pending(tx, ticket, limiter, ip, keys.key, nowMs);
     if (result.situacao !== 'ok') return result;
     const step = verifyTotp(result.secret, code, nowMs, result.last);
@@ -100,8 +103,9 @@ export async function confirmSignup(
         totpPendingSecret: null,
         totpEnabledAt: sql`clock_timestamp()`,
         totpLastStep: step,
-        recoveryCodeHashes: recovery.hashes,
-        pendingRecoveryCodeHashes: [],
+        // Pendentes até o "Guardei" (saveRecoveryCodes): o processo de criação só escolhe conta sem pendentes.
+        recoveryCodeHashes: [],
+        pendingRecoveryCodeHashes: recovery.hashes,
         sessionVersion: sql`session_version + 1`,
       })
       .where(and(eq(accounts.id, ticket.id), eq(accounts.sessionVersion, ticket.sessionVersion)))
@@ -109,6 +113,11 @@ export async function confirmSignup(
     if (updated.length !== 1) throw new Error('Confirmação indisponível.');
     await recordAccountAudit(tx, { accountId: ticket.id, action: 'UPDATE', after: { mfa: 'enabled' } });
     limiter.recordSuccess(result.email);
-    return { situacao: 'ok', subject: updated[0]!, recoveryCodes: recovery.codes } as const;
+    return {
+      situacao: 'ok',
+      subject: updated[0]!,
+      recoveryCodes: recovery.codes,
+      conjunto: codeSetId(recovery.hashes),
+    } as const;
   });
 }

@@ -4,7 +4,11 @@ import type { CentralTx } from '@/db/central-client';
 import { accountAudit } from '@/db/central-schema';
 
 export const accountAuditAfterSchema = z.union([
-  z.object({ mfa: z.enum(['enabled', 'authenticator_changed', 'recovery_codes_regenerated']) }).strict(),
+  z
+    .object({
+      mfa: z.enum(['enabled', 'authenticator_changed', 'recovery_codes_regenerated', 'recovery_codes_saved']),
+    })
+    .strict(),
   z
     .object({
       mfa: z.literal('recovery_code_used'),
