@@ -3,7 +3,7 @@ import { type CasoAcao, formularioCom } from './arnes';
 import { GERACAO } from './casos-cartoes';
 import type { Fixtura, Mundo } from './familias';
 
-/** Categorias, orçamentos, lançamentos, fixos, empréstimos, benefícios, saldo da conta e primeiros passos. */
+/** Categorias, orçamentos, lançamentos, fixos, empréstimos, benefícios, saldo da conta, primeiros passos e tour. */
 
 const ID = '[0-9a-f-]{36}';
 const novo = (f: Fixtura, area: string) => `ZZ${f.letra}-novo-${area}`;
@@ -417,6 +417,18 @@ const PRIMEIROS_PASSOS: CasoAcao[] = [
   },
 ];
 
+// ─────────── tour guiado (EDU-162) ───────────
+
+const TOUR: CasoAcao[] = [
+  {
+    acao: inicio('markTourSeenAction'),
+    formulario: () => formularioCom({}),
+    argumentos: () => [],
+    semId: 'marca só a linha da pessoa da sessão (ctx.userId), sem nada do navegador',
+    muda: ['users'],
+  },
+];
+
 export const ACOES_DE_CONTAS: CasoAcao[] = [
   ...CATEGORIAS,
   ...ORCAMENTOS,
@@ -426,4 +438,5 @@ export const ACOES_DE_CONTAS: CasoAcao[] = [
   ...BENEFICIOS,
   ...SALDO,
   ...PRIMEIROS_PASSOS,
+  ...TOUR,
 ];
