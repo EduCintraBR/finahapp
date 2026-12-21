@@ -6,7 +6,7 @@ import { ROLES } from '../db/roles';
 import { errorCode } from '../server/error-code';
 import { runAttempt } from './attempt';
 import { claimSignup, cleanSignup } from './requests';
-import { reportStatus } from './status';
+import { clearStatus, reportStatus } from './status';
 
 async function main() {
   const url = centralDatabaseUrl(process.env.CENTRAL_DATABASE_URL ?? '');
@@ -28,6 +28,8 @@ async function main() {
   try {
     const [role] = await sql`SELECT current_user AS name, current_setting('is_superuser') AS elevated`;
     if (role?.name !== ROLES.provisioner || role.elevated !== 'off') throw new Error('Papel inválido.');
+    // Sem isso, o arquivo da versão anterior faria o healthcheck passar antes do 1º ciclo desta.
+    await clearStatus(file);
     let cleanupAt = 0;
     while (running) {
       try {

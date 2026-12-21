@@ -1,6 +1,14 @@
-import { rename, writeFile } from 'node:fs/promises';
+import { rename, rm, writeFile } from 'node:fs/promises';
 import type postgres from 'postgres';
 import { errorCode } from '../server/error-code';
+
+/**
+ * Apaga o estado da versão anterior ao subir: o volume sobrevive ao contêiner e o healthcheck só olha a idade do
+ * arquivo. Só este caminho; `rm` remove um link simbólico sem seguir o destino. Arquivo ou pasta ausente não é erro.
+ */
+export async function clearStatus(file: string) {
+  await rm(file, { force: true });
+}
 
 /** A pasta pode ainda não existir na primeira subida. A próxima chamada tenta gravar de novo. */
 export async function reportStatus(

@@ -216,6 +216,18 @@ services:
       CENTRAL_DATABASE_URL: postgres://finah_provisioner:${FINAH_PROVISIONER_DB_PASSWORD:?}@db:5432/finah_central
       PROVISIONER_STATUS_FILE: /ops-status/provisioner/provisioner-status.json
       TZ: America/Sao_Paulo
+    # Sem servidor HTTP: o HEALTHCHECK da imagem (wget em 127.0.0.1:3000/api/health) nunca passaria e o contêiner
+    # ficaria "unhealthy". Vivo = arquivo de estado regravado há menos de 60 s (o ciclo grava a cada 5 s).
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "const f=process.env.PROVISIONER_STATUS_FILE||'/ops-status/provisioner/provisioner-status.json';try{process.exit(Date.now()-require('fs').statSync(f).mtimeMs<60000?0:1)}catch{process.exit(1)}"
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+      retries: 3
     volumes:
       - ops_status:/ops-status:nocopy
 

@@ -601,7 +601,32 @@ esperar_ops() { # <etapa ou rótulo> [exigir_provisioner=0|1]
     fi
     sleep "$OPS_WAIT_SLEEP"
   done
+  diagnostico_ops "$1" "$bad" "$r" "$need_prov"
   fail "etapa $1: containers, worker, geração diária ou provisioner não ficaram ok"
+}
+# Na falha do esperar_ops: o que faltou, estado dos containers e o fim dos logs (só dado fictício). Linha com
+# e-mail, URL de banco, hash, segredo do ensaio ou PASSWORD/SECRET/TOKEN é descartada antes de imprimir.
+# Nunca imprime env do container, compose config, ops.hdr nem o JSON inteiro do /api/health/ops.
+# Sem `::add-mask::`: a CI roda o ensaio com sudo (o ambiente do GitHub não chega aqui) e a própria linha de
+# máscara gravaria o segredo na saída. Descartar a linha inteira cobre os dois casos.
+diagnostico_ops() { # <etapa> <containers ruins> <resposta do /api/health/ops> <exigir_provisioner>
+  local falta=()
+  [ -z "$2" ] || falta+=(containers)
+  grep -q '"worker":{"ok":true' <<<"$3" || falta+=(worker)
+  grep -q '"jobs":{"ok":true,"status":"ok"' <<<"$3" || falta+=(geracao_diaria)
+  [ "$4" = 0 ] || grep -q '"provisioner":{"ok":true,"status":"ok"' <<<"$3" || falta+=(provisioner)
+  {
+    printf '[ensaio-f1] diagnóstico (%s): faltou=%s\n' "$1" "${falta[*]:-nada}"
+    printf '[ensaio-f1] diagnóstico: containers (serviço estado saúde)\n'
+    dc "$1" ps -a --format '{{.Service}} {{.State}} {{.Health}}' 2>&1 || true
+    printf '[ensaio-f1] diagnóstico: /api/health/ops\n'
+    grep -oE '"(worker|jobs|provisioner)":\{[^}]*\}' <<<"$3" || printf '(sem resposta)\n'
+    for svc in provisioner worker app; do
+      printf '[ensaio-f1] diagnóstico: últimas 40 linhas de %s\n' "$svc"
+      dc "$1" logs --no-color --no-log-prefix --tail 40 "$svc" 2>&1 || true
+    done
+  } | grep -viE '@|postgres(ql)?://|\$argon2|v1:ensaio|[0-9a-f]{64}|password|secret|token|bearer' \
+    | grep -vFf <(printf '%s\n' "$ENS_PG_PASS" "$ENS_APP_PASS" "$ENS_PROV_PASS" "$ENS_AUTH_SECRET" "$ENS_OPS_TOKEN") >&2 || true
 }
 
 # Envia e-mail, senha e código (os dois últimos lidos de arquivo) com um cookie novo.

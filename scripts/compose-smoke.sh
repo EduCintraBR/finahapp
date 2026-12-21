@@ -165,7 +165,7 @@ for i in $(seq 1 15); do
 done
 echo "✓ worker no ar"
 
-step "Healthchecks (worker com heartbeat em /ops-status/worker)"
+step "Healthchecks (worker com heartbeat em /ops-status/worker; provisioner com arquivo de estado)"
 for i in $(seq 1 45); do
   bad="$(docker compose ps --format '{{.Service}} {{.State}} {{.Health}}' | awk '$2 != "running" || $3 == "starting" || $3 == "unhealthy"')"
   [ -z "$bad" ] && break
@@ -174,6 +174,10 @@ for i in $(seq 1 45); do
 done
 [ "$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose ps -q worker)")" = healthy ] || fail "worker sem healthcheck saudável"
 echo "✓ worker healthy"
+# O provisioner não serve HTTP: o healthcheck dele é a idade do arquivo de estado, não o da imagem (porta 3000).
+[ "$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose ps -q provisioner)")" = healthy ] \
+  || fail "provisioner sem healthcheck saudável"
+echo "✓ provisioner healthy"
 
 step "Papéis de menor privilégio (app e worker sem superusuário; rolsuper=false)"
 migrate_cid="$(docker compose ps -a -q migrate | head -n 1)"

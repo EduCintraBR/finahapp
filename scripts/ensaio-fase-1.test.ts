@@ -883,6 +883,18 @@ describe('isolamento do Compose renderizado', () => {
   });
 });
 
+it('na falha do esperar_ops mostra o que faltou, os containers e o fim dos logs, sem segredo', () => {
+  const r = run({ cfg: { opsProvBad: true } });
+  expect(r.code).toBe(1);
+  expect(r.out).toContain('diagnóstico (f1): faltou=provisioner');
+  expect(r.out).toContain('diagnóstico: containers (serviço estado saúde)');
+  expect(r.out).toContain('"provisioner":{"ok":false,"status":"missing"}');
+  expect(r.out).toContain('diagnóstico: últimas 40 linhas de provisioner');
+  const segredos = JSON.parse(readFileSync(join(BIN, 'segredos.json'), 'utf8')) as string[];
+  expect(segredos).toHaveLength(5);
+  for (const s of segredos) expect(r.out).not.toContain(s);
+});
+
 describe('passo 4g: exige serviço provisioner fechado e código de criação ligado', () => {
   const reprova = (motivo: string, cfg: Opts['cfg'] = {}) => {
     const r = run({ cfg });

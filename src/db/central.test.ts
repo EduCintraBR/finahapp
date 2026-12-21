@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
@@ -127,13 +127,23 @@ describe('CENTRAL_GRANTS (condição C1)', () => {
         .map((f) => join(dir, f)),
     );
     expect(files.length).toBeGreaterThan(100);
-    // Só a limpeza das 72 h (EDU-105) apaga conta, sempre rodando como `finah_provisioner` (nunca `finah_app`).
-    expect(files.filter((f) => deletes.test(readFileSync(f, 'utf8')))).toEqual([
+    // Lista fechada, caminhos exatos: limpeza de linhas fictícias em stack descartável, rodando como superusuário
+    // do banco da stack; fora do papel finah_app; nunca em src/. Mudar esta lista exige GO do Arquiteto.
+    const LIMPEZA_FICTICIA = ['scripts/ensaio-fase-1.sh', 'scripts/smoke-provisioner.sh'];
+    for (const f of LIMPEZA_FICTICIA) {
+      expect(existsSync(f)).toBe(true);
+      expect(f.startsWith('src/')).toBe(false);
+    }
+    // Fora dela, só a limpeza das 72 h (EDU-105) apaga conta, sempre como `finah_provisioner` (nunca `finah_app`).
+    expect(files.filter((f) => deletes.test(readFileSync(f, 'utf8'))).sort()).toEqual([
+      ...LIMPEZA_FICTICIA,
       'src/provisioner/requests.ts',
     ]);
     const deletesMemberships =
       /delete\s+from\s+(only\s+)?("?public"?\.)?"?memberships\b|\.delete\(\s*(\w+\.)?memberships\b/i;
-    expect(files.filter((f) => deletesMemberships.test(readFileSync(f, 'utf8')))).toEqual([]);
+    expect(files.filter((f) => deletesMemberships.test(readFileSync(f, 'utf8'))).sort()).toEqual(
+      LIMPEZA_FICTICIA,
+    );
   });
 
   it('monta GRANT de tabela e de coluna com identificadores entre aspas', () => {
