@@ -4,9 +4,35 @@
 #   → backup → restore num banco limpo com as mesmas contagens (do dump local e da cópia cifrada)
 #   → ensaio mensal de restauração (docker/backup/ensaio.sh), passando e falhando.
 #
-# Uso: scripts/compose-smoke.sh            (precisa de um .env; o CI gera um de teste)
-#      KEEP=1 scripts/compose-smoke.sh     (não derruba a stack no final)
+# Uso: roda no GitHub Actions, com o .env de teste que o CI gera. Fora dele, só com a confirmação:
+#      SMOKE_MAQUINA_DESCARTAVEL=sim-pode-apagar bash scripts/compose-smoke.sh
+#      Com KEEP=1, não derruba a stack no final (depois: docker compose -p finah-smoke down -v --remove-orphans).
+# A confirmação só vale em máquina descartável, sem dados; nunca em servidor, nem com o Docker apontado para outra
+# máquina. No fim o script apaga contêineres e volumes do projeto finah-smoke. Projeto, pasta de cópias, imagem do app
+# e portas são só do teste, mas a imagem finah-backup:local tem nome fixo no docker-compose.yml e é trocada pela deste
+# código. As pastas ./backups/smoke e ./backups/smoke-rclone ficam no disco, só com dados do teste.
 set -euo pipefail
+
+# Antes do trap e de qualquer comando do Docker. CI=true não basta: outras ferramentas também definem.
+if [ "${GITHUB_ACTIONS:-}" != true ] && [ "${SMOKE_MAQUINA_DESCARTAVEL:-}" != sim-pode-apagar ]; then
+  cat >&2 <<'AVISO'
+✗ compose-smoke.sh recusado: fora do GitHub Actions ele só roda com confirmação. Nada foi alterado.
+  Este teste cria e apaga contêineres e volumes e troca a imagem finah-backup:local.
+  Só em máquina descartável, sem dados (nunca em servidor, nem com o Docker apontado para outra máquina),
+  confirme com:
+    SMOKE_MAQUINA_DESCARTAVEL=sim-pode-apagar bash scripts/compose-smoke.sh
+AVISO
+  exit 1
+fi
+
+# Valores só do teste. Exportados, mesmo vazios, valem mais que o .env e que o `name:` do docker-compose.yml.
+export COMPOSE_FILE=docker-compose.yml COMPOSE_PROFILES=''
+export COMPOSE_PROJECT_NAME=finah-smoke
+export FINAH_IMAGE=finah-smoke:local
+export BACKUP_DIR=./backups/smoke
+export APP_BIND=127.0.0.1 APP_PORT=13900 DB_PORT=15900
+# Sem cópia externa: o teste dela, mais abaixo, passa chave e destino próprios no `exec -e`.
+export RCLONE_REMOTE='' BACKUP_AGE_RECIPIENT='' RCLONE_CONFIG_DIR=./backups/smoke-rclone
 
 # Lê uma variável do .env sem executá-lo (valores podem ter espaços, ex.: BACKUP_CRON).
 envget() { { grep -E "^$1=" .env || true; } | tail -n 1 | cut -d= -f2- | sed -E "s/^(['\"])(.*)\1$/\2/"; }
@@ -23,11 +49,10 @@ PROV_DB_PASS="$(envget FINAH_PROVISIONER_DB_PASSWORD)"
 [ "$APP_DB_PASS" != "$PG_PASS" ] && [ "$PROV_DB_PASS" != "$PG_PASS" ] && [ "$APP_DB_PASS" != "$PROV_DB_PASS" ] \
   || { echo "✗ use senhas distintas entre superusuário, finah_app e finah_provisioner no .env de teste" >&2; exit 1; }
 
-APP_PORT="$(envget APP_PORT)"
 OPS_HEALTH_TOKEN="$(envget OPS_HEALTH_TOKEN)"
 # O app exige pelo menos 32 caracteres (token curto = 401 para todos).
 [ "${#OPS_HEALTH_TOKEN}" -ge 32 ] || { echo "✗ defina OPS_HEALTH_TOKEN com 32+ caracteres no .env de teste (ex.: openssl rand -hex 32)" >&2; exit 1; }
-BASE="${BASE_URL:-http://127.0.0.1:${APP_PORT:-3000}}"
+BASE="http://127.0.0.1:$APP_PORT"
 JAR="$(mktemp)"
 trap 'rm -f "$JAR"; docker rmi -f finah-seed-smoke:local >/dev/null 2>&1 || true; [ "${KEEP:-0}" = 1 ] || docker compose down -v --remove-orphans >/dev/null 2>&1 || true' EXIT
 

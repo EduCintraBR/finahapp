@@ -33,7 +33,7 @@ Leia antes de qualquer tarefa de domínio: `docs/SPEC.md` (regras e decisões) e
 - `STATE_DIR=<pasta> bash scripts/publicar.sh` (atualizar servidor no ar: build → migrate → só então troca app e worker)
 - `bash scripts/ci-ensaio-fase-0.sh` (publicação com falha e ensaio da fase 1 em Docker real com dados inventados; só roda no GitHub Actions)
 - `docker compose exec backup backup.sh` · `docker compose exec backup restore.sh latest` (em servidor, os dois à mão só com ordem escrita do CEO; na dev, com `-p finah-dev`; o `backup.sh` é um backup de verdade: grava, limpa cópias antigas e envia)
-- `bash scripts/compose-smoke.sh` (stack do zero → seed → 2 logins → PWA → worker → backup/restore; roda no CI; apaga os volumes do projeto no fim: só com `.env` de teste, nunca em servidor)
+- `SMOKE_MAQUINA_DESCARTAVEL=sim-pode-apagar bash scripts/compose-smoke.sh` (stack do zero → seed → 2 logins → PWA → worker → backup/restore; roda no GitHub Actions sem a variável e recusa fora dele sem essa confirmação; apaga contêineres e volumes do projeto `finah-smoke` no fim e troca a imagem `finah-backup:local`: só em máquina descartável, sem dados e com `.env` de teste, nunca em servidor nem com o Docker apontado para outra máquina)
 - `pnpm tsx scripts/generate-icons.tsx` (regera os PNGs do PWA em `public/icons/`)
 - `VPS=root@<ip> bash scripts/sync-db-to-vps.sh` (copia o banco local para a VPS e **substitui o banco de lá**; recusa se a VPS já tiver o banco central; só para a carga inicial e só com ordem escrita do CEO; ver docs/GUIA.md)
 
