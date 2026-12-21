@@ -77,7 +77,11 @@ afterAll(() => {
 
 const setCookies = (res: Response) => res.headers.getSetCookie().map((c) => c.split(';')[0]!);
 
-async function send(path: string, cookies: string[], init: RequestInit = {}) {
+async function send(
+  path: string,
+  cookies: string[],
+  init: { method?: string; body?: string; headers?: HeadersInit } = {},
+) {
   state.requestCookies = new Map(
     cookies.map((c) => {
       const i = c.indexOf('=');
