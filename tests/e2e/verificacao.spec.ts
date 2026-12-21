@@ -45,7 +45,7 @@ async function confirm(page: Page) {
   await code(page).press('Enter');
   await expect(codes(page)).toHaveCount(10);
   await expect(
-    page.getByRole('heading', { name: 'Guarde os seus novos códigos de recuperação' }),
+    page.getByRole('heading', { name: 'Guarde os seus códigos de recuperação', exact: true }),
   ).toBeFocused();
   await expect(page.getByRole('button', { name: 'Sair', exact: true })).toHaveCount(0);
   await expect(page.getByTestId('totp-secret')).toHaveCount(0);
@@ -159,6 +159,49 @@ test('cadastro vencido substitui o formulário', async ({ page }) => {
     '/convite',
   );
   await expect(code(page)).toHaveCount(0);
+  // B2: a tela apaga o tíquete vencido ao abrir, sem redirecionar.
+  await expect
+    .poll(async () => (await page.context().cookies()).some((c) => c.name === 'finah-verify'))
+    .toBe(false);
+  await expect(page.getByText(/Este cadastro venceu/)).toBeVisible();
+});
+
+test('Guardei com códigos trocados em outra aba não grava nada e volta a pedir códigos novos', async ({
+  page,
+}) => {
+  await signup(page, 'trocados');
+  await confirm(page);
+  const posts: { acao: string; conjunto?: string }[] = [];
+  page.on('request', (r) => {
+    if (r.url().endsWith('/api/preparo') && r.method() === 'POST') posts.push(r.postDataJSON());
+  });
+
+  // Outra aba gera códigos novos enquanto esta ainda mostra os da confirmação.
+  const other = await page.context().newPage();
+  await other.goto('/preparando');
+  await other.getByRole('button', { name: 'Gerar novos códigos' }).click();
+  await expect(codes(other)).toHaveCount(10);
+
+  await proceed(page);
+  await expect(
+    page.getByText('Foram gerados códigos novos em outra tela, e os que estavam aqui deixaram de valer.'),
+  ).toBeVisible();
+  await expect(codes(page)).toHaveCount(0);
+  await expect(
+    page.getByRole('heading', { name: 'Falta guardar os seus códigos de recuperação' }),
+  ).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Gerar novos códigos' })).not.toHaveAttribute(
+    'aria-disabled',
+    /.*/,
+  );
+  expect(posts).toHaveLength(1);
+  expect(posts[0]!.acao).toBe('guardei');
+  expect(posts[0]!.conjunto).toMatch(/^[A-Za-z0-9_-]{22}$/);
+
+  // Nada foi gravado: o conjunto da outra aba continua valendo.
+  await proceed(other);
+  await expect(other.getByText('Preparando sua Família')).toBeVisible();
+  await other.close();
 });
 
 test('recarregar antes do Guardei não mostra os códigos de novo e pede códigos novos, que trocam os anteriores', async ({
