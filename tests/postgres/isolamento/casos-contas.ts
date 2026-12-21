@@ -1,7 +1,7 @@
 import { MAX_BENEFIT_WALLETS } from '@/domain/benefits/credits';
 import { type CasoAcao, formularioCom } from './arnes';
 import { GERACAO } from './casos-cartoes';
-import type { Fixtura } from './familias';
+import type { Fixtura, Mundo } from './familias';
 
 /** Categorias, orçamentos, lançamentos, fixos, empréstimos, benefícios e saldo da conta. */
 
@@ -174,6 +174,25 @@ const noCartao = (f: Fixtura) => ({ paymentMethod: 'CREDIT_CARD', creditCardId: 
 /** Criar ou mudar um fixo gera as ocorrências de todos. */
 const MUDA_FIXO = { muda: ['audit_log', 'recurring_templates'], podeMudar: GERACAO.slice(1) };
 
+/**
+ * EDU-107: a luz de A passa a ser do cônjuge, e ele sai da Família A. Só A e o central de A; `recriar('A')` desfaz.
+ * B fica como está: o id da luz de B tem que ser recusado sem tocar em nada dela.
+ */
+async function conjugeSaiuComALuz({ A, comoSuper }: Mundo): Promise<void> {
+  const saiu = await comoSuper('central', async (sql) => {
+    const r = await sql`
+      UPDATE memberships SET left_at = now()
+       WHERE account_id = ${A.ids.conjuge} AND household_id = ${A.ids.familia}`;
+    return r.count;
+  });
+  const luz = await comoSuper('A', async (sql) => {
+    const r =
+      await sql`UPDATE recurring_templates SET beneficiary_user_id = ${A.ids.conjuge} WHERE id = ${A.ids.luz}`;
+    return r.count;
+  });
+  if (saiu !== 1 || luz !== 1) throw new Error('preparo de quem saiu não achou as linhas de A');
+}
+
 const FIXOS: CasoAcao[] = [
   {
     acao: fixos('createTemplateAction'),
@@ -194,6 +213,12 @@ const FIXOS: CasoAcao[] = [
     acao: fixos('endTemplateAction'),
     formulario: (f) => formularioCom({ id: f.ids.luz, lastMonth: '2026-12' }),
     idsDoEsquema: ['id'],
+    muda: ['audit_log', 'recurring_templates'],
+  },
+  {
+    acao: fixos('clearLeftPersonAction'),
+    formulario: (f) => formularioCom({ id: f.ids.luz }),
+    preparo: conjugeSaiuComALuz,
     muda: ['audit_log', 'recurring_templates'],
   },
   {
