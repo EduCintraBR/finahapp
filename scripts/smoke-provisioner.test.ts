@@ -1,13 +1,17 @@
 /**
- * Testes do scripts/smoke-provisioner.sh (EDU-87, opção B): credenciais mínimas, UID/GID próprio,
- * isolamento de /ops-status, criação por consulta pós-2FA, isolamento C3/G4 (+ mutação do REVOKE),
- * recusa de db_name proibido, repetição via provision_retries e limpeza, com `docker` simulado.
+ * Testes do scripts/smoke-provisioner.sh (EDU-87): credenciais mínimas, UID/GID próprio,
+ * isolamento de /ops-status, criação por consulta pós-2FA, banco fechado (+ mutação do REVOKE),
+ * privilégios mínimos e semeadura, recusa de db_name proibido, repetição via provision_retries e limpeza,
+ * com `docker` simulado.
  */
 import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// O fluxo completo inicia dezenas de processos curtos, inclusive nos casos de recusa.
+vi.setConfig({ testTimeout: 30_000 });
 
 const SCRIPT = join(import.meta.dirname, 'smoke-provisioner.sh');
 const COMPOSE_SMOKE = join(import.meta.dirname, 'compose-smoke.sh');
@@ -33,6 +37,7 @@ const st = fs.existsSync(stateFile)
       retryDone: false,
       cleaned: false,
       grants: {},
+      opsFailedPolls: 0,
     };
 const save = () => fs.writeFileSync(stateFile, JSON.stringify(st));
 const out = (s) => process.stdout.write(s + '\\n');
@@ -66,7 +71,8 @@ while (i < rest.length) {
   } else if (rest[i] === '-e') {
     const kv = rest[i + 1];
     const eq = kv.indexOf('=');
-    envVars[kv.slice(0, eq)] = kv.slice(eq + 1);
+    if (eq === -1) envVars[kv] = process.env[kv];
+    else envVars[kv.slice(0, eq)] = kv.slice(eq + 1);
     i += 2;
   } else break;
 }
@@ -89,6 +95,8 @@ if (svc === 'provisioner' && cmd[0] === 'env') {
   out(cfg.provUid || '1002:1002');
 } else if (svc === 'worker' && cmdStr.includes('id -u')) {
   out(cfg.workerUid || '1001:1001');
+} else if (svc === 'app' && cmdStr.includes('id -u')) {
+  out(cfg.appUid || '1001:1001');
 } else if (svc === 'backup' && cmd[0] === 'stat') {
   out(cfg.dirMeta || '1002:1002 755');
 } else if (cmdStr.includes('touch /ops-status/')) {
@@ -100,15 +108,21 @@ if (svc === 'provisioner' && cmd[0] === 'env') {
 } else if (svc === 'backup' && envVars.CHECK_DB_URL) {
   const sql = cmdStr;
   if (sql.includes('pg_roles where rolname = current_user')) {
-    out(cfg.provRole || 'finah_provisioner|finah_central|false');
-  } else if (sql.includes('from public.users where id =')) {
+    out(cfg.provRole || 'finah_provisioner|finah_central|false|false|false');
+  } else if (sql.includes("password_hash = 'login-no-central' and totp_secret is null")) {
     out(cfg.noTitularSeed ? '0' : '1');
+  } else if (sql.includes('from public.bank_accounts where is_primary = true')) {
+    out(cfg.noPrimaryAccount ? '0' : '1');
   } else if (sql.includes('from public.categories')) {
     out(cfg.noCategories ? '0' : '12');
   } else if (sql.includes('create table _smoke_prov_proibido')) {
     process.exit(cfg.appCanDdl ? 0 : 1);
   } else if (sql.includes('update audit_log')) {
     process.exit(cfg.appCanUpdateAudit ? 0 : 1);
+  } else if (sql.includes('delete from public.audit_log')) {
+    process.exit(cfg.appCanDeleteAudit ? 0 : 1);
+  } else if (sql.includes('from drizzle.__drizzle_migrations')) {
+    process.exit(cfg.appCanReadMigrations ? 0 : 1);
   } else die('CHECK_DB_URL inesperado: ' + sql);
 } else if (svc === 'backup' && cmd[0] === 'psql') {
   const dbIdx = cmd.indexOf('-d');
@@ -129,14 +143,19 @@ if (svc === 'provisioner' && cmd[0] === 'env') {
       st.acctBad = '00000000-0000-4000-8000-000000000003';
       out(st.acctBad);
     } else if (sql.includes('insert into public.invites')) {
+      if (sql.includes(st.acctBad) && st.acctBad && !st.badLinked) die('convite antes do vínculo');
       st.seq += 1;
       out('00000000-0000-4000-8000-00000000020' + st.seq);
-    } else if (sql.includes('insert into public.households') && sql.includes('finah_smoke_proibido')) {
+    } else if (
+      sql.includes('insert into public.households') &&
+      sql.includes('finah_smoke_proibido') &&
+      sql.includes('provision_last_try_at') && sql.includes("2, now() - interval '5 minutes'")
+    ) {
       st.hhBad = '00000000-0000-4000-8000-000000000103';
       st.badFailed = !cfg.badNotMarkedFailed;
       out(st.hhBad);
     } else if (sql.includes('insert into public.memberships')) {
-      // noop
+      st.badLinked = true;
     } else if (sql.includes('select h.id ||')) {
       if (cfg.neverActivates) out('');
       else out(st.hh1 + '|' + st.db1 + '|active|0013_fase1');
@@ -213,8 +232,9 @@ function run(cfg: Record<string, unknown> = {}) {
     PG_PASS="senha-super-ficticia"
     APP_DB_PASS="senha-app-ficticia"
     PROV_DB_PASS="senha-prov-ficticia"
+    AUTH_SECRET="segredo-auth-ficticio-para-teste"
     OPS_HEALTH_TOKEN="0123456789abcdef0123456789abcdef"
-    PROVISIONER_WAIT_TRIES=2
+    PROVISIONER_WAIT_TRIES=3
     PROVISIONER_WAIT_SLEEP=0
     step() { printf 'STEP: %s\\n' "$*"; }
     fail() { printf 'FAIL: %s\\n' "$*" >&2; exit 1; }
@@ -222,10 +242,20 @@ function run(cfg: Record<string, unknown> = {}) {
       node -e '
         const fs = require("node:fs");
         const cfg = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-        const st = fs.existsSync(process.argv[2]) ? JSON.parse(fs.readFileSync(process.argv[2], "utf8")) : {};
+        const stPath = process.argv[2];
+        const st = fs.existsSync(stPath) ? JSON.parse(fs.readFileSync(stPath, "utf8")) : {};
         if (cfg.opsNeverOk) {
           process.stdout.write("503 {\\"ok\\":false,\\"provisioner\\":{\\"ok\\":false,\\"status\\":\\"missing\\"}}");
         } else if (st.badFailed && !cfg.opsIgnoresFailed) {
+          st.opsFailedPolls = (st.opsFailedPolls || 0) + 1;
+          fs.writeFileSync(stPath, JSON.stringify(st));
+          if (cfg.opsDelayedFailed && st.opsFailedPolls === 1) {
+            process.stdout.write("200 {\\"ok\\":true,\\"provisioner\\":{\\"ok\\":true,\\"status\\":\\"ok\\"}}");
+          } else {
+            const code = cfg.opsFailedReturns200 ? "200" : "503";
+            process.stdout.write(code + " {\\"ok\\":false,\\"provisioner\\":{\\"ok\\":false,\\"status\\":\\"failed\\"}}");
+          }
+        } else if (st.retryDone && !st.cleaned && cfg.opsStaysFailedAfterRetry) {
           process.stdout.write("503 {\\"ok\\":false,\\"provisioner\\":{\\"ok\\":false,\\"status\\":\\"failed\\"}}");
         } else if (st.cleaned && cfg.opsStaysFailedAfterClean) {
           process.stdout.write("503 {\\"ok\\":false,\\"provisioner\\":{\\"ok\\":false,\\"status\\":\\"failed\\"}}");
@@ -244,19 +274,30 @@ function run(cfg: Record<string, unknown> = {}) {
   return { code: res.status, out: `${res.stdout}${res.stderr}` };
 }
 
-describe('scripts/smoke-provisioner.sh (EDU-87, opção B)', () => {
-  it('compose-smoke.sh carrega e invoca smoke_provisioner', () => {
+describe('scripts/smoke-provisioner.sh (EDU-87)', () => {
+  it('compose-smoke.sh lê AUTH_SECRET, carrega e invoca smoke_provisioner', () => {
     const src = readFileSync(COMPOSE_SMOKE, 'utf8');
+    expect(src).toContain('AUTH_SECRET="$(envget AUTH_SECRET)"');
     expect(src).toContain('smoke-provisioner.sh');
     expect(src).toContain('smoke_provisioner');
   });
 
-  it('passa o caminho completo com dados fictícios (isolamento, ativação, C3/G4, recusa, repetição e limpeza)', () => {
-    const r = run();
+  it('usa intervalo padrão >= 4 s e não passa segredos em argv do grep', () => {
+    const src = readFileSync(SCRIPT, 'utf8');
+    const m = src.match(/PROVISIONER_WAIT_SLEEP:-(\d+)/);
+    expect(Number(m?.[1])).toBeGreaterThanOrEqual(4);
+    expect(src).toContain('grep -Fqf <(printf');
+    expect(src + readFileSync(COMPOSE_SMOKE, 'utf8')).not.toMatch(
+      /grep\s+-[^\n]*--\s+"?\$(?:PG_PASS|APP_DB_PASS|PROV_DB_PASS|AUTH_SECRET|OPS_HEALTH_TOKEN|secret)/,
+    );
+  });
+
+  it('passa o caminho completo com dados fictícios (incluindo espera de 503 na falha atrasada)', () => {
+    const r = run({ opsDelayedFailed: true });
     expect(r.code, r.out).toBe(0);
     expect(r.out).toContain('✓ provisioner 1002:1002');
     expect(r.out).toContain(
-      'ativação pós-2FA, isolamento C3/G4 (+ mutação REVOKE), recusa finah_*, repetição e limpeza',
+      'ativação pós-2FA, banco fechado (+ mutação REVOKE), privilégios, recusa finah_*, repetição e limpeza',
     );
   });
 
@@ -274,13 +315,46 @@ describe('scripts/smoke-provisioner.sh (EDU-87, opção B)', () => {
       { leakEnv: 'FINAH_ADMIN_DB_PASSWORD=x' },
       'não deveria ter FINAH_ADMIN_DB_PASSWORD',
     ],
+    ['DATABASE_URL vazada', { leakEnv: 'DATABASE_URL=postgres://x' }, 'não deveria ter DATABASE_URL'],
+    ['OPS_HEALTH_TOKEN vazado', { leakEnv: 'OPS_HEALTH_TOKEN=x' }, 'não deveria ter OPS_HEALTH_TOKEN'],
+    ['RCLONE_REMOTE vazado', { leakEnv: 'RCLONE_REMOTE=drive:x' }, 'não deveria ter RCLONE_REMOTE'],
+    [
+      'BACKUP_AGE_RECIPIENT vazado',
+      { leakEnv: 'BACKUP_AGE_RECIPIENT=age1x' },
+      'não deveria ter BACKUP_AGE_RECIPIENT',
+    ],
     ['valor de PG_PASS vazado', { leakEnv: 'OUTRA=senha-super-ficticia' }, 'senha do superusuário'],
     ['valor de APP_DB_PASS vazado', { leakEnv: 'OUTRA=senha-app-ficticia' }, 'senha de finah_app'],
+    [
+      'valor de AUTH_SECRET vazado',
+      { leakEnv: 'OUTRA=segredo-auth-ficticio-para-teste' },
+      'valor de AUTH_SECRET',
+    ],
+    [
+      'valor de OPS_HEALTH_TOKEN vazado',
+      { leakEnv: 'OUTRA=0123456789abcdef0123456789abcdef' },
+      'valor de OPS_HEALTH_TOKEN',
+    ],
     ['sem CENTRAL_DATABASE_URL', { noCentralUrl: true }, 'provisioner sem CENTRAL_DATABASE_URL'],
-    ['papel errado/superusuário', { provRole: 'finah|finah_central|true' }, 'conectou no central como'],
+    ['papel superusuário', { provRole: 'finah|finah_central|true|false|false' }, 'conectou no central como'],
+    [
+      'papel com rolcreaterole',
+      { provRole: 'finah_provisioner|finah_central|false|true|false' },
+      'conectou no central como',
+    ],
+    [
+      'papel com rolbypassrls',
+      { provRole: 'finah_provisioner|finah_central|false|false|true' },
+      'conectou no central como',
+    ],
     ['rclone presente no provisioner', { provHasRclone: true }, 'não deveria ter rclone'],
+    ['app com UID diferente de 1001:1001', { appUid: '1002:1002' }, 'app deveria rodar como 1001:1001'],
+    [
+      'worker com UID diferente de 1001:1001',
+      { workerUid: '1002:1002' },
+      'worker deveria rodar como 1001:1001',
+    ],
     ['UID igual ao worker (1001:1001)', { provUid: '1001:1001' }, 'deveria rodar como 1002:1002'],
-    ['worker com mesmo UID do provisioner', { workerUid: '1002:1002' }, 'não pode compartilhar UID:GID'],
     [
       'permissão errada em /ops-status/provisioner',
       { dirMeta: '1001:1001 777' },
@@ -321,16 +395,29 @@ describe('scripts/smoke-provisioner.sh (EDU-87, opção B)', () => {
       { openDb: 'hh_a1b2c3d4e5f6' },
       'ficou aberto para PUBLIC ou finah_admin',
     ],
-    ['mutação C3 não pega CONNECT de PUBLIC', { ignoreRevokeMutation: true }, 'aceitou CONNECT de PUBLIC'],
-    ['titular ausente no banco novo', { noTitularSeed: true }, 'titular não foi semeado'],
+    ['mutação não pega CONNECT de PUBLIC', { ignoreRevokeMutation: true }, 'aceitou CONNECT de PUBLIC'],
+    ['titular ausente ou sem marcador no banco novo', { noTitularSeed: true }, 'titular não foi semeado'],
+    ['conta principal ausente no banco novo', { noPrimaryAccount: true }, 'conta principal ausente'],
     ['categorias padrão ausentes', { noCategories: true }, 'categorias padrão ausentes'],
     ['finah_app roda CREATE TABLE', { appCanDdl: true }, 'CREATE TABLE'],
     ['finah_app roda UPDATE em audit_log', { appCanUpdateAudit: true }, 'UPDATE em audit_log'],
+    ['finah_app roda DELETE em audit_log', { appCanDeleteAudit: true }, 'DELETE em audit_log'],
+    [
+      'finah_app lê drizzle.__drizzle_migrations',
+      { appCanReadMigrations: true },
+      'drizzle.__drizzle_migrations',
+    ],
     ['db_name proibido não marcou falha', { badNotMarkedFailed: true }, 'não marcou falha'],
     ['banco proibido foi criado', { badDbCreated: true }, 'finah_smoke_proibido não deveria'],
     ['Família proibida virou active', { badBecameActive: true }, 'mudou de provisioning'],
     ['/api/health/ops não reportou 503 failed', { opsIgnoresFailed: true }, 'deveria devolver 503'],
+    ['/api/health/ops devolveu 200 na falha aberta', { opsFailedReturns200: true }, 'deveria devolver 503'],
     ['repetição não ativou a Família', { retryFails: true }, 'repetição via provision_retries'],
+    [
+      'sinal não volta a ok após repetição (antes da limpeza)',
+      { opsStaysFailedAfterRetry: true },
+      'não voltou a ok após repetição',
+    ],
     ['sobra de banco descartável', { leftoverDb: true }, 'sobrou banco descartável'],
     ['sinal não volta a ok após limpeza', { opsStaysFailedAfterClean: true }, 'não voltou a ok após limpeza'],
   ])('reprova: %s', (_caso, cfg, motivo) => {

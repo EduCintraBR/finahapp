@@ -32,6 +32,7 @@ ENS_APP_PORT="${ENS_APP_PORT:-13010}"
 ENS_DB_PORT="${ENS_DB_PORT:-15433}"
 NGINX_CONF="${NGINX_CONF:-/etc/nginx/sites-available/finah}"
 WAIT_TRIES="${WAIT_TRIES:-60}"
+OPS_WAIT_SLEEP="${OPS_WAIT_SLEEP:-4}"
 WAIT_SLEEP="${WAIT_SLEEP:-2}"
 
 usage() {
@@ -131,24 +132,36 @@ codigo_confiavel() { # <opção> <pasta>
 }
 commit_de() { git -C "$1" rev-parse --short=12 HEAD; }
 
-# Opção B (§5.8/W3 + §7.2/A5): entre --mid-dir e --new-dir, docker/backup deve ser idêntico ou diferir
-# exclusivamente na inicialização revisada de /ops-status/provisioner em entrypoint.sh.
+# Entre --mid-dir e --new-dir, docker/backup deve ser idêntico ou diferir exclusivamente pelo bloco
+# revisado em entrypoint.sh que cria e ajusta /ops-status/provisioner para 1002:1002 (0755).
 conferir_diferenca_backup() {
   local mid_b="$1" new_b="$2" verdict
   verdict="$(python3 -I -c '
-import difflib, os, sys
+import os, sys
 
 mid_dir, new_dir = sys.argv[1], sys.argv[2]
 
+ALLOWED_ADDED = [
+    "provisioner_dir=\"$ops_root/provisioner\"",
+    "{",
+    "[ ! -L \"$provisioner_dir\" ] && mkdir -p \"$provisioner_dir\" &&",
+    "chmod 755 \"$provisioner_dir\" && chown -h 1002:1002 \"$provisioner_dir\"",
+    "} || echo \"[backup] aviso: não consegui preparar a pasta de estado do provisioner\" >&2",
+]
+
 def collect(root):
     files = {}
+    if os.path.islink(root):
+        return None, "symlink não permitido em docker/backup"
     for base, dirs, names in os.walk(root):
+        if any(os.path.islink(os.path.join(base, d)) for d in dirs):
+            return None, "symlink não permitido em docker/backup"
         dirs.sort()
         names.sort()
         for n in names:
             full = os.path.join(base, n)
             rel = os.path.relpath(full, root)
-            if os.path.islink(full):
+            if os.path.islink(full) or not os.path.isfile(full):
                 return None, "symlink não permitido em docker/backup: " + rel
             with open(full, "rb") as f:
                 files[rel] = f.read()
@@ -173,8 +186,8 @@ for rel in sorted(m_files):
     if rel != "entrypoint.sh":
         print("docker/backup difere fora da mudança revisada de entrypoint.sh: " + rel)
         sys.exit(0)
-    m_lines = m_files[rel].decode("utf-8", "replace").splitlines()
-    n_lines = n_files[rel].decode("utf-8", "replace").splitlines()
+    m_lines = m_files[rel].decode("utf-8").split("\n")
+    n_lines = n_files[rel].decode("utf-8").split("\n")
     marker = "if [ -n \"${BACKUP_STATUS_FILE:-}\" ]; then"
     def split_block(lines):
         try:
@@ -187,29 +200,14 @@ for rel in sorted(m_files):
     if ms is None or ns is None or ms[0] != ns[0] or ms[2] != ns[2]:
         print("docker/backup/entrypoint.sh difere fora do bloco revisado de ops_status")
         sys.exit(0)
-    sm = difflib.SequenceMatcher(a=ms[1], b=ns[1])
-    for tag, i1, i2, j1, j2 in sm.get_opcodes():
-        if tag == "equal":
-            continue
-        removed = ms[1][i1:i2]
-        added = ns[1][j1:j2]
-        for line in removed:
-            s = line.strip()
-            if s.startswith("#"):
-                continue
-            if s != "mkdir -p \"$backup_dir\" \"$ops_root/worker\"":
-                print("docker/backup/entrypoint.sh alterou linha fora do escopo do provisioner")
-                sys.exit(0)
-        for line in added:
-            s = line.strip()
-            if not s or s.startswith("#"):
-                continue
-            if "provisioner" not in s and "OPS_STATUS_PROVISIONER_OWNER" not in s:
-                print("docker/backup/entrypoint.sh adicionou linha fora do escopo do provisioner")
-                sys.exit(0)
-            if any(bad in s for bad in ("777", "crond", "backup.sh", "ensaio.sh", "PGPASSWORD", "rclone", "rm ")):
-                print("docker/backup/entrypoint.sh adicionou comando não permitido no bloco do provisioner")
-                sys.exit(0)
+    # As linhas antigas ficam intactas. Só comentários completos e linhas vazias na inserção são livres.
+    prefix = ms[1][:-1]
+    added = ns[1][len(prefix):-1]
+    commands = [line.lstrip(" \t") for line in added]
+    commands = [line for line in commands if line and not line.startswith("#")]
+    if ns[1][:-1][:len(prefix)] != prefix or commands != ALLOWED_ADDED:
+        print("docker/backup/entrypoint.sh fora da lista fechada revisada para /ops-status/provisioner")
+        sys.exit(0)
 ' "$mid_b" "$new_b")" || block "não consegui comparar docker/backup entre --mid-dir e --new-dir"
   [ -z "$verdict" ] || block "$verdict"
 }
@@ -251,7 +249,7 @@ guard_not_production() {
   done
   [ -f "$MID_DIR/docker/backup/Dockerfile" ] || block "--mid-dir sem docker/backup (falta a EDU-88)"
   [ -f "$NEW_DIR/docker/backup/Dockerfile" ] || block "--new-dir sem docker/backup (falta a EDU-88)"
-  # Opção B (§5.8/W3 + §7.2/A5): cada etapa constrói sua imagem de backup pelo SHA; entre --mid-dir e --new-dir
+  # Cada etapa constrói sua imagem de backup pelo SHA; entre --mid-dir e --new-dir
   # só é admitida a diferença revisada em entrypoint.sh para criar/ajustar /ops-status/provisioner.
   conferir_diferenca_backup "$MID_DIR/docker/backup" "$NEW_DIR/docker/backup"
   docker image inspect "$OLD_BACKUP_IMAGE" >/dev/null 2>&1 \
@@ -503,6 +501,19 @@ if stage == "f1":
     else:
         if prov.get("profiles"):
             erros.append("provisioner não pode depender de perfil")
+        if "no-new-privileges:true" not in (prov.get("security_opt") or []):
+            erros.append("provisioner sem no-new-privileges:true")
+        if "ALL" not in [str(c).upper() for c in (prov.get("cap_drop") or [])]:
+            erros.append("provisioner sem cap_drop ALL")
+        pvols = prov.get("volumes") or []
+        if len(pvols) != 1 or prov.get("volumes_from") or prov.get("tmpfs"):
+            erros.append("provisioner deve montar apenas o volume ops_status")
+        else:
+            pv = pvols[0] or {}
+            if pv.get("type") != "volume" or pv.get("source") != "ops_status" or pv.get("target") != "/ops-status" or pv.get("read_only"):
+                erros.append("provisioner com montagem inválida de volume (esperado ops_status em /ops-status)")
+            elif (pv.get("volume") or {}).get("nocopy") is not True or (pv.get("volume") or {}).get("subpath"):
+                erros.append("provisioner sem nocopy no volume ops_status")
         penv = set(prov.get("environment") or {})
         if "CENTRAL_DATABASE_URL" not in penv:
             erros.append("provisioner sem CENTRAL_DATABASE_URL")
@@ -588,7 +599,7 @@ esperar_ops() { # <etapa ou rótulo> [exigir_provisioner=0|1]
         return 0
       fi
     fi
-    sleep "$WAIT_SLEEP"
+    sleep "$OPS_WAIT_SLEEP"
   done
   fail "etapa $1: containers, worker, geração diária ou provisioner não ficaram ok"
 }
@@ -696,9 +707,9 @@ igual_ao_t0() { # <etapa> <nome>
   fail "$2: contagens ou totais diferentes do retrato inicial (T0)"
 }
 
-contar() { # <etapa> <banco> <sql que devolve um número>
+contar() { # <etapa> <banco> <sql que devolve um número> [usuário]
   local n
-  n="$(sql "$1" "$2" "$3" | tr -d '[:space:]')"
+  n="$(sql "$1" "$2" "$3" "${4:-$ENS_PG_USER}" | tr -d '[:space:]')"
   [[ "$n" =~ ^[0-9]+$ ]] || fail "consulta de contagem falhou"
   printf '%s' "$n"
 }
@@ -803,6 +814,13 @@ religar() {
 }
 # Contêiner no ar do serviço (vazio se não está rodando).
 cid_no_ar() { dc live ps -q "$1" 2>/dev/null | head -n 1; }
+# O Compose de destino já não declara o serviço. Consulte o projeto pelas etiquetas do contêiner.
+exigir_sem_provisioner() {
+  local cid
+  cid="$(docker ps -q --filter "label=com.docker.compose.project=$PROJECT" --filter "label=com.docker.compose.service=provisioner")" \
+    || fail "$1: não consegui consultar o provisioner"
+  [ -z "$cid" ] || fail "$1: provisioner órfão continuou no ar após volta para $2"
+}
 id_imagem() { docker image inspect -f '{{.Id}}' "$1" 2>/dev/null; }
 exigir_volta() { # <rótulo>: depois do rollback, Compose e imagem da publicação 1
   cmp -s "$WORK_DIR/live/docker-compose.yml" "$WORK_DIR/meio/docker-compose.yml" \
@@ -960,6 +978,7 @@ wait_health
 home_abriu "$WORK_DIR/jar-edu81-1" || fail "passo 2: o app parou de atender depois do migrate que falhou"
 guarda "$NEW_DIR" rollback || fail "passo 2: a volta (deploy-guard.sh rollback) falhou"
 exigir_volta "passo 2"
+write_env live "$APP_TAG" "$BACKUP_MEIO"
 exigir_mesmos_containers "a volta rodou"
 wait_health
 [ "$(contar meio "$CENTRAL_DB" "select count(*) from public.central_meta where key = 'backfill_closed'")" = 0 ] \
@@ -1075,24 +1094,35 @@ sql f1 "$CENTRAL_DB" "update public.households set status = 'active';" >/dev/nul
 home_abriu "$JAR1" || fail "passo 4f: sessão não voltou após o desbloqueio"
 say "  4f_bloqueios: pass"
 
-# 4g (EDU-87 / EDU-89, opção B): provisioner ativo por consulta ao central pós-2FA, sem novo job pg-boss.
-# Prova credenciais/UID/isolamento de ops-status, ativação, isolamento C3/G4, recusa, repetição e limpeza.
+# 4g (EDU-87 / EDU-89): provisioner ativo por consulta ao central pós-2FA, sem novo job pg-boss.
+# Prova credenciais/UID/isolamento de ops-status, ativação, privilégios mínimos, recusa, repetição e limpeza.
 exigir_criacao_de_familia
 CID_PROV="$(cid_no_ar provisioner)"
 [ -n "$CID_PROV" ] || fail "passo 4g: container provisioner não encontrado"
 PROV_ENV="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$CID_PROV" 2>/dev/null)"
-! grep -Fqf <(printf '%s\n' "$ENS_PG_PASS" "$ENS_APP_PASS" "$ENS_AUTH_SECRET") <<<"$PROV_ENV" \
+! grep -Fqf <(printf '%s\n' "$ENS_PG_PASS" "$ENS_APP_PASS" "$ENS_AUTH_SECRET" "$ENS_OPS_TOKEN") <<<"$PROV_ENV" \
   || fail "passo 4g: provisioner recebeu credencial indevida"
-! grep -qE '^(POSTGRES_PASSWORD|AUTH_SECRET|FINAH_APP_DB_PASSWORD|FINAH_ADMIN_DB_PASSWORD|RCLONE_REMOTE)=' <<<"$PROV_ENV" \
+! grep -qE '^(POSTGRES_PASSWORD|AUTH_SECRET|FINAH_APP_DB_PASSWORD|FINAH_ADMIN_DB_PASSWORD|DATABASE_URL|OPS_HEALTH_TOKEN|RCLONE_REMOTE|BACKUP_AGE_RECIPIENT)=' <<<"$PROV_ENV" \
   || fail "passo 4g: provisioner recebeu variável proibida"
 grep -q '^CENTRAL_DATABASE_URL=postgres://finah_provisioner:' <<<"$PROV_ENV" \
   || fail "passo 4g: CENTRAL_DATABASE_URL do provisioner não usa finah_provisioner"
+PROV_ROLE="$(sql f1 "$CENTRAL_DB" "select current_user || '|' || current_database() || '|' || rolsuper || '|' || rolcreaterole || '|' || rolbypassrls from pg_roles where rolname = current_user" finah_provisioner | tr -d '[:space:]')"
+[ "$PROV_ROLE" = "finah_provisioner|${CENTRAL_DB}|false|false|false" ] \
+  || fail "passo 4g: papel finah_provisioner no central inválido ($PROV_ROLE)"
 ! dc live exec -T provisioner sh -c 'command -v rclone >/dev/null 2>&1 || test -e /config/rclone' >/dev/null 2>&1 \
   || fail "passo 4g: provisioner não deveria ter rclone nem /config/rclone"
-PROV_UID="$(dc live exec -T provisioner sh -c 'printf %s:%s "$(id -u)" "$(id -g)"' 2>/dev/null | tr -d '[:space:]')"
+APP_UID="$(dc live exec -T app sh -c 'printf %s:%s "$(id -u)" "$(id -g)"' 2>/dev/null | tr -d '[:space:]')"
 WORK_UID="$(dc live exec -T worker sh -c 'printf %s:%s "$(id -u)" "$(id -g)"' 2>/dev/null | tr -d '[:space:]')"
-[ "$PROV_UID" = "1002:1002" ] && [ "$PROV_UID" != "$WORK_UID" ] \
-  || fail "passo 4g: provisioner deveria rodar com UID:GID 1002:1002 distinto do worker"
+PROV_UID="$(dc live exec -T provisioner sh -c 'printf %s:%s "$(id -u)" "$(id -g)"' 2>/dev/null | tr -d '[:space:]')"
+[ "$APP_UID" = "1001:1001" ] && [ "$WORK_UID" = "1001:1001" ] \
+  || fail "passo 4g: app e worker deveriam rodar com UID:GID 1001:1001"
+[ "$PROV_UID" = "1002:1002" ] && [ "$PROV_UID" != "$WORK_UID" ] && [ "$PROV_UID" != "$APP_UID" ] \
+  || fail "passo 4g: provisioner deveria rodar com UID:GID 1002:1002 distinto de app e worker"
+PROV_DIR_META="$(dc live exec -T app stat -c '%u:%g %a' /ops-status/provisioner 2>/dev/null | tr -d '\r')"
+[ "$PROV_DIR_META" = "1002:1002 755" ] \
+  || fail "passo 4g: /ops-status/provisioner deveria ser 1002:1002 755 (veio: $PROV_DIR_META)"
+dc live exec -T app test -r /ops-status/provisioner/provisioner-status.json >/dev/null 2>&1 \
+  || fail "passo 4g: app não conseguiu ler /ops-status/provisioner/provisioner-status.json"
 ! dc live exec -T app sh -c 'touch /ops-status/provisioner/x' >/dev/null 2>&1 \
   || fail "passo 4g: app não deveria gravar em /ops-status/provisioner"
 ! dc live exec -T worker sh -c 'touch /ops-status/provisioner/x' >/dev/null 2>&1 \
@@ -1146,32 +1176,39 @@ done
 
 [ "$(sql f1 postgres "select has_database_privilege('public', '$DB_4G', 'CONNECT') or has_database_privilege('public', '$DB_4G', 'TEMPORARY') or has_database_privilege('public', '$DB_4G', 'CREATE') or has_database_privilege('finah_admin', '$DB_4G', 'CONNECT') or has_database_privilege('finah_admin', '$DB_4G', 'TEMPORARY') or has_database_privilege('finah_admin', '$DB_4G', 'CREATE')" | tr -d '[:space:]')" = f ] \
   || fail "passo 4g: banco criado ficou aberto para PUBLIC ou finah_admin"
-[ "$(contar f1 "$DB_4G" "select count(*) from public.users where id = '${ACCT_4G}'" finah_app)" = 1 ] \
-  || fail "passo 4g: titular não foi semeado no banco da Família nova"
+[ "$(contar f1 "$DB_4G" "select count(*) from public.users where id = '${ACCT_4G}' and password_hash = 'login-no-central' and totp_secret is null" finah_app)" = 1 ] \
+  || fail "passo 4g: titular não foi semeado corretamente no banco da Família nova"
+[ "$(contar f1 "$DB_4G" 'select count(*) from public.bank_accounts where is_primary = true' finah_app)" = 1 ] \
+  || fail "passo 4g: conta principal ausente no banco da Família nova"
 [ "$(contar f1 "$DB_4G" 'select count(*) from public.categories' finah_app)" -ge 1 ] \
   || fail "passo 4g: categorias padrão ausentes no banco da Família nova"
 ! sql f1 "$DB_4G" 'create table _ensaio_4g_proibido (id int);' finah_app >/dev/null 2>&1 \
   || fail "passo 4g: finah_app conseguiu rodar CREATE TABLE no banco novo"
 ! sql f1 "$DB_4G" 'update public.audit_log set action = action where false;' finah_app >/dev/null 2>&1 \
   || fail "passo 4g: finah_app conseguiu rodar UPDATE em audit_log no banco novo"
+! sql f1 "$DB_4G" 'delete from public.audit_log where false;' finah_app >/dev/null 2>&1 \
+  || fail "passo 4g: finah_app conseguiu rodar DELETE em audit_log no banco novo"
+! sql f1 "$DB_4G" 'select count(*) from drizzle.__drizzle_migrations;' finah_app >/dev/null 2>&1 \
+  || fail "passo 4g: finah_app conseguiu ler drizzle.__drizzle_migrations no banco novo"
 
 ACCT_4G_BAD="$(sql f1 "$CENTRAL_DB" "
 insert into public.accounts (email, name, password_hash, totp_enabled_at, totp_secret, status)
 values ('ensaio-4g-bad-${HEX_4G}@finah.invalid', 'Ensaio 4g Recusa', '$PASS_HASH', now(), 'v1:ensaio-4g', 'active')
 returning id;" | tr -d '[:space:]')"
-INV_4G_BAD="$(sql f1 "$CENTRAL_DB" "
-insert into public.invites (token_hash, kind, expires_at, used_at, used_by_account_id)
-values (repeat('c', 52) || '${HEX_4G}', 'titular', now() + interval '1 day', now(), '${ACCT_4G_BAD}')
-returning id;" | tr -d '[:space:]')"
 HH_4G_BAD="$(sql f1 "$CENTRAL_DB" "
-insert into public.households (db_name, status, provision_attempts)
-values ('finah_ensaio_proibido', 'provisioning', 2)
+insert into public.households (db_name, status, provision_attempts, provision_last_try_at)
+values ('finah_ensaio_proibido', 'provisioning', 2, now() - interval '5 minutes')
 returning id;" | tr -d '[:space:]')"
 sql f1 "$CENTRAL_DB" "
 insert into public.memberships (account_id, household_id, role)
 values ('${ACCT_4G_BAD}', '${HH_4G_BAD}', 'titular');" >/dev/null \
   || fail "passo 4g: não consegui preparar o caso de recusa"
 
+# O convite por último evita que o serviço crie outra Família antes do vínculo.
+INV_4G_BAD="$(sql f1 "$CENTRAL_DB" "
+insert into public.invites (token_hash, kind, expires_at, used_at, used_by_account_id)
+values (repeat('c', 52) || '${HEX_4G}', 'titular', now() + interval '1 day', now(), '${ACCT_4G_BAD}')
+returning id;" | tr -d '[:space:]')"
 FAILED_4G=""
 for _ in $(seq 1 "$WAIT_TRIES"); do
   FAILED_4G="$(sql f1 "$CENTRAL_DB" "select coalesce(provision_failed_at::text, '') from public.households where id = '${HH_4G_BAD}'" | tr -d '[:space:]')"
@@ -1183,9 +1220,16 @@ done
   || fail "passo 4g: banco proibido finah_ensaio_proibido foi criado"
 [ "$(sql f1 "$CENTRAL_DB" "select status from public.households where id = '${HH_4G_BAD}'" | tr -d '[:space:]')" = provisioning ] \
   || fail "passo 4g: Família com db_name proibido mudou de provisioning"
-OPS_4G="$(curl -s --max-time 5 -H "@$WORK_DIR/ops.hdr" "$BASE/api/health/ops" || true)"
-grep -q '"provisioner":{"ok":false,"status":"failed"' <<<"$OPS_4G" \
-  || fail "passo 4g: /api/health/ops não sinalizou falha do provisioner"
+OPS_4G_OK=0
+for _ in $(seq 1 "$WAIT_TRIES"); do
+  OPS_4G="$(curl -s --max-time 5 -w '\n%{http_code}' -H "@$WORK_DIR/ops.hdr" "$BASE/api/health/ops" || true)"
+  if [ "${OPS_4G##*$'\n'}" = 503 ] && grep -q '"provisioner":{"ok":false,"status":"failed"' <<<"${OPS_4G%$'\n'*}"; then
+    OPS_4G_OK=1
+    break
+  fi
+  sleep "$OPS_WAIT_SLEEP"
+done
+[ "$OPS_4G_OK" = 1 ] || fail "passo 4g: /api/health/ops não devolveu 503 com falha do provisioner"
 
 DB_4G_RETRY="hh_4gr_${HEX_4G}"
 sql f1 "$CENTRAL_DB" "update public.households set db_name = '${DB_4G_RETRY}' where id = '${HH_4G_BAD}';" >/dev/null \
@@ -1203,6 +1247,8 @@ done
   || fail "passo 4g: banco criado na repetição ficou aberto para PUBLIC ou finah_admin"
 [ "$(contar f1 "$CENTRAL_DB" "select count(*) from public.memberships where account_id = '${ACCT_4G}'")" = 1 ] \
   || fail "passo 4g: idempotência falhou (conta elegível gerou mais de um vínculo)"
+
+esperar_ops f1
 
 sql f1 postgres "
 drop database if exists \"$DB_4G\" with (force);
@@ -1226,7 +1272,7 @@ esperar_ops f1
 say "  4g_provisioner: pass (ativacao, isolamento, recusa, repeticao, limpeza)"
 
 # 4h: a publicação da EDU-82 falhou depois da troca e o deploy voltou sozinho para a EDU-81 (versão do meio). Essa
-# volta não roda o migrate nem encerra sessões; quem encerra é o SQL abaixo, com app e worker parados (adendo A1/A2).
+# volta não roda o migrate nem encerra sessões; quem encerra é o SQL abaixo, com app e worker parados.
 # Antes, ainda na fase 1, sobe a versão da sessão no central (o que "sair de todos" faz) e emite o cookie de
 # prova: só ele pega o salto errado.
 sql f1 "$CENTRAL_DB" 'update public.accounts set session_version = session_version + 1;' >/dev/null \
@@ -1239,6 +1285,7 @@ login_todos novo 5
 CID_APP="$(cid_no_ar app)"; CID_WORKER="$(cid_no_ar worker)"
 guarda "$NEW_DIR" rollback || fail "passo 4h: a volta automática (deploy-guard.sh rollback) falhou"
 exigir_volta "passo 4h"
+exigir_sem_provisioner "passo 4h" "a 1a"
 [ "$(cid_no_ar app)" != "$CID_APP" ] && [ "$(cid_no_ar worker)" != "$CID_WORKER" ] \
   || fail "passo 4h: a volta não trocou app e worker"
 wait_health
@@ -1256,12 +1303,15 @@ for n in $(seq 1 "$NUM_USERS"); do
 done
 login_todos meio 6
 igual_ao_t0 meio T4H
-# Opção B (§5.8/W3 + §7.2/A5): na volta automática para a 1a, a imagem de backup nova continua no ar;
-# prova que ela opera com o Compose da 1a e restaura central + Família 1.
+# Na volta automática para a 1a, a imagem de backup nova continua no ar;
+# prova que o contêiner usa $BACKUP_NOVO, opera com o Compose da 1a e restaura central + Família 1.
 HH_ID="$(sql live "$CENTRAL_DB" 'select id from public.households' | tr -d '[:space:]')"
 [[ "$HH_ID" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] \
   || fail "passo 4h: não identifiquei a Família 1"
 subir_backup live "passo 4h (backup novo na 1a)"
+CID_BKP_4H="$(cid_no_ar backup)"
+[ -n "$CID_BKP_4H" ] && [ "$(docker inspect -f '{{.Config.Image}}' "$CID_BKP_4H" 2>/dev/null)" = "$BACKUP_NOVO" ] \
+  || fail "passo 4h (backup novo na 1a): contêiner backup não está usando a imagem nova ($BACKUP_NOVO)"
 backup_fase1 live "passo 4h (backup novo na 1a)"
 parar_backup live "passo 4h (backup novo na 1a)"
 say "  4h_backup_novo_na_1a: pass"
@@ -1296,6 +1346,7 @@ cp -- "$WORK_DIR/f0/docker-compose.yml" "$WORK_DIR/live/docker-compose.yml"
 docker tag "$OLD_IMAGE" "$APP_TAG" >/dev/null || fail "passo 6: não consegui voltar a imagem da fase 0"
 verify_rendered_isolation live f0
 religar
+exigir_sem_provisioner "passo 6" "a fase 0"
 # Controle: sem o SQL o cookie da etapa 4 ainda vale na fase 0; senão a prova seguinte não prova nada.
 for n in $(seq 1 "$NUM_USERS"); do
   home_abriu "$WORK_DIR/jar-fase1-$n" || fail "passo 6: controle falhou (cookie já recusado antes do SQL)"
@@ -1310,7 +1361,7 @@ done
 login_todos volta 7
 TEMPO_VOLTA="$(( $(date +%s) - T_INI ))"
 igual_ao_t0 f0 T2
-# Adendo A5: a publicação reconstrói finah-backup:local, e a volta tem que terminar com backup conferido.
+# A publicação reconstrói finah-backup:local, e a volta tem que terminar com backup conferido.
 # A volta automática do deploy devolve só o app e o Compose: a imagem de backup nova fica.
 write_env f0 "$OLD_IMAGE" "$BACKUP_NOVO"
 verify_rendered_isolation f0

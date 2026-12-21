@@ -140,9 +140,37 @@ describe('SQL do ensaio da fase 1 no esquema real', () => {
     await pg.close();
   });
 
+  it('4g distingue o titular sem credenciais locais e a conta principal na Família', async () => {
+    const { pg } = await comDados();
+    try {
+      const { rows } = await pg.query<{ id: string }>('select id from public.users order by id limit 1');
+      const id = rows[0]!.id;
+      const titular = sqlDoScript(
+        "select count(*) from public.users where id = '${ACCT_4G}'",
+        'totp_secret is null',
+      ).replace('${ACCT_4G}', id);
+      const principal = sqlDoScript('select count(*) from public.bank_accounts', 'is_primary = true');
+      const count = async (sql: string) => (await pg.query<{ count: number }>(sql)).rows[0]!.count;
+
+      expect(await count(titular)).toBe(0);
+      await pg.query(
+        "update public.users set password_hash = 'login-no-central', totp_secret = null where id = $1",
+        [id],
+      );
+      expect(await count(titular)).toBe(1);
+      await pg.query("update public.users set totp_secret = 'teste' where id = $1", [id]);
+      expect(await count(titular)).toBe(0);
+      expect(await count(principal)).toBe(1);
+      await pg.exec('update public.bank_accounts set is_primary = false');
+      expect(await count(principal)).toBe(0);
+    } finally {
+      await pg.close();
+    }
+  });
+
   it('SQL do passo 4g no esquema central com as colunas da migração 0004', async () => {
     const central = await freshCentralDb();
-    // Estrutura mínima acrescida pela migração 0004 (PR A da EDU-104) sobre o esquema da dev atual.
+    // Estrutura mínima acrescida pela migração 0004 do central (convites e criação da Família).
     await central.pg.exec(`
       ALTER TABLE public.households
         ADD COLUMN IF NOT EXISTS provision_failed_at timestamptz,
@@ -235,6 +263,24 @@ describe('SQL do ensaio da fase 1 no esquema real', () => {
         ),
       )
     ).rows[0]!.id;
+    const hhBad = (
+      await central.pg.query<{ id: string }>(
+        sqlDoScript(
+          'insert into public.households (db_name, status, provision_attempts, provision_last_try_at)',
+          'returning id;',
+        ),
+      )
+    ).rows[0]!.id;
+    const badMeta = await central.pg.query<{ elegivel: boolean }>(
+      `select provision_last_try_at is not null and provision_last_try_at <= now() - interval '2 minutes' as elegivel from public.households where id = '${hhBad}'`,
+    );
+    expect(badMeta.rows).toEqual([{ elegivel: true }]);
+    await central.pg.query(
+      sub(sqlDoScript('insert into public.memberships (account_id, household_id, role)', "titular');"), {
+        '${ACCT_4G_BAD}': acctBad,
+        '${HH_4G_BAD}': hhBad,
+      }),
+    );
     const invBad = (
       await central.pg.query<{ id: string }>(
         sub(
@@ -246,17 +292,6 @@ describe('SQL do ensaio da fase 1 no esquema real', () => {
         ),
       )
     ).rows[0]!.id;
-    const hhBad = (
-      await central.pg.query<{ id: string }>(
-        sqlDoScript('insert into public.households (db_name, status, provision_attempts)', 'returning id;'),
-      )
-    ).rows[0]!.id;
-    await central.pg.query(
-      sub(sqlDoScript('insert into public.memberships (account_id, household_id, role)', "titular');"), {
-        '${ACCT_4G_BAD}': acctBad,
-        '${HH_4G_BAD}': hhBad,
-      }),
-    );
     await central.pg.query(
       sub(sqlDoScript("update public.households set db_name = '${DB_4G_RETRY}'", ';'), {
         '${DB_4G_RETRY}': `hh_4gr_${hex}`,

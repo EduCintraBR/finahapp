@@ -49,6 +49,7 @@ PROV_DB_PASS="$(envget FINAH_PROVISIONER_DB_PASSWORD)"
 [ "$APP_DB_PASS" != "$PG_PASS" ] && [ "$PROV_DB_PASS" != "$PG_PASS" ] && [ "$APP_DB_PASS" != "$PROV_DB_PASS" ] \
   || { echo "✗ use senhas distintas entre superusuário, finah_app e finah_provisioner no .env de teste" >&2; exit 1; }
 
+AUTH_SECRET="$(envget AUTH_SECRET)"
 OPS_HEALTH_TOKEN="$(envget OPS_HEALTH_TOKEN)"
 # O app exige pelo menos 32 caracteres (token curto = 401 para todos).
 [ "${#OPS_HEALTH_TOKEN}" -ge 32 ] || { echo "✗ defina OPS_HEALTH_TOKEN com 32+ caracteres no .env de teste (ex.: openssl rand -hex 32)" >&2; exit 1; }
@@ -182,22 +183,22 @@ for svc in app worker; do
   svc_env="$(docker compose exec -T "$svc" env)"
   grep -q '^POSTGRES_PASSWORD=' <<<"$svc_env" && fail "$svc não deveria ter POSTGRES_PASSWORD no ambiente"
   grep -q '^FINAH_PROVISIONER_DB_PASSWORD=' <<<"$svc_env" && fail "$svc não deveria ter FINAH_PROVISIONER_DB_PASSWORD no ambiente"
-  grep -Fq -- "$PG_PASS" <<<"$svc_env" && fail "$svc não deveria ter a senha do superusuário no ambiente"
-  grep -Fq -- "$PROV_DB_PASS" <<<"$svc_env" && fail "$svc não deveria ter a senha do provisioner no ambiente"
+  grep -Fqf <(printf '%s\n' "$PG_PASS") <<<"$svc_env" && fail "$svc não deveria ter a senha do superusuário no ambiente"
+  grep -Fqf <(printf '%s\n' "$PROV_DB_PASS") <<<"$svc_env" && fail "$svc não deveria ter a senha do provisioner no ambiente"
   svc_url="$(docker compose exec -T "$svc" sh -c 'printf %s "$DATABASE_URL"')"
   [ -n "$svc_url" ] || fail "$svc sem DATABASE_URL"
-  role_check="$(docker compose exec -T -e CHECK_DB_URL="$svc_url" backup sh -c 'env -u PGUSER -u PGPASSWORD -u PGHOST -u PGDATABASE psql "$CHECK_DB_URL" -X -q -tA -v ON_ERROR_STOP=1 -c "select current_user || '\''|'\'' || rolsuper from pg_roles where rolname = current_user"')"
+  role_check="$(CHECK_DB_URL="$svc_url" docker compose exec -T -e CHECK_DB_URL backup sh -c 'env -u PGUSER -u PGPASSWORD -u PGHOST -u PGDATABASE psql "$CHECK_DB_URL" -X -q -tA -v ON_ERROR_STOP=1 -c "select current_user || '\''|'\'' || rolsuper from pg_roles where rolname = current_user"')"
   [ "$role_check" = "finah_app|false" ] || fail "$svc conectou como '$role_check' (esperado: finah_app|false)"
   svc_central_url="$(docker compose exec -T "$svc" sh -c 'printf %s "$CENTRAL_DATABASE_URL"')"
   [ -n "$svc_central_url" ] || fail "$svc sem CENTRAL_DATABASE_URL"
-  central_role_check="$(docker compose exec -T -e CHECK_DB_URL="$svc_central_url" backup sh -c 'env -u PGUSER -u PGPASSWORD -u PGHOST -u PGDATABASE psql "$CHECK_DB_URL" -X -q -tA -v ON_ERROR_STOP=1 -c "select current_user || '\''|'\'' || current_database() || '\''|'\'' || rolsuper from pg_roles where rolname = current_user"')"
+  central_role_check="$(CHECK_DB_URL="$svc_central_url" docker compose exec -T -e CHECK_DB_URL backup sh -c 'env -u PGUSER -u PGPASSWORD -u PGHOST -u PGDATABASE psql "$CHECK_DB_URL" -X -q -tA -v ON_ERROR_STOP=1 -c "select current_user || '\''|'\'' || current_database() || '\''|'\'' || rolsuper from pg_roles where rolname = current_user"')"
   [ "$central_role_check" = "finah_app|finah_central|false" ] || fail "$svc conectou no central como '$central_role_check' (esperado: finah_app|finah_central|false)"
 done
 app_url="$(docker compose exec -T app sh -c 'printf %s "$DATABASE_URL"')"
-if docker compose exec -T -e CHECK_DB_URL="$app_url" backup sh -c 'env -u PGUSER -u PGPASSWORD -u PGHOST -u PGDATABASE psql "$CHECK_DB_URL" -X -q -v ON_ERROR_STOP=1 -c "create table _smoke_proibido (id int)"' >/dev/null 2>&1; then
+if CHECK_DB_URL="$app_url" docker compose exec -T -e CHECK_DB_URL backup sh -c 'env -u PGUSER -u PGPASSWORD -u PGHOST -u PGDATABASE psql "$CHECK_DB_URL" -X -q -v ON_ERROR_STOP=1 -c "create table _smoke_proibido (id int)"' >/dev/null 2>&1; then
   fail "finah_app no container app conseguiu rodar CREATE TABLE"
 fi
-if docker compose exec -T -e CHECK_DB_URL="$app_url" backup sh -c 'env -u PGUSER -u PGPASSWORD -u PGHOST -u PGDATABASE psql "$CHECK_DB_URL" -X -q -v ON_ERROR_STOP=1 -c "update audit_log set action = action where false"' >/dev/null 2>&1; then
+if CHECK_DB_URL="$app_url" docker compose exec -T -e CHECK_DB_URL backup sh -c 'env -u PGUSER -u PGPASSWORD -u PGHOST -u PGDATABASE psql "$CHECK_DB_URL" -X -q -v ON_ERROR_STOP=1 -c "update audit_log set action = action where false"' >/dev/null 2>&1; then
   fail "finah_app no container app conseguiu rodar UPDATE em audit_log"
 fi
 curl -fsS "$BASE/api/health" >/dev/null
@@ -219,7 +220,7 @@ central_temp="$(psql_super "select r from unnest(array['public','finah_app','fin
 central_sql="$(ls drizzle-central/*.sql | wc -l | tr -d ' ')"
 central_applied="$(docker compose exec -T backup psql -d finah_central -X -q -tA -v ON_ERROR_STOP=1 -c 'select count(*) from drizzle.__drizzle_migrations')"
 [ "$central_applied" = "$central_sql" ] || fail "central com $central_applied migrações aplicadas (esperado: $central_sql)"
-if docker compose exec -T -e CHECK_DB_URL="${app_url%/*}/postgres" backup sh -c 'env -u PGUSER -u PGPASSWORD -u PGHOST -u PGDATABASE psql "$CHECK_DB_URL" -X -q -c "select 1"' >/dev/null 2>&1; then
+if CHECK_DB_URL="${app_url%/*}/postgres" docker compose exec -T -e CHECK_DB_URL backup sh -c 'env -u PGUSER -u PGPASSWORD -u PGHOST -u PGDATABASE psql "$CHECK_DB_URL" -X -q -c "select 1"' >/dev/null 2>&1; then
   fail "finah_app conseguiu conectar no banco postgres"
 fi
 echo "✓ central com $central_applied migrações e sem TEMP; PUBLIC sem CONNECT em banco nenhum; finah_admin só no central; finah_app sem o banco postgres"
@@ -230,7 +231,7 @@ docker compose --profile backfill config --services | grep -qx backfill || fail 
 backfill_env="$(docker compose --profile backfill run --rm --no-deps --entrypoint env backfill)"
 grep -q '^POSTGRES_PASSWORD=' <<<"$backfill_env" && fail "backfill não deveria ter POSTGRES_PASSWORD no ambiente"
 grep -q '^AUTH_SECRET=' <<<"$backfill_env" && fail "backfill não deveria ter AUTH_SECRET no ambiente"
-grep -Fq -- "$PG_PASS" <<<"$backfill_env" && fail "backfill não deveria ter a senha do superusuário no ambiente"
+grep -Fqf <(printf '%s\n' "$PG_PASS") <<<"$backfill_env" && fail "backfill não deveria ter a senha do superusuário no ambiente"
 closed_rc=0
 closed_out="$(docker compose --profile backfill run --rm --no-deps backfill 2>&1)" || closed_rc=$?
 [ "$closed_rc" = 1 ] || fail "backfill com backfill_closed deveria sair com 1 (saiu com $closed_rc): $closed_out"
@@ -240,7 +241,7 @@ conferir_out="$(docker compose --profile backfill run --rm --no-deps backfill --
 [ "$conferir_rc" = 1 ] || fail "backfill --conferir após login no central deveria sair com 1 (saiu com $conferir_rc): $conferir_out"
 grep -q 'DIFERENTE' <<<"$conferir_out" || fail "backfill --conferir após login no central deveria imprimir DIFERENTE: $conferir_out"
 for secret in "$SEED_USER1_EMAIL" "$SEED_USER2_EMAIL" "$PG_PASS" "$APP_DB_PASS" "$PROV_DB_PASS"; do
-  grep -Fq -- "$secret" <<<"$conferir_out" && fail "backfill --conferir vazou valor sensível na saída"
+  grep -Fqf <(printf '%s\n' "$secret") <<<"$conferir_out" && fail "backfill --conferir vazou valor sensível na saída"
 done
 echo "✓ backfill fora do up, sem POSTGRES_PASSWORD/AUTH_SECRET, recusado por backfill_closed e --conferir sem vazar valores"
 
@@ -251,7 +252,12 @@ ops_health() {
   if [ "$1" = - ]; then
     code="$(curl -s -o "$out" -w '%{http_code}' "$BASE/api/health/ops")"
   else
-    code="$(curl -s -o "$out" -w '%{http_code}' -H "Authorization: Bearer $1" "$BASE/api/health/ops")"
+    # Cabeçalho lido de arquivo temporário (mktemp).
+    local hdr
+    hdr="$(mktemp)"
+    printf 'Authorization: Bearer %s\n' "$1" >"$hdr"
+    code="$(curl -s -o "$out" -w '%{http_code}' -H @"$hdr" "$BASE/api/health/ops")"
+    rm -f "$hdr"
   fi
   printf '%s %s' "$code" "$(cat "$out")"
   rm -f "$out"

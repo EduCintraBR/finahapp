@@ -5,7 +5,7 @@
 
 **Também se perdem na volta:** os códigos de recuperação do 2FA já gastos depois da publicação voltam a valer. Depois da volta, gere códigos novos para as duas contas.
 
-**Situação: RASCUNHO (`EDU-89`).** O ensaio na CI usa dados inventados (ver "Ensaio na CI") e não substitui o ensaio numa cópia real: este ainda não foi feito. O passo 4g cobre a criação de Família pelo serviço `provisioner` com dados fictícios (opção B, consulta ao central pós-2FA).
+**Situação: RASCUNHO (`EDU-89`).** O ensaio na CI usa dados inventados (ver "Ensaio na CI") e não substitui o ensaio numa cópia real: este ainda não foi feito. O passo 4g cobre a criação de Família pelo serviço `provisioner` com dados fictícios (consulta ao central pós-2FA).
 
 A fase 1 passa o login das contas para um banco central (`finah_central`). Este documento descreve o ensaio numa cópia isolada de um dump de produção, indicado por quem roda, a ordem da janela de publicação e o plano de volta para a fase 0.
 
@@ -42,7 +42,7 @@ sudo bash /root/finah-ensaio/fase1/scripts/ensaio-fase-1.sh \
 Opções úteis:
 
 - `--old-image <img:tag>`: imagem da fase 0 (padrão: `finah:local`).
-- `--old-backup-image <img:tag>`: imagem do backup da fase 0 (padrão: `finah-backup:local`). O ensaio só lê: cria a etiqueta `<projeto>-backup:fase0` e constrói `<projeto>-backup:new` de `--new-dir`, porque o Compose fixa o nome `finah-backup:local`, que é o da produção.
+- `--old-backup-image <img:tag>`: imagem do backup da fase 0 (padrão: `finah-backup:local`). O ensaio preserva a imagem original e cria a etiqueta `<projeto>-backup:fase0`. Constrói `<projeto>-backup:mid` a partir de `--mid-dir` e `<projeto>-backup:new` a partir de `--new-dir`. Assim, cada etapa usa sua própria imagem sem substituir `finah-backup:local`.
 - `--mid-image` e `--new-image <img:tag>`: imagens já construídas. A etiqueta começa com `<projeto>-`. Sem elas o script constrói `<projeto>-app:mid` e `<projeto>-app:new` e recusa rodar se já existirem (sobra de execução morta: `docker rmi`).
 - `--project`, `--work-dir`, `--app-port`, `--db-port`, `--nginx-conf`: ver `--help`.
 
@@ -57,7 +57,7 @@ Antes de criar qualquer pasta, volume ou contêiner, o script sai com código `2
 - a pasta temporária já existir, tiver `..` ou ficar dentro de uma pasta de produção ou de código;
 - uma porta colidir com as da produção, ou uma etiqueta de imagem for de produção ou já existir;
 - as pastas `--mid-dir` e `--new-dir` não forem clones limpos do `root` (ver os pré-requisitos);
-- a pasta `docker/backup` diferir entre `--mid-dir` e `--new-dir` fora da inicialização revisada de `/ops-status/provisioner` em `entrypoint.sh` (opção B);
+- a pasta `docker/backup` diferir entre `--mid-dir` e `--new-dir` fora da inicialização revisada de `/ops-status/provisioner` em `entrypoint.sh`;
 - faltar o diário de migrações (`drizzle/meta/_journal.json`) numa das três versões de código;
 - `--dump` faltar, ou o arquivo indicado não existir ou não puder ser lido.
 
@@ -88,16 +88,21 @@ Uma falha sai sempre com `1`, qualquer que seja o código do comando que falhou.
 | 4d    | `app` e `worker` sem credencial privilegiada                                                                                                                                                                                                          | pronto   |
 | 4e    | Banco central fora do ar: login e sessão recusados (a prova falha se o login for aceito); ao religar, saúde, worker e geração diária ok                                                                                                               | pronto   |
 | 4f    | Conta bloqueada recusada; Família bloqueada recusada também nas telas `/` e `/lancamentos`                                                                                                                                                            | pronto   |
-| 4g    | Serviço `provisioner` (consulta ao central pós-2FA, dados fictícios): credenciais/UID `1002:1002`, isolamento de `/ops-status`, ativação, banco fechado (`C3`/`G4`), recusa de `finah_*` e conta sem 2FA, repetição via `provision_retries` e limpeza | pronto   |
+| 4g    | Serviço `provisioner` (consulta ao central pós-2FA, dados fictícios): credenciais/UID `1002:1002`, isolamento de `/ops-status`, ativação, banco com acesso restrito, recusa de `finah_*` e conta sem 2FA, repetição via `provision_retries` e limpeza | pronto   |
 | 4h    | Volta automática `fase 1 → meio` (EDU-81) depois da troca, sem `migrate`; depois app e worker parados, salto nas sessões, cookie da fase 1 recusado, login novo, totais iguais a T0 e backup novo conferido na 1a                                     | pronto   |
 | 5     | Backup do banco central e da Família 1 com a imagem da fase 1, cada um na sua pasta e com retrato, sem envio externo; `ensaio.sh` restaura os dois                                                                                                    | pronto   |
 | 6     | Volta para a fase 0 pelo plano manual, sem `migrate` (app e worker parados, salto nas sessões, só então religa); sessão da fase 1 recusada; login novo; totais iguais a T0; backup conferido                                                          | pronto   |
 | 7     | Reaplica a fase 1 na cópia (login só com código de recuperação, ver abaixo): login, escrita no banco, geração diária, totais iguais, `nginx` igual                                                                                                    | pronto   |
 | 8     | Limpeza (roda também quando um passo falha)                                                                                                                                                                                                           | pronto   |
 
-**Passo 4g.** Antes de construir as imagens, e de novo no passo 4, o script exige que `--new-dir` tenha o serviço `provisioner` no Compose (sem perfil extra, na lista fechada `db`, `migrate`, `backfill`, `app`, `worker`, `provisioner`, `backup`, `caddy`) e uso real de `provision-household` em `src/`. Na etapa 4g, testa com dados fictícios (nunca da Família 1): credenciais mínimas, UID `1002:1002` distinto do `worker`, escrita isolada em `/ops-status`, ativação por consulta pós-2FA, banco criado fechado para `PUBLIC` e `finah_admin` (`C3`) e sem DDL/`UPDATE audit_log` para `finah_app` (`G4`), recusa de conta sem 2FA e de `db_name` `finah_*`, repetição via `provision_retries` e limpeza completa antes de 4h e do passo 5.
+**Passo 4g.** Antes de construir as imagens, e de novo no passo 4, o script exige que `--new-dir` tenha o serviço `provisioner` no Compose (sem perfil extra, na lista fechada `db`, `migrate`, `backfill`, `app`, `worker`, `provisioner`, `backup`, `caddy`) e uso real de `provision-household` em `src/`. O teste usa dados fictícios separados da Família 1.
 
-O ensaio que vale para a produção usa em `--mid-dir` e `--new-dir` os mesmos commits que serão publicados. O passo 5 precisa do backup por Família (`EDU-88` e `EDU-92`) em `--new-dir`: sem ele, reprova. Cada etapa constrói sua imagem de backup pelo SHA (`backup:mid` e `backup:new`), admitindo entre `--mid-dir` e `--new-dir` apenas a inicialização revisada de `/ops-status/provisioner` em `docker/backup/entrypoint.sh` (opção B, §5.8/W3 + §7.2/A5).
+- Confere a identidade dos serviços, a montagem de `/ops-status` e a leitura do estado pelo app. O provisioner usa `1002:1002`. O app e o worker usam `1001:1001`.
+- Após o 2FA, confere o titular, a conta principal e as categorias. O banco fica fechado para `PUBLIC` e `finah_admin`. O teste confere os privilégios mínimos de `finah_app` sobre tabelas, auditoria e migrações.
+- Confere que a conta sem 2FA fica sem vínculo. Um nome de banco proibido deve gerar HTTP `503` com estado `failed` no provisioner. Após a repetição via `provision_retries`, o sinal deve voltar a `ok` antes da limpeza.
+- Na volta para a 1a, o teste confere a saída do provisioner e a imagem de backup nova. Na volta para a fase 0, confere novamente a saída do serviço.
+
+O ensaio que vale para a produção usa em `--mid-dir` e `--new-dir` os mesmos commits que serão publicados. O passo 5 precisa do backup por Família (`EDU-88` e `EDU-92`) em `--new-dir`: sem ele, reprova. Cada etapa constrói sua imagem de backup pelo SHA (`backup:mid` e `backup:new`), admitindo entre `--mid-dir` e `--new-dir` apenas a inicialização revisada de `/ops-status/provisioner` em `docker/backup/entrypoint.sh`.
 
 **Retrato T0 e `bot_messages`.** As contagens por tabela e o hash dos totais têm que ser iguais a T0 nos passos 4b, 4h, 6 e 7. Só uma diferença é aceita, escrita por extenso no script: a migração `0013` apaga `public.bot_messages`. Vale só quando a `0013` está no diário do meio e não no da fase 0. Nesse caso a tabela tem que existir em T0 e tem que sumir: se ela ficar, o ensaio reprova. A linha `4b_bot_messages_apagada_pela_0013` mostra quantas linhas ela tinha. Qualquer outra tabela que suma, apareça ou mude de contagem reprova.
 
@@ -109,7 +114,7 @@ O ensaio que vale para a produção usa em `--mid-dir` e `--new-dir` os mesmos c
 
 ### Ensaio na CI
 
-`scripts/ci-ensaio-fase-0.sh` (workflow `ensaio-fase-0`, nas três versões do Docker Compose) monta um banco com dados inventados e roda este ensaio inteiro em Docker real. A fase 0 e a versão do meio têm o commit fixo no script; a fase 1 é o código do PR. O ponto de partida é o de produção: banco criado pelo código da fase 0 e imagem de backup da fase 0. Quando a publicação 1 tiver o commit final, trocar `MEIO_SHA`: a pasta `docker/backup` dela tem que ser igual à da fase 1, senão o ensaio para na trava.
+`scripts/ci-ensaio-fase-0.sh` (workflow `ensaio-fase-0`, nas três versões do Docker Compose) monta um banco com dados inventados e roda este ensaio inteiro em Docker real. A fase 0 e a versão do meio têm o commit fixo no script; a fase 1 é o código do PR. O ponto de partida é o de produção: banco criado pelo código da fase 0 e imagem de backup da fase 0. Quando a publicação 1 tiver o commit final, trocar `MEIO_SHA`: a pasta `docker/backup` dela tem que ser idêntica à da fase 1 ou diferir apenas pela inicialização revisada de `/ops-status/provisioner` em `entrypoint.sh`, senão o ensaio para na trava.
 
 O job só passa se `scripts/ci-confere-ensaio-fase-1.sh` aceitar a saída: código `0`, uma única linha `RESULTADO: PASS`, todas as linhas `pass` esperadas (incluindo `4g_provisioner` e `4h_backup_novo_na_1a`), na ordem, e nenhuma linha de falha, trava, pendência ou `PARCIAL`. Mudou uma linha de resultado no ensaio, mude a lista lá. Quando `FASE0_SHA` passar a um commit que já tem a migração `0013`, a linha `4b_bot_messages_apagada_pela_0013` deixa de sair: tire-a da lista no mesmo commit, senão o job reprova.
 
