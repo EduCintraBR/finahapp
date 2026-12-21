@@ -269,6 +269,8 @@ test('recarregar antes do Guardei não mostra os códigos de novo e pede código
 });
 
 test('preparo acompanha demora, falha, pedido único e limites do banco de teste', async ({ page }) => {
+  // O passo da demora sozinho pode levar até 40 s (abaixo); o total do teste precisa caber.
+  test.setTimeout(90_000);
   const user = await signup(page, 'preparo');
   await confirm(page);
   await proceed(page);
@@ -288,7 +290,10 @@ test('preparo acompanha demora, falha, pedido único e limites do banco de teste
         sql`${accountAudit.after}='{"mfa":"recovery_codes_saved"}'::jsonb`,
       ),
     );
-  await expect(page.getByText('Está demorando mais que o normal')).toBeVisible();
+  // A tela só muda quando uma consulta responde: uma por vez, com até 15 s cada (AbortSignal.timeout(15000))
+  // e 2,5 s entre elas: no pior caso, 15 + 2,5 + 15 s. O `next dev` do E2E ainda pode parar vários segundos
+  // gravando o cache. Prazo só deste passo.
+  await expect(page.getByText('Está demorando mais que o normal')).toBeVisible({ timeout: 40_000 });
   await expect(retry).toHaveCount(0);
   const [row] = await db
     .insert(households)
