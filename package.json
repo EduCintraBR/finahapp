@@ -62,7 +62,7 @@
     "esbuild": "0.28.2",
     "eslint": "9.39.5",
     "eslint-config-next": "16.5.1",
-    "fast-check": "4.11.0",
+    "fast-check": "5.0.1",
     "prettier": "3.10.2",
     "prettier-plugin-tailwindcss": "0.8.1",
     "shadcn": "4.24.1",
