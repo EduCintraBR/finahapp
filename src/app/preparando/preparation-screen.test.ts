@@ -69,4 +69,52 @@ describe('Preparo da Família', () => {
     expect(failed).toContain('Tentar de novo');
     expect(failed).not.toContain(' disabled=');
   });
+
+  it('no limite de pedidos, avisa e trava o botão sem tirar o foco até o fim da espera', () => {
+    const html = render({ situacao: 'falhou', onRetry: vi.fn(), retry: { limitado: 15 } });
+    expect(html).toContain('Muitas tentativas. Tente de novo em instantes.');
+    expect(html).toMatch(/<button[^>]*aria-disabled="true"[^>]*>Tentar de novo/);
+    expect(html).toMatch(/<div id="([^"]+)">.*aria-describedby="\1"/s);
+    expect(html).not.toMatch(/<button[^>]* disabled=[^>]*>Tentar de novo/);
+  });
+
+  it('no fim da espera, avisa o leitor de tela e devolve o botão', () => {
+    const html = render({ situacao: 'falhou', onRetry: vi.fn(), retry: 'released' });
+    expect(html).toMatch(/<p role="status" class="sr-only">Você já pode tentar de novo.<\/p>/);
+    expect(html).not.toMatch(/aria-disabled=|Muitas tentativas/);
+  });
+});
+
+describe('Códigos de recuperação não confirmados', () => {
+  const pending = { situacao: 'codigos-pendentes', onGenerate: vi.fn() } as const;
+
+  it('explica que os códigos antigos deixam de valer e oferece novos códigos', () => {
+    const html = render(pending);
+    expect(html).toContain('Verificação ativada');
+    expect(html).toMatch(/<h2[^>]*tabindex="-1"[^>]*>Falta guardar os seus códigos de recuperação<\/h2>/);
+    expect(html).toContain(
+      'Os códigos criados antes não aparecem de novo. Para continuar, gere códigos novos.',
+    );
+    expect(html).toContain('Os códigos antigos deixam de valer. Se você guardou algum, pode apagar.');
+    expect(html).toMatch(/<button[^>]*type="button"[^>]*>Gerar novos códigos/);
+    expect(html).not.toMatch(/Tentar de novo|recovery-codes|role="alert"/);
+    expect(html).toMatch(/<form[^>]*><button[^>]*type="submit"[^>]*>Sair/);
+  });
+
+  it.each([
+    ['pending', 'Gerando…', / disabled=/],
+    ['failed', 'Não foi possível gerar os códigos agora. Confira a internet e tente de novo.', null],
+    [{ limitado: 60 }, 'Muitas tentativas. Tente de novo em instantes.', /aria-disabled="true"/],
+    [
+      { limitado: 420 },
+      'Você pediu códigos novos várias vezes em pouco tempo. Tente de novo em cerca de 7 minutos.',
+      /aria-disabled="true"/,
+    ],
+  ] as const)('pedido %j', (generate, text, locked) => {
+    const html = render({ ...pending, generate });
+    expect(html).toContain(text);
+    const button = html.match(/<button[^>]*>(?:Gerando…|Gerar novos códigos)/)?.[0] ?? '';
+    if (locked) expect(button).toMatch(locked);
+    else expect(button).not.toMatch(/ (aria-)?disabled=/);
+  });
 });

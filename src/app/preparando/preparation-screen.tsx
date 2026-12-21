@@ -1,15 +1,20 @@
 'use client';
 
+import { useEffect, useRef } from 'react';
+import { Check } from 'lucide-react';
 import { AuthFrame } from '@/components/auth/auth-frame';
-import { SetupButton, SetupSignOut } from '@/components/auth/setup-controls';
+import { SetupSignOut } from '@/components/auth/setup-controls';
 import { FormError } from '@/components/forms/fields';
+import { ActionButton } from './action-button';
+import type { ActionStatus } from './messages';
 import styles from './preparation-screen.module.css';
 
 // A situação vem pronta. O relógio do aparelho não decide prazos nem libera tentativas.
 type Preparation =
   | { situacao: 'preparando' | 'demorando' | 'limite-do-dia' | 'pronta' }
   | { situacao: 'aguarde'; minutos?: number }
-  | { situacao: 'falhou'; onRetry: () => void; retry?: 'pending' | 'failed' };
+  | { situacao: 'falhou'; onRetry: () => void; retry?: ActionStatus }
+  | { situacao: 'codigos-pendentes'; onGenerate?: () => void; generate?: ActionStatus };
 
 function waitMessage(minutes?: number) {
   if (minutes === undefined) return 'Aguarde 10 minutos para tentar de novo.';
@@ -22,18 +27,53 @@ const titles = {
   falhou: 'Sua Família ainda não ficou pronta',
   aguarde: 'Aguarde para tentar de novo',
   'limite-do-dia': 'Limite de tentativas de hoje atingido',
+  'codigos-pendentes': 'Falta guardar os seus códigos de recuperação',
 };
 
-export function PreparationScreen({ state, offline }: { state: Preparation | null; offline?: boolean }) {
+export function PreparationScreen({
+  state,
+  offline,
+  focusTitle,
+}: {
+  state: Preparation | null;
+  offline?: boolean;
+  // A tela de códigos saiu por um clique e levou o foco junto: o título recebe o foco.
+  focusTitle?: boolean;
+}) {
   const title = state && state.situacao !== 'pronta' ? titles[state.situacao] : null;
   const waiting = state?.situacao === 'preparando' || state?.situacao === 'demorando';
+  const pendingCodes = state?.situacao === 'codigos-pendentes';
+  const heading = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    if (!focusTitle) return;
+    heading.current?.focus({ preventScroll: true });
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }, [focusTitle]);
 
   return (
     <AuthFrame label="Finah">
       <div className="space-y-4">
         <div role="status" aria-live="polite" aria-atomic="true">
+          {pendingCodes && (
+            <p className="mb-1 flex items-center gap-1.5 text-meta font-medium text-income">
+              <Check className="size-4 shrink-0" aria-hidden="true" />
+              Verificação ativada
+            </p>
+          )}
           {title && (
-            <h2 className="text-[1.1875rem] leading-tight font-semibold tracking-[-0.01em]">{title}</h2>
+            <h2
+              ref={heading}
+              tabIndex={-1}
+              className="text-[1.1875rem] leading-tight font-semibold tracking-[-0.01em] outline-none"
+            >
+              {title}
+            </h2>
+          )}
+          {pendingCodes && (
+            <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+              Os códigos criados antes não aparecem de novo. Para continuar, gere códigos novos.
+            </p>
           )}
           {waiting && (
             <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
@@ -54,12 +94,24 @@ export function PreparationScreen({ state, offline }: { state: Preparation | nul
             <p className="text-sm leading-relaxed text-muted-foreground">
               Sua conta e a verificação em duas etapas estão salvas. Você não precisa de um convite novo.
             </p>
-            {state.retry === 'failed' && (
-              <FormError message="Não foi possível enviar o pedido agora. Confira a internet e tente de novo." />
-            )}
-            <SetupButton pending={state.retry === 'pending'} busyLabel="Tentando…" onClick={state.onRetry}>
+            <ActionButton action="tentar" status={state.retry} busyLabel="Tentando…" onClick={state.onRetry}>
               Tentar de novo
-            </SetupButton>
+            </ActionButton>
+          </>
+        )}
+        {state?.situacao === 'codigos-pendentes' && (
+          <>
+            <p className="rounded-md border bg-background px-3 py-2.5 text-meta leading-relaxed">
+              Os códigos antigos deixam de valer. Se você guardou algum, pode apagar.
+            </p>
+            <ActionButton
+              action="novos-codigos"
+              status={state.generate}
+              busyLabel="Gerando…"
+              onClick={state.onGenerate}
+            >
+              Gerar novos códigos
+            </ActionButton>
           </>
         )}
         {(state?.situacao === 'aguarde' || state?.situacao === 'limite-do-dia') && (

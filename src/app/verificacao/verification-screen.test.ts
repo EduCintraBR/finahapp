@@ -77,13 +77,38 @@ describe('Verificação em duas etapas', () => {
 
 describe('Guardar códigos', () => {
   const codes = Array.from({ length: 10 }, (_, i) => `abcd-efg${i}`);
-  it.each([false, true])('os dez códigos permanecem visíveis (pendente: %s)', (pending) => {
-    const html = render(h(RecoveryScreen, { codes, pending, onContinue: vi.fn() }));
+  it.each([undefined, 'pending'] as const)('os dez códigos permanecem visíveis (envio: %s)', (status) => {
+    const html = render(h(RecoveryScreen, { codes, status, onContinue: vi.fn() }));
     for (const code of codes) expect(html.split(code)).toHaveLength(2);
     expect(html).toContain('Copiar códigos');
     expect(html).toMatch(/<input[^>]*type="checkbox"[^>]*required/);
-    expect(html).not.toMatch(/totp-secret|Termine até|Sair|href="\/sair"/);
-    expect(html).toContain(pending ? 'Verificando…' : 'Continuar');
+    expect(html).not.toMatch(/totp-secret|Termine até|Sair|href="\/sair"|Ajustes/);
+    expect(html).toContain('Verificação ativada');
+    expect(html).toContain(
+      'Se você fechar esta tela antes de guardar, ao entrar de novo você poderá gerar códigos novos. Os de agora deixarão de valer.',
+    );
+    expect(html).toContain(status ? 'Verificando…' : 'Continuar');
+  });
+
+  it('códigos gerados de novo avisam que os anteriores não valem mais', () => {
+    const html = render(h(RecoveryScreen, { codes, fresh: true, onContinue: vi.fn() }));
+    expect(html).toContain('Códigos novos gerados');
+    expect(html).toContain('Guarde os seus novos códigos de recuperação');
+    expect(html).toContain('Eles aparecem só agora, e os anteriores não valem mais.');
+    expect(html).not.toMatch(/Verificação ativada|Sair|href="\/sair"/);
+  });
+
+  it.each([
+    ['failed', 'Não foi possível confirmar agora. Confira a internet e tente de novo.', null],
+    [{ limitado: 15 }, 'Muitas tentativas. Tente de novo em instantes.', /aria-disabled="true"/],
+    [{ limitado: 300 }, 'Muitas tentativas. Tente de novo em instantes.', /aria-disabled="true"/],
+  ] as const)('o Guardei que não chegou ao servidor mantém os códigos (%j)', (status, text, locked) => {
+    const html = render(h(RecoveryScreen, { codes, status, onContinue: vi.fn() }));
+    for (const code of codes) expect(html.split(code)).toHaveLength(2);
+    expect(html).toContain(text);
+    const button = html.match(/<button[^>]*>Continuar/)?.[0] ?? '';
+    if (locked) expect(button).toMatch(locked);
+    else expect(button).not.toMatch(/ (aria-)?disabled=/);
   });
 });
 

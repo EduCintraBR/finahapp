@@ -5,18 +5,24 @@ import { Check } from 'lucide-react';
 import { AuthFrame } from '@/components/auth/auth-frame';
 import { CopyButton } from '@/components/auth/copy-button';
 import { RecoveryCodesList } from '@/components/auth/recovery-codes-list';
-import { SetupButton } from '@/components/auth/setup-controls';
 import { FormError } from '@/components/forms/fields';
+import { ActionButton } from '../preparando/action-button';
+import type { ActionStatus } from '../preparando/messages';
 
 export function RecoveryScreen({
   codes,
-  pending,
+  status,
+  fresh = false,
   onContinue,
 }: {
   codes: string[];
-  pending: boolean;
+  // Envio do "Guardei". Em erro, os códigos continuam na tela para a pessoa tentar de novo.
+  status?: ActionStatus;
+  // Códigos gerados de novo no preparo: os anteriores já não valem.
+  fresh?: boolean;
   onContinue: () => void;
 }) {
+  const pending = status === 'pending';
   const title = useRef<HTMLHeadingElement>(null);
   const saved = useRef<HTMLInputElement>(null);
   const [missing, setMissing] = useState(false);
@@ -32,14 +38,14 @@ export function RecoveryScreen({
         <div>
           <p className="flex items-center gap-1.5 text-meta font-medium text-income">
             <Check className="size-4 shrink-0" aria-hidden="true" />
-            Verificação ativada
+            {fresh ? 'Códigos novos gerados' : 'Verificação ativada'}
           </p>
           <h2
             ref={title}
             tabIndex={-1}
             className="mt-1 text-[1.1875rem] leading-tight font-semibold tracking-[-0.01em] outline-none"
           >
-            Guarde os seus códigos de recuperação
+            {fresh ? 'Guarde os seus novos códigos de recuperação' : 'Guarde os seus códigos de recuperação'}
           </h2>
           <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
             Se você perder ou trocar de celular, um destes códigos entra no lugar do aplicativo autenticador.
@@ -47,8 +53,8 @@ export function RecoveryScreen({
           </p>
         </div>
         <p className="rounded-md border bg-background px-3 py-2.5 text-meta leading-relaxed">
-          Eles aparecem só agora. Guarde em um lugar seguro, como num gerenciador de senhas ou anotados em
-          papel.
+          {fresh ? 'Eles aparecem só agora, e os anteriores não valem mais.' : 'Eles aparecem só agora.'}{' '}
+          Guarde em um lugar seguro, como num gerenciador de senhas ou anotados em papel.
         </p>
         <div className="space-y-2.5">
           <RecoveryCodesList codes={codes} />
@@ -60,8 +66,8 @@ export function RecoveryScreen({
           />
         </div>
         <p className="text-meta leading-relaxed text-muted-foreground">
-          Se você fechar esta tela antes de guardar, ainda poderá gerar códigos novos depois em Ajustes,
-          usando o aplicativo autenticador.
+          Se você fechar esta tela antes de guardar, ao entrar de novo você poderá gerar códigos novos. Os de
+          agora deixarão de valer.
         </p>
         <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm">
           <input
@@ -81,8 +87,9 @@ export function RecoveryScreen({
             <FormError message="Marque que você guardou os códigos antes de continuar." />
           </div>
         )}
-        <SetupButton
-          pending={pending}
+        <ActionButton
+          action="guardei"
+          status={status}
           busyLabel="Verificando…"
           onClick={() => {
             if (!saved.current?.checked) {
@@ -94,7 +101,7 @@ export function RecoveryScreen({
           }}
         >
           Continuar
-        </SetupButton>
+        </ActionButton>
       </div>
     </AuthFrame>
   );

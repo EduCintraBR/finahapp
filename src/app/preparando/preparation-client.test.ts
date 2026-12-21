@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { pollDelay, requestPreparation } from './preparation-client';
+import { isLimited, pollDelay, requestPreparation } from './preparation-client';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -20,21 +20,24 @@ describe('Consulta e troca por sessão', () => {
     },
   );
 
-  it.each(['entrar', 'tentar'] as const)('envia só a ação %s no POST', async (acao) => {
-    const fetch = vi.fn().mockResolvedValue(Response.json({ situacao: 'preparando' }));
-    vi.stubGlobal('fetch', fetch);
-    await requestPreparation(acao);
-    expect(fetch).toHaveBeenCalledWith(
-      '/api/preparo',
-      expect.objectContaining({
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ acao }),
-        cache: 'no-store',
-        mode: 'same-origin',
-      }),
-    );
-  });
+  it.each(['entrar', 'tentar', 'guardei', 'novos-codigos'] as const)(
+    'envia só a ação %s no POST',
+    async (acao) => {
+      const fetch = vi.fn().mockResolvedValue(Response.json({ situacao: 'preparando' }));
+      vi.stubGlobal('fetch', fetch);
+      await requestPreparation(acao);
+      expect(fetch).toHaveBeenCalledWith(
+        '/api/preparo',
+        expect.objectContaining({
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ acao }),
+          cache: 'no-store',
+          mode: 'same-origin',
+        }),
+      );
+    },
+  );
 
   it('trata 401 sem tentar ler o corpo', async () => {
     const response = new Response(null, { status: 401 });
@@ -76,4 +79,62 @@ describe('Consulta e troca por sessão', () => {
     for (const situacao of ['falhou', 'limite-do-dia'] as const) expect(pollDelay({ situacao })).toBe(15000);
     expect(pollDelay({ situacao: 'aguarde', minutos: 1 })).toBe(15000);
   });
+});
+
+describe('Códigos pendentes', () => {
+  const codigos = Array.from({ length: 10 }, (_, i) => `abcd-efg${i}`);
+
+  it('aceita o estado sem códigos e com os dez códigos novos', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(Response.json({ situacao: 'codigos-pendentes' }))
+        .mockResolvedValueOnce(Response.json({ situacao: 'codigos-pendentes', codigos })),
+    );
+    expect(await requestPreparation()).toEqual({ situacao: 'codigos-pendentes' });
+    expect(await requestPreparation('novos-codigos')).toEqual({ situacao: 'codigos-pendentes', codigos });
+  });
+
+  it.each([
+    [codigos.slice(1)],
+    [[...codigos, 'extra-0000']],
+    [[...codigos.slice(1), 7]],
+    [[...codigos.slice(1), '']],
+    ['abcd'],
+  ])('recusa códigos fora do formato (%#)', async (value) => {
+    vi.stubGlobal('fetch', async () => Response.json({ situacao: 'codigos-pendentes', codigos: value }));
+    expect(await requestPreparation('novos-codigos')).toBe('unknown');
+  });
+});
+
+describe('Limite de consultas (429)', () => {
+  function limited(retryAfter?: string) {
+    const headers = new Headers();
+    if (retryAfter !== undefined) headers.set('Retry-After', retryAfter);
+    return new Response(null, { status: 429, headers });
+  }
+
+  it.each([
+    ['7', 7],
+    ['1', 1],
+    [undefined, 15],
+    ['0', 15],
+    ['-3', 15],
+    ['2.5', 15],
+    ['Wed, 21 Oct 2026 07:28:00 GMT', 15],
+    ['600', 600],
+    ['601', 15],
+    ['99999', 15],
+  ] as const)(
+    'Retry-After %s espera %i s, sem ler o corpo nem tratar como saída',
+    async (header, seconds) => {
+      const response = limited(header);
+      const json = vi.spyOn(response, 'json');
+      vi.stubGlobal('fetch', async () => response);
+      expect(await requestPreparation('tentar')).toEqual({ limitado: seconds });
+      expect(isLimited(await requestPreparation())).toBe(true);
+      expect(json).not.toHaveBeenCalled();
+    },
+  );
 });

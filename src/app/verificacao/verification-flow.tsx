@@ -1,8 +1,9 @@
 'use client';
 
-import { startTransition, useActionState, useEffect, useState } from 'react';
+import { startTransition, useActionState, useEffect, useRef, useState } from 'react';
 import { AuthFrame } from '@/components/auth/auth-frame';
-import { requestPreparation } from '../preparando/preparation-client';
+import type { ActionStatus } from '../preparando/messages';
+import { isLimited, requestPreparation } from '../preparando/preparation-client';
 import { confirmVerificationAction, type VerificationState } from './actions';
 import type { loadVerification } from './data';
 import { RecoveryScreen } from './recovery-screen';
@@ -32,12 +33,25 @@ async function confirm(_previous: Result, code: string): Promise<Result> {
 export function VerificationFlow({
   data,
   retomada,
+  clearTicket,
 }: {
   data: Awaited<ReturnType<typeof loadVerification>>;
   retomada?: 'mesma' | 'nova';
+  // Apaga o tíquete vencido ao abrir. O aviso já desenhado fica na tela e nada é redirecionado.
+  clearTicket?: () => Promise<void>;
 }) {
   const [result, submit, pending] = useActionState(confirm, null);
-  const [leaving, setLeaving] = useState(false);
+  const [status, setStatus] = useState<ActionStatus>();
+  const cleared = useRef(false);
+  const expiredOnLoad = data?.situacao === 'cadastro-vencido' || data?.situacao === 'etapa-expirada';
+
+  useEffect(() => {
+    if (!expiredOnLoad || !clearTicket || cleared.current) return;
+    cleared.current = true;
+    clearTicket().catch(() => {
+      // Sem detalhes: a próxima abertura ainda mostra o mesmo aviso.
+    });
+  }, [expiredOnLoad, clearTicket]);
 
   useEffect(() => {
     if (
@@ -50,17 +64,30 @@ export function VerificationFlow({
       window.location.replace('/preparando');
   }, [data, pending, result]);
 
+  // O servidor só cria a Família depois de gravar o "Guardei".
+  // Se o pedido não chegar, os códigos ficam na tela: no preparo, eles teriam de ser trocados.
   async function proceed() {
-    if (leaving) return;
-    setLeaving(true);
-    const answer = await requestPreparation('entrar');
+    if (status === 'pending' || typeof status === 'object') return;
+    setStatus('pending');
+    const saved = await requestPreparation('guardei');
+    if (saved === 'unauthorized') return window.location.replace('/login');
+    if (isLimited(saved)) {
+      // O botão volta só quando acaba a espera pedida pelo servidor.
+      const limited = { limitado: saved.limitado };
+      setStatus(limited);
+      window.setTimeout(() => setStatus((s) => (s === limited ? 'released' : s)), saved.limitado * 1000);
+      return;
+    }
+    if (typeof saved !== 'object') return setStatus('failed');
+    const answer = saved.situacao === 'pronta' ? await requestPreparation('entrar') : saved;
     if (answer === 'unauthorized') window.location.replace('/login');
-    else if (typeof answer === 'object' && answer.situacao === 'pronta') window.location.replace('/');
+    else if (typeof answer === 'object' && 'situacao' in answer && answer.situacao === 'pronta')
+      window.location.replace('/');
     else window.location.replace('/preparando');
   }
 
   if (result?.situacao === 'ok') {
-    return <RecoveryScreen codes={result.recoveryCodes} pending={leaving} onContinue={proceed} />;
+    return <RecoveryScreen codes={result.recoveryCodes} status={status} onContinue={proceed} />;
   }
   if (result?.situacao === 'cadastro-vencido' || result?.situacao === 'etapa-expirada')
     return <VerificationScreen reason={result.situacao} />;

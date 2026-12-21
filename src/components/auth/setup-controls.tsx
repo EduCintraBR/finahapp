@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import { signOutAction } from '@/app/sair/actions';
 import { Button } from '@/components/ui/button';
 
@@ -33,23 +33,33 @@ export function SetupLink({ href, children }: { href: '/convite'; children: Reac
 export function SetupButton({
   pending,
   disabled,
+  waiting,
+  describedBy,
   busyLabel,
   children,
   onClick,
+  ref,
 }: {
   pending: boolean;
   disabled?: boolean;
+  // Espera de um limite: o botão fica parado sem perder o foco (aria-disabled em vez de disabled).
+  waiting?: boolean;
+  describedBy?: string;
   busyLabel: string;
   children: ReactNode;
   onClick?: () => void;
+  ref?: Ref<HTMLButtonElement>;
 }) {
   return (
     <Button
+      ref={ref}
       type={onClick ? 'button' : 'submit'}
       className="h-auto min-h-11 w-full py-2 whitespace-normal"
       disabled={pending || disabled}
       aria-busy={pending}
-      onClick={onClick}
+      aria-disabled={waiting || undefined}
+      aria-describedby={describedBy}
+      onClick={waiting ? undefined : onClick}
     >
       {pending ? busyLabel : children}
     </Button>
