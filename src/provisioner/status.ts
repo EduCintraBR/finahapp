@@ -5,6 +5,8 @@ import { errorCode } from '../server/error-code';
 /**
  * Apaga o estado da versão anterior ao subir: o volume sobrevive ao contêiner e o healthcheck só olha a idade do
  * arquivo. Só este caminho; `rm` remove um link simbólico sem seguir o destino. Arquivo ou pasta ausente não é erro.
+ * Outra falha (ex.: permissão) lança de propósito: com o arquivo velho no lugar, o healthcheck veria um provisioner
+ * quebrado como saudável. O processo sai, reinicia em loop e o deploy reprova e volta.
  */
 export async function clearStatus(file: string) {
   await rm(file, { force: true });

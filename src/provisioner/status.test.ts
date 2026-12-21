@@ -70,6 +70,9 @@ it('apaga o estado velho ao subir: nada de "ok" até o 1º estado desta versão,
     await clearStatus(file);
     expect(await readdir(dir)).toEqual([]);
     expect(await readFile(outro, 'utf8')).toBe('intacto');
+
+    // Falha que não é "ausente" (aqui, caminho sob um arquivo) lança: falha alto, nunca segue com o arquivo velho.
+    await expect(clearStatus(join(outro, 'provisioner-status.json'))).rejects.toThrow();
   } finally {
     await rm(root, { recursive: true, force: true });
   }

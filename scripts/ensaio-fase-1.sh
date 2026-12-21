@@ -604,11 +604,12 @@ esperar_ops() { # <etapa ou rótulo> [exigir_provisioner=0|1]
   diagnostico_ops "$1" "$bad" "$r" "$need_prov"
   fail "etapa $1: containers, worker, geração diária ou provisioner não ficaram ok"
 }
-# Na falha do esperar_ops: o que faltou, estado dos containers e o fim dos logs (só dado fictício). Linha com
-# e-mail, URL de banco, hash, segredo do ensaio ou PASSWORD/SECRET/TOKEN é descartada antes de imprimir.
+# Na falha do esperar_ops: o que faltou, estado dos containers e o fim dos logs. No servidor o banco pode ter
+# dado real, então vale o mesmo filtro em todo lugar: linha com e-mail, URL de banco, hash, segredo do ensaio ou
+# PASSWORD/SECRET/TOKEN é descartada antes de imprimir.
 # Nunca imprime env do container, compose config, ops.hdr nem o JSON inteiro do /api/health/ops.
-# Sem `::add-mask::`: a CI roda o ensaio com sudo (o ambiente do GitHub não chega aqui) e a própria linha de
-# máscara gravaria o segredo na saída. Descartar a linha inteira cobre os dois casos.
+# Sem `::add-mask::`: a linha de máscara levaria o próprio segredo para a saída gravada do ensaio, e o filtro por
+# valor dos 5 segredos já descarta qualquer linha que os contenha.
 diagnostico_ops() { # <etapa> <containers ruins> <resposta do /api/health/ops> <exigir_provisioner>
   local falta=()
   [ -z "$2" ] || falta+=(containers)

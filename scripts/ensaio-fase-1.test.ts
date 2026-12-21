@@ -204,6 +204,11 @@ if (cmd === 'ps') {
     else if (args.includes('-q')) out('cid-' + args.at(-1));
     else out('app running healthy\\ndb running healthy\\nworker running healthy' + (codigo === 'f1' ? '\\nprovisioner running healthy' : ''));
   } else if (sub === 'logs') {
+    // Para provar o filtro do diagnóstico: uma linha benigna e uma por segredo ou dado sensível.
+    if (cfg.logsComSegredo) out(['[provision] linha benigna do log',
+      'senha=' + env.POSTGRES_PASSWORD, 'app=' + env.FINAH_APP_DB_PASSWORD, 'prov=' + env.FINAH_PROVISIONER_DB_PASSWORD,
+      'auth=' + env.AUTH_SECRET, 'ops=' + env.OPS_HEALTH_TOKEN,
+      'conta ensaio-f1-1@finah.invalid', 'url postgres://finah_app:senha-ficticia@db:5432/finah', 'hash $argon2id$v=19$abc'].join('\\n'));
     out(st.logs.join('\\n'));
   } else if (sub === 'down') {
     fs.appendFileSync(path.join(dir, 'calls.log'), 'DOWN\\n');
@@ -884,7 +889,7 @@ describe('isolamento do Compose renderizado', () => {
 });
 
 it('na falha do esperar_ops mostra o que faltou, os containers e o fim dos logs, sem segredo', () => {
-  const r = run({ cfg: { opsProvBad: true } });
+  const r = run({ cfg: { opsProvBad: true, logsComSegredo: true } });
   expect(r.code).toBe(1);
   expect(r.out).toContain('diagnóstico (f1): faltou=provisioner');
   expect(r.out).toContain('diagnóstico: containers (serviço estado saúde)');
@@ -893,6 +898,19 @@ it('na falha do esperar_ops mostra o que faltou, os containers e o fim dos logs,
   const segredos = JSON.parse(readFileSync(join(BIN, 'segredos.json'), 'utf8')) as string[];
   expect(segredos).toHaveLength(5);
   for (const s of segredos) expect(r.out).not.toContain(s);
+  // O stub pôs no log uma linha benigna e uma por segredo ou dado sensível: só a benigna pode passar.
+  expect(r.out).toContain('[provision] linha benigna do log');
+  for (const proibido of [
+    'senha=',
+    'app=',
+    'prov=',
+    'auth=',
+    'ops=',
+    '@finah.invalid',
+    'postgres://',
+    '$argon2',
+  ])
+    expect(r.out).not.toContain(proibido);
 });
 
 describe('passo 4g: exige serviço provisioner fechado e código de criação ligado', () => {
