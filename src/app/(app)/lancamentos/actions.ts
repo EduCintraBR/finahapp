@@ -5,16 +5,14 @@ import { redirect } from 'next/navigation';
 import { monthStart, today, toMonthParam, type ISODate } from '@/domain/dates';
 import { type ActionResult, fail } from '@/lib/action-result';
 import { runAction } from '@/server/context';
+import { internalReturnPath } from '@/server/internal-path';
 import { confirmPayment, createEntry, removeEntry, revertPayment, updateEntry } from '@/server/entries';
 import { confirmPaymentInput, entryInput, versionInput } from '@/server/schemas';
 import { firstIssue } from '@/server/zod-issues';
 import { getServiceCtx } from '@/server/session';
 
 /** Só caminhos internos. */
-const back = (fd: FormData, fallback = '/lancamentos') => {
-  const v = fd.get('returnTo');
-  return typeof v === 'string' && v.startsWith('/') && !v.startsWith('//') ? v : fallback;
-};
+const back = (fd: FormData, fallback = '/lancamentos') => internalReturnPath(fd.get('returnTo')) ?? fallback;
 
 /** Lista de lançamentos do mês da data (sem ?mes= quando é o mês atual). */
 function entriesOfMonth(date: ISODate): string {
