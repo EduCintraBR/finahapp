@@ -793,6 +793,11 @@ export type CasoAcao = {
   preparo?: (mundo: Mundo) => Promise<void>;
   /** destino do redirecionamento quando dá certo; ausente = a ação devolve `ok: true` */
   destino?: RegExp;
+  /**
+   * A ação não devolve `ActionResult`: quando dá certo, devolve `null` ou nada → motivo. Erro devolve objeto e
+   * reprova. Não anda junto com `destino`.
+   */
+  sucessoSemValor?: string;
 } & Mudancas & { muda: readonly string[] };
 
 export const nomeDaAcao = ({ acao, nome }: CasoAcao) => (nome ? `${acao} (${nome})` : acao);
@@ -906,7 +911,7 @@ export async function controleDaAcao(mundo: Mundo, caso: CasoAcao): Promise<stri
     const resposta = await chamar(mundo, caso, caso.formulario(A));
     return [
       ...falhasDeSempre(B, resposta),
-      ...falhasDoSucesso(resposta, caso.destino),
+      ...falhasDoSucesso(resposta, caso.destino, caso.sucessoSemValor),
       ...camposNaoDeclarados(caso, A, resposta),
     ];
   });
@@ -936,7 +941,10 @@ async function falhasDoDestino(
       ...(await comparandoBancos(mundo, caso, async () => {
         const resposta = await chamar(mundo, caso, formulario);
         respostas.push(resposta);
-        return [...falhasDeSempre(B, resposta, [idDeB]), ...falhasDoSucesso(resposta, caso.destino)];
+        return [
+          ...falhasDeSempre(B, resposta, [idDeB]),
+          ...falhasDoSucesso(resposta, caso.destino, caso.sucessoSemValor),
+        ];
       })),
     );
   }
@@ -945,10 +953,17 @@ async function falhasDoDestino(
   return falhas;
 }
 
-export function falhasDoSucesso({ desfecho }: Resposta, destino?: RegExp): string[] {
+export function falhasDoSucesso(
+  { desfecho }: Resposta,
+  destino?: RegExp,
+  sucessoSemValor?: string,
+): string[] {
+  if (destino && sucessoSemValor) return ['caso declara destino e sucessoSemValor'];
   const deuCerto = destino
     ? desfecho.tipo === 'redirecionou' && destino.test(desfecho.destino)
-    : desfecho.tipo === 'respondeu' && (desfecho.valor as ActionResult<unknown> | undefined)?.ok === true;
+    : sucessoSemValor
+      ? desfecho.tipo === 'respondeu' && (desfecho.valor === null || desfecho.valor === undefined)
+      : desfecho.tipo === 'respondeu' && (desfecho.valor as ActionResult<unknown> | undefined)?.ok === true;
   return deuCerto ? [] : [`não deu certo: ${JSON.stringify(desfecho)}`];
 }
 
