@@ -313,9 +313,11 @@ export async function createSuggestedStockPeople(ctx: ServiceCtx) {
   return ctx.db.transaction(async (tx) => {
     const [any] = await tx.select({ id: stockPeople.id }).from(stockPeople).limit(1);
     if (any) throw new UserError('A lista de pessoas já tem nomes.');
-    // EDU-107: só quem está na Família (quem saiu não vira sugestão); sem `ctx.people`, todos de `users`
-    const members = ctx.people
-      ? (await ctx.people(tx)).active
+    // EDU-107: só quem está na Família (quem saiu não vira sugestão; quem espera confirmação do 2FA vira);
+    // sem `ctx.people`, todos de `users`
+    const people = ctx.people ? await ctx.people(tx) : undefined;
+    const members = people
+      ? [...people.active, ...(people.others ?? [])]
       : await tx.select({ name: users.name }).from(users).orderBy(users.createdAt);
     const names = members.map((u) => u.name.trim().split(/\s+/)[0]).filter((n): n is string => Boolean(n));
     const seen = new Set<string>();

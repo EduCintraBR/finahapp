@@ -391,4 +391,11 @@ describe('Casa: "Usar os sugeridos"', () => {
     expect(names).toContain('Eduardo');
     expect(names).not.toContain('Viviane');
   });
+
+  it('quem espera confirmação (sem 2FA) vira sugestão: ainda é da Família', async () => {
+    await central.update(accounts).set({ totpEnabledAt: null }).where(eq(accounts.id, viviane));
+    await createSuggestedStockPeople(ctx);
+    const names = (await q<{ name: string }>(`select name from stock_people`)).map((r) => r.name);
+    expect(names.sort()).toEqual(['Eduardo', 'Viviane']);
+  });
 });
