@@ -23,7 +23,7 @@ let sessionCtx: () => Promise<ServiceCtx>;
 vi.mock('@/server/session', () => ({ getServiceCtx: () => sessionCtx() }));
 
 const MIGRATIONS_DIR = join(process.cwd(), 'drizzle');
-const TOUR_MIGRATION = 'provisorio_tour_visto_em.sql';
+const TOUR_MIGRATION = '0014_tour_visto_em.sql';
 
 async function applyFiles(pg: PGlite, files: string[]) {
   for (const f of files) {
