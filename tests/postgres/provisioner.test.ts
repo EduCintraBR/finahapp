@@ -184,6 +184,15 @@ describe('provisioner, limpeza e corridas em Postgres real (EDU-105)', () => {
     return { id: acc!.id, sessionVersion: acc!.session_version, email, name, secret, inviteId };
   }
 
+  /** Espera até 5 s por uma condição vista de outra conexão. */
+  async function waitUntil(check: () => Promise<boolean>, what: string) {
+    for (let i = 0; i < 100; i++) {
+      if (await check()) return;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error(`tempo esgotado: ${what}`);
+  }
+
   async function trackProvisioningDbs() {
     const rows = await central<{ db_name: string }[]>`SELECT db_name FROM households`;
     for (const r of rows) createdFamilyDbs.add(r.db_name);
@@ -469,6 +478,169 @@ describe('provisioner, limpeza e corridas em Postgres real (EDU-105)', () => {
     expect(reported).toBeGreaterThanOrEqual(1);
   });
 
+  it('C7 e C17 (B4) · queda real depois da migração e depois da semente, retomada na 2ª e 3ª tentativa sem duplicar', async () => {
+    const acc = await seedSignup({ mfa: true, name: 'Caio Fictício', email: 'caio.ficticio@example.com' });
+    expect(await claimSignup(provSql)).toBe('created');
+    await trackProvisioningDbs();
+    const [h] = await central<{ id: string; db_name: string }[]>`SELECT id, db_name FROM households`;
+
+    const logs: string[] = [];
+    const created: boolean[] = [];
+    const runWith = (provision: Parameters<typeof runAttempt>[1]['provision']) =>
+      runAttempt(provSql, {
+        url: provUrl(),
+        centralDb: CENTRAL,
+        report: async () => {},
+        log: (l) => logs.push(l),
+        provision,
+      });
+    const houseState = async () => {
+      const [row] = await central<
+        { status: string; attempts: number; failed: boolean; schema_version: string | null }[]
+      >`
+        SELECT status, provision_attempts AS attempts, provision_failed_at IS NOT NULL AS failed, schema_version
+          FROM households WHERE id = ${h!.id}`;
+      return row!;
+    };
+    const familyRows = async () => {
+      const hh = postgres(urlFor(h!.db_name), { max: 1, onnotice: () => {} });
+      try {
+        const [row] = await hh<{ users: number; banks: number; cats: number; audits: number }[]>`
+          SELECT (SELECT count(*)::int FROM users) AS users,
+                 (SELECT count(*)::int FROM bank_accounts) AS banks,
+                 (SELECT count(*)::int FROM categories) AS cats,
+                 (SELECT count(*)::int FROM audit_log) AS audits`;
+        const ids = (await hh<{ id: string }[]>`SELECT id FROM users`).map((r) => r.id);
+        return { ...row!, ids };
+      } finally {
+        await hh.end();
+      }
+    };
+
+    // 1ª: criação, migração, privilégios e conferência reais; cai antes da semente.
+    expect(
+      await runWith(async (url, options) => {
+        created.push((await provisionHouseholdDatabase(url, { ...options, seedTitular: false })).created);
+        throw new ProvisionHouseholdError('household-seed', '-', '57P01', 'queda simulada');
+      }),
+    ).toBe(true);
+    expect(await houseState()).toEqual({
+      status: 'provisioning',
+      attempts: 1,
+      failed: false,
+      schema_version: null,
+    });
+    expect(await familyRows()).toEqual({ users: 0, banks: 0, cats: CATEGORY_COUNT, audits: 0, ids: [] });
+
+    // 2ª, retomando da 1ª: semente real gravada; cai depois da semente e antes da ativação.
+    await central`UPDATE households SET provision_last_try_at = now() - interval '31 seconds' WHERE id = ${h!.id}`;
+    expect(
+      await runWith(async (url, options) => {
+        created.push((await provisionHouseholdDatabase(url, options)).created);
+        throw new Error('queda simulada antes da ativação');
+      }),
+    ).toBe(true);
+    expect(await houseState()).toEqual({
+      status: 'provisioning',
+      attempts: 2,
+      failed: false,
+      schema_version: null,
+    });
+    const seeded = await familyRows();
+    expect(seeded).toEqual({ users: 1, banks: 1, cats: CATEGORY_COUNT, audits: 2, ids: [acc.id] });
+
+    // 3ª, retomando da 2ª: caminho real completo ativa a Família sem duplicar nada.
+    await central`UPDATE households SET provision_last_try_at = now() - interval '2 minutes 1 second' WHERE id = ${h!.id}`;
+    expect(
+      await runWith(async (url, options) => {
+        const result = await provisionHouseholdDatabase(url, options);
+        created.push(result.created);
+        return result;
+      }),
+    ).toBe(true);
+    const finalState = await houseState();
+    expect(finalState).toMatchObject({ status: 'active', attempts: 3, failed: false });
+    expect(finalState.schema_version).toEqual(expect.any(String));
+    expect(await familyRows()).toEqual(seeded);
+    expect(created).toEqual([true, false, false]);
+    expect(logs).toEqual([
+      `[provision] household=${h!.id} passo=household-seed code=57P01`,
+      `[provision] household=${h!.id} passo=active code=UNKNOWN`,
+    ]);
+  }, 120_000);
+
+  it('C8 (B4) · mudança concorrente depois da semente: o UPDATE final não reativa Família que saiu de provisioning', async () => {
+    await seedSignup({ mfa: true });
+    expect(await claimSignup(provSql)).toBe('created');
+    await trackProvisioningDbs();
+    const [h] = await central<{ id: string }[]>`SELECT id FROM households`;
+
+    const holder = postgres(urlFor(CENTRAL), { max: 1, onnotice: () => {} });
+    let release!: () => void;
+    let ready!: () => void;
+    const readyPromise = new Promise<void>((r) => {
+      ready = r;
+    });
+    let holdDone: Promise<unknown> = Promise.resolve();
+    holds.push(async () => {
+      release?.();
+      await holdDone.catch(() => {});
+      await holder.end({ timeout: 2 }).catch(() => {});
+    });
+
+    const logs: string[] = [];
+    const run = runAttempt(provSql, {
+      url: provUrl(),
+      centralDb: CENTRAL,
+      report: async () => {},
+      log: (l) => logs.push(l),
+      provision: async (url, options) => {
+        const result = await provisionHouseholdDatabase(url, options);
+        // Com a semente gravada, outra conexão bloqueia a Família e segura a linha até ser liberada.
+        holdDone = holder.begin(async (tx) => {
+          await tx`UPDATE households SET status = 'blocked' WHERE id = ${h!.id}`;
+          ready();
+          await new Promise<void>((r) => {
+            release = r;
+          });
+        });
+        await readyPromise;
+        return result;
+      },
+    });
+
+    // O UPDATE final do provisioner fica esperando a linha; só então a outra conexão confirma.
+    await waitUntil(async () => {
+      const [row] = await central<{ n: number }[]>`
+        SELECT count(*)::int AS n FROM pg_stat_activity
+         WHERE datname = ${CENTRAL} AND usename = ${ROLES.provisioner} AND wait_event_type = 'Lock'`;
+      return row!.n > 0;
+    }, 'UPDATE final esperando a linha da Família');
+    release();
+    await holdDone;
+    expect(await run).toBe(true);
+
+    const [row] = await central<{ status: string; schema_version: string | null }[]>`
+      SELECT status, schema_version FROM households WHERE id = ${h!.id}`;
+    expect(row).toEqual({ status: 'blocked', schema_version: null });
+    expect(logs).toEqual([`[provision] household=${h!.id} passo=active code=UNKNOWN`]);
+
+    // Nem a passada seguinte pega a Família de volta.
+    expect(
+      await runAttempt(provSql, {
+        url: provUrl(),
+        centralDb: CENTRAL,
+        report: async () => {},
+        log: () => {},
+        provision: async () => {
+          throw new Error('não deveria tentar de novo');
+        },
+      }),
+    ).toBe(false);
+    const [after] = await central<{ status: string }[]>`SELECT status FROM households WHERE id = ${h!.id}`;
+    expect(after!.status).toBe('blocked');
+  }, 60_000);
+
   it('C9 e C10 · limpeza das 72 h apaga só a candidata certa, marca convite na mesma transação e registra só o inviteId', async () => {
     const target = await seedSignup({ mfa: false, usedAgoHours: 73 });
     const inTime = await seedSignup({ mfa: false, usedAgoHours: 24 });
@@ -611,6 +783,108 @@ describe('provisioner, limpeza e corridas em Postgres real (EDU-105)', () => {
       SELECT totp_enabled_at FROM accounts WHERE id = ${acc3.id}`;
     expect(acc3After!.totp_enabled_at).toBeNull();
   });
+
+  it('C11 (B3) · limpeza no limite das 72 h relê depois da trava: vínculo gravado após a seleção preserva conta e vínculo', async () => {
+    // Portão só do teste: a leitura de `invites` espera a trava [105, 3] depois de a consulta tirar seu retrato.
+    // Assim o vínculo entra entre a seleção da conta e a trava da linha, a janela que só a releitura cobre.
+    await central.unsafe(`
+      CREATE OR REPLACE FUNCTION finah_test_gate_b3() RETURNS boolean LANGUAGE plpgsql VOLATILE AS $$
+      BEGIN
+        PERFORM pg_advisory_lock_shared(105, 3);
+        PERFORM pg_advisory_unlock_shared(105, 3);
+        RETURN true;
+      END $$`);
+    holds.push(async () => {
+      await central.unsafe('ALTER TABLE invites NO FORCE ROW LEVEL SECURITY');
+      await central.unsafe('ALTER TABLE invites DISABLE ROW LEVEL SECURITY');
+      await central.unsafe('DROP POLICY IF EXISTS finah_test_gate_b3 ON invites');
+      await central.unsafe('DROP FUNCTION IF EXISTS finah_test_gate_b3()');
+    });
+    await central.unsafe('GRANT EXECUTE ON FUNCTION finah_test_gate_b3() TO PUBLIC');
+    await central.unsafe(
+      'CREATE POLICY finah_test_gate_b3 ON invites USING (finah_test_gate_b3()) WITH CHECK (true)',
+    );
+    await central.unsafe('ALTER TABLE invites ENABLE ROW LEVEL SECURITY');
+    await central.unsafe('ALTER TABLE invites FORCE ROW LEVEL SECURITY');
+
+    const gateWaiting = async () => {
+      const [row] = await central<{ n: number }[]>`
+        SELECT count(*)::int AS n FROM pg_locks
+         WHERE locktype = 'advisory' AND NOT granted
+           AND classid::text = '105' AND objid::text = '3' AND objsubid = 2`;
+      return row!.n > 0;
+    };
+    /** Segunda conexão: segura o portão, grava o que `write` pedir e só confirma quando liberada. */
+    const holdGate = async (write: (tx: postgres.TransactionSql) => Promise<void>) => {
+      const holder = postgres(urlFor(CENTRAL), { max: 1, onnotice: () => {} });
+      let release!: () => void;
+      let ready!: () => void;
+      const readyPromise = new Promise<void>((r) => {
+        ready = r;
+      });
+      const done = holder.begin(async (tx) => {
+        await tx`SELECT pg_advisory_xact_lock(105, 3)`;
+        await write(tx);
+        ready();
+        await new Promise<void>((r) => {
+          release = r;
+        });
+      });
+      holds.push(async () => {
+        release?.();
+        await done.catch(() => {});
+        await holder.end({ timeout: 2 }).catch(() => {});
+      });
+      await readyPromise;
+      return async () => {
+        release();
+        await done;
+      };
+    };
+
+    // 1) Controle: com o portão e sem vínculo, a limpeza chega a apagar. O portão não esconde a conta.
+    const control = await seedSignup({ mfa: false, usedAgoHours: 80 });
+    const releaseControl = await holdGate(async () => {});
+    const controlClean = cleanSignup(provSql);
+    await waitUntil(gateWaiting, 'limpeza parada no portão (controle)');
+    await releaseControl();
+    expect(await controlClean).toBe(true);
+    expect(await central`SELECT id FROM accounts WHERE id = ${control.id}`).toHaveLength(0);
+
+    // 2) Conta a 1,5 s do limite das 72 h, pelo relógio do banco: antes do limite, a limpeza não toca nela.
+    const acc = await seedSignup({ mfa: false });
+    await central`
+      UPDATE invites
+         SET used_at = clock_timestamp() - interval '72 hours' + interval '1500 milliseconds'
+       WHERE id = ${acc.inviteId}`;
+    expect(await cleanSignup(provSql)).toBe(false);
+    expect(await central`SELECT id FROM accounts WHERE id = ${acc.id}`).toHaveLength(1);
+    await waitUntil(async () => {
+      const [row] = await central<{ due: boolean }[]>`
+        SELECT used_at + interval '72 hours' <= clock_timestamp() AS due FROM invites WHERE id = ${acc.inviteId}`;
+      return row!.due;
+    }, 'limite das 72 h');
+
+    // 3) No limite, a segunda conexão grava o vínculo enquanto a limpeza já escolheu a conta com o retrato antigo.
+    const [house] = await central<
+      { id: string }[]
+    >`INSERT INTO households (status) VALUES ('active') RETURNING id`;
+    const releaseMember = await holdGate(async (tx) => {
+      await tx`INSERT INTO memberships (account_id, household_id, role) VALUES (${acc.id}, ${house!.id}, 'titular')`;
+    });
+    const raceClean = cleanSignup(provSql);
+    await waitUntil(gateWaiting, 'limpeza parada no portão (disputa)');
+    await releaseMember();
+    // Sem a releitura depois da trava, a conta seria apagada e o vínculo iria junto (ON DELETE CASCADE).
+    expect(await raceClean).toBe(false);
+    expect(await central`SELECT id FROM accounts WHERE id = ${acc.id}`).toHaveLength(1);
+    expect(await central`SELECT account_id FROM memberships WHERE account_id = ${acc.id}`).toHaveLength(1);
+    const [inv] = await central<{ signup_deleted_at: Date | null; used_by_account_id: string | null }[]>`
+      SELECT signup_deleted_at, used_by_account_id FROM invites WHERE id = ${acc.inviteId}`;
+    expect(inv).toEqual({ signup_deleted_at: null, used_by_account_id: acc.id });
+    const audits = await central<{ detail: unknown }[]>`SELECT detail FROM admin_audit ORDER BY id`;
+    expect(audits).toEqual([{ detail: { inviteId: control.inviteId } }]);
+  }, 30_000);
 
   it('C12 e C13 · 8 situações como finah_admin, contagem de vagas sem duplicar, Cadastro apagado devolve vaga e 11ª é recusada', async () => {
     const insertInv = async (sqlExtra: {
