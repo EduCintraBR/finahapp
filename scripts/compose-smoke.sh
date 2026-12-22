@@ -55,9 +55,14 @@ OPS_HEALTH_TOKEN="$(envget OPS_HEALTH_TOKEN)"
 # O app exige pelo menos 32 caracteres (token curto = 401 para todos).
 [ "${#OPS_HEALTH_TOKEN}" -ge 32 ] || { echo "✗ defina OPS_HEALTH_TOKEN com 32+ caracteres no .env de teste (ex.: openssl rand -hex 32)" >&2; exit 1; }
 BASE="http://127.0.0.1:$APP_PORT"
-JAR="$(mktemp)"
+# Arquivos temporários numa pasta só (0700), apagada no trap; INT, TERM e HUP saem por ele também (EDU-205).
+SMOKE_TMP="$(mktemp -d)"
+JAR="$SMOKE_TMP/jar"
 duas_limpar() { :; } # trocada por scripts/smoke/duas-familias.sh
-trap 'duas_limpar; rm -f "$JAR"; docker rmi -f finah-seed-smoke:local >/dev/null 2>&1 || true; [ "${KEEP:-0}" = 1 ] || docker compose down -v --remove-orphans >/dev/null 2>&1 || true' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+trap 'duas_limpar; rm -rf "$SMOKE_TMP"; docker rmi -f finah-seed-smoke:local >/dev/null 2>&1 || true; [ "${KEEP:-0}" = 1 ] || docker compose down -v --remove-orphans >/dev/null 2>&1 || true' EXIT
 
 step() { printf '\n▶ %s\n' "$*"; }
 fail() { printf '✗ %s\n' "$*" >&2; docker compose logs --tail=80 >&2 || true; exit 1; }
@@ -82,33 +87,34 @@ docker build --target build -q -t finah-seed-smoke:local . >/dev/null
 # Prova que o seed se recusa a rodar com NODE_ENV=production antes de conectar: sai com 1 e a mensagem é a da guarda
 # (qualquer outra falha, como imagem quebrada ou erro de conexão, não conta como recusa).
 seed_rc=0
-seed_err="$(docker run --rm --network "container:$(docker compose ps -q app)" \
-  -e NODE_ENV=production -e DATABASE_URL="$SEED_APP_URL" \
+# Credenciais só no ambiente do comando (`-e NOME`): fora da linha de comando, que outros processos leem (EDU-205).
+seed_err="$(DATABASE_URL="$SEED_APP_URL" docker run --rm --network "container:$(docker compose ps -q app)" \
+  -e NODE_ENV=production -e DATABASE_URL \
   finah-seed-smoke:local node dist/seed.mjs 2>&1 >/dev/null)" || seed_rc=$?
 # shellcheck source=scripts/seed-refusal.sh
 . "$(dirname "$0")/seed-refusal.sh"
 motivo="$(seed_refusal_check "$seed_rc" "$seed_err")" || fail "$motivo"
-docker run --rm --network "container:$(docker compose ps -q app)" \
+DATABASE_URL="$SEED_PROV_URL" CENTRAL_DATABASE_URL="$SEED_PROV_CENTRAL_URL" \
+  docker run --rm --network "container:$(docker compose ps -q app)" \
   -e NODE_ENV=development \
-  -e DATABASE_URL="$SEED_PROV_URL" \
-  -e CENTRAL_DATABASE_URL="$SEED_PROV_CENTRAL_URL" \
+  -e DATABASE_URL \
+  -e CENTRAL_DATABASE_URL \
   finah-seed-smoke:local node dist/seed.mjs household
-docker run --rm --network "container:$(docker compose ps -q app)" \
+DATABASE_URL="$SEED_APP_URL" CENTRAL_DATABASE_URL="$SEED_APP_CENTRAL_URL" \
+  SEED_USER1_NAME="$SEED_USER1_NAME" SEED_USER1_EMAIL="$SEED_USER1_EMAIL" SEED_USER1_PASSWORD="$SEED_USER1_PASSWORD" \
+  SEED_USER1_COLOR="$(envget SEED_USER1_COLOR)" \
+  SEED_USER2_NAME="$SEED_USER2_NAME" SEED_USER2_EMAIL="$SEED_USER2_EMAIL" SEED_USER2_PASSWORD="$SEED_USER2_PASSWORD" \
+  SEED_USER2_COLOR="$(envget SEED_USER2_COLOR)" \
+  SEED_ACCOUNT_NAME="$(envget SEED_ACCOUNT_NAME)" SEED_OPENING_BALANCE="$(envget SEED_OPENING_BALANCE)" \
+  SEED_OPENING_BALANCE_DATE="$(envget SEED_OPENING_BALANCE_DATE)" \
+  docker run --rm --network "container:$(docker compose ps -q app)" \
   -e NODE_ENV=development \
-  -e DATABASE_URL="$SEED_APP_URL" \
-  -e CENTRAL_DATABASE_URL="$SEED_APP_CENTRAL_URL" \
+  -e DATABASE_URL \
+  -e CENTRAL_DATABASE_URL \
   -e SEED_SKIP_HOUSEHOLD=1 \
-  -e SEED_USER1_NAME="$SEED_USER1_NAME" \
-  -e SEED_USER1_EMAIL="$SEED_USER1_EMAIL" \
-  -e SEED_USER1_PASSWORD="$SEED_USER1_PASSWORD" \
-  -e SEED_USER1_COLOR="$(envget SEED_USER1_COLOR)" \
-  -e SEED_USER2_NAME="$SEED_USER2_NAME" \
-  -e SEED_USER2_EMAIL="$SEED_USER2_EMAIL" \
-  -e SEED_USER2_PASSWORD="$SEED_USER2_PASSWORD" \
-  -e SEED_USER2_COLOR="$(envget SEED_USER2_COLOR)" \
-  -e SEED_ACCOUNT_NAME="$(envget SEED_ACCOUNT_NAME)" \
-  -e SEED_OPENING_BALANCE="$(envget SEED_OPENING_BALANCE)" \
-  -e SEED_OPENING_BALANCE_DATE="$(envget SEED_OPENING_BALANCE_DATE)" \
+  -e SEED_USER1_NAME -e SEED_USER1_EMAIL -e SEED_USER1_PASSWORD -e SEED_USER1_COLOR \
+  -e SEED_USER2_NAME -e SEED_USER2_EMAIL -e SEED_USER2_PASSWORD -e SEED_USER2_COLOR \
+  -e SEED_ACCOUNT_NAME -e SEED_OPENING_BALANCE -e SEED_OPENING_BALANCE_DATE \
   finah-seed-smoke:local node dist/seed.mjs
 echo "✓ seed ausente da imagem de produção, recusado em NODE_ENV=production e aplicado em dev com papéis mínimos (Família + central)"
 
@@ -124,16 +130,19 @@ docker compose exec -T backup psql -v ON_ERROR_STOP=1 -qc \
 
 login() { # login <email> <senha> <nome esperado>
   rm -f "$JAR"
-  local csrf
+  local csrf pw="$SMOKE_TMP/senha"
+  # Senha lida de arquivo da pasta temporária (0700), fora da linha de comando do curl (EDU-205).
+  (umask 077; printf '%s' "$2" >"$pw")
   csrf="$(curl -fsS -c "$JAR" -b "$JAR" "$BASE/api/auth/csrf" | sed -E 's/.*"csrfToken":"([^"]+)".*/\1/')"
   # sem o código, a senha certa não cria sessão
   curl -fsS -o /dev/null -c "$JAR" -b "$JAR" -X POST "$BASE/api/auth/callback/credentials" \
-    --data-urlencode "csrfToken=$csrf" --data-urlencode "email=$1" --data-urlencode "password=$2" \
+    --data-urlencode "csrfToken=$csrf" --data-urlencode "email=$1" --data-urlencode "password@$pw" \
     --data-urlencode "callbackUrl=$BASE/"
   curl -fsS -b "$JAR" "$BASE/api/auth/session" | grep -q "\"name\"" && fail "login de $1 sem código não deveria valer"
   curl -fsS -o /dev/null -c "$JAR" -b "$JAR" -X POST "$BASE/api/auth/callback/credentials" \
-    --data-urlencode "csrfToken=$csrf" --data-urlencode "email=$1" --data-urlencode "password=$2" \
+    --data-urlencode "csrfToken=$csrf" --data-urlencode "email=$1" --data-urlencode "password@$pw" \
     --data-urlencode "code=$SMOKE_CODE" --data-urlencode "callbackUrl=$BASE/"
+  rm -f "$pw"
   curl -fsS -b "$JAR" "$BASE/api/auth/session" | grep -q "\"name\":\"$3\"" || fail "login de $1 falhou"
   [ "$(curl -s -o /dev/null -w '%{http_code}' -b "$JAR" "$BASE/")" = 200 ] || fail "home não abriu para $1"
   echo "✓ login de $3"
@@ -253,13 +262,13 @@ echo "✓ backfill fora do up, sem POSTGRES_PASSWORD/AUTH_SECRET, recusado por b
 # ops_health <token|-> → imprime "<código HTTP> <corpo>"; "-" = sem cabeçalho Authorization
 ops_health() {
   local out
-  out="$(mktemp)"
+  out="$(mktemp -p "$SMOKE_TMP")"
   if [ "$1" = - ]; then
     code="$(curl -s -o "$out" -w '%{http_code}' "$BASE/api/health/ops")"
   else
-    # Cabeçalho lido de arquivo temporário (mktemp).
+    # Cabeçalho lido de arquivo temporário da pasta do smoke (apagada no trap).
     local hdr
-    hdr="$(mktemp)"
+    hdr="$(mktemp -p "$SMOKE_TMP")"
     printf 'Authorization: Bearer %s\n' "$1" >"$hdr"
     code="$(curl -s -o "$out" -w '%{http_code}' -H @"$hdr" "$BASE/api/health/ops")"
     rm -f "$hdr"
