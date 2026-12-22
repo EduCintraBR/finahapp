@@ -429,6 +429,30 @@ grep -q 'Valor-Inventado' <<<"$saida" && fail "o backup mostrou o valor recebido
 # Formato certo com um caractere trocado: quem recusa é o age.
 case "$key" in *q) chave_ruim="${key%?}p" ;; *) chave_ruim="${key%?}q" ;; esac
 chave_recusada "$chave_ruim" 'ERRO: a cifra de .* falhou' "chave pública inválida"
+# Retenção remota no rclone real (EDU-93 / C13): 1 cópia < 48 h (+ semanal no domingo) + 9 antigas (> 60 d) → mantém 7 e apaga excedentes; legado na raiz intacto.
+docker compose exec -T backup sh -ec '
+  find /tmp/offsite-smoke/central /backups/offsite/central -type f -delete 2>/dev/null || true
+  mkdir -p /tmp/offsite-smoke/central/daily /tmp/offsite-smoke/daily
+  for i in 1 2 3 4 5 6 7 8 9; do
+    f="/tmp/offsite-smoke/central/daily/finah_central-2025010${i}-030000.dump.age"
+    printf "old-%s\n" "$i" > "$f"
+    touch -d "2025-01-0${i} 03:00:00" "$f"
+  done
+  printf "legado-raiz\n" > /tmp/offsite-smoke/daily/finah-20250101-030000.dump.age
+  touch -d "2025-01-01 03:00:00" /tmp/offsite-smoke/daily/finah-20250101-030000.dump.age
+'
+saida_ret="$(offsite_backup /tmp/offsite-smoke 2>&1)" || fail "retenção remota com rclone real falhou: $saida_ret"
+esperado_apagados=3 # 1 nome novo + 9 antigos; a semanal de domingo repete o nome da diária
+echo "$saida_ret" | grep -q "retenção remota central: ${esperado_apagados} arquivo(s) apagado(s)" \
+  || fail "contagem da retenção remota não apareceu no log (esperado $esperado_apagados): $saida_ret"
+restantes="$(docker compose exec -T backup sh -c 'find /tmp/offsite-smoke/central -type f -name "*.dump.age" | sed "s|.*/||" | sort -u | wc -l')"
+[ "$restantes" = 7 ] || fail "retenção remota deveria manter 7 cópias em central (veio: $restantes)"
+docker compose exec -T backup test -f /tmp/offsite-smoke/daily/finah-20250101-030000.dump.age \
+  || fail "retenção remota tocou arquivo legado na raiz"
+docker compose exec -T -e BACKUP_AGE_RECIPIENT="$key" -e RCLONE_REMOTE=/tmp/offsite-smoke -e REMOTE_RETENTION_DAYS=13 \
+  backup backup.sh >/dev/null 2>&1 && fail "REMOTE_RETENTION_DAYS=13 deveria ser recusado"
+docker compose exec -T backup rm -rf /tmp/offsite-smoke
+echo "✓ retenção remota no rclone real: manteve 7 cópias, apagou ${esperado_apagados} antigas, preservou legado na raiz e recusou < 14 dias"
 
 code=0; offsite_backup remoto-inexistente:backups || code=$?
 [ "$code" = 75 ] || fail "falha só no envio deveria sair com 75 (o deploy depende disso): $code"
