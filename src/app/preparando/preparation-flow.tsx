@@ -152,6 +152,8 @@ export function PreparationFlow({ replaced: replacedOnOpen = false }: { replaced
       <RecoveryScreen
         codes={codes}
         fresh
+        // Depois de "Gerar novos códigos", o prazo recomeça: vale o da resposta que trouxe estes códigos.
+        prazo={state?.situacao === 'codigos-pendentes' ? state.prazo : undefined}
         status={statusOf('guardei')}
         onContinue={() => run.current?.('guardei')}
       />

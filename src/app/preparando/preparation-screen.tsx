@@ -16,6 +16,7 @@ type Preparation =
   | { situacao: 'falhou'; onRetry: () => void; retry?: ActionStatus }
   | {
       situacao: 'codigos-pendentes';
+      prazo?: string;
       onGenerate?: () => void;
       generate?: ActionStatus;
       // Os códigos que estavam na tela foram trocados em outra aba.
@@ -36,6 +37,15 @@ const titles = {
   'codigos-pendentes': 'Falta guardar os seus códigos de recuperação',
   'cadastro-vencido': 'Este cadastro venceu',
 };
+
+/** Prazo do "Guardei" (EDU-202): texto normal, sem contagem. Mesma forma da Tela 1. */
+export function CodesDeadline({ prazo, className = '' }: { prazo: string; className?: string }) {
+  return (
+    <p className={`${className} text-sm leading-relaxed`.trim()}>
+      Guarde os códigos até {prazo}. Depois desse prazo, você precisará de um convite novo.
+    </p>
+  );
+}
 
 export function PreparationScreen({
   state,
@@ -82,6 +92,7 @@ export function PreparationScreen({
               Os códigos criados antes não aparecem de novo. Para continuar, gere códigos novos.
             </p>
           )}
+          {pendingCodes && state.prazo && <CodesDeadline prazo={state.prazo} className="mt-2" />}
           {waiting && (
             <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
               {state.situacao === 'preparando'

@@ -158,3 +158,42 @@ describe('Limite de consultas (429)', () => {
     },
   );
 });
+
+describe('Prazo do "Guardei" (EDU-202)', () => {
+  // Dados fictícios no formato do servidor.
+  const codigos = Array.from({ length: 10 }, (_, i) => `abcd-efg${i}`);
+  const prazo = '25/12/2026 às 10:00';
+
+  it('guarda o prazo pronto, com e sem os códigos novos', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(Response.json({ situacao: 'codigos-pendentes', conjunto: CONJUNTO, prazo }))
+        .mockResolvedValueOnce(
+          Response.json({ situacao: 'codigos-pendentes', conjunto: CONJUNTO, prazo, codigos }),
+        ),
+    );
+    expect(await requestPreparation()).toEqual({ situacao: 'codigos-pendentes', conjunto: CONJUNTO, prazo });
+    expect(await requestPreparation('novos-codigos')).toEqual({
+      situacao: 'codigos-pendentes',
+      conjunto: CONJUNTO,
+      prazo,
+      codigos,
+    });
+  });
+
+  it.each(['', '25/12/2026', '2026-12-25T10:00:00Z', '25/12/2026 às 10:00 <b>', 1766667600000, null])(
+    'prazo fora do formato (%j) some, e o resto da resposta continua valendo',
+    async (value) => {
+      vi.stubGlobal('fetch', async () =>
+        Response.json({ situacao: 'codigos-pendentes', conjunto: CONJUNTO, prazo: value, codigos }),
+      );
+      expect(await requestPreparation('novos-codigos')).toEqual({
+        situacao: 'codigos-pendentes',
+        conjunto: CONJUNTO,
+        codigos,
+      });
+    },
+  );
+});

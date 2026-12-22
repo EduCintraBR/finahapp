@@ -4,7 +4,7 @@ import { startTransition, useActionState, useEffect, useRef, useState } from 're
 import { AuthFrame } from '@/components/auth/auth-frame';
 import type { ActionStatus } from '../preparando/messages';
 import { PreparationFlow } from '../preparando/preparation-flow';
-import { isLimited, requestPreparation } from '../preparando/preparation-client';
+import { deadline, isLimited, requestPreparation } from '../preparando/preparation-client';
 import { confirmVerificationAction, type VerificationState } from './actions';
 import type { loadVerification } from './data';
 import { RecoveryScreen } from './recovery-screen';
@@ -108,7 +108,13 @@ export function VerificationFlow({
   if (result?.situacao === 'ok') {
     const { conjunto } = result;
     return (
-      <RecoveryScreen codes={result.recoveryCodes} status={status} onContinue={() => proceed(conjunto)} />
+      <RecoveryScreen
+        codes={result.recoveryCodes}
+        // Prazo pronto do servidor (EDU-202); fora do formato, a frase some e os códigos ficam.
+        prazo={deadline(result.prazo)}
+        status={status}
+        onContinue={() => proceed(conjunto)}
+      />
     );
   }
   if (result?.situacao === 'cadastro-vencido' || result?.situacao === 'etapa-expirada')
