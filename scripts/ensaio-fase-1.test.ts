@@ -213,8 +213,8 @@ if (cmd === 'ps') {
   } else if (sub === 'down') {
     fs.appendFileSync(path.join(dir, 'calls.log'), 'DOWN\\n');
   } else if (sub === 'run' && args.includes('migrate') && args.includes('node') && args.some((a) => a.includes('.when'))) {
-    // \`when\` da última migração: com f1Ahead a imagem da fase 1 tem migração mais nova que a do meio
-    out(cfg.badWhen ? '' : codigo === 'f1' && cfg.f1Ahead ? '1766300000000' : '1766200000000');
+    // \`when\` da última migração da imagem da etapa
+    out(cfg.badWhen ? '' : codigo === 'f1' ? '1766300000000' : '1766200000000');
   } else if (sub === 'run' && args.includes('migrate') && args.includes('node')) {
     out(cfg.badImageVersion ? '' : versao);
   } else if (sub === 'run' && args.includes('migrate')) {
@@ -231,11 +231,7 @@ if (cmd === 'ps') {
       if (cfg.migrateAgainFails) die('migrate falhou');
       if (cfg.migrateAgainLeaks) out('a'.repeat(64));
       st.migratedAgain = true;
-      if (cfg.f1Ahead) {
-        // o passo 2 já levou o banco da Família à fase 1: o grants do meio não rebaixa e deixa nula
-        if (!cfg.semLinhaGrants) out('[households] grants manteve schema_version household=' + HH + ': banco à frente de ' + versao + '.');
-        if (cfg.aheadSchemaSet) st.central.schema = versao;
-      } else if (!cfg.schemaStaysNull) st.central.schema = cfg.schemaStale ? '0001_antiga' : versao;
+      if (!cfg.schemaStaysNull) st.central.schema = cfg.schemaStale ? '0001_antiga' : versao;
     }
   } else if (sub === 'run') {
     const conferir = args.includes('--conferir');
@@ -387,6 +383,9 @@ if (cmd === 'ps') {
       else if (sql.includes('create table _ensaio_4g_proibido')) process.exit(cfg.p4gAppDdl ? 0 : 1);
       else if (sql.includes('update public.audit_log set action = action')) process.exit(cfg.p4gAppAudit ? 0 : 1);
       else if (sql.includes('delete from public.audit_log where false')) process.exit(cfg.p4gAppDeleteAudit ? 0 : 1);
+      // passo 2 (EDU-210): última migração do banco da Família 1; com familiaAvancou, a da fase 1 entrou
+      else if (sql.includes('coalesce(max(created_at), 0) from drizzle.__drizzle_migrations'))
+        out(cfg.familiaAvancou ? '1766300000000' : '1766200000000');
       else if (sql.includes('from drizzle.__drizzle_migrations')) process.exit(cfg.p4gAppReadMigrations ? 0 : 1);
       else if (sql.includes('provision_failed_at::text') && !sql.includes('status ||')) out(st.p4g.badFailed ? '2026-12-20 04:00:00+00' : '');
       else if (sql.includes("datname = 'finah_ensaio_proibido'")) out(cfg.p4gBadDbCreated ? '1' : '0');
@@ -1415,33 +1414,21 @@ describe('fluxo completo', () => {
     expect(r.code).toBe(1);
   });
 
-  it('com a imagem da fase 1 à frente da do meio, o passo 3 aceita schema_version nula e o passo 4 exige a da fase 1', () => {
-    const r = run({ cfg: { f1Ahead: true } });
-    expect(r.out).toContain(
-      'passo 3 (copia das contas): pass (conferir=IGUAL contas=2 schema_version=nula_banco_a_frente)',
-    );
-    expect(r.out).toContain('passo 7 (reaplica a fase 1): pass');
-    expect(r.code).toBe(0);
-  });
-
   it.each([
-    [
-      { f1Ahead: true, semLinhaGrants: true },
-      'passo 3: banco à frente da imagem do meio, mas o grants não manteve schema_version',
-    ],
-    [
-      { f1Ahead: true, aheadSchemaSet: true },
-      'passo 3: banco à frente da imagem do meio, mas schema_version da Família 1 não ficou nula',
-    ],
-    [
-      { f1Ahead: true, f1SchemaStale: true },
-      'passo 4: schema_version da Família 1 diferente da versão da imagem',
-    ],
-    [{ badWhen: true }, 'passo 3: não consegui ler a versão da imagem'],
-  ])('banco à frente: reprova %o', (cfg, motivo) => {
+    [{ familiaAvancou: true }, 'passo 2: a Família 1 avançou apesar da recusa do central'],
+    [{ badWhen: true }, 'passo 2: não consegui ler a versão da imagem'],
+  ])('Família 1 parada na recusa do passo 2 (EDU-210): reprova %o', (cfg, motivo) => {
     const r = run({ cfg });
     expect(r.out).toContain(motivo);
+    expect(r.out).not.toContain('passo 2 (migracao recusada antes da copia): pass');
     expect(r.out).toContain('RESULTADO: FAIL');
+    expect(r.code).toBe(1);
+  });
+
+  it('o passo 3 não aceita mais schema_version nula com o banco à frente (EDU-210)', () => {
+    const r = run({ cfg: { schemaStaysNull: true } });
+    expect(r.out).toContain('passo 3: schema_version da Família 1 diferente da versão da imagem');
+    expect(r.out).not.toContain('nula_banco_a_frente');
     expect(r.code).toBe(1);
   });
 

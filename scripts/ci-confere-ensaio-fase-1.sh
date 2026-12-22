@@ -20,7 +20,7 @@ PASSOS=(
   'passo 1 \(retrato na fase 0\): pass \(usuarios=2 tabelas=[1-9][0-9]*\)'
   'passo 2 \(migracao recusada antes da copia\): pass \(app e worker nao trocados; volta sem tocar neles\)'
   '  3_empate_sem_titular_recusado: pass'
-  'passo 3 \(copia das contas\): pass \(conferir=IGUAL contas=2 schema_version=(da_imagem|nula_banco_a_frente)\)'
+  'passo 3 \(copia das contas\): pass \(conferir=IGUAL contas=2 schema_version=da_imagem\)'
   '  4a_copia_fechada: pass'
   '  4b_login_pelo_central_e_totais: pass'
   '  4b_bot_messages_apagada_pela_0013: pass \(linhas_antes=[0-9]+\)'

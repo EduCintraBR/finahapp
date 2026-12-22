@@ -460,7 +460,7 @@ describe('contrato de menor privilégio no Compose e worker (EDU-77)', () => {
     expect(secondRoles).toBeGreaterThan(migrateCall);
   });
 
-  it('migrate prepara o central depois da Família, cada passo só com a credencial dele (EDU-80)', () => {
+  it('migrate prepara o central antes da Família, cada passo só com a credencial dele (EDU-80, EDU-210)', () => {
     const body = section('migrate');
     expect(body).toContain('if [ -f dist/central.mjs ]');
     const lines = body.split('\n');
@@ -482,10 +482,13 @@ describe('contrato de menor privilégio no Compose e worker (EDU-77)', () => {
       expect(line).toMatch(/unset [^;]*FINAH_APP_DB_PASSWORD/);
       expect(line).toMatch(/unset [^;]*FINAH_PROVISIONER_DB_PASSWORD/);
     }
-    const lastRoles = body.lastIndexOf('node dist/roles.mjs');
-    expect(body.indexOf(prepare)).toBeGreaterThan(lastRoles);
+    // Recusa do `central migrate` (cópia das contas pendente) tem que parar tudo antes de drizzle/ na Família.
+    const firstRoles = body.indexOf('node dist/roles.mjs');
+    const familyMigrate = body.indexOf('node dist/migrate.mjs');
+    expect(body.indexOf(prepare)).toBeGreaterThan(firstRoles);
     expect(body.indexOf(migrateStep)).toBeGreaterThan(body.indexOf(prepare));
     expect(body.indexOf(grants)).toBeGreaterThan(body.indexOf(migrateStep));
+    expect(familyMigrate).toBeGreaterThan(body.indexOf(grants));
   });
 
   it('a imagem leva drizzle-central/ e o build gera dist/central.mjs e dist/backfill-central.mjs', () => {

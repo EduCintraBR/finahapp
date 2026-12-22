@@ -1014,6 +1014,11 @@ exigir_mesmos_containers "a volta rodou"
 wait_health
 [ "$(contar meio "$CENTRAL_DB" "select count(*) from public.central_meta where key = 'backfill_closed'")" = 0 ] \
   || fail "passo 2: a cópia foi fechada apesar da recusa"
+# EDU-210: o central confere antes de drizzle/; com a recusa, a Família 1 fica na última migração da imagem do meio.
+W_MEIO="$(when_da_imagem meio)" || fail "passo 2: não consegui ler a versão da imagem"
+[[ "$W_MEIO" =~ ^[0-9]+$ ]] || fail "passo 2: não consegui ler a versão da imagem"
+[ "$(contar meio "$ENS_PG_DB" 'select coalesce(max(created_at), 0) from drizzle.__drizzle_migrations')" = "$W_MEIO" ] \
+  || fail "passo 2: a Família 1 avançou apesar da recusa do central"
 say "passo 2 (migracao recusada antes da copia): pass (app e worker nao trocados; volta sem tocar neles)"
 
 # ─────────────────────────── 3. cópia das contas (EDU-81) ───────────────────────────
@@ -1036,26 +1041,11 @@ grep -q 'novas: 0 contas, 0 vínculos' <<<"$OUT" || fail "passo 3: 2ª execuçã
 # "Em manutenção" e o worker a pula. É o mesmo comando da janela.
 OUT="$(dc meio run --rm --no-deps -T migrate </dev/null 2>&1)" || fail "passo 3: o migrate depois da cópia falhou"
 saida_limpa "$OUT" || fail "passo 3: a saída do migrate depois da cópia expôs dado sensível"
-# Armadilha: o passo 2 publica a fase 1 antes da cópia, e o migrate.mjs dela aplica drizzle/ no banco da
-# Família 1 antes de o central.mjs recusar. Se a imagem da fase 1 tem migração mais nova que a do meio, o
-# banco fica à frente da imagem do meio e o `households grants` do meio mantém schema_version nula (de
-# propósito: não rebaixa a versão). A versão da fase 1 é exigida no passo 4.
-W_MEIO="$(when_da_imagem meio)" || fail "passo 3: não consegui ler a versão da imagem"
-W_F1="$(when_da_imagem f1)" || fail "passo 3: não consegui ler a versão da imagem"
-[[ "$W_MEIO" =~ ^[0-9]+$ && "$W_F1" =~ ^[0-9]+$ ]] || fail "passo 3: não consegui ler a versão da imagem"
-if [ "$W_F1" -gt "$W_MEIO" ]; then
-  grep -q 'grants manteve schema_version' <<<"$OUT" \
-    || fail "passo 3: banco à frente da imagem do meio, mas o grants não manteve schema_version"
-  [ "$(contar meio "$CENTRAL_DB" "select count(*) from public.households where status in ('active', 'blocked') and schema_version is null")" = 1 ] \
-    || fail "passo 3: banco à frente da imagem do meio, mas schema_version da Família 1 não ficou nula"
-  VERSAO_3=nula_banco_a_frente
-else
-  exigir_versao_da_imagem meio "passo 3"
-  VERSAO_3=da_imagem
-fi
+# Como a Família 1 não avançou no passo 2 (EDU-210), o migrate do meio a deixa na versão da imagem do meio.
+exigir_versao_da_imagem meio "passo 3"
 conferir_copia "passo 3 (depois do migrate)"
 [ "$(contas_no_central)" = "$NUM_USERS" ] || fail "passo 3: o migrate depois da cópia mudou o número de contas"
-say "passo 3 (copia das contas): pass (conferir=IGUAL contas=$NUM_USERS schema_version=$VERSAO_3)"
+say "passo 3 (copia das contas): pass (conferir=IGUAL contas=$NUM_USERS schema_version=da_imagem)"
 
 # ─────────────────────────── 4. corte para o central ───────────────────────────
 T_INI="$(date +%s)"

@@ -49,10 +49,12 @@ services:
       timeout: 5s
       retries: 20
 
-  # Garante os papéis (como superusuário, se dist/roles.mjs existir na imagem), aplica drizzle/ como finah_provisioner
-  # e reaplica roles.mjs após as migrações para travar tabelas novas (ex.: audit_log em banco limpo).
-  # Depois prepara o banco central finah_central (dist/central.mjs, EDU-80): prepare e grants como superusuário,
-  # migrate de drizzle-central/ como finah_provisioner. O app e o worker leem o central (CENTRAL_DATABASE_URL).
+  # Garante os papéis (como superusuário, se dist/roles.mjs existir na imagem) e prepara o banco central finah_central
+  # (dist/central.mjs, EDU-80): prepare e grants como superusuário, migrate de drizzle-central/ como finah_provisioner.
+  # O central vem antes de drizzle/ (EDU-210): se o `central migrate` recusar (cópia das contas pendente), o migrate
+  # para antes de tocar no banco da Família. O app e o worker leem o central (CENTRAL_DATABASE_URL).
+  # Depois aplica drizzle/ como finah_provisioner e reaplica roles.mjs para travar tabelas novas (ex.: audit_log em
+  # banco limpo).
   # Por último, o migrate das Famílias (dist/households.mjs, EDU-86a): `prepare` devolve CONNECT e donos ao
   # finah_provisioner em cada Família como superusuário, sem exigir todas as tabelas (Família restaurada de dump
   # antigo, EDU-136); `migrate` aplica drizzle/ como finah_provisioner (nunca superusuário);
@@ -79,16 +81,16 @@ services:
         else
           echo "[migrate] dist/roles.mjs ausente (imagem anterior): pulando papéis."
         fi
-        (unset ADMIN_DATABASE_URL FINAH_APP_DB_PASSWORD FINAH_PROVISIONER_DB_PASSWORD; export DATABASE_URL="$$PROVISIONER_DATABASE_URL"; exec node dist/migrate.mjs)
-        if [ -f dist/roles.mjs ]; then
-          (unset PROVISIONER_DATABASE_URL; export DATABASE_URL="$$ADMIN_DATABASE_URL"; exec node dist/roles.mjs)
-        fi
         if [ -f dist/central.mjs ]; then
           (unset PROVISIONER_DATABASE_URL FINAH_APP_DB_PASSWORD FINAH_PROVISIONER_DB_PASSWORD; export DATABASE_URL="$$ADMIN_DATABASE_URL"; exec node dist/central.mjs prepare)
           (unset ADMIN_DATABASE_URL FINAH_APP_DB_PASSWORD FINAH_PROVISIONER_DB_PASSWORD; export DATABASE_URL="$$PROVISIONER_DATABASE_URL"; exec node dist/central.mjs migrate)
           (unset PROVISIONER_DATABASE_URL FINAH_APP_DB_PASSWORD FINAH_PROVISIONER_DB_PASSWORD; export DATABASE_URL="$$ADMIN_DATABASE_URL"; exec node dist/central.mjs grants)
         else
           echo "[migrate] dist/central.mjs ausente (imagem anterior): pulando o banco central."
+        fi
+        (unset ADMIN_DATABASE_URL FINAH_APP_DB_PASSWORD FINAH_PROVISIONER_DB_PASSWORD; export DATABASE_URL="$$PROVISIONER_DATABASE_URL"; exec node dist/migrate.mjs)
+        if [ -f dist/roles.mjs ]; then
+          (unset PROVISIONER_DATABASE_URL; export DATABASE_URL="$$ADMIN_DATABASE_URL"; exec node dist/roles.mjs)
         fi
         if [ -f dist/households.mjs ]; then
           hh_rc=0
