@@ -1,4 +1,4 @@
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { ADJUSTMENTS_KEY, NO_CATEGORY_KEY } from '@/db/queries/reports';
 import {
