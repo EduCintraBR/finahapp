@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { focusSearchWhenReady, shortcutFor } from './keyboard-shortcuts';
+import { focusSearchWhenReady, leftSearchRoute, shortcutFor } from './keyboard-shortcuts';
 
 const key = (k: string, extra: Partial<KeyboardEvent> = {}) =>
   shortcutFor({
@@ -110,6 +110,59 @@ describe('"/" foca a busca quando ela aceita o foco (EDU-215)', () => {
     expect(shown.select).toHaveBeenCalledTimes(1);
     expect(hidden.select).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('para de tentar quando a pessoa já está em outro campo', () => {
+    // campo falso de outra parte da tela, reconhecido como editável
+    class FakeElement {
+      tagName = 'INPUT';
+      isContentEditable = false;
+      closest() {
+        return null;
+      }
+    }
+    vi.stubGlobal('HTMLElement', FakeElement);
+    let visible = false;
+    const input = field(() => visible);
+    page.inputs = [input];
+    focusSearchWhenReady();
+    vi.advanceTimersByTime(200);
+    const other = new FakeElement();
+    page.activeElement = other;
+    visible = true;
+    vi.advanceTimersByTime(10_000);
+    expect(page.activeElement).toBe(other);
+    expect(input.focus).toHaveBeenCalledTimes(3);
+    expect(input.select).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('um novo "/" troca o laço anterior, sem criar outro', () => {
+    const input = field(() => false);
+    page.inputs = [input];
+    focusSearchWhenReady();
+    vi.advanceTimersByTime(200);
+    focusSearchWhenReady();
+    expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersByTime(60_000);
+    expect(input.focus).toHaveBeenCalledTimes(3 + 51);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('para quando a pessoa sai de Lançamentos', () => {
+    let visible = false;
+    const input = field(() => visible);
+    page.inputs = [input];
+    focusSearchWhenReady();
+    vi.advanceTimersByTime(200);
+    leftSearchRoute('/lancamentos');
+    expect(vi.getTimerCount()).toBe(1);
+    leftSearchRoute('/cartoes');
+    expect(vi.getTimerCount()).toBe(0);
+    visible = true;
+    vi.advanceTimersByTime(10_000);
+    expect(input.focus).toHaveBeenCalledTimes(3);
+    expect(page.activeElement).toBeNull();
   });
 
   it('desiste depois das mesmas 50 tentativas de 100 ms', () => {

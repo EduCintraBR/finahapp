@@ -60,17 +60,37 @@ export function shortcutFor(
 
 const SEARCH = 'form[role="search"] input[type="search"][name="q"]';
 
+// tentativa agendada: um laço só por vez
+let retry: number | undefined;
+
+/** Para as tentativas de focar a busca. */
+export function stopFocusSearch() {
+  window.clearTimeout(retry);
+  retry = undefined;
+}
+
+/** Saiu de Lançamentos: a busca de outra tela não pode pegar o foco. */
+export function leftSearchRoute(pathname: string) {
+  if (pathname !== '/lancamentos') stopFocusSearch();
+}
+
 /** Foca a busca assim que ela aceita o foco: até 50 novas tentativas, de 100 ms em 100 ms. */
 export function focusSearchWhenReady(tries = 50) {
+  // um novo "/" troca o laço anterior
+  stopFocusSearch();
+  const inputs = [...document.querySelectorAll<HTMLInputElement>(SEARCH)];
+  const active = document.activeElement;
+  // a pessoa já está em outro campo: não tira o foco dela
+  if (isEditableTarget(active) && !inputs.includes(active as HTMLInputElement)) return;
   // campo ainda escondido (conteúdo transmitido fora do lugar) não pega o foco: usa o que pegar, senão tenta de novo
-  for (const input of document.querySelectorAll<HTMLInputElement>(SEARCH)) {
+  for (const input of inputs) {
     input.focus();
     if (document.activeElement === input) {
       input.select();
       return;
     }
   }
-  if (tries > 0) window.setTimeout(() => focusSearchWhenReady(tries - 1), 100);
+  if (tries > 0) retry = window.setTimeout(() => focusSearchWhenReady(tries - 1), 100);
 }
 
 /**
@@ -83,6 +103,10 @@ export function KeyboardShortcuts() {
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
+
+  // fora de Lançamentos (ou sem o shell), nada de tentativa pendente
+  useEffect(() => leftSearchRoute(pathname), [pathname]);
+  useEffect(() => stopFocusSearch, []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
