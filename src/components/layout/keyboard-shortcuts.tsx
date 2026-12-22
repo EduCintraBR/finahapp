@@ -60,12 +60,15 @@ export function shortcutFor(
 
 const SEARCH = 'form[role="search"] input[type="search"][name="q"]';
 
-function focusSearchWhenReady(tries = 50) {
-  const input = document.querySelector<HTMLInputElement>(SEARCH);
-  if (input) {
+/** Foca a busca assim que ela aceita o foco: até 50 novas tentativas, de 100 ms em 100 ms. */
+export function focusSearchWhenReady(tries = 50) {
+  // campo ainda escondido (conteúdo transmitido fora do lugar) não pega o foco: usa o que pegar, senão tenta de novo
+  for (const input of document.querySelectorAll<HTMLInputElement>(SEARCH)) {
     input.focus();
-    input.select();
-    return;
+    if (document.activeElement === input) {
+      input.select();
+      return;
+    }
   }
   if (tries > 0) window.setTimeout(() => focusSearchWhenReady(tries - 1), 100);
 }

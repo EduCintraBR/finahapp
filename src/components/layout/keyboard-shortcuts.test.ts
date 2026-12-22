@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { shortcutFor } from './keyboard-shortcuts';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { focusSearchWhenReady, shortcutFor } from './keyboard-shortcuts';
 
 const key = (k: string, extra: Partial<KeyboardEvent> = {}) =>
   shortcutFor({
@@ -41,5 +41,84 @@ describe('atalhos do teclado (DESIGN.md §10)', () => {
     expect(key('n', { keyCode: 229 })).toBeNull();
     expect(key(']', { repeat: true })).toBeNull();
     expect(key('v', { repeat: true })).toBeNull();
+  });
+});
+
+describe('"/" foca a busca quando ela aceita o foco (EDU-215)', () => {
+  // campo falso: o foco só pega quando ele está visível, como no navegador
+  const page = { activeElement: null as unknown, inputs: [] as unknown[] };
+  const field = (visible: () => boolean) => {
+    const input = {
+      focus: vi.fn(() => {
+        if (visible()) page.activeElement = input;
+      }),
+      select: vi.fn(),
+    };
+    return input;
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    page.activeElement = null;
+    page.inputs = [];
+    vi.stubGlobal('window', globalThis);
+    vi.stubGlobal('document', {
+      querySelector: () => page.inputs[0] ?? null,
+      querySelectorAll: () => page.inputs,
+      get activeElement() {
+        return page.activeElement;
+      },
+    });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('tenta de novo enquanto o campo está escondido e foca quando ele aparece', () => {
+    let visible = false;
+    const input = field(() => visible);
+    page.inputs = [input];
+    focusSearchWhenReady();
+    expect(page.activeElement).toBeNull();
+    vi.advanceTimersByTime(200);
+    visible = true;
+    vi.advanceTimersByTime(100);
+    expect(page.activeElement).toBe(input);
+    expect(input.focus).toHaveBeenCalledTimes(4);
+    expect(input.select).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(10_000);
+    expect(input.focus).toHaveBeenCalledTimes(4); // parou ao pegar o foco
+  });
+
+  it('espera o campo existir', () => {
+    const input = field(() => true);
+    focusSearchWhenReady();
+    vi.advanceTimersByTime(300);
+    page.inputs = [input];
+    vi.advanceTimersByTime(100);
+    expect(page.activeElement).toBe(input);
+    expect(input.select).toHaveBeenCalledTimes(1);
+  });
+
+  it('com um campo escondido e outro visível, foca o visível', () => {
+    const hidden = field(() => false);
+    const shown = field(() => true);
+    page.inputs = [hidden, shown];
+    focusSearchWhenReady();
+    expect(page.activeElement).toBe(shown);
+    expect(shown.select).toHaveBeenCalledTimes(1);
+    expect(hidden.select).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('desiste depois das mesmas 50 tentativas de 100 ms', () => {
+    const input = field(() => false);
+    page.inputs = [input];
+    focusSearchWhenReady();
+    vi.advanceTimersByTime(60_000);
+    expect(input.focus).toHaveBeenCalledTimes(51);
+    expect(input.select).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
