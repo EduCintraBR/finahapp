@@ -125,3 +125,113 @@ describe('bloco das Famílias do serviço migrate (docker-compose.yml)', () => {
     }
   });
 });
+
+/** O `command` inteiro do serviço `migrate` (o texto do `- |`), com `$$` já trocado por `$`. */
+function migrateCommand(): string {
+  const lines = COMPOSE.split('\n');
+  const service = lines.findIndex((l) => l === '  migrate:');
+  const start = lines.findIndex((l, i) => i > service && l === '      - |');
+  const end = lines.findIndex((l, i) => i > start && !l.startsWith('        '));
+  expect(service).toBeGreaterThan(0);
+  expect(start).toBeGreaterThan(service);
+  expect(end).toBeGreaterThan(start);
+  return lines
+    .slice(start + 1, end)
+    .map((l) => l.replace(/^ {8}/, ''))
+    .join('\n')
+    .replaceAll('$$', '$');
+}
+
+// `node dist/<script>.mjs [passo]`: grava `<script> <passo>` e sai com RC_<script>_<passo> (ou RC_<script>).
+const FAKE_NODE_ALL = `#!/bin/sh
+name="$(basename "$1" .mjs)"
+step="\${2:-}"
+echo "$name\${step:+ $step}" >> "$CALLS"
+eval "rc=\\\${RC_\${name}_\${step:-run}:-0}"
+exit "$rc"
+`;
+
+function runAll(rc: Record<string, number> = {}, command: string = migrateCommand()) {
+  const dir = mkdtempSync(join(tmpdir(), 'finah-compose-migrate-all-'));
+  dirs.push(dir);
+  mkdirSync(join(dir, 'bin'));
+  mkdirSync(join(dir, 'dist'));
+  for (const f of ['roles', 'migrate', 'central', 'households'])
+    writeFileSync(join(dir, 'dist', `${f}.mjs`), '');
+  writeFileSync(join(dir, 'bin', 'node'), FAKE_NODE_ALL);
+  chmodSync(join(dir, 'bin', 'node'), 0o755);
+  const calls = join(dir, 'calls');
+  writeFileSync(calls, '');
+  const r = spawnSync('sh', ['-ec', command], {
+    cwd: dir,
+    encoding: 'utf8',
+    env: {
+      NODE_ENV: 'test',
+      PATH: `${join(dir, 'bin')}:${process.env.PATH ?? ''}`,
+      CALLS: calls,
+      ADMIN_DATABASE_URL: 'admin://ficticio',
+      PROVISIONER_DATABASE_URL: 'prov://ficticio',
+      FINAH_APP_DB_PASSWORD: 'senha-ficticia-app',
+      FINAH_PROVISIONER_DB_PASSWORD: 'senha-ficticia-prov',
+      ...Object.fromEntries(Object.entries(rc).map(([k, v]) => [`RC_${k}`, String(v)])),
+    },
+  });
+  return { status: r.status, calls: readFileSync(calls, 'utf8').trim().split('\n') };
+}
+
+describe('ordem do serviço migrate inteiro (docker-compose.yml, EDU-210)', () => {
+  it('o compose roda o comando com sh -ec, como o runAll (sem -e, uma recusa não pararia nada)', () => {
+    const lines = COMPOSE.split('\n');
+    const service = lines.findIndex((l) => l === '  migrate:');
+    const start = lines.findIndex((l, i) => i > service && l === '      - |');
+    expect(lines.slice(start - 3, start)).toEqual(['    command:', '      - sh', '      - -ec']);
+  });
+
+  const ORDEM = [
+    'roles',
+    'central prepare',
+    'central migrate',
+    'central grants',
+    'migrate',
+    'roles',
+    'households prepare',
+    'households migrate',
+    'households grants',
+  ];
+
+  it('papéis → central → drizzle/ da Família → papéis → Famílias, e sai com 0', () => {
+    expect(runAll()).toEqual({ status: 0, calls: ORDEM });
+  });
+
+  it('central recusa no migrate (cópia das contas pendente): para antes de drizzle/ na Família', () => {
+    expect(runAll({ central_migrate: 1 })).toEqual({
+      status: 1,
+      calls: ['roles', 'central prepare', 'central migrate'],
+    });
+  });
+
+  it('falha no prepare ou no grants do central também para antes de drizzle/ na Família', () => {
+    for (const step of ['prepare', 'grants']) {
+      const r = runAll({ [`central_${step}`]: 1 });
+      expect(r.status).toBe(1);
+      expect(r.calls).not.toContain('migrate');
+      expect(r.calls.at(-1)).toBe(`central ${step}`);
+    }
+  });
+
+  it('mutação: com o central depois de drizzle/ (ordem antiga), a recusa chega tarde e o teste reprova', () => {
+    const command = migrateCommand();
+    const lines = command.split('\n');
+    const cStart = lines.findIndex((l) => l === 'if [ -f dist/central.mjs ]; then');
+    const cEnd = lines.findIndex((l, i) => i > cStart && l === 'fi');
+    const central = lines.splice(cStart, cEnd - cStart + 1);
+    const hh = lines.findIndex((l) => l === 'if [ -f dist/households.mjs ]; then');
+    lines.splice(hh, 0, ...central);
+    const old = lines.join('\n');
+    expect(old).not.toBe(command);
+    const r = runAll({ central_migrate: 1 }, old);
+    expect(r.status).toBe(1);
+    expect(r.calls).toContain('migrate');
+    expect(r.calls).not.toEqual(['roles', 'central prepare', 'central migrate']);
+  });
+});

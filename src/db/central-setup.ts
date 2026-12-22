@@ -1,6 +1,6 @@
 /**
- * Prepara o banco central `finah_central` no deploy (EDU-80). Docker: serviço one-shot `migrate`, depois do banco da
- * Família, em 3 passos, cada um num processo com só a credencial que precisa:
+ * Prepara o banco central `finah_central` no deploy (EDU-80). Docker: serviço one-shot `migrate`, antes do banco da
+ * Família (EDU-210), em 3 passos, cada um num processo com só a credencial que precisa:
  *
  *   node dist/central.mjs prepare   superusuário: tira o CONNECT de PUBLIC em `postgres`/`template1`, cria o central
  *                                   (template0, sem CONNECT de PUBLIC) e aplica donos e privilégios (1ª passada,
