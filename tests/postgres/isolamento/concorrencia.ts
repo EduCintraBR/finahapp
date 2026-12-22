@@ -128,7 +128,7 @@ export async function acoesAoMesmoTempo(mundo: Mundo, par: ParDeAcoes): Promise<
     const citam = tabelasAlteradas(antes.citam[letra], depois.citam[letra]);
     return [
       ...falhasDeSempre(outra(mundo, f), respostas[i]!),
-      ...falhasDoSucesso(respostas[i]!, par[letra].destino),
+      ...falhasDoSucesso(respostas[i]!, par[letra].destino, par[letra].sucessoSemValor),
       ...(mudou === esperado ? [] : [`mudou [${mudou}], esperado [${esperado}]`]),
       ...(citam.length > 0 ? [`linhas que citam a outra Família: ${citam.join()}`] : []),
     ].map((falha) => `${letra}: ${falha}`);

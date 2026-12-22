@@ -3,7 +3,7 @@ import { type CasoAcao, formularioCom } from './arnes';
 import { GERACAO } from './casos-cartoes';
 import type { Fixtura, Mundo } from './familias';
 
-/** Categorias, orçamentos, lançamentos, fixos, empréstimos, benefícios e saldo da conta. */
+/** Categorias, orçamentos, lançamentos, fixos, empréstimos, benefícios, saldo da conta e primeiros passos. */
 
 const ID = '[0-9a-f-]{36}';
 const novo = (f: Fixtura, area: string) => `ZZ${f.letra}-novo-${area}`;
@@ -393,6 +393,30 @@ const SALDO: CasoAcao[] = [
   },
 ];
 
+// ─────────── primeiros passos (EDU-106) ───────────
+
+const inicio = (funcao: string) => `src/app/(app)/(inicio)/actions.ts#${funcao}`;
+
+const PRIMEIROS_PASSOS: CasoAcao[] = [
+  {
+    acao: inicio('saveFirstBalanceAction'),
+    formulario: () => formularioCom({ amount: '950,00', date: '2026-10-01' }),
+    semId: CONTA_UNICA,
+    semIdNoEsquema: 'valor, sinal e data',
+    sucessoSemValor:
+      'o formulário do primeiro saldo devolve null quando grava, e o erro de cada campo quando não',
+    muda: ['audit_log', 'bank_accounts'],
+  },
+  {
+    acao: inicio('chooseFirstStepAction'),
+    formulario: () => formularioCom({}),
+    argumentos: () => ['later'],
+    semId: 'a escolha vai num cookie deste aparelho; a pessoa é a da sessão',
+    sucessoSemValor: 'a ação só grava o cookie e não devolve nada',
+    muda: [],
+  },
+];
+
 export const ACOES_DE_CONTAS: CasoAcao[] = [
   ...CATEGORIAS,
   ...ORCAMENTOS,
@@ -401,4 +425,5 @@ export const ACOES_DE_CONTAS: CasoAcao[] = [
   ...EMPRESTIMOS,
   ...BENEFICIOS,
   ...SALDO,
+  ...PRIMEIROS_PASSOS,
 ];

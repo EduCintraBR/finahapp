@@ -51,3 +51,8 @@ export async function recusaEMudaCentral(): Promise<ActionResult<null>> {
   await getCentralDb().update(accounts).set({ name: 'ZZA-mudou' }).where(eq(accounts.id, userId));
   return RECUSA;
 }
+
+/** Erro como objeto, no formato dos formulários que dão certo com `null`: o controle com `sucessoSemValor` acusa. */
+export async function erroComoObjeto(): Promise<{ form: string }> {
+  return { form: 'x' };
+}
