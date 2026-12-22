@@ -4,7 +4,9 @@ import type { Preparation as ResponseState } from '@/server/auth/preparation';
 export type Preparation =
   | { situacao: Exclude<ResponseState['situacao'], 'aguarde' | 'falhou' | 'codigos-pendentes'> }
   | { situacao: 'falhou' }
-  | Extract<ResponseState, { situacao: 'aguarde' | 'codigos-pendentes' }>;
+  | Extract<ResponseState, { situacao: 'aguarde' }>
+  // `prazo` é opcional na tela: sem ele, só a frase do prazo some (EDU-202).
+  | (Omit<Extract<ResponseState, { situacao: 'codigos-pendentes' }>, 'prazo'> & { prazo?: string });
 
 export type Action = 'entrar' | 'tentar' | 'guardei' | 'novos-codigos';
 
@@ -34,6 +36,11 @@ function isCodes(value: unknown): value is string[] {
   );
 }
 
+/** Prazo pronto do servidor ("25/12/2026 às 10:00"). Fora do formato, a tela não mostra a frase. */
+export function deadline(value: unknown) {
+  return typeof value === 'string' && /^\d{2}\/\d{2}\/\d{4} às \d{2}:\d{2}$/.test(value) ? value : undefined;
+}
+
 export function isCodeSet(value: unknown): value is string {
   return typeof value === 'string' && /^[A-Za-z0-9_-]{22}$/.test(value);
 }
@@ -46,6 +53,7 @@ function parse(value: unknown): Answer | 'unknown' {
     case 'demorando':
     case 'pronta':
     case 'limite-do-dia':
+    case 'cadastro-vencido':
       return { situacao };
     case 'falhou':
       return { situacao };
@@ -53,8 +61,10 @@ function parse(value: unknown): Answer | 'unknown' {
       // A marca do conjunto vai de volta no "Guardei": sem ela, a resposta não serve.
       const conjunto = 'conjunto' in value ? value.conjunto : null;
       if (!isCodeSet(conjunto)) return 'unknown';
-      if (!('codigos' in value)) return { situacao, conjunto };
-      return isCodes(value.codigos) ? { situacao, conjunto, codigos: value.codigos } : 'unknown';
+      const prazo = deadline('prazo' in value ? value.prazo : undefined);
+      const state = { situacao, conjunto, ...(prazo && { prazo }) };
+      if (!('codigos' in value)) return state;
+      return isCodes(value.codigos) ? { ...state, codigos: value.codigos } : 'unknown';
     }
     case 'aguarde': {
       const minutos = 'minutos' in value ? value.minutos : null;

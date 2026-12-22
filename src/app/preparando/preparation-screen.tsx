@@ -3,7 +3,7 @@
 import { useEffect, useRef } from 'react';
 import { Check } from 'lucide-react';
 import { AuthFrame } from '@/components/auth/auth-frame';
-import { SetupSignOut } from '@/components/auth/setup-controls';
+import { SetupLink, SetupSignOut } from '@/components/auth/setup-controls';
 import { FormError } from '@/components/forms/fields';
 import { ActionButton } from './action-button';
 import { type ActionStatus, REPLACED } from './messages';
@@ -11,11 +11,12 @@ import styles from './preparation-screen.module.css';
 
 // A situação vem pronta. O relógio do aparelho não decide prazos nem libera tentativas.
 type Preparation =
-  | { situacao: 'preparando' | 'demorando' | 'limite-do-dia' | 'pronta' }
+  | { situacao: 'preparando' | 'demorando' | 'limite-do-dia' | 'pronta' | 'cadastro-vencido' }
   | { situacao: 'aguarde'; minutos?: number }
   | { situacao: 'falhou'; onRetry: () => void; retry?: ActionStatus }
   | {
       situacao: 'codigos-pendentes';
+      prazo?: string;
       onGenerate?: () => void;
       generate?: ActionStatus;
       // Os códigos que estavam na tela foram trocados em outra aba.
@@ -34,7 +35,17 @@ const titles = {
   aguarde: 'Aguarde para tentar de novo',
   'limite-do-dia': 'Limite de tentativas de hoje atingido',
   'codigos-pendentes': 'Falta guardar os seus códigos de recuperação',
+  'cadastro-vencido': 'Este cadastro venceu',
 };
+
+/** Prazo do "Guardei" (EDU-202): texto normal, sem contagem. Mesma forma da Tela 1. */
+export function CodesDeadline({ prazo, className = '' }: { prazo: string; className?: string }) {
+  return (
+    <p className={`${className} text-sm leading-relaxed`.trim()}>
+      Guarde os códigos até {prazo}. Depois desse prazo, você precisará de um convite novo.
+    </p>
+  );
+}
 
 export function PreparationScreen({
   state,
@@ -81,6 +92,7 @@ export function PreparationScreen({
               Os códigos criados antes não aparecem de novo. Para continuar, gere códigos novos.
             </p>
           )}
+          {pendingCodes && state.prazo && <CodesDeadline prazo={state.prazo} className="mt-2" />}
           {waiting && (
             <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
               {state.situacao === 'preparando'
@@ -133,6 +145,15 @@ export function PreparationScreen({
             <p className="text-sm leading-relaxed text-muted-foreground">
               Sua conta e a verificação em duas etapas continuam salvas. Você não precisa de um convite novo.
             </p>
+          </>
+        )}
+        {state?.situacao === 'cadastro-vencido' && (
+          <>
+            <p role="alert" className="rounded-md border bg-background px-3 py-2.5 text-sm leading-relaxed">
+              O prazo para guardar os códigos de recuperação acabou. Peça um convite novo a quem enviou o
+              link.
+            </p>
+            <SetupLink href="/convite">Já tenho um convite novo</SetupLink>
           </>
         )}
         {offline && (

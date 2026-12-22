@@ -11,7 +11,7 @@ it('W3: tolera a pasta ausente e publica o estado no ciclo seguinte, sem expor o
   const dir = join(root, 'provisioner');
   const file = join(dir, 'provisioner-status.json');
   const log = vi.fn();
-  const query = vi.fn().mockResolvedValue([{ waiting: 0, failed: 0 }]);
+  const query = vi.fn().mockResolvedValue([{ waiting: 0, failed: 0, unsaved: 0 }]);
   const sql = query as unknown as postgres.Sql;
   try {
     await reportStatus(sql, file, 0, log);
@@ -22,7 +22,13 @@ it('W3: tolera a pasta ausente e publica o estado no ciclo seguinte, sem expor o
     await reportStatus(sql, file, 1, log);
     expect((await checkProvisionerStatus(file)).status).toBe('failed');
     const previous = await readFile(file, 'utf8');
-    expect(JSON.parse(previous)).toEqual({ timestamp: expect.any(Number), full: 1, failed: 0, waiting: 0 });
+    expect(JSON.parse(previous)).toEqual({
+      timestamp: expect.any(Number),
+      full: 1,
+      failed: 0,
+      waiting: 0,
+      unsaved: 0,
+    });
 
     query.mockRejectedValueOnce(Object.assign(new Error('detalhe privado'), { code: '55P03' }));
     await reportStatus(sql, file, 0, log);
@@ -43,7 +49,7 @@ it('apaga o estado velho ao subir: nada de "ok" até o 1º estado desta versão,
   const dir = join(root, 'provisioner');
   const file = join(dir, 'provisioner-status.json');
   const outro = join(root, 'outro.json');
-  const query = vi.fn().mockResolvedValue([{ waiting: 0, failed: 0 }]);
+  const query = vi.fn().mockResolvedValue([{ waiting: 0, failed: 0, unsaved: 0 }]);
   const sql = query as unknown as postgres.Sql;
   try {
     await clearStatus(file); // pasta ausente: não é erro
@@ -73,6 +79,25 @@ it('apaga o estado velho ao subir: nada de "ok" até o 1º estado desta versão,
 
     // Falha que não é "ausente" (aqui, caminho sob um arquivo) lança: falha alto, nunca segue com o arquivo velho.
     await expect(clearStatus(join(outro, 'provisioner-status.json'))).rejects.toThrow();
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it('EDU-202: a contagem de "Guardei" pendente vai no estado como número e não muda o resultado', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'estado-teste-'));
+  const file = join(root, 'provisioner-status.json');
+  const query = vi.fn().mockResolvedValue([{ waiting: 0, failed: 0, unsaved: 3 }]);
+  try {
+    await reportStatus(query as unknown as postgres.Sql, file, 0, vi.fn());
+    expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({
+      timestamp: expect.any(Number),
+      full: 0,
+      failed: 0,
+      waiting: 0,
+      unsaved: 3,
+    });
+    expect((await checkProvisionerStatus(file)).status).toBe('ok');
   } finally {
     await rm(root, { recursive: true, force: true });
   }

@@ -32,9 +32,20 @@ export async function publishStatus(
   full: number,
   nowMs: number = Date.now(),
 ) {
-  const [counts] = await sql<{ failed: number; waiting: number }[]>`
+  const [counts] = await sql<{ failed: number; waiting: number; unsaved: number }[]>`
     SELECT
       (SELECT count(*)::int FROM households WHERE status = 'provisioning' AND provision_failed_at IS NOT NULL) AS failed,
+      -- EDU-202: contas com 2FA e "Guardei" pendente, no prazo ou à espera da limpeza. Só o número.
+      (SELECT count(*)::int
+         FROM accounts u
+         JOIN invites v ON v.used_by_account_id = u.id
+        WHERE u.status = 'active'
+          AND u.totp_enabled_at IS NOT NULL
+          AND cardinality(u.pending_recovery_code_hashes) > 0
+          AND v.kind = 'titular'
+          AND v.used_at IS NOT NULL
+          AND v.signup_deleted_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM memberships w WHERE w.account_id = u.id)) AS unsaved,
       count(*)::int AS waiting
       FROM accounts a
       JOIN invites i ON i.used_by_account_id = a.id
@@ -56,6 +67,7 @@ export async function publishStatus(
     full,
     failed: Number(counts!.failed),
     waiting: Number(counts!.waiting),
+    unsaved: Number(counts!.unsaved),
   };
   const temp = `${file}.${process.pid}.tmp`;
   await writeFile(temp, JSON.stringify(payload), { mode: 0o644 });

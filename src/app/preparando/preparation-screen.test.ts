@@ -50,6 +50,15 @@ describe('Preparo da Família', () => {
     expect(html).not.toContain('Tentar de novo');
   });
 
+  it('cadastro vencido (EDU-202) pede convite novo e não oferece códigos nem nova tentativa', () => {
+    const html = render({ situacao: 'cadastro-vencido' });
+    expect(html).toContain('Este cadastro venceu');
+    expect(html).toContain('role="alert"');
+    expect(html).toContain('Peça um convite novo a quem enviou o link.');
+    expect(html).toContain('href="/convite"');
+    expect(html).not.toMatch(/Tentar de novo|Guardei|avisado/);
+  });
+
   it('falta de conexão não vira falha no preparo', () => {
     for (const html of [render(null, true), render({ situacao: 'demorando' }, true)]) {
       expect(html).toContain('Sem conexão no momento. Tentando reconectar…');
@@ -126,5 +135,25 @@ describe('Códigos de recuperação não confirmados', () => {
     const button = html.match(/<button[^>]*>(?:Gerando…|Gerar novos códigos)/)?.[0] ?? '';
     if (locked) expect(button).toMatch(locked);
     else expect(button).not.toMatch(/ (aria-)?disabled=/);
+  });
+});
+
+describe('Prazo para guardar os códigos (EDU-202)', () => {
+  const pending = { situacao: 'codigos-pendentes', onGenerate: vi.fn() } as const;
+  const text =
+    'Guarde os códigos até 25/12/2026 às 10:00. Depois desse prazo, você precisará de um convite novo.';
+
+  it('mostra o prazo abaixo da explicação, em texto normal, sem alerta nem contagem', () => {
+    const html = render({ ...pending, prazo: '25/12/2026 às 10:00' });
+    expect(html).toMatch(
+      /Para continuar, gere códigos novos\.<\/p><p class="mt-2 text-sm leading-relaxed">Guarde os códigos até 25\/12\/2026 às 10:00\. Depois desse prazo, você precisará de um convite novo\.<\/p>/,
+    );
+    // Classe exata acima: sem vermelho. Sem alerta e sem contagem.
+    expect(html).not.toMatch(/role="alert"|restam|horas/);
+  });
+
+  it('sem prazo, a frase não aparece', () => {
+    expect(render(pending)).not.toContain('Guarde os códigos até');
+    expect(render({ situacao: 'cadastro-vencido' })).not.toContain(text);
   });
 });

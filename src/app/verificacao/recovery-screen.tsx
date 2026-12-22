@@ -8,14 +8,18 @@ import { RecoveryCodesList } from '@/components/auth/recovery-codes-list';
 import { FormError } from '@/components/forms/fields';
 import { ActionButton } from '../preparando/action-button';
 import type { ActionStatus } from '../preparando/messages';
+import { CodesDeadline } from '../preparando/preparation-screen';
 
 export function RecoveryScreen({
   codes,
   status,
   fresh = false,
+  prazo,
   onContinue,
 }: {
   codes: string[];
+  // Fim do prazo para o "Guardei", pronto do servidor. Sem ele, a frase não aparece.
+  prazo?: string;
   // Envio do "Guardei". Em erro, os códigos continuam na tela para a pessoa tentar de novo.
   status?: ActionStatus;
   // Códigos gerados de novo no preparo: os anteriores já não valem.
@@ -65,6 +69,7 @@ export function RecoveryScreen({
             failed="Não deu para copiar sozinho. Selecione os códigos acima e copie."
           />
         </div>
+        {prazo && <CodesDeadline prazo={prazo} />}
         <p className="text-meta leading-relaxed text-muted-foreground">
           Se você fechar esta tela antes de guardar, ao entrar de novo você poderá gerar códigos novos. Os de
           agora deixarão de valer.

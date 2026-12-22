@@ -120,3 +120,26 @@ describe('Aviso de limite antes do formulário', () => {
     expect(html).not.toMatch(/<input|<img|totp-secret|recovery-codes/);
   });
 });
+
+describe('Tela 2 com o prazo (EDU-202)', () => {
+  // Dados fictícios.
+  const codes = Array.from({ length: 10 }, (_, i) => `abcd-efg${i}`);
+
+  it.each([false, true])(
+    'mostra o prazo logo acima da nota de fechar a tela (códigos novos: %s)',
+    (fresh) => {
+      const html = render(
+        h(RecoveryScreen, { codes, fresh, prazo: '25/12/2026 às 10:00', onContinue: vi.fn() }),
+      );
+      expect(html).toMatch(
+        /<p class="text-sm leading-relaxed">Guarde os códigos até 25\/12\/2026 às 10:00\. Depois desse prazo, você precisará de um convite novo\.<\/p><p class="[^"]*">Se você fechar esta tela/,
+      );
+      // Classe exata acima: sem vermelho. Sem alerta e sem contagem.
+      expect(html).not.toMatch(/role="alert"|restam|horas/);
+    },
+  );
+
+  it('sem prazo, a frase não aparece', () => {
+    expect(render(h(RecoveryScreen, { codes, onContinue: vi.fn() }))).not.toContain('Guarde os códigos até');
+  });
+});

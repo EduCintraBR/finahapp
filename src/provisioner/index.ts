@@ -5,7 +5,7 @@ import { PROVISION_CENTRAL_LOCK_TIMEOUT_MS } from '../db/provision-household';
 import { ROLES } from '../db/roles';
 import { errorCode } from '../server/error-code';
 import { runAttempt } from './attempt';
-import { claimSignup, cleanSignup } from './requests';
+import { claimSignup, cleanSignup, cleanUnsavedCodes, drain, UNSAVED_CLEANUP_PER_CYCLE } from './requests';
 import { clearStatus, reportStatus } from './status';
 
 async function main() {
@@ -37,6 +37,12 @@ async function main() {
           while (running && (await cleanSignup(sql))) {
             /* uma transação por cadastro */
           }
+          // "Guardei" vencido (EDU-202), com teto por ciclo.
+          await drain(
+            () => cleanUnsavedCodes(sql),
+            () => running,
+            UNSAVED_CLEANUP_PER_CYCLE,
+          );
           cleanupAt = Date.now() + 900_000;
         }
         const full = (await claimSignup(sql)) === 'full' ? 1 : 0;

@@ -9,7 +9,7 @@ afterEach(() => {
 const CONJUNTO = 'conjuntoFicticio_A-123';
 
 describe('Consulta e troca por sessão', () => {
-  it.each(['preparando', 'demorando', 'falhou', 'pronta', 'limite-do-dia'] as const)(
+  it.each(['preparando', 'demorando', 'falhou', 'pronta', 'limite-do-dia', 'cadastro-vencido'] as const)(
     'consulta %s sem gravar',
     async (situacao) => {
       const fetch = vi.fn().mockResolvedValue(Response.json({ situacao }));
@@ -155,6 +155,45 @@ describe('Limite de consultas (429)', () => {
       expect(await requestPreparation('tentar')).toEqual({ limitado: seconds });
       expect(isLimited(await requestPreparation())).toBe(true);
       expect(json).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe('Prazo do "Guardei" (EDU-202)', () => {
+  // Dados fictícios no formato do servidor.
+  const codigos = Array.from({ length: 10 }, (_, i) => `abcd-efg${i}`);
+  const prazo = '25/12/2026 às 10:00';
+
+  it('guarda o prazo pronto, com e sem os códigos novos', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(Response.json({ situacao: 'codigos-pendentes', conjunto: CONJUNTO, prazo }))
+        .mockResolvedValueOnce(
+          Response.json({ situacao: 'codigos-pendentes', conjunto: CONJUNTO, prazo, codigos }),
+        ),
+    );
+    expect(await requestPreparation()).toEqual({ situacao: 'codigos-pendentes', conjunto: CONJUNTO, prazo });
+    expect(await requestPreparation('novos-codigos')).toEqual({
+      situacao: 'codigos-pendentes',
+      conjunto: CONJUNTO,
+      prazo,
+      codigos,
+    });
+  });
+
+  it.each(['', '25/12/2026', '2026-12-25T10:00:00Z', '25/12/2026 às 10:00 <b>', 1766667600000, null])(
+    'prazo fora do formato (%j) some, e o resto da resposta continua valendo',
+    async (value) => {
+      vi.stubGlobal('fetch', async () =>
+        Response.json({ situacao: 'codigos-pendentes', conjunto: CONJUNTO, prazo: value, codigos }),
+      );
+      expect(await requestPreparation('novos-codigos')).toEqual({
+        situacao: 'codigos-pendentes',
+        conjunto: CONJUNTO,
+        codigos,
+      });
     },
   );
 });

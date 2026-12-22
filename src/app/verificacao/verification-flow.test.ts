@@ -6,11 +6,16 @@ const hooks = vi.hoisted(() => {
   const effects: { deps?: unknown[]; run: () => void }[] = [];
   const pendingEffects: (() => void)[] = [];
   let index = 0;
+  let actionResult: unknown = null;
   const changed = (a?: unknown[], b?: unknown[]) => !a || !b || a.some((v, i) => !Object.is(v, b[i]));
   return {
     reset() {
       slots.length = 0;
       effects.length = 0;
+      actionResult = null;
+    },
+    answer(result: unknown) {
+      actionResult = result;
     },
     render<P>(component: (props: P) => unknown, props: P) {
       index = 0;
@@ -30,7 +35,7 @@ const hooks = vi.hoisted(() => {
     },
     useActionState() {
       index++;
-      return [null, () => {}, false] as const;
+      return [actionResult, () => {}, false] as const;
     },
     useEffect(run: () => void, deps?: unknown[]) {
       const i = index++;
@@ -55,10 +60,15 @@ vi.mock('./actions', () => ({ confirmVerificationAction: vi.fn() }));
 vi.mock('./verification-screen', () => ({ VerificationScreen: () => null }));
 vi.mock('./recovery-screen', () => ({ RecoveryScreen: () => null }));
 vi.mock('../preparando/preparation-flow', () => ({ PreparationFlow: () => null }));
-vi.mock('../preparando/preparation-client', () => ({ isLimited: vi.fn(), requestPreparation: vi.fn() }));
+vi.mock('../preparando/preparation-client', async (original) => ({
+  deadline: (await original<typeof import('../preparando/preparation-client')>()).deadline,
+  isLimited: vi.fn(),
+  requestPreparation: vi.fn(),
+}));
 
 const { VerificationFlow, shouldLeave } = await import('./verification-flow');
 const { VerificationScreen } = await import('./verification-screen');
+const { RecoveryScreen } = await import('./recovery-screen');
 
 type Element = { type: unknown; props: { reason?: string } };
 const replace = vi.fn();
@@ -104,5 +114,25 @@ describe('Aviso de vencido na abertura (Q1)', () => {
     expect(shouldLeave(null, true, null, null)).toBe(false);
     expect(shouldLeave(null, false, { situacao: 'etapa-expirada' }, null)).toBe(false);
     expect(shouldLeave(null, false, { situacao: 'conexao' }, null)).toBe(true);
+  });
+});
+
+describe('Tela 2 com o prazo do "Guardei" (EDU-202)', () => {
+  beforeEach(() => hooks.reset());
+  // Dados fictícios.
+  const codes = Array.from({ length: 10 }, (_, i) => `abcd-efg${i}`);
+  const ok = { situacao: 'ok', recoveryCodes: codes, conjunto: 'conjuntoFicticio_A-123' };
+  const data = { situacao: 'ok', secret: 'X', prazo: '20/12/2026 às 15:10', qrDataUrl: '' } as never;
+
+  it.each([
+    ['25/12/2026 às 10:00', '25/12/2026 às 10:00'],
+    [undefined, undefined],
+    ['25/12/2026 10:00', undefined],
+    [1766667600000, undefined],
+  ])('prazo %j vai para a tela como %j', (prazo, shown) => {
+    hooks.answer(prazo === undefined ? ok : { ...ok, prazo });
+    const screen = hooks.render(VerificationFlow, { data }) as { type: unknown; props: { prazo?: string } };
+    expect(screen.type).toBe(RecoveryScreen);
+    expect(screen.props.prazo).toBe(shown);
   });
 });

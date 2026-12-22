@@ -417,9 +417,12 @@ export async function checkDrillStatus(
 
 const PROVISIONER_STATUS_MAX_BYTES = 512;
 const PROVISIONER_STATUS_KEYS = new Set(['timestamp', 'failed', 'full', 'waiting']);
+// EDU-202: contagem só informativa. Opcional para ler também o arquivo da versão anterior do provisioner.
+const PROVISIONER_STATUS_OPTIONAL_KEYS = new Set(['unsaved']);
 
 /**
- * Lê o arquivo de estado do provisioner (EDU-105, 5.8). Formato fechado: `timestamp` e três inteiros >= 0.
+ * Lê o arquivo de estado do provisioner (EDU-105, 5.8). Formato fechado: `timestamp` e três inteiros >= 0, mais o
+ * `unsaved` opcional (EDU-202), que não muda o resultado.
  * Ordem: `invalid` > `failed` > `stale` > `ok`. `missing` é `ok: false`. Nunca devolve contagens nem ids.
  */
 export async function checkProvisionerStatus(
@@ -449,7 +452,11 @@ export async function checkProvisionerStatus(
   if (!data || typeof data !== 'object' || Array.isArray(data)) return invalid;
   const rec = data as Record<string, unknown>;
   const keys = Object.keys(rec);
-  if (keys.length !== PROVISIONER_STATUS_KEYS.size || !keys.every((k) => PROVISIONER_STATUS_KEYS.has(k))) {
+  const required = keys.filter((k) => PROVISIONER_STATUS_KEYS.has(k));
+  if (
+    required.length !== PROVISIONER_STATUS_KEYS.size ||
+    !keys.every((k) => PROVISIONER_STATUS_KEYS.has(k) || PROVISIONER_STATUS_OPTIONAL_KEYS.has(k))
+  ) {
     return invalid;
   }
   const nonNegInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0;
@@ -457,6 +464,7 @@ export async function checkProvisionerStatus(
   const nowSec = Math.floor(nowMs / 1000);
   if (typeof ts !== 'number' || !Number.isInteger(ts) || ts <= 0 || ts > nowSec) return invalid;
   if (!nonNegInt(rec.failed) || !nonNegInt(rec.full) || !nonNegInt(rec.waiting)) return invalid;
+  if ('unsaved' in rec && !nonNegInt(rec.unsaved)) return invalid;
   const ageSeconds = nowSec - ts;
   const status =
     rec.failed > 0 || rec.full > 0 || rec.waiting > 0
