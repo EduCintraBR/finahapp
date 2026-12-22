@@ -73,6 +73,21 @@ export function NativeSelect({ className, ...props }: React.ComponentProps<'sele
   );
 }
 
+/** O teclado numérico do celular não tem a tecla de menos: a caixa `negative` troca o sinal no servidor (EDU-106). */
+export function NegativeBalance({ className, ...props }: React.ComponentProps<'input'>) {
+  return (
+    <label className={cn('flex min-h-11 cursor-pointer items-center gap-3 text-sm', className)}>
+      <input
+        type="checkbox"
+        name="negative"
+        className="size-5 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2"
+        {...props}
+      />
+      O saldo está negativo
+    </label>
+  );
+}
+
 /** Erro do formulário. Com os valores ocultos, vale a mesma regra do `Field`. */
 export function FormError({ message }: { message?: string | null }) {
   const { text } = useMoney();

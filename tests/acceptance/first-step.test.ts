@@ -11,7 +11,7 @@ import { bankAccounts, categories, transactions, users } from '@/db/schema';
 import { seedCategories } from '@/db/seed-data';
 import { updateOpeningBalance } from '@/server/account-settings';
 import { createCard } from '@/server/cards';
-import type { ServiceCtx } from '@/server/context';
+import { runAction, type ServiceCtx } from '@/server/context';
 import { createEntry, removeEntry } from '@/server/entries';
 import { createTemplate } from '@/server/recurring';
 import * as S from '@/server/schemas';
@@ -48,8 +48,8 @@ beforeEach(async () => {
   ctx = { db, userId: person!.id, householdId: TEST_HOUSEHOLD_ID, today: TODAY };
 });
 
-const launch = (date = TODAY) =>
-  createEntry(ctx, {
+const launch = (date = TODAY, paid = false, on = ctx) =>
+  createEntry(on, {
     kind: 'EXPENSE',
     amount: 1_000,
     description: 'Compra',
@@ -58,7 +58,7 @@ const launch = (date = TODAY) =>
     date,
     beneficiaryUserId: null,
     notes: null,
-    paid: false, // a conta nova tem saldo 0: despesa já paga pediria aporte
+    paid, // a conta nova tem saldo 0: despesa já paga pede aporte
   });
 
 const insertFrom = (source: 'BOT' | 'IMPORT' | 'RECURRING' | 'SYSTEM' | 'ONBOARDING') =>
@@ -169,6 +169,19 @@ describe('"Vamos começar": salvar o saldo', () => {
     expect(parse({ amount: '1,00', date: TODAY }).success).toBe(true);
   });
 
+  it.each([
+    ['negativo pela caixa', { amount: '120,00', negative: 'on' }, -12_000],
+    ['negativo digitado e com a caixa', { amount: '-120,00', negative: 'on' }, -12_000],
+    ['positivo sem a caixa', { amount: '120,00' }, 12_000],
+    ['zero com a caixa', { amount: '0,00', negative: 'on' }, 0],
+  ])('Ajustes tem a mesma caixa: %s', async (_nome, fd, cents) => {
+    const r = S.openingBalanceInput.safeParse({ ...fd, date: '2026-12-01' });
+    if (!r.success) throw new Error('entrada recusada');
+    expect(Object.is(r.data.amount, cents)).toBe(true);
+    await updateOpeningBalance(ctx, r.data);
+    expect(await opening()).toEqual({ cents, date: '2026-12-01' });
+  });
+
   it('a data futura também é recusada em Ajustes, sem gravar nada', async () => {
     const before = await opening();
     await expect(updateOpeningBalance(ctx, { amount: 1_000, date: '2026-12-18' })).rejects.toThrow(
@@ -183,4 +196,28 @@ it('lançar antes do início diz onde mudar o início', async () => {
   await expect(launch('2026-12-16')).rejects.toThrow(
     'A data não pode ser anterior ao início do controle (17/12/2026). Para mudar o início, vá em Ajustes, em Conta principal.',
   );
+});
+
+describe('aporte com o saldo inicial nunca informado', () => {
+  const newHousehold = () => ({ ...ctx, householdId: '00000000-0000-4000-8000-000000000106' });
+  const shortage = async (on: ServiceCtx) => {
+    const r = await runAction(() => launch(TODAY, true, on));
+    if (r.ok) throw new Error('pagou sem aporte');
+    return r;
+  };
+
+  it('Família nova: o aporte segue exigido e a tela ganha o aviso do saldo inicial', async () => {
+    const r = await shortage(newHousehold());
+    expect(r.details).toEqual({ fundingShortCents: 1_000, openingUnknown: 1 });
+    expect(r.error).toContain('faltam R$');
+  });
+
+  it('depois de informar o saldo, mesmo 0,00, só o aporte', async () => {
+    await updateOpeningBalance(newHousehold(), { amount: 0, date: TODAY });
+    expect((await shortage(newHousehold())).details).toEqual({ fundingShortCents: 1_000 });
+  });
+
+  it('Família 1 não muda', async () => {
+    expect((await shortage(ctx)).details).toEqual({ fundingShortCents: 1_000 });
+  });
 });

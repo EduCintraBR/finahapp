@@ -384,6 +384,7 @@ export const SHARED_FILES = [
     'ops-health.ts',
     'people.ts',
     'session.ts',
+    'sign-out.ts',
     'titular-invites.ts',
     'zod-issues.ts',
   ].map((f) => `src/server/${f}`),
