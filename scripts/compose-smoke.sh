@@ -308,13 +308,40 @@ done
 grep -q -- "$marker" <<<"$dblog" && fail "o log do banco deveria estar no formato enxuto (o marcador apareceu)"
 echo "✓ log do banco enxuto: só a regra recusada (terse)"
 
+# Backup pelo script real do deploy (EDU-196), mandado pela entrada padrão como no deploy.yml: o resumo tem só o total e
+# o código, e o detalhe chega ao registro do contêiner backup. Só valem as linhas que entraram no registro depois do
+# início. Se algo falta, diz o quê, sem mostrar o registro nem o resumo: por isso não usa o `fail`, que mostra o log.
+registro_do_backup() { docker compose logs --no-log-prefix backup 2>/dev/null; }
+backup_do_deploy() {
+  local antes novas resumo total faltou codigo=0
+  recusa() { printf '✗ backup do deploy: %s\n' "$*" >&2; exit 1; }
+  antes="$(registro_do_backup | wc -l)" || recusa "não consegui ler o registro do contêiner"
+  resumo="$(bash -s -- "$PWD" <"$(dirname "$0")/backup-deploy.sh" 2>&1)" || codigo=$?
+  [ "$codigo" = 0 ] || recusa "saiu com $codigo"
+  total='[backup] ok (2 banco(s))' # Família 1 e central
+  [ "$resumo" = "$total"$'\n''[backup] código 0' ] || recusa "o resumo deveria ter só o total de 2 bancos e o código"
+  for _ in $(seq 1 20); do # o Docker pode demorar um pouco para gravar o registro
+    novas="$(registro_do_backup | tail -n "+$((antes + 1))")" || recusa "não consegui ler o registro do contêiner"
+    faltou=''
+    grep -qE "^\[backup\] .* gerando .* \($PG_DB\)$" <<<"$novas" || faltou="$faltou; início da Família 1"
+    grep -qE "^\[backup\] ok $PG_DB \(" <<<"$novas" || faltou="$faltou; fim da Família 1"
+    grep -qE '^\[backup\] .* gerando .* \(finah_central\)$' <<<"$novas" || faltou="$faltou; início do central"
+    grep -qE '^\[backup\] ok finah_central \(' <<<"$novas" || faltou="$faltou; fim do central"
+    grep -qxF "$total" <<<"$novas" || faltou="$faltou; total"
+    [ -z "$faltou" ] && break
+    sleep 0.5
+  done
+  [ -z "$faltou" ] || recusa "não chegou ao registro do contêiner: ${faltou#; }"
+  echo "✓ backup pelo script do deploy: resumo só com total e código, detalhe no registro do contêiner"
+}
+
 step "Backup e restore num banco limpo (Família 1 e central em pastas separadas + C3)"
 hh1_id="$(docker compose exec -T backup psql -d finah_central -X -q -tA -v ON_ERROR_STOP=1 -c \
   "insert into households (db_name, status) values ('$PG_DB', 'active') on conflict (db_name) do update set status = 'active' returning id")"
 [ -n "$hh1_id" ] || fail "não consegui obter o household_id da Família 1"
 # Backup legado na raiz permanece intacto após a migração para pastas separadas.
 docker compose exec -T backup sh -ec 'umask 077; mkdir -p /backups/daily; echo legado > /backups/daily/finah-20250101-030000.dump'
-docker compose exec -T backup backup.sh
+backup_do_deploy
 docker compose exec -T backup sh -ec "
   ls -1 /backups/central/daily/finah_central-*.dump >/dev/null
   ls -1 /backups/central/daily/finah_central-*.retrato >/dev/null
