@@ -1,6 +1,6 @@
 /**
  * Empacota os entrypoints que rodam fora do Next (worker, migrate, seed, cópia das contas, roles, central, households) em dist/*.mjs,
- * com todas as dependências embutidas. Assim a imagem de produção só precisa do
+ * com todas as dependências embutidas (e `semear-duas`, só do smoke do Compose). Assim a imagem de produção só precisa do
  * output standalone do Next + estes arquivos.
  */
 import { build } from 'esbuild';
@@ -15,6 +15,8 @@ await build({
     roles: 'src/db/roles.ts',
     central: 'src/db/central-setup.ts',
     households: 'src/db/household-migrate.ts',
+    // Só para o smoke (EDU-91): como o seed, fica fora da imagem de produção (ver `Dockerfile`).
+    'semear-duas': 'scripts/smoke/semear-duas.ts',
   },
   outdir: 'dist',
   outExtension: { '.js': '.mjs' },

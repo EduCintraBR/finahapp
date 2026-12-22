@@ -43,6 +43,7 @@ import {
   type Mundo,
   tabelasAlteradas,
 } from './familias';
+import { formatosDoValor } from './semente';
 
 // ─────────── pedido atual ───────────
 
@@ -462,23 +463,6 @@ export function chamarRota(
 }
 
 // ─────────── o que reprova ───────────
-
-/**
- * 765431 → `7.654,31`, `7654,31`, `7654.31` e `765431`, sem casar no meio de um número ou de um UUID. Antes do valor o
- * `-` é aceito, porque pode ser o sinal; depois dele, só pode ser UUID.
- */
-function formatosDoValor(centavos: number): RegExp {
-  const inteiro = String(Math.floor(centavos / 100));
-  const decimal = String(centavos % 100).padStart(2, '0');
-  const comPonto = inteiro.replace(/\B(?=(\d{3})+$)/g, '.');
-  const formas = [
-    `${comPonto},${decimal}`,
-    `${inteiro},${decimal}`,
-    `${inteiro}.${decimal}`,
-    String(centavos),
-  ];
-  return new RegExp(`(?<![\\w.,])(?:${formas.map((f) => f.replaceAll('.', '\\.')).join('|')})(?![\\w-])`);
-}
 
 /**
  * Tela que repassa a consulta inteira nos links e nos campos escondidos devolve o ruído que o teste mandou. Só vale no

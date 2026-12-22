@@ -384,7 +384,12 @@ export async function runSeedCli(
   }
 }
 
-const isMain = process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
+// O nome do arquivo também conta, como em `roles.ts`: empacotado em outro script, `import.meta.url` é o do pacote.
+const entry = process.argv[1];
+const isMain =
+  entry !== undefined &&
+  import.meta.url === pathToFileURL(entry).href &&
+  /(^|[\\/])seed\.(ts|mjs)$/.test(entry);
 if (isMain) {
   process.exitCode = await runSeedCli();
 }
