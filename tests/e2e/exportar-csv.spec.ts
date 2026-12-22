@@ -6,6 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { expect, test, type Download, type Page } from '@playwright/test';
 import { toMonthParam, today } from '../../src/domain/dates';
 import { readCsv } from '../read-csv';
+import { expectAlvo } from './alvo';
 import { createSplitEntries, removeSplitEntries, type SplitEntry } from './dispositivos/split-data';
 import { e2eEnv } from './env';
 import { login } from './login';
@@ -45,7 +46,7 @@ const countDownloads = (page: Page) => {
 test('lançamentos: baixa as linhas do filtro; sem linhas, desligado com o motivo', async ({ page }) => {
   await open(page, `/lancamentos?q=${encodeURIComponent(`Painel ${TAG}`)}`);
   const box = await entriesButton(page).boundingBox();
-  expect(box!.height).toBeGreaterThanOrEqual(44);
+  expectAlvo(box!.height);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
 
   const file = await save(page, () => entriesButton(page).click());
