@@ -5,7 +5,7 @@
  */
 import type { CasoPagina } from './arnes';
 import type { ChaveDeValor } from './familias';
-import { GERACAO, listaDeCartoes, paginaDoCartao, paginaDoCartaoRepetido } from './casos-cartoes';
+import { GERACAO, listaDeCartoes, paginaDoCartao, paginaDoCartaoRepetido } from './paginas-cartoes';
 
 const FORMULARIO_VAZIO = 'formulário em branco, sem lista da Família';
 const SO_LINKS = 'só links fixos';

@@ -50,6 +50,9 @@ export const DIRECT_DB_DRIVER_FILES = [
   'src/db/migrate-lock.ts',
   'src/db/provision-household.ts',
   'src/provisioner/index.ts',
+  // Só o smoke do Compose (EDU-91), contra a stack de teste.
+  'scripts/smoke/semear-duas.ts',
+  'scripts/smoke/duas-familias.mjs',
 ];
 
 // Lista fechada (EDU-85): quem pode criar conexão própria com o central ou um resolvedor de Famílias. O app usa os

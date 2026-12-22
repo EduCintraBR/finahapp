@@ -2,7 +2,8 @@
 # Smoke test da stack Docker do zero, cobrindo os critérios de pronto da Fase 1:
 #   sobe tudo → seed → os dois logins funcionam → manifest/ícones do PWA → worker no ar
 #   → backup → restore num banco limpo com as mesmas contagens (do dump local e da cópia cifrada)
-#   → ensaio mensal de restauração (docker/backup/ensaio.sh), passando e falhando.
+#   → ensaio mensal de restauração (docker/backup/ensaio.sh), passando e falhando
+#   → duas Famílias fictícias na imagem de produção (scripts/smoke/duas-familias.sh, EDU-91).
 #
 # Uso: roda no GitHub Actions, com o .env de teste que o CI gera. Fora dele, só com a confirmação:
 #      SMOKE_MAQUINA_DESCARTAVEL=sim-pode-apagar bash scripts/compose-smoke.sh
@@ -55,7 +56,8 @@ OPS_HEALTH_TOKEN="$(envget OPS_HEALTH_TOKEN)"
 [ "${#OPS_HEALTH_TOKEN}" -ge 32 ] || { echo "✗ defina OPS_HEALTH_TOKEN com 32+ caracteres no .env de teste (ex.: openssl rand -hex 32)" >&2; exit 1; }
 BASE="http://127.0.0.1:$APP_PORT"
 JAR="$(mktemp)"
-trap 'rm -f "$JAR"; docker rmi -f finah-seed-smoke:local >/dev/null 2>&1 || true; [ "${KEEP:-0}" = 1 ] || docker compose down -v --remove-orphans >/dev/null 2>&1 || true' EXIT
+duas_limpar() { :; } # trocada por scripts/smoke/duas-familias.sh
+trap 'duas_limpar; rm -f "$JAR"; docker rmi -f finah-seed-smoke:local >/dev/null 2>&1 || true; [ "${KEEP:-0}" = 1 ] || docker compose down -v --remove-orphans >/dev/null 2>&1 || true' EXIT
 
 step() { printf '\n▶ %s\n' "$*"; }
 fail() { printf '✗ %s\n' "$*" >&2; docker compose logs --tail=80 >&2 || true; exit 1; }
@@ -70,8 +72,8 @@ done
 echo "✓ app saudável"
 
 step "Seed (fora da imagem de produção; roda pelo estágio build em dev com papéis mínimos)"
-docker compose exec -T app sh -c 'test ! -e /app/dist/seed.mjs && test ! -e /app/dist/seed.mjs.map' \
-  || fail "dist/seed.mjs não deveria estar na imagem de produção"
+docker compose exec -T app sh -c 'for f in seed semear-duas; do test ! -e /app/dist/$f.mjs && test ! -e /app/dist/$f.mjs.map || exit 1; done' \
+  || fail "dist/seed.mjs e dist/semear-duas.mjs não deveriam estar na imagem de produção"
 SEED_PROV_URL="postgres://finah_provisioner:${PROV_DB_PASS}@db:5432/${PG_DB}"
 SEED_PROV_CENTRAL_URL="postgres://finah_provisioner:${PROV_DB_PASS}@db:5432/finah_central"
 SEED_APP_URL="postgres://finah_app:${APP_DB_PASS}@db:5432/${PG_DB}"
@@ -108,7 +110,6 @@ docker run --rm --network "container:$(docker compose ps -q app)" \
   -e SEED_OPENING_BALANCE="$(envget SEED_OPENING_BALANCE)" \
   -e SEED_OPENING_BALANCE_DATE="$(envget SEED_OPENING_BALANCE_DATE)" \
   finah-seed-smoke:local node dist/seed.mjs
-docker rmi -f finah-seed-smoke:local >/dev/null 2>&1 || true
 echo "✓ seed ausente da imagem de produção, recusado em NODE_ENV=production e aplicado em dev com papéis mínimos (Família + central)"
 
 # 2FA obrigatório (D64): ativa o 2FA dos dois usuários criados pelo seed no central com um código de recuperação
@@ -524,5 +525,7 @@ r="$(ops_health "$OPS_HEALTH_TOKEN")"
 [ "${r%% *}" = 503 ] || fail "com o envio falhando, a monitoria deveria ver 503: $r"
 echo "$r" | grep -q '"offsite":"error"' || fail "a monitoria deveria ver offsite:error: $r"
 echo "✓ envio certo = 0; falha só no envio = 75, com offsite:error na monitoria"
+
+. scripts/smoke/duas-familias.sh
 
 printf '\n✓ Smoke test completo\n'
