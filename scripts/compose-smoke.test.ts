@@ -6,6 +6,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -379,3 +380,179 @@ esac
     );
   });
 });
+
+describe('compose-smoke.sh: credenciais fora da linha de comando (EDU-205)', { timeout: 30_000 }, () => {
+  const SENHA1 = 'senha-seed-inventada-1';
+  const SENHA2 = 'senha-seed-inventada-2';
+  const SEGREDOS = ['inventada1', 'inventada2', 'inventada3', SENHA1, SENHA2];
+
+  /** Seed recusa em production e aceita em dev; curl responde o bastante para chegar ao 2º login, que falha. */
+  const montar = () => {
+    symlinkSync(noSistema('sha256sum'), join(bin, 'sha256sum'));
+    writeFileSync(
+      join(dir, '.env'),
+      `${readFileSync(join(dir, '.env'), 'utf8')}${[
+        'SEED_USER1_NAME=Pessoa Um',
+        'SEED_USER1_EMAIL=um@exemplo.invalid',
+        `SEED_USER1_PASSWORD=${SENHA1}`,
+        'SEED_USER2_NAME=Pessoa Dois',
+        'SEED_USER2_EMAIL=dois@exemplo.invalid',
+        `SEED_USER2_PASSWORD=${SENHA2}`,
+        '',
+      ].join('\n')}`,
+    );
+    dockerFalso(`if [ "\${1:-}" = run ]; then
+  echo "\${DATABASE_URL-ausente}|\${CENTRAL_DATABASE_URL-ausente}|\${SEED_USER1_PASSWORD-ausente}|\${SEED_USER2_PASSWORD-ausente}" >> "${dir}/ambientes"
+  case "$args" in *NODE_ENV=production*)
+    echo 'O seed só roda com NODE_ENV=development ou NODE_ENV=test (recebido: NODE_ENV="production")' >&2
+    exit 1 ;;
+  esac
+fi
+`);
+    executavel(
+      join(bin, 'curl'),
+      `echo "$*" >> "${dir}/enderecos"
+for a in "$@"; do case "$a" in password@*) cat "\${a#password@}" >> "${dir}/senhas-lidas"; echo >> "${dir}/senhas-lidas" ;; esac; done
+case "$*" in
+  *%{http_code}*/privacy) echo 200 ;;
+  *%{http_code}*) echo 307 ;;
+esac
+`,
+    );
+  };
+  const vazamentos = () => {
+    const texto = [...chamadas().map((c) => c.args), ...linhas('enderecos')].join('\n');
+    return SEGREDOS.filter((s) => texto.includes(s));
+  };
+
+  it('seed e login: nenhum valor na linha de comando, e os valores chegam ao contêiner e ao curl', () => {
+    montar();
+    const r = smoke({ GITHUB_ACTIONS: 'true' });
+    expect(r.stderr).toContain('login de um@exemplo.invalid falhou');
+    expect(vazamentos()).toEqual([]);
+    const runs = chamadas().filter((c) => c.args.startsWith('run '));
+    expect(runs).toHaveLength(3);
+    for (const c of runs) expect(c.args).toMatch(/-e DATABASE_URL (-e|finah-seed)/);
+    expect(linhas('ambientes')).toEqual([
+      'postgres://finah_app:inventada2@db:5432/finah|ausente|ausente|ausente',
+      'postgres://finah_provisioner:inventada3@db:5432/finah|postgres://finah_provisioner:inventada3@db:5432/finah_central|ausente|ausente',
+      `postgres://finah_app:inventada2@db:5432/finah|postgres://finah_app:inventada2@db:5432/finah_central|${SENHA1}|${SENHA2}`,
+    ]);
+    expect(linhas('senhas-lidas')).toEqual([SENHA1, SENHA1]);
+    expect(linhas('enderecos').some((l) => l.includes('password@'))).toBe(true);
+    // A pasta temporária (cookies e senha) some no fim.
+    expect(readdirSync(dir).filter((f) => f.startsWith('tmp.'))).toEqual([]);
+  });
+
+  it.each([
+    [
+      'DATABASE_URL do seed',
+      '-e NODE_ENV=production -e DATABASE_URL \\',
+      '-e NODE_ENV=production -e DATABASE_URL="$SEED_APP_URL" \\',
+    ],
+    [
+      'senha do seed',
+      '-e SEED_USER1_NAME -e SEED_USER1_EMAIL -e SEED_USER1_PASSWORD',
+      '-e SEED_USER1_NAME -e SEED_USER1_EMAIL -e SEED_USER1_PASSWORD="$SEED_USER1_PASSWORD"',
+    ],
+  ])('mutação: %s de volta na linha de comando é pega', (_, de, para) => {
+    montar();
+    const f = join(dir, 'scripts/compose-smoke.sh');
+    const codigo = readFileSync(f, 'utf8');
+    expect(codigo.split(de)).toHaveLength(2);
+    writeFileSync(
+      f,
+      codigo.replace(de, () => para),
+    );
+    smoke({ GITHUB_ACTIONS: 'true' });
+    expect(vazamentos()).not.toEqual([]);
+  });
+
+  it('mutação: senha do login de volta no --data-urlencode é pega', () => {
+    montar();
+    const f = join(dir, 'scripts/compose-smoke.sh');
+    const codigo = readFileSync(f, 'utf8');
+    expect(codigo.split('"password@$pw"')).toHaveLength(3);
+    writeFileSync(f, codigo.replaceAll('"password@$pw"', '"password=$2"'));
+    smoke({ GITHUB_ACTIONS: 'true' });
+    expect(vazamentos()).toEqual([SENHA1]);
+  });
+});
+
+describe(
+  'compose-smoke.sh: temporários apagados também na interrupção (EDU-205)',
+  { timeout: 30_000 },
+  () => {
+    const sobras = () => readdirSync(dir).filter((f) => f.startsWith('tmp.'));
+
+    /** O docker falso manda o sinal ao script no `build` do seed, com o arquivo de cookies já criado. */
+    const interromper = (sinal: string, script = 'compose-smoke.sh') => {
+      dockerFalso(`case "$args" in build*) kill -${sinal} "$PPID"; sleep 1 ;; esac\n`);
+      return smoke({ GITHUB_ACTIONS: 'true' }, bin, script);
+    };
+
+    it.each([
+      ['INT', 130],
+      ['TERM', 143],
+      ['HUP', 129],
+    ])('%s: sai com %i e não deixa temporário', (sinal, codigo) => {
+      const r = interromper(sinal);
+      expect(r.status).toBe(codigo);
+      expect(chamadas().some((c) => c.args.startsWith('compose down -v'))).toBe(true);
+      expect(sobras()).toEqual([]);
+    });
+
+    /** Só a pasta temporária, o trap e o ops_health; o curl falso interrompe o script com o cabeçalho já gravado. */
+    const tokenInterrompido = (mudar = (codigo: string) => codigo) => {
+      const fonte = mudar(readFileSync(join(dir, 'scripts/compose-smoke.sh'), 'utf8'));
+      const comeco = fonte.split('\n# Lê uma variável do .env')[0] ?? '';
+      const temp = /^SMOKE_TMP=[^]*?^trap 'duas_limpar; rm -rf [^\n]*\n/m.exec(fonte)?.[0] ?? '';
+      const funcao = /^ops_health\(\) \{\n[^]*?^\}\n/m.exec(fonte)?.[0] ?? '';
+      expect(temp).toContain("trap 'exit 143' TERM");
+      expect(funcao).toContain('ops_health() {');
+      writeFileSync(
+        join(dir, 'scripts/prova.sh'),
+        `${comeco}\nexport SMOKE_PID=$$\nBASE=http://127.0.0.1:13900\n${temp}${funcao}ops_health token-inventado-${'y'.repeat(24)}\necho seguiu\n`,
+      );
+      executavel(
+        join(bin, 'curl'),
+        `echo "$*" >> "${dir}/enderecos"
+for a in "$@"; do case "$a" in @*) grep -q token-inventado "\${a#@}" && echo lido >> "${dir}/cabecalho" ;; esac; done
+kill -TERM "$SMOKE_PID"
+echo 200
+`,
+      );
+      return smoke({ GITHUB_ACTIONS: 'true' }, bin, 'prova.sh');
+    };
+
+    it('TERM com o token já no arquivo de cabeçalho: sai com 143 e o arquivo some', () => {
+      const r = tokenInterrompido();
+      expect(r.status).toBe(143);
+      expect(r.stdout).not.toContain('seguiu');
+      expect(linhas('cabecalho')).toEqual(['lido']);
+      expect(linhas('enderecos')).toHaveLength(1);
+      expect(linhas('enderecos')[0]).not.toContain('token-inventado');
+      expect(sobras()).toEqual([]);
+    });
+
+    it('mutação: cabeçalho de volta na linha de comando é pego', () => {
+      tokenInterrompido((codigo) => {
+        expect(codigo.split('-H @"$hdr"')).toHaveLength(2);
+        return codigo.replace('-H @"$hdr"', () => '-H "Authorization: Bearer $1"');
+      });
+      expect(linhas('cabecalho')).toEqual([]);
+      expect(linhas('enderecos')[0]).toContain('token-inventado');
+    });
+
+    it('mutação: cabeçalho num mktemp fora da pasta do smoke (como antes) fica para trás com o token', () => {
+      const r = tokenInterrompido((codigo) => {
+        expect(codigo.split('hdr="$(mktemp -p "$SMOKE_TMP")"')).toHaveLength(2);
+        return codigo.replace('hdr="$(mktemp -p "$SMOKE_TMP")"', 'hdr="$(mktemp)"');
+      });
+      expect(r.status).toBe(143);
+      const sobra = sobras();
+      expect(sobra).toHaveLength(1);
+      expect(readFileSync(join(dir, sobra[0]!), 'utf8')).toContain('token-inventado');
+    });
+  },
+);
