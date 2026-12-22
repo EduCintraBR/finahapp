@@ -455,6 +455,10 @@ const ROTAS_DE_API = {
   'src/app/api/auth/[...nextauth]/route.ts': 'varredura: /api/auth/session',
   'src/app/api/health/route.ts': 'varredura',
   'src/app/api/health/ops/route.ts': 'varredura',
+  'src/app/api/exportar/evolucao/route.ts': 'tests/postgres/isolamento/casos-rotas.ts (ROTAS_DA_FAMILIA)',
+  'src/app/api/exportar/gasto-por-categoria/route.ts':
+    'tests/postgres/isolamento/casos-rotas.ts (ROTAS_DA_FAMILIA)',
+  'src/app/api/exportar/lancamentos/route.ts': 'tests/postgres/isolamento/casos-rotas.ts (ROTAS_DA_FAMILIA)',
   'src/app/api/preparo/route.ts': 'tests/postgres/isolamento/casos-rotas.ts (cadastro, sem sessão)',
   'src/app/sair/route.ts': 'prova do Sair',
 };
@@ -752,6 +756,18 @@ function provaDosLogs() {
       }),
     ),
   };
+  // A rodada do migrate com o banco de A fora (prova 3): tem que dizer qual Família e o código. O erro do Postgres
+  // ali cita o banco de A; o resto da lista vale igual, e o banco de B não pode aparecer.
+  const falha = existsSync(caminho('migrate.falha.log'))
+    ? readFileSync(caminho('migrate.falha.log'), 'utf8')
+    : '';
+  const idA = familia('A').ids.familia;
+  if (!falha.includes(`falhou household=${idA} code=55000`))
+    reprovar('log do migrate com A fora', 'sem a linha da falha de A com o código');
+  const falhaMinusculo = falha.toLowerCase();
+  for (const [nome, valor] of Object.entries({ ...proibidos, 'nome de banco': 'hh_smoke_b' })) {
+    if (falhaMinusculo.includes(valor.toLowerCase())) reprovar('log do migrate com A fora', `mostra ${nome}`);
+  }
   for (const [servico, conhecida] of Object.entries(LINHA_CONHECIDA)) {
     const log = readFileSync(caminho(`${servico}.final.log`), 'utf8');
     if (!log.includes(conhecida)) reprovar(`log de ${servico}`, `sem a linha conhecida "${conhecida}"`);

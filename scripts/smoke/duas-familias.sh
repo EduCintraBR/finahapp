@@ -42,10 +42,13 @@ preparar() { duas_node scripts/smoke/duas-familias.mjs "$@" || fail "preparo da 
 worker_log() { docker compose logs --no-log-prefix --no-color worker 2>&1; }
 worker_novas() { worker_log | tail -n "+$((DUAS_MARCO + 1))"; }
 # worker_rodar <start|restart>: sobe o worker e espera a geração passar pela última Família da lista (B).
+# Sobe só o worker (--no-deps): o start/restart do Compose roda o migrate de novo, e com o banco de A
+# fechado o migrate falha e o worker não sobe. O mesmo contêiner (--no-recreate) mantém o log contado.
 worker_rodar() {
   local i novas
   DUAS_MARCO="$(worker_log | wc -l)"
-  docker compose "$1" worker >/dev/null 2>&1 || fail "worker não subiu ($1)"
+  [ "$1" = start ] || docker compose stop worker >/dev/null 2>&1 || fail "worker não parou ($1)"
+  docker compose up -d --no-deps --no-recreate --no-build worker >/dev/null 2>&1 || fail "worker não subiu ($1)"
   for i in $(seq 1 60); do
     novas="$(worker_novas)"
     if grep -Eq "(benefícios · Família $DUAS_B: |Família $DUAS_B (falhou|recusada|pulada|em manutenção))" <<<"$novas"; then
@@ -132,6 +135,15 @@ linha_b="$(grep -n "benefícios · Família $DUAS_B: " <<<"$novas" | head -n 1 |
 [ -n "$linha_a" ] && [ -n "$linha_b" ] && [ "$linha_a" -lt "$linha_b" ] \
   || anotar "geração: esperava no log a falha de A e, depois dela, a geração de B"
 jobs_devem false failed
+# Já o `up` com dependências roda o migrate, que falha com o banco de A fora: é o que trava a publicação.
+docker compose stop worker >/dev/null 2>&1
+migrate_log() { docker compose logs --no-log-prefix --no-color migrate 2>&1; }
+DUAS_MIGRATE_DE="$(migrate_log | wc -l)"
+if docker compose up -d --no-recreate --no-build worker >/dev/null 2>&1; then
+  anotar "geração: com o banco de A fora, o up do worker deveria parar no migrate"
+fi
+migrate_log | tail -n "+$((DUAS_MIGRATE_DE + 1))" >"$DUAS_DIR/migrate.falha.log"
+DUAS_MIGRATE_ATE="$(migrate_log | wc -l)"
 psql_super 'alter database hh_smoke_a allow_connections true'
 provar geracao-conferir 'A de volta' A=0
 worker_rodar restart
@@ -169,6 +181,10 @@ step "Duas Famílias: logs sem dado de Família nem segredo"
 for svc in app worker migrate; do
   docker compose logs --no-log-prefix --no-color "$svc" >"$DUAS_DIR/$svc.final.log" 2>&1
 done
+# A rodada do migrate que falhou de propósito (prova 3) vai para migrate.falha.log, conferido à parte.
+if [ -n "${DUAS_MIGRATE_ATE:-}" ] && [ "$DUAS_MIGRATE_ATE" -gt "$DUAS_MIGRATE_DE" ]; then
+  sed -i "$((DUAS_MIGRATE_DE + 1)),${DUAS_MIGRATE_ATE}d" "$DUAS_DIR/migrate.final.log"
+fi
 provar logs
 
 if [ "${#DUAS_FALHAS[@]}" -gt 0 ]; then
