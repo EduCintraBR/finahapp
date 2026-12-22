@@ -17,12 +17,21 @@ export interface ExpectedTrigger {
   tgtype: number;
   /** SHA-256 (hex) do corpo da função (`prosrc`). Mudança legítima atualiza o hash no mesmo PR. */
   bodySha256: string;
+  /** Configuração da função (`proconfig`), como `search_path=...`. A ordem não importa. */
+  config: readonly string[];
 }
 
-/** Descrição comparada na conferência: função, tipo, ligado sempre (`O`), sem `WHEN` e sem lista de colunas. */
+/**
+ * Descrição comparada na conferência: função, tipo, ligado sempre (`O`), sem `WHEN`, sem lista de colunas, corpo e
+ * configuração da função (EDU-140). A configuração vai ordenada, como a consulta do passo 7 monta.
+ */
 export function triggerDescriptor(t: ExpectedTrigger): string {
-  return `${t.fn} type=${t.tgtype} enabled=O when=no cols=0 body=${t.bodySha256}`;
+  const config = JSON.stringify([...t.config].sort());
+  return `${t.fn} type=${t.tgtype} enabled=O when=no cols=0 body=${t.bodySha256} config=${config}`;
 }
+
+/** `proconfig` das travas do central: o esquema do catálogo e `pg_temp` por último (0001 e 0004). */
+const GUARD_CONFIG = ['search_path=pg_catalog, pg_temp'] as const;
 
 const BEFORE_ROW_INSERT = 1 | 2 | 4;
 const BEFORE_ROW_UPDATE = 1 | 2 | 16;
@@ -36,6 +45,7 @@ export const CENTRAL_ALLOWED_TRIGGERS: ReadonlyMap<string, ExpectedTrigger> = ne
       fn: 'public.accounts_guard()',
       tgtype: BEFORE_ROW_INSERT_UPDATE,
       bodySha256: '7751fbb65026b93d704825abed7e8acc592a08f5fcf78203383c7db910b5669f',
+      config: GUARD_CONFIG,
     },
   ],
   [
@@ -44,6 +54,7 @@ export const CENTRAL_ALLOWED_TRIGGERS: ReadonlyMap<string, ExpectedTrigger> = ne
       fn: 'public.invites_guard()',
       tgtype: BEFORE_ROW_INSERT,
       bodySha256: '6809305af713f1aa83363ea9428606306f1f967be1614b18dbb151c36726cd5a',
+      config: GUARD_CONFIG,
     },
   ],
   [
@@ -52,6 +63,7 @@ export const CENTRAL_ALLOWED_TRIGGERS: ReadonlyMap<string, ExpectedTrigger> = ne
       fn: 'public.deletion_requests_guard()',
       tgtype: BEFORE_ROW_INSERT_UPDATE,
       bodySha256: 'a906616efccb987b3e7b81a8f1082bc3c0bf84b2b4ec594a930a641a7b1aa97d',
+      config: GUARD_CONFIG,
     },
   ],
   [
@@ -60,6 +72,7 @@ export const CENTRAL_ALLOWED_TRIGGERS: ReadonlyMap<string, ExpectedTrigger> = ne
       fn: 'public.invites_update_guard()',
       tgtype: BEFORE_ROW_UPDATE,
       bodySha256: '6029309a84cb69da6f87c39154501ef5564f6a5893f07f3fdd0acb4a579bac27',
+      config: GUARD_CONFIG,
     },
   ],
   [
@@ -68,6 +81,7 @@ export const CENTRAL_ALLOWED_TRIGGERS: ReadonlyMap<string, ExpectedTrigger> = ne
       fn: 'public.provision_retries_guard()',
       tgtype: BEFORE_ROW_INSERT,
       bodySha256: 'f54bd8e4e205e79191c1d5e61fe8f3a0365c52eb0253a723be33968e8a19850e',
+      config: GUARD_CONFIG,
     },
   ],
 ]);
@@ -347,7 +361,8 @@ export async function verifyDatabaseCatalog(tx: SqlExecutor, spec: CatalogAuditS
     );
   }
 
-  // 7. Gatilhos não-internos: mapa exato (A6). Reprova a mais, ausente, desligado/réplica, função, corpo, tipo, WHEN e colunas.
+  // 7. Gatilhos não-internos: mapa exato (A6). Reprova a mais, ausente, desligado/réplica, função, corpo, configuração da
+  // função, tipo, WHEN e colunas.
   const triggers = await tx.unsafe<{ trigger_id: string; descriptor: string }[]>(
     `SELECT n.nspname || '.' || c.relname || '.' || t.tgname AS trigger_id,
             fn.nspname || '.' || p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')'
@@ -355,7 +370,9 @@ export async function verifyDatabaseCatalog(tx: SqlExecutor, spec: CatalogAuditS
               || ' enabled=' || t.tgenabled::text
               || ' when=' || CASE WHEN t.tgqual IS NULL THEN 'no' ELSE 'yes' END
               || ' cols=' || cardinality(t.tgattr::int2[])
-              || ' body=' || encode(sha256(convert_to(p.prosrc, 'UTF8')), 'hex') AS descriptor
+              || ' body=' || encode(sha256(convert_to(p.prosrc, 'UTF8')), 'hex')
+              || ' config=' || array_to_json(ARRAY(SELECT cfg FROM unnest(p.proconfig) AS cfg ORDER BY cfg COLLATE "C"))::text
+              AS descriptor
        FROM pg_trigger t
        JOIN pg_class c ON c.oid = t.tgrelid
        JOIN pg_namespace n ON n.oid = c.relnamespace

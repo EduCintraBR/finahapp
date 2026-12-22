@@ -1387,6 +1387,25 @@ describe('banco central e permissões C1 (EDU-80)', () => {
         expectedError: changed,
       },
       {
+        name: 'ALTER FUNCTION RESET search_path na trava (EDU-140)',
+        setup: () => central.unsafe(`ALTER FUNCTION "public"."accounts_guard"() RESET search_path`),
+        cleanup: () => central.unsafe(guardDef!.def),
+        expectedError: changed,
+      },
+      {
+        name: 'ALTER FUNCTION troca o search_path da trava (EDU-140)',
+        setup: () =>
+          central.unsafe(`ALTER FUNCTION "public"."accounts_guard"() SET search_path = public, pg_catalog`),
+        cleanup: () => central.unsafe(guardDef!.def),
+        expectedError: changed,
+      },
+      {
+        name: 'ALTER FUNCTION põe outra configuração na trava (EDU-140)',
+        setup: () => central.unsafe(`ALTER FUNCTION "public"."accounts_guard"() SET work_mem = '4MB'`),
+        cleanup: () => central.unsafe(guardDef!.def),
+        expectedError: changed,
+      },
+      {
         name: 'DROP TRIGGER do gatilho de trava',
         setup: () => central.unsafe(`DROP TRIGGER "accounts_guard" ON "public"."accounts"`),
         cleanup: restoreTrigger,
