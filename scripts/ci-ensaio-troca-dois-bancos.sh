@@ -174,6 +174,8 @@ bloco() {
   echo "::endgroup::"
   if [ "$rc" != 0 ] || grep -Eq '^(NÃO OK|HÁ NÃO OK|PAROU)|: NÃO OK' "$SAIDA" || ! grep -qF -- "$marca" "$SAIDA"; then
     tail -n 40 "$SAIDA"
+    # Blocos 5, 8 e 11 guardam a saída bruta só no diagnóstico local, que some com o runner.
+    tail -n 40 "$DIAG_DIR/finah-volta-diag/$CARIMBO/"*.log 2>/dev/null || true
     resumo "| $CASO | $n | NÃO OK | $(($(date +%s) - t0)) |"
     die "caso $CASO, bloco $n: NÃO OK (saída $rc)"
   fi
