@@ -150,6 +150,7 @@ describe('gatilhos do convite e da nova tentativa no banco central (EDU-104)', (
              SET search_path = pg_catalog, pg_temp AS 'BEGIN RETURN NEW; END'`,
           changed,
         ],
+        [`ALTER FUNCTION "public"."${name}"() RESET search_path`, changed],
         [`ALTER TABLE "${table}" DISABLE TRIGGER "${name}"`, changed],
         [`ALTER TABLE "${table}" ENABLE REPLICA TRIGGER "${name}"`, changed],
         [recreate(`AFTER ${event} ON "${table}" FOR EACH ROW`), changed],
@@ -186,7 +187,6 @@ describe('gatilhos do convite e da nova tentativa no banco central (EDU-104)', (
         id,
         ...CENTRAL_ALLOWED_TRIGGERS.get(id),
         definer: false,
-        config: ['search_path=pg_catalog, pg_temp'],
       })),
     );
   });
