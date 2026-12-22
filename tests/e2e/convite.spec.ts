@@ -8,6 +8,7 @@ import { createCentralDb } from '../../src/db/central-client';
 import { accounts, invites } from '../../src/db/central-schema';
 import { newInviteToken } from '../../src/server/titular-invites';
 import { e2eEnv } from './env';
+import { expectAlvo } from './alvo';
 import { login } from './login';
 
 const HOUR = 3_600_000;
@@ -202,7 +203,7 @@ test('375px: sem rolagem lateral, nem com texto a 200%, e alvos de 44px', async 
   ];
   for (const target of targets) {
     const box = (await target.boundingBox())!;
-    expect.soft(Math.min(box.width, box.height), await target.innerText()).toBeGreaterThanOrEqual(43.9);
+    expectAlvo(Math.min(box.width, box.height), await target.innerText(), { soft: true });
   }
   const overflow = () =>
     page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

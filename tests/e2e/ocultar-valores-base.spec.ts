@@ -4,6 +4,7 @@
  */
 import { expect, test, type Page } from '@playwright/test';
 import { e2eEnv } from './env';
+import { expectAlvo } from './alvo';
 import { login } from './login';
 
 const COOKIE = 'finah-hide-values';
@@ -153,8 +154,8 @@ for (const width of [360, 375])
       let right = 0;
       for (const target of targets) {
         const box = (await target.boundingBox())!;
-        expect(box.width, path).toBeGreaterThanOrEqual(44);
-        expect(box.height, path).toBeGreaterThanOrEqual(44);
+        expectAlvo(box.width, path);
+        expectAlvo(box.height, path);
         expect(box.x, `${path}: sem sobrepor o alvo anterior`).toBeGreaterThanOrEqual(right - 0.5);
         right = box.x + box.width;
       }

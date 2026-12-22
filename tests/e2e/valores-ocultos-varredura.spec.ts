@@ -17,6 +17,7 @@ import { today } from '../../src/domain/dates';
 import { e2eEnv } from './env';
 import { pickCategory, waitHydrated } from './forms';
 import { homePending, openPayment } from './home';
+import { expectAlvo } from './alvo';
 import { login } from './login';
 import {
   allRenderedSamples,
@@ -706,7 +707,7 @@ test.describe('@safari-iphone WebKit 375×812 (projeto iphone-webkit)', () => {
     await page.goto('/');
     await ready(page);
     const box = (await eye(page).boundingBox())!;
-    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+    expectAlvo(Math.min(box.width, box.height));
     expect(box.x + box.width).toBeGreaterThan(375 - 24);
     await eye(page).tap();
     await expect(eye(page, 'show')).toBeVisible();
