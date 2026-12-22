@@ -50,6 +50,15 @@ describe('Preparo da Família', () => {
     expect(html).not.toContain('Tentar de novo');
   });
 
+  it('cadastro vencido (EDU-202) pede convite novo e não oferece códigos nem nova tentativa', () => {
+    const html = render({ situacao: 'cadastro-vencido' });
+    expect(html).toContain('Este cadastro venceu');
+    expect(html).toContain('role="alert"');
+    expect(html).toContain('Peça um convite novo a quem enviou o link.');
+    expect(html).toContain('href="/convite"');
+    expect(html).not.toMatch(/Tentar de novo|Guardei|avisado/);
+  });
+
   it('falta de conexão não vira falha no preparo', () => {
     for (const html of [render(null, true), render({ situacao: 'demorando' }, true)]) {
       expect(html).toContain('Sem conexão no momento. Tentando reconectar…');

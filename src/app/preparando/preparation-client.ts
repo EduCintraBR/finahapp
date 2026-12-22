@@ -46,6 +46,7 @@ function parse(value: unknown): Answer | 'unknown' {
     case 'demorando':
     case 'pronta':
     case 'limite-do-dia':
+    case 'cadastro-vencido':
       return { situacao };
     case 'falhou':
       return { situacao };

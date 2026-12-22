@@ -23,7 +23,13 @@ import { applyRoles, ROLES } from '@/db/roles';
 import * as householdSchema from '@/db/schema';
 import { seedCategories } from '@/db/seed-data';
 import { runAttempt } from '@/provisioner/attempt';
-import { claimSignup, cleanSignup, occupiedSlots, signupFacts } from '@/provisioner/requests';
+import {
+  claimSignup,
+  cleanSignup,
+  cleanUnsavedCodes,
+  occupiedSlots,
+  signupFacts,
+} from '@/provisioner/requests';
 import { publishStatus } from '@/provisioner/status';
 import { changePassword } from '@/server/auth/account-security';
 import { CENTRAL_LOGIN_PASSWORD_MARKER, hashPassword } from '@/server/auth/password';
@@ -1138,5 +1144,143 @@ describe('provisioner, limpeza e corridas em Postgres real (EDU-105)', () => {
     res = await ask();
     expect(res.status).toBe(503);
     expect((await res.json()).provisioner).toMatchObject({ ok: false, status: 'failed' });
+  });
+
+  describe('EDU-202 · limpeza do "Guardei" vencido em Postgres real', () => {
+    const PENDING = ['hash-ficticio-1', 'hash-ficticio-2'];
+
+    /** Conta com 2FA ligado há `hours` horas e códigos pendentes (dados fictícios). */
+    async function seedPending(hours: number, opts: Parameters<typeof seedSignup>[0] = {}) {
+      const acc = await seedSignup({
+        mfa: true,
+        totpAgoMinutes: hours * 60,
+        usedAgoHours: hours + 1,
+        ...opts,
+      });
+      await central`UPDATE accounts SET pending_recovery_code_hashes = ${PENDING}::text[] WHERE id = ${acc.id}`;
+      return acc;
+    }
+
+    async function auditAgo(accountId: string, mfa: string, hours: number) {
+      await central`
+        INSERT INTO account_audit (account_id, action, after, created_at)
+        VALUES (${accountId}, 'UPDATE', ${central.json({ mfa })}, clock_timestamp() - make_interval(hours => ${hours}))`;
+    }
+
+    const accountIds = async () =>
+      (await central<{ id: string }[]>`SELECT id FROM accounts`).map((r) => r.id);
+
+    it('apaga só a conta vencida (72 h do 2FA ou da última troca), marca o convite e registra só o inviteId', async () => {
+      const target = await seedPending(73);
+      const inTime = await seedPending(71);
+      const renewedInTime = await seedPending(90);
+      await auditAgo(renewedInTime.id, 'recovery_codes_regenerated', 71);
+      const otherMark = await seedPending(90);
+      await auditAgo(otherMark.id, 'recovery_codes_saved', 1);
+      await auditAgo(otherMark.id, 'enabled', 1);
+      const neighbour = await seedPending(90);
+      const saved = await seedSignup({ mfa: true, totpAgoMinutes: 90 * 60 });
+      const noMfa = await seedSignup({ mfa: false, usedAgoHours: 1 });
+      await central`UPDATE accounts SET pending_recovery_code_hashes = ${PENDING}::text[] WHERE id = ${noMfa.id}`;
+      const blocked = await seedPending(90, { status: 'blocked' });
+      const withMember = await seedPending(90);
+      const [house] = await central<
+        { id: string }[]
+      >`INSERT INTO households (status) VALUES ('active') RETURNING id`;
+      await central`INSERT INTO memberships (account_id, household_id, role) VALUES (${withMember.id}, ${house!.id}, 'titular')`;
+
+      // Vencidas: target, otherMark e neighbour; a ordem segue used_at, então cada chamada leva uma só.
+      const results = [];
+      for (let i = 0; i < 4; i++) results.push(await cleanUnsavedCodes(provSql));
+      expect(results).toEqual([true, true, true, false]);
+
+      const remaining = await accountIds();
+      for (const gone of [target.id, otherMark.id, neighbour.id]) expect(remaining).not.toContain(gone);
+      for (const kept of [inTime.id, renewedInTime.id, saved.id, noMfa.id, blocked.id, withMember.id]) {
+        expect(remaining).toContain(kept);
+      }
+
+      const marked = await central<{ id: string; used_by_account_id: string | null }[]>`
+        SELECT id, used_by_account_id FROM invites WHERE signup_deleted_at IS NOT NULL`;
+      marked.sort((x, y) => x.id.localeCompare(y.id));
+      const goneInvites = [target.inviteId!, otherMark.inviteId!, neighbour.inviteId!].sort((x, y) =>
+        x.localeCompare(y),
+      );
+      expect(marked).toEqual(goneInvites.map((id) => ({ id, used_by_account_id: null })));
+
+      const audits = await central<{ action: string; detail: unknown }[]>`
+        SELECT action, detail FROM admin_audit`;
+      audits.sort((x, y) => JSON.stringify(x.detail).localeCompare(JSON.stringify(y.detail)));
+      expect(audits).toEqual(
+        goneInvites.map((inviteId) => ({ action: 'signup_deleted', detail: { inviteId } })),
+      );
+
+      // A limpeza das 72 h sem 2FA não leva conta com 2FA; o pedido de Família não leva conta com códigos pendentes.
+      expect(await cleanSignup(provSql)).toBe(false);
+      expect(await claimSignup(provSql)).toBe('created');
+      const [member] = await central<{ account_id: string }[]>`
+        SELECT account_id FROM memberships WHERE account_id <> ${withMember.id}`;
+      expect(member!.account_id).toBe(saved.id);
+    });
+
+    it('"Guardei" com a trava da conta vence a limpeza; a conta fica e a limpeza não volta a pegá-la', async () => {
+      const acc = await seedPending(73);
+      const holder = postgres(urlFor(CENTRAL), { max: 1, onnotice: () => {} });
+      let release!: () => void;
+      let ready!: () => void;
+      const readyPromise = new Promise<void>((r) => {
+        ready = r;
+      });
+      const holdDone = holder.begin(async (tx) => {
+        await tx`
+          UPDATE accounts
+             SET recovery_code_hashes = pending_recovery_code_hashes, pending_recovery_code_hashes = '{}'
+           WHERE id = ${acc.id}`;
+        ready();
+        await new Promise<void>((r) => {
+          release = r;
+        });
+      });
+      holds.push(async () => {
+        release?.();
+        await holdDone.catch(() => {});
+        await holder.end({ timeout: 2 }).catch(() => {});
+      });
+      await readyPromise;
+
+      expect(await cleanUnsavedCodes(provSql)).toBe(false);
+      release();
+      await holdDone;
+      expect(await cleanUnsavedCodes(provSql)).toBe(false);
+      expect(await accountIds()).toContain(acc.id);
+      const [inv] = await central<{ signup_deleted_at: Date | null }[]>`
+        SELECT signup_deleted_at FROM invites WHERE id = ${acc.inviteId}`;
+      expect(inv!.signup_deleted_at).toBeNull();
+      expect(await central`SELECT 1 FROM admin_audit`).toHaveLength(0);
+    });
+
+    it('estado do provisioner conta os "Guardei" pendentes, sem dado pessoal e sem mudar o resultado', async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'finah-edu202-'));
+      tempDirs.push(dir);
+      const provFile = join(dir, 'provisioner-status.json');
+      const nowMs = Date.now();
+      const secretName = 'Rita Sem Vazamento';
+      const secretEmail = 'rita.sem.vazamento@example.com';
+      const pendingAcc = await seedPending(1, { name: secretName, email: secretEmail });
+      await seedPending(80);
+      await seedPending(80, { status: 'blocked' });
+      await seedSignup({ mfa: true, totpAgoMinutes: 1 });
+
+      await publishStatus(provSql, provFile, 0, nowMs);
+      const text = await readFile(provFile, 'utf8');
+      expect(JSON.parse(text)).toMatchObject({ unsaved: 2, failed: 0, full: 0 });
+      for (const leak of [secretName, secretEmail, pendingAcc.id, pendingAcc.inviteId!]) {
+        expect(text).not.toContain(leak);
+      }
+
+      expect(await cleanUnsavedCodes(provSql)).toBe(true);
+      await publishStatus(provSql, provFile, 0, nowMs);
+      expect(JSON.parse(await readFile(provFile, 'utf8'))).toMatchObject({ unsaved: 1 });
+    });
   });
 });

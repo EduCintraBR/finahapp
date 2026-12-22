@@ -9,7 +9,7 @@ afterEach(() => {
 const CONJUNTO = 'conjuntoFicticio_A-123';
 
 describe('Consulta e troca por sessão', () => {
-  it.each(['preparando', 'demorando', 'falhou', 'pronta', 'limite-do-dia'] as const)(
+  it.each(['preparando', 'demorando', 'falhou', 'pronta', 'limite-do-dia', 'cadastro-vencido'] as const)(
     'consulta %s sem gravar',
     async (situacao) => {
       const fetch = vi.fn().mockResolvedValue(Response.json({ situacao }));

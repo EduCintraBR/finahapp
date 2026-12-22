@@ -837,3 +837,105 @@ describe('ajustes locais · versão, hora depois da trava, Guardei e virada do d
     expect(await preparation(db, prepareTicket, true, T0)).toEqual({ situacao: 'preparando' });
   });
 });
+
+describe('EDU-202 · "Guardei" vencido: 72 h do 2FA ou da última troca dos códigos pendentes', () => {
+  /** Conta com 2FA ligado e códigos pendentes. `enabledAgoHours` move a hora do 2FA no relógio do banco. */
+  async function pendingAccount(enabledAgoHours: number) {
+    const acc = await createAcceptedAccount(1);
+    const limiter = new LoginRateLimiter();
+    const data = await verificationData(db, acc.ticket, limiter, '10.0.0.2', keys.key, T0);
+    if (data.situacao !== 'ok') throw new Error('esperava ok');
+    const confirmed = await confirmSignup(
+      db,
+      acc.ticket,
+      limiter,
+      '10.0.0.2',
+      keys,
+      codeAt(data.secret, T0),
+      T0,
+    );
+    if (confirmed.situacao !== 'ok') throw new Error('esperava ok');
+    await db
+      .update(accounts)
+      .set({ totpEnabledAt: sql`clock_timestamp() - (${enabledAgoHours} || ' hours')::interval` })
+      .where(eq(accounts.id, acc.id));
+    const ticket = parseTicket('prepare', signTicket('prepare', confirmed.subject, T0), T0)!;
+    return { id: acc.id, ticket, conjunto: confirmed.conjunto };
+  }
+
+  async function auditAgo(accountId: string, after: Record<string, string>, hours: number) {
+    await db.insert(accountAudit).values({
+      accountId,
+      action: 'UPDATE',
+      after,
+      createdAt: sql`clock_timestamp() - (${hours} || ' hours')::interval`,
+    });
+  }
+
+  const pendingHashes = async (id: string) =>
+    (await db.select().from(accounts).where(eq(accounts.id, id)))[0]!.pendingRecoveryCodeHashes;
+
+  it('hora 71 ainda mostra os códigos; hora 73 mostra vencido e recusa "Guardei" e códigos novos', async () => {
+    const inTime = await pendingAccount(71);
+    expect(await preparation(db, inTime.ticket, false, T0)).toEqual({
+      situacao: 'codigos-pendentes',
+      conjunto: inTime.conjunto,
+    });
+
+    const late = await pendingAccount(73);
+    const before = await pendingHashes(late.id);
+    const auditsBefore = await db.select().from(accountAudit).where(eq(accountAudit.accountId, late.id));
+    expect(await preparation(db, late.ticket, false, T0)).toEqual({ situacao: 'cadastro-vencido' });
+    expect(await saveRecoveryCodes(db, late.ticket, late.conjunto, T0)).toBe(false);
+    expect(await renewPendingRecoveryCodes(db, late.ticket, keys.recoveryKey, T0)).toBeNull();
+    // Nada mudou: a conta segue pendente, sem marca nova, à espera da limpeza.
+    expect(await pendingHashes(late.id)).toEqual(before);
+    const auditsAfter = await db.select().from(accountAudit).where(eq(accountAudit.accountId, late.id));
+    expect(auditsAfter).toHaveLength(auditsBefore.length);
+    expect(await preparation(db, late.ticket, false, T0)).toEqual({ situacao: 'cadastro-vencido' });
+
+    // Dentro do prazo, o "Guardei" grava normalmente.
+    expect(await saveRecoveryCodes(db, inTime.ticket, inTime.conjunto, T0)).toBe(true);
+    expect(await preparation(db, inTime.ticket, false, T0)).toEqual({ situacao: 'preparando' });
+  });
+
+  it('troca dos códigos na hora 71 reabre o prazo; troca na hora 73, outra marca ou outra conta não', async () => {
+    const renewedLate = await pendingAccount(80);
+    await auditAgo(renewedLate.id, { mfa: 'recovery_codes_regenerated' }, 71);
+    expect(await preparation(db, renewedLate.ticket, false, T0)).toEqual({
+      situacao: 'codigos-pendentes',
+      conjunto: renewedLate.conjunto,
+    });
+    expect(await saveRecoveryCodes(db, renewedLate.ticket, renewedLate.conjunto, T0)).toBe(true);
+
+    const renewedTooLate = await pendingAccount(80);
+    await auditAgo(renewedTooLate.id, { mfa: 'recovery_codes_regenerated' }, 73);
+    expect(await preparation(db, renewedTooLate.ticket, false, T0)).toEqual({ situacao: 'cadastro-vencido' });
+
+    // Outra marca recente da mesma conta não conta como troca.
+    const otherMark = await pendingAccount(80);
+    await auditAgo(otherMark.id, { mfa: 'enabled' }, 1);
+    await auditAgo(otherMark.id, { mfa: 'recovery_codes_saved' }, 1);
+    expect(await preparation(db, otherMark.ticket, false, T0)).toEqual({ situacao: 'cadastro-vencido' });
+
+    // Troca recente de outra conta não reabre o prazo desta.
+    const neighbour = await pendingAccount(80);
+    await auditAgo(otherMark.id, { mfa: 'recovery_codes_regenerated' }, 1);
+    expect(await preparation(db, neighbour.ticket, false, T0)).toEqual({ situacao: 'cadastro-vencido' });
+  });
+
+  it('a troca de códigos pelo preparo reabre o prazo de verdade', async () => {
+    const acc = await pendingAccount(71);
+    const renewed = await renewPendingRecoveryCodes(db, acc.ticket, keys.recoveryKey, T0);
+    expect(renewed).not.toBeNull();
+    // 2FA já passou das 72 h, mas a troca acabou de acontecer.
+    await db
+      .update(accounts)
+      .set({ totpEnabledAt: sql`clock_timestamp() - interval '90 hours'` })
+      .where(eq(accounts.id, acc.id));
+    expect(await preparation(db, acc.ticket, false, T0)).toEqual({
+      situacao: 'codigos-pendentes',
+      conjunto: renewed!.conjunto,
+    });
+  });
+});

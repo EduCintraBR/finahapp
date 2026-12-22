@@ -1,5 +1,10 @@
 import type postgres from 'postgres';
-import { titularInviteState, VACANCY_LOCK_KEY, type TitularInviteFacts } from '../server/titular-invites';
+import {
+  titularInviteState,
+  unsavedCodesDeadline,
+  VACANCY_LOCK_KEY,
+  type TitularInviteFacts,
+} from '../server/titular-invites';
 
 type Invite = TitularInviteFacts & { id: string; now: Date; status: string | null; member: string | null };
 
@@ -40,7 +45,23 @@ export async function occupiedSlots(sql: postgres.Sql | postgres.TransactionSql)
   );
 }
 
-async function lockCandidate(tx: postgres.TransactionSql, cleanup: boolean) {
+/** Conta com 2FA, "Guardei" pendente e prazo vencido (EDU-202). Mesmo texto na escolha, na releitura e no DELETE. */
+const unsavedCodesDue = (tx: postgres.TransactionSql) =>
+  tx`a.totp_enabled_at IS NOT NULL
+     AND cardinality(a.pending_recovery_code_hashes) > 0
+     AND ${tx.unsafe(unsavedCodesDeadline('a'))} <= clock_timestamp()`;
+
+/** `claim`: pronta para a Família; `mfa`: 2FA não ligado em 72 h; `codes`: "Guardei" vencido. */
+type Purpose = 'claim' | 'mfa' | 'codes';
+
+function pickCondition(tx: postgres.TransactionSql, pick: Purpose) {
+  if (pick === 'codes') return unsavedCodesDue(tx);
+  if (pick === 'mfa')
+    return tx`a.totp_enabled_at IS NULL AND i.used_at + interval '72 hours' <= clock_timestamp()`;
+  return tx`a.totp_enabled_at IS NOT NULL AND cardinality(a.pending_recovery_code_hashes) = 0`;
+}
+
+async function lockCandidate(tx: postgres.TransactionSql, pick: Purpose) {
   await tx`SELECT pg_advisory_xact_lock(${VACANCY_LOCK_KEY[0]}::int4, ${VACANCY_LOCK_KEY[1]}::int4)`;
   const [account] = await tx`
     SELECT a.id
@@ -51,10 +72,7 @@ async function lockCandidate(tx: postgres.TransactionSql, cleanup: boolean) {
        AND i.used_at IS NOT NULL
        AND i.signup_deleted_at IS NULL
        AND NOT EXISTS (SELECT 1 FROM memberships m WHERE m.account_id = a.id)
-       AND CASE
-             WHEN ${cleanup} THEN a.totp_enabled_at IS NULL AND i.used_at + interval '72 hours' <= clock_timestamp()
-             ELSE a.totp_enabled_at IS NOT NULL AND cardinality(a.pending_recovery_code_hashes) = 0
-           END
+       AND ${pickCondition(tx, pick)}
      ORDER BY i.used_at, a.id
      LIMIT 1
      FOR UPDATE OF a SKIP LOCKED`;
@@ -66,7 +84,7 @@ async function lockCandidate(tx: postgres.TransactionSql, cleanup: boolean) {
 
 export async function claimSignup(sql: postgres.Sql) {
   return sql.begin(async (tx) => {
-    const candidate = await lockCandidate(tx, false);
+    const candidate = await lockCandidate(tx, 'claim');
     if (!candidate || candidate.stage.state !== 'awaiting_household') return 'idle';
     if ((await occupiedSlots(tx)) > 10) return 'full';
     const [house] = await tx`INSERT INTO households (status) VALUES ('provisioning') RETURNING id`;
@@ -79,7 +97,7 @@ export async function claimSignup(sql: postgres.Sql) {
 
 export async function cleanSignup(sql: postgres.Sql) {
   return sql.begin(async (tx) => {
-    const candidate = await lockCandidate(tx, true);
+    const candidate = await lockCandidate(tx, 'mfa');
     if (!candidate || candidate.stage.state !== 'awaiting_mfa' || candidate.stage.deadline > candidate.now)
       return false;
     const marked = await tx`
@@ -98,6 +116,42 @@ export async function cleanSignup(sql: postgres.Sql) {
          AND status = 'active'
          AND totp_enabled_at IS NULL
        RETURNING id`;
+    if (removed.length !== 1) throw new Error('Cadastro indisponível.');
+    await tx`
+      INSERT INTO admin_audit (action, detail)
+      VALUES ('signup_deleted', jsonb_build_object('inviteId', ${candidate.id}::uuid))`;
+    return true;
+  });
+}
+
+/**
+ * Limpeza do "Guardei" vencido (EDU-202), no molde de `cleanSignup`: relê a conta depois da trava (o "Guardei" trava a
+ * mesma linha antes de gravar), marca o convite e apaga a conta com as mesmas condições, tudo numa transação.
+ */
+export async function cleanUnsavedCodes(sql: postgres.Sql) {
+  return sql.begin(async (tx) => {
+    const candidate = await lockCandidate(tx, 'codes');
+    if (!candidate || candidate.stage.state !== 'awaiting_household') return false;
+    const [due] = await tx`
+      SELECT 1 FROM accounts a WHERE a.id = ${candidate.usedByAccountId} AND ${unsavedCodesDue(tx)}`;
+    if (!due) return false;
+    const marked = await tx`
+      UPDATE invites
+         SET signup_deleted_at = now()
+       WHERE used_by_account_id = ${candidate.usedByAccountId}
+         AND id = ${candidate.id}
+         AND signup_deleted_at IS NULL
+         AND kind = 'titular'
+         AND used_at IS NOT NULL
+       RETURNING id`;
+    if (marked.length !== 1) throw new Error('Convite indisponível.');
+    const removed = await tx`
+      DELETE FROM accounts a
+       WHERE a.id = ${candidate.usedByAccountId}
+         AND a.status = 'active'
+         AND NOT EXISTS (SELECT 1 FROM memberships m WHERE m.account_id = a.id)
+         AND ${unsavedCodesDue(tx)}
+       RETURNING a.id`;
     if (removed.length !== 1) throw new Error('Cadastro indisponível.');
     await tx`
       INSERT INTO admin_audit (action, detail)

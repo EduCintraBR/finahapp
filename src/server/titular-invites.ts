@@ -11,6 +11,14 @@ import type { HouseholdStatus } from './auth/session-check';
 export const SIGNUP_MFA_DEADLINE_MS = 72 * 60 * 60 * 1000;
 
 /**
+ * Fim do prazo do "Guardei" (EDU-202) da conta `alias`: 72 h desde que o 2FA foi ligado ou desde a última troca dos
+ * códigos pendentes, vale o mais recente. Texto SQL fixo, sem entrada de fora: a tela e a limpeza usam o mesmo.
+ */
+export const unsavedCodesDeadline = (alias: 'a' | 'accounts') =>
+  `(greatest(${alias}.totp_enabled_at, (SELECT max(r.created_at) FROM account_audit r WHERE r.account_id = ${alias}.id` +
+  ` AND r.after = '{"mfa":"recovery_codes_regenerated"}'::jsonb)) + interval '72 hours')`;
+
+/**
  * Par de int32 fixo ("fina", "vaga") da trava das vagas no central. Quem usa, cria ou libera vaga pega a trava antes de
  * qualquer trava de linha. Diferente de `HOUSEHOLD_MIGRATE_LOCK_KEY`.
  */

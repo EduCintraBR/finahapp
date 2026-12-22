@@ -873,6 +873,10 @@ describe('C29 · provisioner em GET /api/health/ops (EDU-105, W1/W2/U2/U3)', () 
       JSON.stringify({ timestamp: nowSec, failed: 1.5, full: 0, waiting: 0 }),
       JSON.stringify({ timestamp: nowSec + 1, failed: 0, full: 0, waiting: 0 }),
       JSON.stringify({ timestamp: 0, failed: 0, full: 0, waiting: 0 }),
+      JSON.stringify({ timestamp: nowSec, failed: 0, full: 0, waiting: 0, unsaved: -1 }),
+      JSON.stringify({ timestamp: nowSec, failed: 0, full: 0, waiting: 0, unsaved: '2' }),
+      JSON.stringify({ timestamp: nowSec, failed: 0, full: 0, unsaved: 0 }),
+      JSON.stringify({ timestamp: nowSec, failed: 0, full: 0, waiting: 0, unsaved: 0, extra: 1 }),
       `{"timestamp":${nowSec},"failed":0,"full":0,"waiting":0${' '.repeat(500)}}`,
     ]) {
       await writeFile(provFile, bad);
@@ -880,6 +884,20 @@ describe('C29 · provisioner em GET /api/health/ops (EDU-105, W1/W2/U2/U3)', () 
         ok: false,
         status: 'invalid',
         ageSeconds: null,
+        maxAgeSeconds: 900,
+      });
+    }
+
+    // EDU-202: `unsaved` é opcional e só informativo; com ou sem ele, o resultado é o mesmo.
+    for (const unsaved of [undefined, 0, 4]) {
+      await writeFile(
+        provFile,
+        JSON.stringify({ timestamp: nowSec - 10, failed: 0, full: 0, waiting: 0, unsaved }),
+      );
+      expect(await checkProvisionerStatus(provFile, 900, nowMs)).toEqual({
+        ok: true,
+        status: 'ok',
+        ageSeconds: 10,
         maxAgeSeconds: 900,
       });
     }

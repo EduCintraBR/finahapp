@@ -53,6 +53,8 @@ export function PreparationFlow({ replaced: replacedOnOpen = false }: { replaced
       if (stopped) return;
       // Aba escondida ou códigos na tela: nada de consulta automática. A volta da aba consulta de novo.
       if (!action && (showingCodes || document.visibilityState === 'hidden')) return;
+      // Cadastro vencido não volta: a tela fica parada no aviso (a conta vai ser limpa).
+      if (!action && current?.situacao === 'cadastro-vencido') return;
       if (busy) {
         // Um clique durante a leitura automática não pode sumir nem disparar dois pedidos.
         if (action) {

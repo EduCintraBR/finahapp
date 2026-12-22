@@ -2,18 +2,21 @@ import { createHash } from 'node:crypto';
 import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { AnyCentralDB, CentralTx } from '@/db/central-client';
 import { accounts, households, invites, memberships, provisionRetries } from '@/db/central-schema';
+import { unsavedCodesDeadline } from '../titular-invites';
 import { recordAccountAudit } from './account-audit';
 import { generateRecoveryCodes } from './recovery-codes';
 import { clockOf, type Clock, type Ticket } from './signup-ticket';
 
 export type Preparation =
-  | { situacao: 'pronta' | 'preparando' | 'demorando' | 'limite-do-dia' | 'falhou' }
+  | { situacao: 'pronta' | 'preparando' | 'demorando' | 'limite-do-dia' | 'falhou' | 'cadastro-vencido' }
   | { situacao: 'codigos-pendentes'; conjunto: string }
   | { situacao: 'aguarde'; minutos: number };
 
 async function lockAccount(tx: CentralTx, id: string) {
   await tx.select({ id: accounts.id }).from(accounts).where(eq(accounts.id, id)).for('update');
 }
+
+const codesDeadline = sql.raw(unsavedCodesDeadline('accounts'));
 
 const enabledAccount = (ticket: Ticket) =>
   and(eq(accounts.id, ticket.id), eq(accounts.status, 'active'), isNotNull(accounts.totpEnabledAt));
@@ -39,6 +42,8 @@ export async function preparation(
         role: memberships.role,
         used: invites.usedAt,
         pendingCodes: accounts.pendingRecoveryCodeHashes,
+        // Hora do banco, como na limpeza (EDU-202).
+        overdue: sql<boolean>`${codesDeadline} <= clock_timestamp()`,
         failed: sql<boolean>`households.provision_failed_at is not null and not exists (
         select 1 from provision_retries r where r.household_id=households.id and r.created_at>households.provision_failed_at)`,
         // O relógio começa no "Guardei" (ou no 2FA, em conta confirmada antes da marca) ou no último pedido.
@@ -60,7 +65,10 @@ export async function preparation(
       .where(and(enabledAccount(ticket), eq(accounts.sessionVersion, ticket.sessionVersion)));
     if (!row || row.left || (!row.id && !row.used)) return null;
     if (!row.id && row.pendingCodes.length > 0)
-      return { situacao: 'codigos-pendentes', conjunto: codeSetId(row.pendingCodes) };
+      // Vencido: a conta vai ser limpa, então a tela não oferece códigos.
+      return row.overdue
+        ? { situacao: 'cadastro-vencido' }
+        : { situacao: 'codigos-pendentes', conjunto: codeSetId(row.pendingCodes) };
     if (row.status === 'active') return { situacao: 'pronta' };
     if (row.id && (row.status !== 'provisioning' || row.role !== 'titular')) return null;
     if (!row.id || !row.failed) return { situacao: row.slow ? 'demorando' : 'preparando' };
@@ -83,9 +91,10 @@ export const codeSetId = (hashes: readonly string[]) =>
   createHash('sha256').update(hashes.join('\n')).digest('base64url').slice(0, 22);
 
 const withoutHousehold = sql`not exists (select 1 from memberships where account_id = accounts.id)`;
-const unsavedCodes = sql`cardinality(accounts.pending_recovery_code_hashes) > 0`;
+// Depois do prazo, nem "Guardei" nem códigos novos: a conta espera a limpeza (EDU-202).
+const unsavedCodes = sql`cardinality(accounts.pending_recovery_code_hashes) > 0 and ${codesDeadline} > clock_timestamp()`;
 
-/** Trava a conta, relê a hora e roda `write` só com tíquete válido, conta pronta e sem Família. */
+/** Trava a conta, relê a hora e roda `write` só com tíquete válido, conta pronta, sem Família e no prazo. */
 async function onPendingCodes<T>(
   db: AnyCentralDB,
   ticket: Ticket,

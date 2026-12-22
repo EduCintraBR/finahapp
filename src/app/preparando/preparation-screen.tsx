@@ -3,7 +3,7 @@
 import { useEffect, useRef } from 'react';
 import { Check } from 'lucide-react';
 import { AuthFrame } from '@/components/auth/auth-frame';
-import { SetupSignOut } from '@/components/auth/setup-controls';
+import { SetupLink, SetupSignOut } from '@/components/auth/setup-controls';
 import { FormError } from '@/components/forms/fields';
 import { ActionButton } from './action-button';
 import { type ActionStatus, REPLACED } from './messages';
@@ -11,7 +11,7 @@ import styles from './preparation-screen.module.css';
 
 // A situação vem pronta. O relógio do aparelho não decide prazos nem libera tentativas.
 type Preparation =
-  | { situacao: 'preparando' | 'demorando' | 'limite-do-dia' | 'pronta' }
+  | { situacao: 'preparando' | 'demorando' | 'limite-do-dia' | 'pronta' | 'cadastro-vencido' }
   | { situacao: 'aguarde'; minutos?: number }
   | { situacao: 'falhou'; onRetry: () => void; retry?: ActionStatus }
   | {
@@ -34,6 +34,7 @@ const titles = {
   aguarde: 'Aguarde para tentar de novo',
   'limite-do-dia': 'Limite de tentativas de hoje atingido',
   'codigos-pendentes': 'Falta guardar os seus códigos de recuperação',
+  'cadastro-vencido': 'Este cadastro venceu',
 };
 
 export function PreparationScreen({
@@ -133,6 +134,15 @@ export function PreparationScreen({
             <p className="text-sm leading-relaxed text-muted-foreground">
               Sua conta e a verificação em duas etapas continuam salvas. Você não precisa de um convite novo.
             </p>
+          </>
+        )}
+        {state?.situacao === 'cadastro-vencido' && (
+          <>
+            <p role="alert" className="rounded-md border bg-background px-3 py-2.5 text-sm leading-relaxed">
+              Os códigos de recuperação não foram guardados a tempo. Peça um convite novo a quem enviou o
+              link.
+            </p>
+            <SetupLink href="/convite">Já tenho um convite novo</SetupLink>
           </>
         )}
         {offline && (

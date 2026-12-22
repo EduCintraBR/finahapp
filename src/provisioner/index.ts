@@ -5,7 +5,7 @@ import { PROVISION_CENTRAL_LOCK_TIMEOUT_MS } from '../db/provision-household';
 import { ROLES } from '../db/roles';
 import { errorCode } from '../server/error-code';
 import { runAttempt } from './attempt';
-import { claimSignup, cleanSignup } from './requests';
+import { claimSignup, cleanSignup, cleanUnsavedCodes } from './requests';
 import { clearStatus, reportStatus } from './status';
 
 async function main() {
@@ -36,6 +36,9 @@ async function main() {
         if (Date.now() >= cleanupAt) {
           while (running && (await cleanSignup(sql))) {
             /* uma transação por cadastro */
+          }
+          while (running && (await cleanUnsavedCodes(sql))) {
+            /* idem, "Guardei" vencido (EDU-202) */
           }
           cleanupAt = Date.now() + 900_000;
         }
