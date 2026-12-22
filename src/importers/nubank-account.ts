@@ -56,7 +56,7 @@ const nameTokens = (s: string) =>
     .filter((w) => w.length >= 3);
 
 /**
- * `ownerFirstNames`: primeiros nomes dos usuários (minúsculos, sem acento), ex.: ['eduardo', 'viviane'].
+ * `ownerFirstNames`: primeiros nomes dos usuários (minúsculos, sem acento), ex.: ['ana', 'bruno'].
  * `cardHolders`: titulares dos cartões adicionais; Pix/transferência enviada para eles = pagamento da
  * fatura do adicional (D46). Exige nome com 2+ palavras, todas presentes na contraparte.
  */

@@ -1,10 +1,12 @@
 /**
  * Provas em Postgres real dos papéis e privilégios mínimos criados por `src/db/roles.ts` (EDU-76).
- * Usa `DATABASE_URL` (superuser) num banco temporário isolado (`finah_roles_test`) e apaga ao terminar.
+ * Usa `TEST_DATABASE_URL` (superuser, só Postgres local) num banco temporário isolado (`finah_roles_test`) e apaga ao
+ * terminar.
  */
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import { PgBoss } from 'pg-boss';
@@ -13,11 +15,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDb } from '@/db/client';
 import { applyRoles, ROLES } from '@/db/roles';
 
-if (existsSync('.env')) process.loadEnvFile('.env');
-
+// Preenchido pelo preparo (`setup.ts`) a partir de TEST_DATABASE_URL.
 const BASE_URL = process.env.DATABASE_URL;
 if (!BASE_URL) {
-  throw new Error('test:roles precisa de DATABASE_URL apontando para um Postgres real (superusuário).');
+  throw new Error(
+    'test:roles precisa de TEST_DATABASE_URL apontando para um Postgres local de teste (superusuário).',
+  );
 }
 
 const TEST_DB = 'finah_roles_test';
@@ -557,5 +560,142 @@ describe('papéis e privilégios do Postgres (EDU-76)', () => {
     expect(okOut).toContain('[roles]');
     expect(okOut).not.toContain(APP_PASS);
     expect(okOut).not.toContain(PROV_PASS);
+  });
+});
+
+/**
+ * lock_timeout de 5s (EDU-151/EDU-152): a versão anterior segue no ar durante o migrate. Se uma tabela estiver
+ * presa, migrate e roles desistem com 55P03 e não deixam nada pela metade.
+ */
+describe('espera por trava no banco (lock_timeout)', () => {
+  const MIGRATE_DB = 'finah_trava_migrate_test';
+  const ROLES_DB = 'finah_trava_roles_test';
+  let admin: postgres.Sql;
+
+  async function bancoMigrado(name: string): Promise<void> {
+    await admin.unsafe(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+    await admin.unsafe(`CREATE DATABASE ${name}`);
+    const { db, client } = createDb(urlFor(name), { max: 1 });
+    try {
+      await migrate(db, { migrationsFolder: 'drizzle' });
+    } finally {
+      await client.end();
+    }
+  }
+
+  /** Outra conexão lendo a tabela, como o app no ar. Devolve a função que solta a trava. */
+  async function prender(dbName: string, table: string): Promise<() => Promise<void>> {
+    const sql = postgres(urlFor(dbName), { max: 1, onnotice: () => {} });
+    const conn = await sql.reserve();
+    await conn.unsafe('BEGIN');
+    await conn.unsafe(`LOCK TABLE ${table} IN ACCESS SHARE MODE`);
+    return async () => {
+      await conn.unsafe('ROLLBACK');
+      conn.release();
+      await sql.end({ timeout: 5 });
+    };
+  }
+
+  beforeAll(() => {
+    admin = postgres(urlFor('postgres'), { max: 1, onnotice: () => {} });
+  });
+
+  afterAll(async () => {
+    await admin.unsafe(`DROP DATABASE IF EXISTS ${MIGRATE_DB} WITH (FORCE)`).catch(() => {});
+    await admin.unsafe(`DROP DATABASE IF EXISTS ${ROLES_DB} WITH (FORCE)`).catch(() => {});
+    await admin.end({ timeout: 5 }).catch(() => {});
+  });
+
+  it('dist/migrate.mjs desiste com 55P03 e não aplica nada pela metade', async () => {
+    const bundlePath = join(process.cwd(), 'dist/migrate.mjs');
+    expect(existsSync(bundlePath), 'rode antes: pnpm build:scripts').toBe(true);
+    await bancoMigrado(MIGRATE_DB);
+
+    // Cópia das migrações com uma a mais: o 1º comando passa, o 2º precisa da tabela presa.
+    const folder = mkdtempSync(join(tmpdir(), 'trava-'));
+    cpSync('drizzle', folder, { recursive: true });
+    const journalPath = join(folder, 'meta/_journal.json');
+    const journal = JSON.parse(readFileSync(journalPath, 'utf8')) as {
+      entries: { idx: number; version: string; when: number; tag: string; breakpoints: boolean }[];
+    };
+    const last = journal.entries.at(-1)!;
+    journal.entries.push({ ...last, idx: last.idx + 1, when: last.when + 1, tag: '9999_teste_trava' });
+    writeFileSync(journalPath, JSON.stringify(journal));
+    writeFileSync(
+      join(folder, '9999_teste_trava.sql'),
+      'CREATE TABLE "teste_trava" ("id" integer);\n--> statement-breakpoint\n' +
+        'ALTER TABLE "users" ADD COLUMN "teste_trava" integer;\n',
+    );
+
+    const rodar = () =>
+      spawnSync(process.execPath, [bundlePath], {
+        env: {
+          PATH: process.env.PATH,
+          NODE_ENV: 'test',
+          DATABASE_URL: urlFor(MIGRATE_DB),
+          MIGRATIONS_DIR: folder,
+        },
+        encoding: 'utf8',
+        timeout: 30_000,
+      });
+    const sql = postgres(urlFor(MIGRATE_DB), { max: 1, onnotice: () => {} });
+    const estado = async () => {
+      const [row] = await sql<{ tabela: boolean; coluna: boolean; aplicadas: number }[]>`
+        SELECT to_regclass('public.teste_trava') IS NOT NULL AS tabela,
+               EXISTS (SELECT 1 FROM information_schema.columns
+                        WHERE table_name = 'users' AND column_name = 'teste_trava') AS coluna,
+               (SELECT count(*)::int FROM drizzle.__drizzle_migrations) AS aplicadas
+      `;
+      return row!;
+    };
+
+    try {
+      const antes = await estado();
+      const soltar = await prender(MIGRATE_DB, 'public.users');
+      let falha;
+      try {
+        falha = rodar();
+      } finally {
+        await soltar();
+      }
+      expect(falha.status).toBe(1);
+      expect(falha.stderr).toContain('55P03');
+      expect(await estado()).toEqual(antes);
+
+      // Sem a trava, a mesma migração passa: a falha era só a espera.
+      expect(rodar().status).toBe(0);
+      expect(await estado()).toEqual({ tabela: true, coluna: true, aplicadas: antes.aplicadas + 1 });
+    } finally {
+      await sql.end({ timeout: 5 });
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
+  it('applyRoles desiste com 55P03 e desfaz papéis, donos e permissões', async () => {
+    await bancoMigrado(ROLES_DB);
+    const sql = postgres(urlFor(ROLES_DB), { max: 1, onnotice: () => {} });
+    try {
+      const antes = await takeSnapshot(sql);
+      const soltar = await prender(ROLES_DB, 'public.transactions');
+      let caught: unknown;
+      try {
+        // Senhas novas: se algo escapasse do rollback, o pg_authid mudaria.
+        await applyRoles(sql, {
+          appPassword: randomBytes(16).toString('hex'),
+          provisionerPassword: randomBytes(16).toString('hex'),
+        });
+      } catch (err) {
+        caught = err;
+      } finally {
+        await soltar();
+      }
+      expect(pgErrorCode(caught)).toBe('55P03');
+      expect(await takeSnapshot(sql)).toEqual(antes);
+
+      await applyRoles(sql, { appPassword: APP_PASS, provisionerPassword: PROV_PASS });
+      expect(await takeSnapshot(sql)).not.toEqual(antes);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
   });
 });

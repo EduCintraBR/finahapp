@@ -72,7 +72,7 @@ test.beforeAll(async ({ browser }) => {
   current = resolveInvoice(hoje, [], rule);
   dueQs = monthStart(current.dueDate) === monthStart(hoje) ? '' : `?mes=${toMonthParam(current.dueDate)}`;
   page = await browser.newPage({ viewport: { width: 375, height: 812 } });
-  await login(page, e2eEnv.users.eduardo);
+  await login(page, e2eEnv.users.rodrigo);
 });
 test.afterAll(async () => page.close());
 

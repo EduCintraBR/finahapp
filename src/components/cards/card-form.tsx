@@ -49,7 +49,7 @@ export function CardForm({
           name="name"
           required
           maxLength={80}
-          placeholder={store ? 'Ex.: Shopee Parcelado' : 'Ex.: Nubank Eduardo'}
+          placeholder={store ? 'Ex.: Shopee Parcelado' : 'Ex.: Nubank principal'}
           defaultValue={defaults?.name}
         />
       </Field>

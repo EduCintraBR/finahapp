@@ -2,7 +2,7 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { planBackfill } from './backfill';
 
-const OPENING = { openingDate: '2026-10-01', openingCents: 184_582 };
+const OPENING = { openingDate: '2026-10-01', openingCents: 200_000 };
 
 describe('recuar o início do controle (D50)', () => {
   it('sem linhas anteriores ao início, não há o que recuar', () => {
@@ -22,7 +22,7 @@ describe('recuar o início do controle (D50)', () => {
       ...OPENING,
       fileStart: '2026-09-01',
       fileEnd: '2026-09-30',
-      ledgerCents: 184_582, // o banco diz que terminou setembro com o saldo que o app tem em 01/10
+      ledgerCents: 200_000, // saldo final do arquivo igual ao saldo inicial do app em 01/10
       lines: [
         { date: '2026-09-05', signedCents: 100_000 },
         { date: '2026-09-10', signedCents: -20_000 },
@@ -30,7 +30,7 @@ describe('recuar o início do controle (D50)', () => {
     })!;
     expect(plan).toMatchObject({
       newDate: '2026-09-01',
-      newOpeningCents: 104_582,
+      newOpeningCents: 120_000,
       method: 'LEDGER',
       earlyLines: 2,
       check: { status: 'OK' },
@@ -43,14 +43,14 @@ describe('recuar o início do controle (D50)', () => {
       ...OPENING,
       fileStart: '2026-09-01',
       fileEnd: '2026-09-30',
-      ledgerCents: 190_000,
+      ledgerCents: 210_000,
       lines: [{ date: '2026-09-05', signedCents: 1 }],
     })!;
     expect(plan.check).toEqual({
       status: 'MISMATCH',
-      fileBalanceCents: 190_000,
-      appOpeningCents: 184_582,
-      diffCents: 5_418,
+      fileBalanceCents: 210_000,
+      appOpeningCents: 200_000,
+      diffCents: 10_000,
     });
     expect(plan.blocking).toBe(true);
   });
@@ -60,15 +60,15 @@ describe('recuar o início do controle (D50)', () => {
       ...OPENING,
       fileStart: '2026-09-20',
       fileEnd: '2026-10-05',
-      ledgerCents: 150_000,
+      ledgerCents: 170_000,
       lines: [
         { date: '2026-09-25', signedCents: 50_000 },
-        { date: '2026-10-03', signedCents: -34_582 },
+        { date: '2026-10-03', signedCents: -30_000 },
       ],
     })!;
-    // saldo na virada segundo o arquivo = 150.000 + 34.582 = 184.582 = saldo inicial atual
+    // saldo na virada segundo o arquivo = 170.000 + 30.000 = 200.000 = saldo inicial atual
     expect(plan.check).toEqual({ status: 'OK' });
-    expect(plan.newOpeningCents).toBe(150_000 - (50_000 - 34_582));
+    expect(plan.newOpeningCents).toBe(170_000 - (50_000 - 30_000));
   });
 
   it('arquivo que termina antes de 30/09: com o saldo do banco avisa da lacuna, sem bloquear', () => {
@@ -97,7 +97,7 @@ describe('recuar o início do controle (D50)', () => {
     })!;
     expect(plan).toMatchObject({
       newDate: '2026-09-05',
-      newOpeningCents: 184_582 - 80_000,
+      newOpeningCents: 200_000 - 80_000,
       method: 'CONTINUITY',
       check: { status: 'UNVERIFIABLE' },
       blocking: false,

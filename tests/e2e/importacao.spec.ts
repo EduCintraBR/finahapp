@@ -24,7 +24,7 @@ function shiftedFixture(): Buffer {
 test('importar a fatura: criar em lote, confirmar o total da parcela 1/2 e bater com o arquivo', async ({
   page,
 }) => {
-  await login(page, e2eEnv.users.eduardo);
+  await login(page, e2eEnv.users.rodrigo);
 
   await page.goto('/cartoes/novo');
   await page.getByLabel('Nome').fill('Nubank Import');
@@ -71,7 +71,7 @@ test('importar a fatura: criar em lote, confirmar o total da parcela 1/2 e bater
 test('importar a fatura por CSV: escolher o mês, revisar até o fim e não aceitar o mesmo arquivo de novo', async ({
   page,
 }) => {
-  await login(page, e2eEnv.users.eduardo);
+  await login(page, e2eEnv.users.rodrigo);
 
   await page.goto('/cartoes/novo');
   await page.getByLabel('Nome').fill('Nubank CSV');

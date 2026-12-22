@@ -29,7 +29,7 @@ const accountBalance = async () => {
 
 test.beforeAll(async ({ browser }) => {
   page = await browser.newPage();
-  await login(page, e2eEnv.users.eduardo);
+  await login(page, e2eEnv.users.rodrigo);
 });
 test.afterAll(async () => page.close());
 
@@ -41,13 +41,13 @@ test('cadastrar o cartão com Multibenefícios e Refeição, cada carteira com c
   await page.getByLabel('Nome do cartão').fill('Multibenefícios Empresa');
   await page.getByLabel('Emissor (opcional)').fill('Empresa');
 
-  await page.locator('#w0credit').fill('1500');
+  await page.locator('#w0credit').fill('1000');
   await page.locator('#w0opening').fill('80000');
-  await expect(page.locator('#w0credit')).toHaveValue('15,00'); // máscara de centavos primeiro
-  await page.locator('#w0credit').fill('1.500,00');
+  await expect(page.locator('#w0credit')).toHaveValue('10,00'); // máscara de centavos primeiro
+  await page.locator('#w0credit').fill('1.000,00');
   await page.locator('#w0opening').fill('800,00');
   await expect(page.locator('#w1name')).toHaveValue('Refeição e alimentação');
-  await page.locator('#w1credit').fill('704,00');
+  await page.locator('#w1credit').fill('500,00');
   await page.locator('#w1opening').fill('100,00');
   await noHorizontalScroll();
   await page.getByRole('button', { name: 'Cadastrar cartão' }).click();

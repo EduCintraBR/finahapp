@@ -1,8 +1,8 @@
 /**
  * Login no E2E com o 2FA obrigatório (D64).
- * - Eduardo já começa com o autenticador ativo (global-setup) e um estoque de códigos de recuperação: cada login
+ * - Rodrigo já começa com o autenticador ativo (global-setup) e um estoque de códigos de recuperação: cada login
  *   gasta um (o código de 6 dígitos não pode ser reusado no mesmo passo de 30 s, e o E2E entra várias vezes).
- * - Viviane começa sem autenticador: o 1º login dela faz o cadastro pela tela (QR / chave).
+ * - Tatiane começa sem autenticador: o 1º login dela faz o cadastro pela tela (QR / chave).
  */
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';

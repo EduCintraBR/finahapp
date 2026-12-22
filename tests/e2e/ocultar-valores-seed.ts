@@ -51,7 +51,7 @@ export type OcultarIds = {
 
 async function context() {
   const { db, client } = createDb(e2eEnv.databaseUrl, { max: 1 });
-  const [user] = await db.select().from(users).where(eq(users.email, e2eEnv.users.eduardo.email));
+  const [user] = await db.select().from(users).where(eq(users.email, e2eEnv.users.rodrigo.email));
   return { db, client, ctx: { db, userId: user!.id, today: today() } };
 }
 

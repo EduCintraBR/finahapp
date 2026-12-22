@@ -31,7 +31,7 @@ async function service<T>(
 ) {
   const { db, client } = createDb(e2eEnv.databaseUrl, { max: 1 });
   try {
-    const [user] = await db.select().from(users).where(eq(users.email, e2eEnv.users.eduardo.email));
+    const [user] = await db.select().from(users).where(eq(users.email, e2eEnv.users.rodrigo.email));
     return await fn({ db, userId: user!.id, today: today() });
   } finally {
     await client.end();
@@ -116,7 +116,7 @@ async function expectNothingCut(width = 375) {
 
 test.beforeAll(async ({ browser }) => {
   page = await browser.newPage({ viewport: { width: 375, height: 812 } });
-  await login(page, e2eEnv.users.eduardo);
+  await login(page, e2eEnv.users.rodrigo);
   // o gasto do mês passado precisa caber no controle: recua o início até o dia 1º dele (devolvido no fim)
   opening = await service(async (ctx) => {
     const [account] = await ctx.db.select().from(bankAccounts).where(eq(bankAccounts.isPrimary, true));
