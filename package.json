@@ -23,7 +23,7 @@
     "db:generate": "drizzle-kit generate",
     "db:generate:central": "drizzle-kit generate --config drizzle-central.config.ts",
     "db:central": "tsx --env-file-if-exists=.env src/db/central-setup.ts",
-    "db:migrate": "tsx --env-file-if-exists=.env src/db/migrate.ts && pnpm db:roles && pnpm db:central prepare && pnpm db:central migrate && pnpm db:central grants",
+    "db:migrate": "pnpm db:roles && pnpm db:central prepare && pnpm db:central migrate && pnpm db:central grants && tsx --env-file-if-exists=.env src/db/migrate.ts && pnpm db:roles",
     "db:roles": "tsx --env-file-if-exists=.env src/db/roles.ts",
     "db:migrate:households": "tsx --env-file-if-exists=.env src/db/household-migrate.ts migrate",
     "db:backfill:central": "tsx --env-file-if-exists=.env src/db/backfill-central.ts",

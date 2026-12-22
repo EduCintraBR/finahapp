@@ -11,12 +11,12 @@ Requisitos: Node 24+, pnpm (via `corepack enable`) e Docker (para o Postgres).
 cp .env.example .env          # preencha POSTGRES_PASSWORD, FINAH_APP_DB_PASSWORD, FINAH_PROVISIONER_DB_PASSWORD, DATABASE_URL, CENTRAL_DATABASE_URL, AUTH_SECRET e os SEED_*
 docker compose up -d db       # só o Postgres, em 127.0.0.1:5432
 pnpm install
-pnpm db:migrate               # banco da Família, papéis do Postgres e banco central (finah_central)
+pnpm db:migrate               # papéis do Postgres, banco central (finah_central) e banco da Família
 pnpm db:seed                  # os dois usuários, nos dois bancos
 pnpm dev                      # http://localhost:3000
 ```
 
-O `pnpm db:migrate` faz tudo o que o banco local precisa, nesta ordem: migrações do banco da Família, papéis (`pnpm db:roles`) e banco central (`pnpm db:central prepare`, `migrate` e `grants`). Pode rodar de novo à vontade. As contas e o login ficam no central: sem ele, o seed falha e ninguém entra.
+O `pnpm db:migrate` faz tudo o que o banco local precisa, na mesma ordem do Compose: papéis (`pnpm db:roles`), banco central (`pnpm db:central prepare`, `migrate` e `grants`), migrações do banco da Família e, no fim, os papéis de novo, para cobrir as tabelas novas. Se o banco central recusar, o comando para antes de aplicar as migrações do banco da Família. Pode rodar de novo à vontade. As contas e o login ficam no central: sem ele, o seed falha e ninguém entra.
 
 **Seu banco local é de antes do banco central?** O `pnpm db:migrate` recusa quando já há usuários no banco da Família e o central ainda está vazio. Em desenvolvimento, o caminho é recriar o volume e refazer os passos acima: `docker compose down` + `docker volume rm finah_pgdata`. **Isso apaga todos os dados locais**; se algo neles importa, faça antes uma cópia com `docker compose exec -T db pg_dump -U finah -d finah -Fc > copia-local.dump`.
 
