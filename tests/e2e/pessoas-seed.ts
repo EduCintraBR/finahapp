@@ -70,7 +70,7 @@ export const createLeftPerson = (): Promise<LeftSeed> =>
       );
     const [person] = await db
       .insert(users)
-      .values({ name: LEFT_NAME, email: LEFT_EMAIL, passwordHash: 'sem-acesso' })
+      .values({ name: LEFT_NAME, email: LEFT_EMAIL, passwordHash: 'sem-acesso', tourVistoEm: new Date() })
       .returning();
     const common = { categoryId: cat!.id, paymentMethod: 'PIX', beneficiaryUserId: person!.id };
     const entry = await createEntry(

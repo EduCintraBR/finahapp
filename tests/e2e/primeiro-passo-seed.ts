@@ -55,7 +55,13 @@ async function withNewHousehold<T>(run: (db: ReturnType<typeof createDb>['db']) 
   }
 }
 
-export async function createNewHousehold() {
+/** Família nova com a pessoa que já viu o tour guiado (EDU-162): o tour não abre por cima deste e2e. */
+export const createNewHousehold = () => createHousehold(false);
+
+/** Família nova com a pessoa que ainda não viu o tour guiado (EDU-162). Só para os e2e do tour. */
+export const createNewHouseholdTourPending = () => createHousehold(true);
+
+async function createHousehold(tourPending: boolean) {
   await dropNewHousehold();
   await withAdmin((sql) => sql.unsafe(`create database ${DB_NAME}`));
   const passwordHash = await hashPassword(newPerson.password);
@@ -63,7 +69,12 @@ export async function createNewHousehold() {
     await migrate(db, { migrationsFolder: 'drizzle' });
     const [person] = await db
       .insert(users)
-      .values({ name: newPerson.name, email: newPerson.email, passwordHash })
+      .values({
+        name: newPerson.name,
+        email: newPerson.email,
+        passwordHash,
+        tourVistoEm: tourPending ? null : new Date(),
+      })
       .returning();
     await db
       .insert(bankAccounts)
