@@ -426,22 +426,29 @@ export function chamarAcao(
   );
 }
 
-/** `chave` é `arquivo#MÉTODO`. O ruído vai na consulta e nos cabeçalhos. O valor da resposta é o que sai para a rede. */
+/**
+ * `chave` é `arquivo#MÉTODO`. O ruído vai na consulta, junto com a do caso, e nos cabeçalhos. O valor da resposta é o
+ * que sai para a rede.
+ */
 export function chamarRota(
   como: Fixtura,
   b: Fixtura,
   chave: string,
   cabecalhos: Record<string, string> = {},
+  consultaDoCaso: Consulta = {},
 ): Promise<Resposta> {
   const [arquivo, metodo] = chave.split('#') as [string, string];
   return pedir(como, b, arquivo, async () => {
     const rota = (await carregar(arquivo))[metodo];
     if (typeof rota !== 'function') throw new Error(`Rota não encontrada: ${chave}`);
     const ruido = ruidoDe(b);
-    const pedido = new Request(`http://localhost:3000/?${new URLSearchParams(ruido)}`, {
-      method: metodo,
-      headers: { ...ruido, ...cabecalhos },
-    });
+    const pedido = new Request(
+      `http://localhost:3000/?${new URLSearchParams({ ...consultaDoCaso, ...ruido })}`,
+      {
+        method: metodo,
+        headers: { ...ruido, ...cabecalhos },
+      },
+    );
     const resposta = await (rota as (p: Request, c: object) => Promise<Response>)(pedido, {
       params: Promise.resolve({}),
     });
@@ -579,6 +586,11 @@ export type CasoPagina = {
   nome?: string;
   /** caminho do `page.tsx`, que também é a chave do caso */
   arquivo: string;
+  /**
+   * Rota com dado da Família (EDU-30): `arquivo` é o `route.ts`, a consulta do caso vai na URL e a resposta tem que ser
+   * 200. A rota lê a consulta pela URL, e não pelo objeto anotado: os nomes lidos não são cobrados aqui.
+   */
+  metodo?: 'GET';
   /** parte entre colchetes do caminho → valor */
   parametros?: Record<string, Preenchimento>;
   /** parâmetro da consulta (`?nome=`) → valor */
@@ -635,7 +647,9 @@ export function idsParaTrocar({ B }: Mundo, caso: CasoPagina) {
 }
 
 export async function abrir(como: Fixtura, b: Fixtura, caso: CasoPagina, ids: Ids): Promise<Resposta> {
-  const resposta = await abrirPagina(como, b, caso.arquivo, ids.parametros, ids.consulta);
+  const resposta = caso.metodo
+    ? await chamarRota(como, b, `${caso.arquivo}#${caso.metodo}`, {}, ids.consulta)
+    : await abrirPagina(como, b, caso.arquivo, ids.parametros, ids.consulta);
   return { ...resposta, repassaConsulta: caso.repassaConsulta };
 }
 
@@ -719,7 +733,12 @@ export function oQueFalta(caso: CasoPagina, f: Fixtura, resposta: Resposta): str
   if (caso.semDadoDaFamilia) {
     return vestigios(f, resposta).map((v) => `a tela devia ser igual para todos e mostra ${v}`);
   }
-  const tela = String(desfecho.valor);
+  if (caso.metodo) {
+    const { status } = desfecho.valor as { status: number };
+    if (status !== 200)
+      return [`a rota respondeu ${status}: ${JSON.stringify(desfecho.valor).slice(0, 200)}`];
+  }
+  const tela = caso.metodo ? JSON.stringify(desfecho.valor) : String(desfecho.valor);
   const { mostra = [], mostraDoCentral = [], mostraValores = [] } = caso;
   return [
     ...[...mostra, ...mostraDoCentral]

@@ -21,7 +21,7 @@ test.afterAll(async () => {
   await removeSplitEntries(entries);
 });
 test.beforeEach(async ({ page }) => {
-  await login(page, e2eEnv.users.eduardo);
+  await login(page, e2eEnv.users.rodrigo);
 });
 
 const open = async (page: Page, path: string) => {
