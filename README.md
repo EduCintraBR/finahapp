@@ -124,7 +124,7 @@ Precisa de Node 24+, pnpm (`corepack enable`) e Docker.
 cp .env.example .env        # preencha as senhas (inclusive as duas FINAH_*_DB_PASSWORD), o AUTH_SECRET e os usuários do seed
 docker compose up -d db     # só o Postgres
 pnpm install
-pnpm db:migrate             # banco da Família, papéis e banco central (finah_central)
+pnpm db:migrate             # papéis, banco central (finah_central) e banco da Família
 pnpm db:seed
 pnpm dev                    # http://localhost:3000
 ```

@@ -181,16 +181,17 @@ describe('mensagem de erro do seed (EDU-82)', () => {
     expect(describeSeedError('texto')).toBe('texto');
   });
 
-  it('o pnpm db:migrate local prepara a Família, os papéis e o banco central, nesta ordem', () => {
+  it('o pnpm db:migrate local segue a ordem do compose: papéis, central, drizzle/ da Família, papéis (EDU-218)', () => {
     const { scripts } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as {
       scripts: Record<string, string>;
     };
     expect(scripts['db:migrate']!.split(' && ').map((s) => s.replace(/^tsx .* /, ''))).toEqual([
-      'src/db/migrate.ts',
       'pnpm db:roles',
       'pnpm db:central prepare',
       'pnpm db:central migrate',
       'pnpm db:central grants',
+      'src/db/migrate.ts',
+      'pnpm db:roles',
     ]);
     expect(scripts['db:central']).toMatch(/src\/db\/central-setup\.ts$/);
   });
