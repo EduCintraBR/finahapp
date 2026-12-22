@@ -5,6 +5,8 @@ type Options = {
   url: string;
   centralDb?: string;
   report: () => Promise<void>;
+  /** Falso depois do aviso de parada do processo: o laço não começa a próxima Família (EDU-213). */
+  running: () => boolean;
   log: (line: string) => void;
   provision?: typeof provisionHouseholdDatabase;
 };
@@ -116,6 +118,7 @@ export async function runAttempt(sql: postgres.Sql, opts: Options) {
       { id: string }[]
     >`select id from households where status='provisioning' order by provision_last_try_at nulls first,id`;
     for (const { id } of rows) {
+      if (!opts.running()) break;
       const [lock] = await conn`select pg_try_advisory_lock(hashtextextended(${id},105)) as acquired`;
       if (!lock?.acquired) continue;
       try {
