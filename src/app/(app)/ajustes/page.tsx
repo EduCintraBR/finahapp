@@ -106,9 +106,14 @@ export default async function SettingsPage() {
         </Section>
       )}
 
-      <Section title="Tour do Finah" description="Mostra onde fica cada coisa. Não muda nada nos seus dados.">
-        <TourReplayButton />
-      </Section>
+      {user && (
+        <Section
+          title="Tour do Finah"
+          description="Mostra onde fica cada coisa. Não muda nada nos seus dados."
+        >
+          <TourReplayButton personKey={user.id} />
+        </Section>
+      )}
 
       {/* atalhos do teclado (DESIGN.md §10): só fazem sentido com teclado físico, então somem no celular */}
       <Section

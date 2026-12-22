@@ -100,7 +100,7 @@ export default async function HomePage({ searchParams }: PageProps<'/'>) {
     return (
       <>
         <Welcome today={hoje} />
-        <GuidedTour />
+        <GuidedTour personKey={ctx.userId} />
       </>
     );
 
@@ -222,7 +222,7 @@ export default async function HomePage({ searchParams }: PageProps<'/'>) {
       <h1 id={HOME_TITLE_ID} tabIndex={-1} className="sr-only">
         Início
       </h1>
-      <GuidedTour autoStart={tourShown} onSeen={markTourSeenAction} />
+      <GuidedTour personKey={ctx.userId} autoStart={tourShown} onSeen={markTourSeenAction} />
 
       <div className={cn('flex min-w-0 flex-col gap-3 lg:gap-2', AREA.top)}>
         <HomeSummary
@@ -239,7 +239,7 @@ export default async function HomePage({ searchParams }: PageProps<'/'>) {
             <>
               <Reminders groups={reminderGroups(reminderItems, hoje)} today={hoje} />
               {firstStep && firstStepShown?.steps && (
-                <HideWhileTour pending={tourShown}>
+                <HideWhileTour personKey={ctx.userId} pending={tourShown}>
                   <FirstSteps facts={firstStep} />
                 </HideWhileTour>
               )}
