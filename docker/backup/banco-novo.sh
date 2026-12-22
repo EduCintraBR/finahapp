@@ -1,7 +1,8 @@
-# Auxiliares dos scripts de backup, restauração e ensaio (EDU-116, EDU-88 e EDU-92):
+# Auxiliares dos scripts de backup, restauração e ensaio (EDU-116, EDU-88, EDU-92 e EDU-93):
 # - todo banco novo nasce do template0 e fechado, sem CONNECT/TEMPORARY/CREATE para PUBLIC nem finah_admin (C3);
 # - listar_alvos devolve central (se existir) e cada Família em pastas separadas (/backups/central e /backups/households/<id>);
-# - listar_bancos devolve só os nomes de banco (mantido para conferências de proteção e colisão).
+# - listar_bancos devolve só os nomes de banco (mantido para conferências de proteção e colisão);
+# - validadores estritos de caminho remoto e subpasta para a retenção no Drive (C13).
 # Carregado com "." por backup.sh, restore.sh e ensaio.sh. Quem libera o app é o script de papéis, no migrate.
 
 CENTRAL_DB="${CENTRAL_DB:-finah_central}"
@@ -42,6 +43,115 @@ alvo_caminho() { # alvo_caminho <base> <subpasta>
   else
     printf '%s/%s\n' "$1" "$2"
   fi
+}
+
+# Valida RCLONE_REMOTE antes de qualquer envio ou retenção remota (C13):
+# recusa vazio, raiz ("/", "remoto:", "remoto:/"), ".", "..", traversal, flags ("-") e caracteres de controle/glob.
+remoto_valido() {
+  _rv="$1"
+  [ -n "$_rv" ] || return 1
+  case "$_rv" in
+    -* | *' '* | *'	'* | *'
+'* | *'*'* | *'?'* | *'['* | *']'* | *'{'* | *'}'* | *'\'* | *';'* | *'|'*)
+      return 1
+      ;;
+  esac
+  case "$_rv" in
+    *:*)
+      _rv_name="${_rv%%:*}"
+      _rv_path="${_rv#*:}"
+      [ -n "$_rv_name" ] || return 1
+      case "$_rv_name" in
+        -* | */*) return 1 ;;
+      esac
+      ;;
+    *)
+      _rv_path="$_rv"
+      ;;
+  esac
+  while :; do
+    case "$_rv_path" in
+      */) _rv_path="${_rv_path%/}" ;;
+      *) break ;;
+    esac
+  done
+  [ -n "$_rv_path" ] || return 1
+  _rv_has_seg=0
+  _rv_ifs="$IFS"
+  IFS='/'
+  set -f
+  # shellcheck disable=SC2086
+  set -- $_rv_path
+  set +f
+  IFS="$_rv_ifs"
+  for _rv_seg in "$@"; do
+    case "$_rv_seg" in
+      '') ;;
+      '.' | '..') return 1 ;;
+      *) _rv_has_seg=1 ;;
+    esac
+  done
+  [ "$_rv_has_seg" = 1 ]
+}
+
+normalizar_remoto() { # remove barras finais redundantes de um remoto já validado
+  _nr="$1"
+  while :; do
+    case "$_nr" in
+      */) _nr="${_nr%/}" ;;
+      *) break ;;
+    esac
+  done
+  printf '%s\n' "$_nr"
+}
+
+subpasta_remota_valida() { # aceita exclusivamente central ou households/<uuid> (nunca raiz nem ".")
+  case "$1" in
+    central) return 0 ;;
+    households/*)
+      _sr_hh="${1#households/}"
+      uuid_valido "$_sr_hh"
+      return $?
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+rel_dump_age_valido() { # caminho relativo dentro da pasta do alvo terminando em .dump.age, sem traversal nem glob
+  _rd="$1"
+  case "$_rd" in
+    *.dump.age) ;;
+    *) return 1 ;;
+  esac
+  case "$_rd" in
+    '' | /* | -* | *//* | *' '* | *'	'* | *'
+'* | *[!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./-]*)
+      return 1
+      ;;
+  esac
+  _rd_ifs="$IFS"
+  IFS='/'
+  set -f
+  # shellcheck disable=SC2086
+  set -- $_rd
+  set +f
+  IFS="$_rd_ifs"
+  for _rd_seg in "$@"; do
+    case "$_rd_seg" in
+      '' | '.' | '..') return 1 ;;
+    esac
+  done
+  return 0
+}
+
+json_lista_alvos() { # serializa lista de alvos sanitizados (central/legado/<uuid>) em array JSON
+  _jl_out="["
+  _jl_sep=""
+  for _jl_item in $1; do
+    _jl_out="${_jl_out}${_jl_sep}\"${_jl_item}\""
+    _jl_sep=","
+  done
+  printf '%s]\n' "$_jl_out"
 }
 
 criar_banco_fechado() { # criar_banco_fechado <nome>

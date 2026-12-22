@@ -253,6 +253,37 @@ describe('avaliação de arquivos em GET /api/health/ops', () => {
     });
   });
 
+  it('status do backup com local, failed_count e failed_targets (EDU-93) é aceito e os identificadores não vão para a resposta', async () => {
+    const workerFile = await writeWorker(60);
+    const uuid = '22222222-2222-4222-8222-222222222222';
+    const backupFile = await writeBackup(
+      JSON.stringify({
+        status: 'error',
+        timestamp: nowSec - 600,
+        local: 'ok',
+        offsite: 'error',
+        last_ok: nowSec - 86_400,
+        failed_count: 1,
+        failed_targets: [uuid],
+      }),
+    );
+    const res = await handleOpsHealthRequest(makeReq(`Bearer ${VALID_TOKEN}`), {
+      env: {
+        OPS_HEALTH_TOKEN: VALID_TOKEN,
+        WORKER_HEARTBEAT_FILE: workerFile,
+        BACKUP_STATUS_FILE: backupFile,
+        WORKER_JOBS_STATUS_FILE: join(dir, 'worker-jobs.json'),
+      },
+      nowMs,
+      limiter: freshLimiter(),
+    });
+    expect(res.status).toBe(503);
+    const raw = await res.text();
+    expect(JSON.parse(raw).backup).toMatchObject({ ok: false, status: 'error', offsite: 'error' });
+    expect(raw).not.toContain(uuid);
+    expect(raw).not.toContain('failed_');
+  });
+
   it('retorna 503 com Vary: Authorization quando o heartbeat do worker está expirado ou ausente', async () => {
     const backupFile = await writeBackup(
       JSON.stringify({ status: 'ok', timestamp: nowSec - 600, offsite: 'ok' }),
