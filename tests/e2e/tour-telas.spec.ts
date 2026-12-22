@@ -5,6 +5,7 @@
  */
 import { expect, type Page, test } from '@playwright/test';
 import { e2eEnv } from './env';
+import { expectAlvo } from './alvo';
 import { login } from './login';
 import {
   bigText,
@@ -50,7 +51,7 @@ for (const [name, size] of Object.entries({
       for (const button of await card.getByRole('button').all()) {
         await expect(button).toBeInViewport({ ratio: 1 });
         const box = (await button.boundingBox())!;
-        expect(box.height).toBeGreaterThanOrEqual(44);
+        expectAlvo(box.height);
         expect(box.width).toBeGreaterThanOrEqual(70);
       }
       expect(
