@@ -4,7 +4,9 @@ import type { Preparation as ResponseState } from '@/server/auth/preparation';
 export type Preparation =
   | { situacao: Exclude<ResponseState['situacao'], 'aguarde' | 'falhou' | 'codigos-pendentes'> }
   | { situacao: 'falhou' }
-  | Extract<ResponseState, { situacao: 'aguarde' | 'codigos-pendentes' }>;
+  | Extract<ResponseState, { situacao: 'aguarde' }>
+  // `prazo` é opcional na tela: sem ele, só a frase do prazo some (EDU-202).
+  | (Omit<Extract<ResponseState, { situacao: 'codigos-pendentes' }>, 'prazo'> & { prazo?: string });
 
 export type Action = 'entrar' | 'tentar' | 'guardei' | 'novos-codigos';
 

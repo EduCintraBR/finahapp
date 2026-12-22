@@ -18,6 +18,10 @@ export const unsavedCodesDeadline = (alias: 'a' | 'accounts') =>
   `(greatest(${alias}.totp_enabled_at, (SELECT max(r.created_at) FROM account_audit r WHERE r.account_id = ${alias}.id` +
   ` AND r.after = '{"mfa":"recovery_codes_regenerated"}'::jsonb)) + interval '72 hours')`;
 
+/** O mesmo prazo pronto para a tela, no formato da Tela 1 (`signup-verification.ts`), em America/Sao_Paulo. */
+export const unsavedCodesPrazo = (alias: 'a' | 'accounts') =>
+  `to_char(${unsavedCodesDeadline(alias)} at time zone 'America/Sao_Paulo', 'DD/MM/YYYY "às" HH24:MI')`;
+
 /**
  * Par de int32 fixo ("fina", "vaga") da trava das vagas no central. Quem usa, cria ou libera vaga pega a trava antes de
  * qualquer trava de linha. Diferente de `HOUSEHOLD_MIGRATE_LOCK_KEY`.

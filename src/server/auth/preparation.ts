@@ -2,14 +2,14 @@ import { createHash } from 'node:crypto';
 import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { AnyCentralDB, CentralTx } from '@/db/central-client';
 import { accounts, households, invites, memberships, provisionRetries } from '@/db/central-schema';
-import { unsavedCodesDeadline } from '../titular-invites';
+import { unsavedCodesDeadline, unsavedCodesPrazo } from '../titular-invites';
 import { recordAccountAudit } from './account-audit';
 import { generateRecoveryCodes } from './recovery-codes';
 import { clockOf, type Clock, type Ticket } from './signup-ticket';
 
 export type Preparation =
   | { situacao: 'pronta' | 'preparando' | 'demorando' | 'limite-do-dia' | 'falhou' | 'cadastro-vencido' }
-  | { situacao: 'codigos-pendentes'; conjunto: string }
+  | { situacao: 'codigos-pendentes'; conjunto: string; prazo: string }
   | { situacao: 'aguarde'; minutos: number };
 
 async function lockAccount(tx: CentralTx, id: string) {
@@ -44,6 +44,8 @@ export async function preparation(
         pendingCodes: accounts.pendingRecoveryCodeHashes,
         // Hora do banco, como na limpeza (EDU-202).
         overdue: sql<boolean>`${codesDeadline} <= clock_timestamp()`,
+        // Fim do prazo já no texto da tela: depois de "Gerar novos códigos", vem o novo.
+        prazo: sql<string>`${sql.raw(unsavedCodesPrazo('accounts'))}`,
         failed: sql<boolean>`households.provision_failed_at is not null and not exists (
         select 1 from provision_retries r where r.household_id=households.id and r.created_at>households.provision_failed_at)`,
         // O relógio começa no "Guardei" (ou no 2FA, em conta confirmada antes da marca) ou no último pedido.
@@ -68,7 +70,7 @@ export async function preparation(
       // Vencido: a conta vai ser limpa, então a tela não oferece códigos.
       return row.overdue
         ? { situacao: 'cadastro-vencido' }
-        : { situacao: 'codigos-pendentes', conjunto: codeSetId(row.pendingCodes) };
+        : { situacao: 'codigos-pendentes', conjunto: codeSetId(row.pendingCodes), prazo: row.prazo };
     if (row.status === 'active') return { situacao: 'pronta' };
     if (row.id && (row.status !== 'provisioning' || row.role !== 'titular')) return null;
     if (!row.id || !row.failed) return { situacao: row.slow ? 'demorando' : 'preparando' };

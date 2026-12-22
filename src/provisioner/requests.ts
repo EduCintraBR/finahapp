@@ -159,3 +159,16 @@ export async function cleanUnsavedCodes(sql: postgres.Sql) {
     return true;
   });
 }
+
+/**
+ * Teto de cadastros limpos por ciclo da limpeza (15 min). Na 1ª limpeza depois da publicação, o estoque que já tinha
+ * passado das 72 h sai aos poucos, não de uma vez (EDU-202).
+ */
+export const UNSAVED_CLEANUP_PER_CYCLE = 5;
+
+/** Roda `step` até ele devolver false, o processo pedir parada ou chegar a `max`. Devolve quantas vezes deu certo. */
+export async function drain(step: () => Promise<boolean>, running: () => boolean, max: number) {
+  let done = 0;
+  while (done < max && running() && (await step())) done++;
+  return done;
+}

@@ -156,6 +156,31 @@ async function confirmAccountMfa(account: { id: string; ticket: Ticket }, nowMs 
   return { secret: data.secret, confirmed, prepareTicket };
 }
 
+const saoPaulo = new Intl.DateTimeFormat('pt-BR', {
+  timeZone: 'America/Sao_Paulo',
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
+/** Prazo esperado do "Guardei" (EDU-202), contado em JS: 72 h do 2FA ou da última troca, vale o mais recente. */
+async function expectedPrazo(accountId: string) {
+  const [row] = await db.select().from(accounts).where(eq(accounts.id, accountId));
+  const audits = await db.select().from(accountAudit).where(eq(accountAudit.accountId, accountId));
+  const starts = audits
+    .filter((a) => JSON.stringify(a.after) === '{"mfa":"recovery_codes_regenerated"}')
+    .map((a) => a.createdAt.getTime());
+  return saoPauloText(new Date(Math.max(row!.totpEnabledAt!.getTime(), ...starts) + 72 * 60 * MIN));
+}
+
+function saoPauloText(at: Date) {
+  const p = Object.fromEntries(saoPaulo.formatToParts(at).map((x) => [x.type, x.value]));
+  return `${p.day}/${p.month}/${p.year} às ${p.hour}:${p.minute}`;
+}
+
 /** Relógio que devolve `before` na 1ª leitura e `after` nas seguintes (espera numa trava). */
 function steppingClock(before: number, after: number) {
   let calls = 0;
@@ -228,6 +253,9 @@ describe('C1, C2, C26 e C31 · confirmação do 2FA na Tela 1', () => {
     expect(row!.pendingRecoveryCodeHashes).toHaveLength(10);
     expect(row!.recoveryCodeHashes).toEqual([]);
     expect(row!.sessionVersion).toBe(2);
+    // Prazo do "Guardei" vem do banco, já no formato da tela (EDU-202).
+    expect(ok.prazo).toMatch(/^\d{2}\/\d{2}\/\d{4} às \d{2}:\d{2}$/);
+    expect(ok.prazo).toBe(await expectedPrazo(acc.id));
 
     const audits = await db.select().from(accountAudit).where(eq(accountAudit.accountId, acc.id));
     expect(audits.map((a) => a.after)).toContainEqual({ mfa: 'enabled' });
@@ -754,6 +782,7 @@ describe('ajustes locais · versão, hora depois da trava, Guardei e virada do d
     expect(await preparation(db, ticket, false, T0)).toEqual({
       situacao: 'codigos-pendentes',
       conjunto: confirmed.conjunto,
+      prazo: confirmed.prazo,
     });
     const [first] = await db.select().from(accounts).where(eq(accounts.id, acc.id));
     expect(confirmed.conjunto).toBe(codeSetId(first!.pendingRecoveryCodeHashes));
@@ -765,6 +794,7 @@ describe('ajustes locais · versão, hora depois da trava, Guardei e virada do d
     expect(await preparation(db, ticket, false, T0)).toEqual({
       situacao: 'codigos-pendentes',
       conjunto: renewed!.conjunto,
+      prazo: await expectedPrazo(acc.id),
     });
     const [second] = await db.select().from(accounts).where(eq(accounts.id, acc.id));
     expect(second!.pendingRecoveryCodeHashes).toHaveLength(10);
@@ -880,6 +910,7 @@ describe('EDU-202 · "Guardei" vencido: 72 h do 2FA ou da última troca dos cód
     expect(await preparation(db, inTime.ticket, false, T0)).toEqual({
       situacao: 'codigos-pendentes',
       conjunto: inTime.conjunto,
+      prazo: await expectedPrazo(inTime.id),
     });
 
     const late = await pendingAccount(73);
@@ -905,6 +936,7 @@ describe('EDU-202 · "Guardei" vencido: 72 h do 2FA ou da última troca dos cód
     expect(await preparation(db, renewedLate.ticket, false, T0)).toEqual({
       situacao: 'codigos-pendentes',
       conjunto: renewedLate.conjunto,
+      prazo: await expectedPrazo(renewedLate.id),
     });
     expect(await saveRecoveryCodes(db, renewedLate.ticket, renewedLate.conjunto, T0)).toBe(true);
 
@@ -933,9 +965,15 @@ describe('EDU-202 · "Guardei" vencido: 72 h do 2FA ou da última troca dos cód
       .update(accounts)
       .set({ totpEnabledAt: sql`clock_timestamp() - interval '90 hours'` })
       .where(eq(accounts.id, acc.id));
-    expect(await preparation(db, acc.ticket, false, T0)).toEqual({
+    const state = await preparation(db, acc.ticket, false, T0);
+    expect(state).toEqual({
       situacao: 'codigos-pendentes',
       conjunto: renewed!.conjunto,
+      prazo: await expectedPrazo(acc.id),
     });
+    // A data mostrada é a da troca, não a do 2FA (que já passou).
+    const [row] = await db.select().from(accounts).where(eq(accounts.id, acc.id));
+    const fromMfa = new Date(row!.totpEnabledAt!.getTime() + 72 * 60 * MIN);
+    expect(state).not.toMatchObject({ prazo: saoPauloText(fromMfa) });
   });
 });

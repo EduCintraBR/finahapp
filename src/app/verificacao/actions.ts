@@ -8,7 +8,7 @@ import { readTicket, setTicket } from '@/server/auth/signup-cookies';
 import { confirmSignup, verificationData } from '@/server/auth/signup-verification';
 
 export type VerificationState =
-  | { situacao: 'ok'; recoveryCodes: string[]; conjunto: string }
+  | { situacao: 'ok'; recoveryCodes: string[]; conjunto: string; prazo: string }
   | { situacao: 'etapa-expirada' | 'cadastro-vencido' | 'muitas-tentativas' | 'codigo-invalido' };
 
 export async function confirmVerificationAction(
@@ -29,7 +29,12 @@ export async function confirmVerificationAction(
   await setTicket('verify');
   if (result.situacao !== 'ok') return result;
   await setTicket('prepare', result.subject);
-  return { situacao: 'ok', recoveryCodes: result.recoveryCodes, conjunto: result.conjunto };
+  return {
+    situacao: 'ok',
+    recoveryCodes: result.recoveryCodes,
+    conjunto: result.conjunto,
+    prazo: result.prazo,
+  };
 }
 
 /**

@@ -139,7 +139,7 @@ export function PreparationScreen({
         {state?.situacao === 'cadastro-vencido' && (
           <>
             <p role="alert" className="rounded-md border bg-background px-3 py-2.5 text-sm leading-relaxed">
-              Os códigos de recuperação não foram guardados a tempo. Peça um convite novo a quem enviou o
+              O prazo para guardar os códigos de recuperação acabou. Peça um convite novo a quem enviou o
               link.
             </p>
             <SetupLink href="/convite">Já tenho um convite novo</SetupLink>

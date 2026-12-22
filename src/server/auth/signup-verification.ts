@@ -6,6 +6,7 @@ import { codeSetId } from './preparation';
 import type { MfaKeys } from './mfa';
 import type { LoginRateLimiter } from './rate-limit';
 import { generateRecoveryCodes } from './recovery-codes';
+import { unsavedCodesPrazo } from '../titular-invites';
 import { open } from './secret-box';
 import { clockOf, type Clock, type Ticket } from './signup-ticket';
 import { otpauthUri, verifyTotp } from './totp';
@@ -109,13 +110,20 @@ export async function confirmSignup(
         sessionVersion: sql`session_version + 1`,
       })
       .where(and(eq(accounts.id, ticket.id), eq(accounts.sessionVersion, ticket.sessionVersion)))
-      .returning({ id: accounts.id, sessionVersion: accounts.sessionVersion });
+      // Prazo do "Guardei" lido no banco, com o 2FA já ligado (EDU-202).
+      .returning({
+        id: accounts.id,
+        sessionVersion: accounts.sessionVersion,
+        prazo: sql<string>`${sql.raw(unsavedCodesPrazo('accounts'))}`,
+      });
     if (updated.length !== 1) throw new Error('Confirmação indisponível.');
     await recordAccountAudit(tx, { accountId: ticket.id, action: 'UPDATE', after: { mfa: 'enabled' } });
     limiter.recordSuccess(result.email);
+    const { prazo, ...subject } = updated[0]!;
     return {
       situacao: 'ok',
-      subject: updated[0]!,
+      subject,
+      prazo,
       recoveryCodes: recovery.codes,
       conjunto: codeSetId(recovery.hashes),
     } as const;
