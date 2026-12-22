@@ -47,7 +47,7 @@ async function main() {
         }
         const full = (await claimSignup(sql)) === 'full' ? 1 : 0;
         const report = () => reportStatus(sql, file, full, console.error);
-        await runAttempt(sql, { url, report, log: console.error });
+        await runAttempt(sql, { url, report, log: console.error, running: () => running });
         await report();
       } catch (err) {
         console.error(`[provision] cycle code=${errorCode(err)}`);

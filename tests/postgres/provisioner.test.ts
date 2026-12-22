@@ -237,6 +237,7 @@ describe('provisioner, limpeza e corridas em Postgres real (EDU-105)', () => {
     // Quando a biblioteca roda, a trava global do migrate está livre (conseguimos pegá-la de outra conexão).
     let globalLockWasFree = false;
     const ran = await runAttempt(provSql, {
+      running: () => true,
       url: provUrl(),
       centralDb: CENTRAL,
       report: async () => {},
@@ -272,6 +273,7 @@ describe('provisioner, limpeza e corridas em Postgres real (EDU-105)', () => {
 
       // Provisiona de verdade como finah_provisioner.
       const ran = await runAttempt(provSql, {
+        running: () => true,
         url: provUrl(),
         centralDb: CENTRAL,
         report: async () => {},
@@ -345,6 +347,7 @@ describe('provisioner, limpeza e corridas em Postgres real (EDU-105)', () => {
       await trackProvisioningDbs();
       expect(
         await runAttempt(provSql, {
+          running: () => true,
           url: provUrl(),
           centralDb: CENTRAL,
           report: async () => {},
@@ -364,6 +367,7 @@ describe('provisioner, limpeza e corridas em Postgres real (EDU-105)', () => {
         await central`UPDATE households SET status = ${badStatus} WHERE id = ${h1!.id}`;
         expect(
           await runAttempt(provSql, {
+            running: () => true,
             url: provUrl(),
             centralDb: CENTRAL,
             report: async () => {},
@@ -388,6 +392,7 @@ describe('provisioner, limpeza e corridas em Postgres real (EDU-105)', () => {
     const logs: string[] = [];
     const runWith = (provision: Parameters<typeof runAttempt>[1]['provision']) =>
       runAttempt(provSql, {
+        running: () => true,
         url: provUrl(),
         centralDb: CENTRAL,
         report: async () => {},
@@ -469,6 +474,7 @@ describe('provisioner, limpeza e corridas em Postgres real (EDU-105)', () => {
        WHERE id = ${h!.id}`;
     let reported = 0;
     await runAttempt(provSql, {
+      running: () => true,
       url: provUrl(),
       centralDb: CENTRAL,
       report: async () => {
@@ -494,6 +500,7 @@ describe('provisioner, limpeza e corridas em Postgres real (EDU-105)', () => {
     const created: boolean[] = [];
     const runWith = (provision: Parameters<typeof runAttempt>[1]['provision']) =>
       runAttempt(provSql, {
+        running: () => true,
         url: provUrl(),
         centralDb: CENTRAL,
         report: async () => {},
@@ -596,6 +603,7 @@ describe('provisioner, limpeza e corridas em Postgres real (EDU-105)', () => {
 
     const logs: string[] = [];
     const run = runAttempt(provSql, {
+      running: () => true,
       url: provUrl(),
       centralDb: CENTRAL,
       report: async () => {},
@@ -634,6 +642,7 @@ describe('provisioner, limpeza e corridas em Postgres real (EDU-105)', () => {
     // Nem a passada seguinte pega a Família de volta.
     expect(
       await runAttempt(provSql, {
+        running: () => true,
         url: provUrl(),
         centralDb: CENTRAL,
         report: async () => {},
