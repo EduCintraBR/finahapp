@@ -1,10 +1,21 @@
 import type { AnyDB } from '@/db/client';
 import type { ISODate } from '@/domain/dates';
+import type { People } from '@/domain/people';
 import { type ActionResult, fail, ok } from '@/lib/action-result';
 import { errorCode } from './error-code';
 
-/** Tudo que um serviço precisa: banco, quem está agindo e "hoje" (injetável nos testes). */
-export type ServiceCtx = { db: AnyDB; userId: string; householdId: string; today: ISODate };
+/**
+ * Tudo que um serviço precisa: banco, quem está agindo e "hoje" (injetável nos testes).
+ * `people` (EDU-107): pessoas da Família da sessão, lidas do central só quando alguém pede (uma vez por requisição).
+ * Dentro de uma transação, passe o `tx`: os nomes vêm do banco da Família pela mesma conexão.
+ */
+export type ServiceCtx = {
+  db: AnyDB;
+  userId: string;
+  householdId: string;
+  today: ISODate;
+  people?: (tx?: Tx) => Promise<People>;
+};
 
 export type Tx = Parameters<Parameters<AnyDB['transaction']>[0]>[0];
 

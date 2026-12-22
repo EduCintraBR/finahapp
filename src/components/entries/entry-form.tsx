@@ -7,16 +7,18 @@ import { saveEntryAction } from '@/app/(app)/lancamentos/actions';
 import { CategoryPicker } from '@/components/categories/category-picker';
 import { Field, FormError, MoneyInput, NativeSelect } from '@/components/forms/fields';
 import { FundingFields, useFundingRequest } from '@/components/forms/funding-fields';
+import { PersonField, personRowCols } from '@/components/forms/person-field';
 import { StickyActions } from '@/components/forms/sticky-actions';
 import { useMoney } from '@/components/money/hide-values';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import type { CategoryOption, UserOption } from '@/db/queries/lookups';
+import type { CategoryOption } from '@/db/queries/lookups';
 import { checkInvoicePurchaseDate } from '@/domain/card/current-invoice';
 import { purchaseInterest, formatPercent } from '@/domain/card/store-credit';
 import { addMonths, formatDateBR, formatMonthLabel } from '@/domain/dates';
 import { type Cents, splitInstallments, tryParseBRL } from '@/domain/money';
+import type { People } from '@/domain/people';
 import { ACCOUNT_PAYMENT_METHODS, PAYMENT_METHOD_LABEL } from '@/lib/labels';
 import { useHydrated } from '@/lib/use-hydrated';
 import { cn } from '@/lib/utils';
@@ -92,7 +94,7 @@ function interestPreview(
 
 export function EntryForm({
   categories,
-  users,
+  people,
   today,
   defaults,
   returnTo,
@@ -104,7 +106,7 @@ export function EntryForm({
   invoiceTarget,
 }: {
   categories: CategoryOption[];
-  users: UserOption[];
+  people: People;
   today: string;
   defaults?: EntryFormDefaults;
   returnTo: string;
@@ -155,6 +157,7 @@ export function EntryForm({
   // D99: a fatura só trava a compra no cartão (o formulário de cartão é o único que aparece)
   const target = isCard ? invoiceTarget : undefined;
   const isBenefit = mode === 'BENEFIT';
+  const personCols = personRowCols(people, defaults?.beneficiaryUserId);
   const card = cards.find((c) => c.id === cardId);
   const store = isCard && card?.kind === 'STORE_CREDIT';
   const kinds = new Set(cards.map((c) => c.kind));
@@ -399,7 +402,7 @@ export function EntryForm({
         />
       </Field>
 
-      <div className="grid grid-cols-2 gap-3">
+      <div className={cn('grid gap-3', isCard || isBenefit ? personCols : 'grid-cols-2')}>
         <Field
           label="Categoria"
           htmlFor="categoryId"
@@ -434,11 +437,11 @@ export function EntryForm({
           </Field>
         )}
         {(isCard || isBenefit) && (
-          <BeneficiaryField users={users} defaultValue={defaults?.beneficiaryUserId ?? ''} />
+          <PersonField people={people} id="beneficiaryUserId" defaultValue={defaults?.beneficiaryUserId} />
         )}
       </div>
 
-      <div className="grid grid-cols-2 gap-3">
+      <div className={cn('grid gap-3', !isCard && !isBenefit ? personCols : 'grid-cols-2')}>
         <Field
           label={
             defaults?.pending || reopening || (paidChoice && !paid)
@@ -476,7 +479,7 @@ export function EntryForm({
           />
         </Field>
         {!isCard && !isBenefit && (
-          <BeneficiaryField users={users} defaultValue={defaults?.beneficiaryUserId ?? ''} />
+          <PersonField people={people} id="beneficiaryUserId" defaultValue={defaults?.beneficiaryUserId} />
         )}
       </div>
 
@@ -582,20 +585,5 @@ export function EntryForm({
         </StickyActions>
       )}
     </form>
-  );
-}
-
-function BeneficiaryField({ users, defaultValue }: { users: UserOption[]; defaultValue: string }) {
-  return (
-    <Field label="De quem é" htmlFor="beneficiaryUserId">
-      <NativeSelect id="beneficiaryUserId" name="beneficiaryUserId" defaultValue={defaultValue}>
-        <option value="">Casal</option>
-        {users.map((u) => (
-          <option key={u.id} value={u.id}>
-            {u.name}
-          </option>
-        ))}
-      </NativeSelect>
-    </Field>
   );
 }

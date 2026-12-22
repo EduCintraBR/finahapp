@@ -44,10 +44,13 @@ export function BulkIgnoreBar({
   batchId,
   pending,
   additionalCard,
+  solo = false,
 }: {
   batchId: string;
   pending: number;
   additionalCard: boolean;
+  /** EDU-107: 1 pessoa ativa: a fatura do adicional é só dela */
+  solo?: boolean;
 }) {
   const [state, action, busy] = useActionState(ignoreSelectedAction, null);
   if (pending < 2) return null;
@@ -56,7 +59,9 @@ export function BulkIgnoreBar({
       <input type="hidden" name="batchId" value={batchId} />
       <p className="text-muted-foreground">
         {additionalCard
-          ? 'Esta é a fatura do titular do cartão adicional: marque só as compras do casal e ignore o resto de uma vez.'
+          ? solo
+            ? 'Esta é a fatura do titular do cartão adicional: marque só as suas compras e ignore o resto de uma vez.'
+            : 'Esta é a fatura do titular do cartão adicional: marque só as compras do casal e ignore o resto de uma vez.'
           : 'Marque as linhas que não quer lançar para ignorá-las de uma vez.'}
       </p>
       <div className="flex flex-wrap gap-2">

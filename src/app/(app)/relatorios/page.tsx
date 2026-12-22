@@ -21,9 +21,9 @@ import { chipVariants } from '@/components/ui/chip';
 import { Figure, FigureGrid } from '@/components/ui/figure';
 import { SheetAction } from '@/components/ui/sheet-action';
 import { EmptyState } from '@/components/ui/states';
-import { getServiceCtx } from '@/server/session';
+import { getPeople, getServiceCtx } from '@/server/session';
 import { listActiveCards } from '@/db/queries/cards';
-import { listCategories, listUsers } from '@/db/queries/lookups';
+import { listCategories } from '@/db/queries/lookups';
 import {
   ADJUSTMENTS_KEY,
   anticipationSavings,
@@ -36,6 +36,7 @@ import {
 import { categoryLabel } from '@/domain/categories';
 import { addMonths, formatMonthLabel, monthEnd, parseISODate, toMonthParam } from '@/domain/dates';
 import { ACCOUNT_PAYMENT_METHODS, PAYMENT_METHOD_LABEL } from '@/lib/labels';
+import { filterPeople, hasCouple, personName } from '@/domain/people';
 import { resolveMonth } from '@/lib/month';
 import { filterParams, parseReportFilters } from '@/lib/report-filters';
 
@@ -56,15 +57,17 @@ export default async function ReportsPage({ searchParams }: PageProps<'/relatori
   const sp = await searchParams;
   const month = await resolveMonth(searchParams);
   const view: View = str(sp.visao) === 'bruto' ? 'bruto' : 'mensal';
-  const filters: ReportFilters = parseReportFilters(sp);
+  const ctx = await getServiceCtx();
+  const people = await getPeople(ctx);
+  const filters: ReportFilters = parseReportFilters(sp, people);
   const activeFilters = Object.values(filters).filter(Boolean).length;
-  const { db } = await getServiceCtx();
+  const { db } = ctx;
   const end = monthEnd(month);
   const prev = addMonths(month, -1);
   const first = addMonths(month, -11);
   const spend = view === 'bruto' ? grossSpend : monthlySpend;
 
-  const [byCategory, prevByCategory, savings, grossByMonth, monthlyByMonth, categories, users, cards] =
+  const [byCategory, prevByCategory, savings, grossByMonth, monthlyByMonth, categories, cards] =
     await Promise.all([
       spend(db, month, end, 'category', filters),
       spend(db, prev, monthEnd(prev), 'category', filters),
@@ -72,7 +75,6 @@ export default async function ReportsPage({ searchParams }: PageProps<'/relatori
       grossSpend(db, first, end, 'month', filters),
       monthlySpend(db, first, end, 'month', filters),
       listCategories(db, { includeArchived: true }),
-      listUsers(db),
       listActiveCards(db),
     ]);
 
@@ -180,23 +182,28 @@ export default async function ReportsPage({ searchParams }: PageProps<'/relatori
             <form method="get" className="grid gap-3">
               <input type="hidden" name="mes" value={mesParam} />
               <input type="hidden" name="visao" value={view} />
-              <NativeSelect name="dequem" defaultValue={filters.beneficiary ?? ''} aria-label="De quem é">
-                <option value="">De qualquer um</option>
-                <option value="casal">Do casal</option>
-                {users.map((u) => (
-                  <option key={u.id} value={u.id}>
-                    De {u.name}
-                  </option>
-                ))}
-              </NativeSelect>
-              <NativeSelect name="lancou" defaultValue={filters.createdBy ?? ''} aria-label="Quem lançou">
-                <option value="">Lançado por qualquer um</option>
-                {users.map((u) => (
-                  <option key={u.id} value={u.id}>
-                    Lançado por {u.name}
-                  </option>
-                ))}
-              </NativeSelect>
+              {/* EDU-107: com 1 pessoa os filtros de pessoa somem; com quem saiu, só ele (com o sufixo) */}
+              {filterPeople(people).length > 0 && (
+                <>
+                  <NativeSelect name="dequem" defaultValue={filters.beneficiary ?? ''} aria-label="De quem é">
+                    <option value="">De qualquer um</option>
+                    {hasCouple(people) && <option value="casal">Do casal</option>}
+                    {filterPeople(people).map((u) => (
+                      <option key={u.id} value={u.id}>
+                        De {personName(people, u.id)}
+                      </option>
+                    ))}
+                  </NativeSelect>
+                  <NativeSelect name="lancou" defaultValue={filters.createdBy ?? ''} aria-label="Quem lançou">
+                    <option value="">Lançado por qualquer um</option>
+                    {filterPeople(people).map((u) => (
+                      <option key={u.id} value={u.id}>
+                        Lançado por {personName(people, u.id)}
+                      </option>
+                    ))}
+                  </NativeSelect>
+                </>
+              )}
               <NativeSelect name="cartao" defaultValue={filters.cardId ?? ''} aria-label="Cartão">
                 <option value="">Conta e cartões</option>
                 {cards.map((c) => (
