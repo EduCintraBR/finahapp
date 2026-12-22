@@ -32,7 +32,7 @@ import {
   sugestoesSoDeA,
 } from './isolamento/casos-importacao';
 import { PAGINAS } from './isolamento/casos-paginas';
-import { ROTAS, TOKEN_DE_SAUDE } from './isolamento/casos-rotas';
+import { ROTAS, ROTAS_DA_FAMILIA, TOKEN_DE_SAUDE } from './isolamento/casos-rotas';
 import {
   segredoDeBNaoServe,
   SEGREDOS_TROCADOS,
@@ -52,7 +52,9 @@ vi.mock('next/server', async (o) => (await import('./isolamento/arnes')).simular
 vi.mock('react/jsx-runtime', async (o) => (await import('./isolamento/arnes')).simularJsx(o));
 vi.mock('react/jsx-dev-runtime', async (o) => (await import('./isolamento/arnes')).simularJsx(o));
 
-const paginas = PAGINAS.map((caso) => [nomeDoCaso(caso), caso] as const);
+/** As rotas com dado da Família (EDU-30) passam pelas mesmas provas das páginas. */
+const TELAS = [...PAGINAS, ...ROTAS_DA_FAMILIA];
+const paginas = TELAS.map((caso) => [nomeDoCaso(caso), caso] as const);
 const acoes = ACOES.map((caso) => [nomeDaAcao(caso), caso] as const);
 
 describe('isolamento entre duas Famílias (EDU-90)', () => {
@@ -94,9 +96,9 @@ describe('isolamento entre duas Famílias (EDU-90)', () => {
       expect(await recusasDaPagina(mundo, caso)).toEqual([]);
     });
     it('toda página com id para trocar está na lista acima', () => {
-      const comTroca = PAGINAS.filter((caso) => idsParaTrocar(mundo, caso).length > 0);
+      const comTroca = TELAS.filter((caso) => idsParaTrocar(mundo, caso).length > 0);
       expect(comTroca.length).toBeGreaterThan(0);
-      expect(PAGINAS.filter(trocaAlgumId).map(nomeDoCaso)).toEqual(comTroca.map(nomeDoCaso));
+      expect(TELAS.filter(trocaAlgumId).map(nomeDoCaso)).toEqual(comTroca.map(nomeDoCaso));
     });
     const comId = acoes.filter(([, caso]) => !caso.semId);
     it.each(comId.filter(([, { acao }]) => !(acao in NADA_A_FAZER)))('%s', async (_nome, caso) => {

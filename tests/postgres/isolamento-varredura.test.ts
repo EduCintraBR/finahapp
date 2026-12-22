@@ -15,11 +15,15 @@ import {
   PAGINAS_DISPENSADAS,
   PARAMETRO_SEM_ID,
 } from './isolamento/casos-paginas';
-import { ROTAS, ROTAS_DISPENSADAS } from './isolamento/casos-rotas';
+import { ROTAS, ROTAS_DA_FAMILIA, ROTAS_DISPENSADAS } from './isolamento/casos-rotas';
 import { diferencas, parametrosDoCaminho, varrer } from './isolamento/varredura';
 
 const paginasComCaso = [...PAGINAS.map((c) => c.arquivo), ...Object.keys(PAGINAS_DISPENSADAS)];
-const rotasComCaso = [...ROTAS.map((c) => c.rota), ...Object.keys(ROTAS_DISPENSADAS)];
+const rotasComCaso = [
+  ...ROTAS.map((c) => c.rota),
+  ...ROTAS_DA_FAMILIA.map((c) => `${c.arquivo}#${c.metodo}`),
+  ...Object.keys(ROTAS_DISPENSADAS),
+];
 /** Parte entre colchetes do caminho que algum caso troca pelo id de B. */
 const parametrosTrocados = (casos: CasoPagina[]) =>
   casos.flatMap(({ arquivo, parametros = {} }) =>
@@ -73,13 +77,20 @@ describe('varredura: tudo que existe tem caso (EDU-90)', () => {
   });
 
   it('todo caso declara o que a tela mostra, ou por que não mostra nada', () => {
-    expect(PAGINAS.filter(casoVazio).map(nomeDoCaso)).toEqual([]);
+    expect([...PAGINAS, ...ROTAS_DA_FAMILIA].filter(casoVazio).map(nomeDoCaso)).toEqual([]);
+    // Rota com dado da Família roda como página: sem método, ela entraria na lista de páginas.
+    expect(ROTAS_DA_FAMILIA.filter(({ metodo }) => !metodo).map(nomeDoCaso)).toEqual([]);
   });
   it('cada caso tem nome próprio, e nenhum item está nos casos e nas dispensas', () => {
-    const nomes = [...PAGINAS.map(nomeDoCaso), ...ROTAS.map((c) => c.nome), ...ACOES.map(nomeDaAcao)];
+    const nomes = [
+      ...[...PAGINAS, ...ROTAS_DA_FAMILIA].map(nomeDoCaso),
+      ...ROTAS.map((c) => c.nome),
+      ...ACOES.map(nomeDaAcao),
+    ];
     expect(nomes.filter((nome, i) => nomes.indexOf(nome) !== i)).toEqual([]);
     expect(PAGINAS.filter((c) => c.arquivo in PAGINAS_DISPENSADAS)).toEqual([]);
     expect(ROTAS.filter((c) => c.rota in ROTAS_DISPENSADAS)).toEqual([]);
+    expect(ROTAS_DA_FAMILIA.filter((c) => `${c.arquivo}#${c.metodo}` in ROTAS_DISPENSADAS)).toEqual([]);
     expect(ACOES.filter((c) => c.acao in ACOES_DISPENSADAS)).toEqual([]);
   });
   it('as páginas dispensadas são só estas (EDU-211)', () => {

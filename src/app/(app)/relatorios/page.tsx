@@ -6,6 +6,7 @@ import { buildSlices, sliceColor } from '@/components/dashboard/slices';
 import { NativeSelect } from '@/components/forms/fields';
 import { PageHeader } from '@/components/layout/page-header';
 import { Amount } from '@/components/money/amount';
+import { CsvDownload } from '@/components/reports/csv-download';
 import { EvolutionChart, type EvolutionPoint } from '@/components/reports/evolution-chart';
 import {
   AverageHint,
@@ -25,11 +26,9 @@ import { getPeople, getServiceCtx } from '@/server/session';
 import { listActiveCards } from '@/db/queries/cards';
 import { listCategories } from '@/db/queries/lookups';
 import {
-  ADJUSTMENTS_KEY,
   anticipationSavings,
   grossSpend,
   monthlySpend,
-  NO_CATEGORY_KEY,
   total,
   type ReportFilters,
 } from '@/db/queries/reports';
@@ -39,24 +38,28 @@ import { ACCOUNT_PAYMENT_METHODS, PAYMENT_METHOD_LABEL } from '@/lib/labels';
 import { filterPeople, hasCouple, personName } from '@/domain/people';
 import { resolveMonth } from '@/lib/month';
 import { filterParams, parseReportFilters } from '@/lib/report-filters';
+import {
+  categoryNamer,
+  categoryRows,
+  evolutionSeries,
+  parseReportView,
+  shareOf,
+  VIEW_NAME,
+} from '@/lib/report-view';
 
 export const metadata: Metadata = { title: 'Relatórios' };
 
-const str = (v: string | string[] | undefined) => (typeof v === 'string' && v !== '' ? v : undefined);
 const MONTHS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 const shortMonth = (m: string) => {
   const { year, month } = parseISODate(m);
   return `${MONTHS[month - 1]}/${String(year).slice(2)}`;
 };
 const monthName = (m: string) => formatMonthLabel(m).split(' de ')[0]!;
-const pct = (part: number, whole: number) => (whole > 0 ? Math.round((part * 100) / whole) : 0);
-
-type View = 'mensal' | 'bruto';
 
 export default async function ReportsPage({ searchParams }: PageProps<'/relatorios'>) {
   const sp = await searchParams;
   const month = await resolveMonth(searchParams);
-  const view: View = str(sp.visao) === 'bruto' ? 'bruto' : 'mensal';
+  const view = parseReportView(sp);
   const ctx = await getServiceCtx();
   const people = await getPeople(ctx);
   const filters: ReportFilters = parseReportFilters(sp, people);
@@ -86,16 +89,10 @@ export default async function ReportsPage({ searchParams }: PageProps<'/relatori
       label: categoryLabel(c.name, categories.find((p) => p.id === c.parentId)?.name ?? null),
     }))
     .sort((a, b) => a.label.localeCompare(b.label, 'pt-BR'));
-  const nameOf = (key: string) =>
-    key === ADJUSTMENTS_KEY
-      ? 'Ajustes de fatura'
-      : key === NO_CATEGORY_KEY
-        ? 'Sem categoria'
-        : (categories.find((c) => c.id === key)?.name ?? 'Categoria removida');
-  const rows = [...byCategory.entries()]
-    .filter(([, v]) => v !== 0)
-    .map(([k, v]) => ({ key: k, name: nameOf(k), cents: v, prevCents: prevByCategory.get(k) ?? 0 }))
-    .sort((a, b) => b.cents - a.cents);
+  const rows = categoryRows(byCategory, categoryNamer(categories)).map((r) => ({
+    ...r,
+    prevCents: prevByCategory.get(r.key) ?? 0,
+  }));
   const sum = total(byCategory);
   const prevSum = total(prevByCategory);
   const max = Math.max(1, ...rows.map((r) => r.cents));
@@ -104,20 +101,8 @@ export default async function ReportsPage({ searchParams }: PageProps<'/relatori
     `/relatorios/categoria/${key}?${new URLSearchParams({ mes: toMonthParam(month), visao: view, ...filterParams(sp) })}`;
   const slices = buildSlices(rows).map((s) => ({ ...s, href: detailHref(s.key) }));
 
-  // a série só começa no 1º mês com algum gasto: antes disso não há histórico (não é zero)
-  const months = Array.from({ length: 12 }, (_, i) => addMonths(first, i));
-  const firstWithData = months.findIndex(
-    (m) => (monthlyByMonth.get(m) ?? 0) !== 0 || (grossByMonth.get(m) ?? 0) !== 0,
-  );
-  const evolution: EvolutionPoint[] = months.map((m, i) => {
-    const before = firstWithData === -1 || i < firstWithData;
-    return {
-      month: m,
-      label: shortMonth(m),
-      monthlyCents: before ? null : (monthlyByMonth.get(m) ?? 0),
-      grossCents: before ? null : (grossByMonth.get(m) ?? 0),
-    };
-  });
+  const { months, firstWithData, points } = evolutionSeries(month, monthlyByMonth, grossByMonth);
+  const evolution: EvolutionPoint[] = points.map((p) => ({ ...p, label: shortMonth(p.month) }));
   // média dos meses anteriores com histórico, na visão escolhida
   const series = view === 'bruto' ? grossByMonth : monthlyByMonth;
   const history = months.slice(firstWithData === -1 ? 12 : firstWithData, 11).map((m) => series.get(m) ?? 0);
@@ -130,7 +115,9 @@ export default async function ReportsPage({ searchParams }: PageProps<'/relatori
     return `/relatorios?${q}`;
   };
   const mesParam = toMonthParam(month);
-  const viewName = view === 'mensal' ? 'Gasto Mensal' : 'Gasto Bruto';
+  const viewName = VIEW_NAME[view];
+  const csvHref = (file: 'gasto-por-categoria' | 'evolucao') =>
+    `/api/exportar/${file}?${new URLSearchParams({ mes: mesParam, visao: view, ...filterParams(sp) })}`;
 
   return (
     <div className="space-y-5">
@@ -301,11 +288,21 @@ export default async function ReportsPage({ searchParams }: PageProps<'/relatori
 
       <div className="space-y-5">
         <section aria-label="Por categoria" className="min-w-0 overflow-clip rounded-lg border bg-card">
-          <header className="space-y-1 border-b px-4 py-3">
-            <h2 className="text-[1.1875rem] font-semibold tracking-[-0.01em]">Por categoria</h2>
-            <p className="text-meta text-muted-foreground">
-              <CategoryListHint previousMonth={prevSum > 0 ? monthName(prev) : null} />
-            </p>
+          <header className="flex items-start justify-between gap-3 border-b px-4 py-3">
+            <div className="min-w-0 space-y-1">
+              <h2 className="text-[1.1875rem] font-semibold tracking-[-0.01em]">Por categoria</h2>
+              <p className="text-meta text-muted-foreground">
+                <CategoryListHint previousMonth={prevSum > 0 ? monthName(prev) : null} />
+              </p>
+            </div>
+            {rows.length > 0 && (
+              <CsvDownload
+                key={csvHref('gasto-por-categoria')}
+                href={csvHref('gasto-por-categoria')}
+                of="do gasto por categoria"
+                className="shrink-0"
+              />
+            )}
           </header>
           {rows.length === 0 ? (
             <EmptyState>Nenhum gasto neste mês.</EmptyState>
@@ -345,7 +342,7 @@ export default async function ReportsPage({ searchParams }: PageProps<'/relatori
                         />
                       </div>
                       <span className="w-9 text-right text-meta text-muted-foreground tabular-nums">
-                        {sum > 0 && <CategoryShare percent={pct(r.cents, sum)} />}
+                        {sum > 0 && <CategoryShare percent={shareOf(r.cents, sum) ?? 0} />}
                       </span>
                       {prevSum > 0 && (
                         <span className="w-28 text-right text-meta">
@@ -365,11 +362,21 @@ export default async function ReportsPage({ searchParams }: PageProps<'/relatori
         </section>
 
         <section aria-label="Evolução" className="min-w-0 overflow-hidden rounded-lg border bg-card">
-          <header className="space-y-1 border-b px-4 py-3">
-            <h2 className="text-[1.1875rem] font-semibold tracking-[-0.01em]">Evolução, 12 meses</h2>
-            <p className="text-meta text-muted-foreground">
-              Mensal e Bruto com os mesmos filtros, até {formatMonthLabel(month)}.
-            </p>
+          <header className="flex items-start justify-between gap-3 border-b px-4 py-3">
+            <div className="min-w-0 space-y-1">
+              <h2 className="text-[1.1875rem] font-semibold tracking-[-0.01em]">Evolução, 12 meses</h2>
+              <p className="text-meta text-muted-foreground">
+                Mensal e Bruto com os mesmos filtros, até {formatMonthLabel(month)}.
+              </p>
+            </div>
+            {firstWithData !== -1 && (
+              <CsvDownload
+                key={csvHref('evolucao')}
+                href={csvHref('evolucao')}
+                of="da evolução"
+                className="shrink-0"
+              />
+            )}
           </header>
           {firstWithData === -1 ? (
             <EmptyState>Nenhum gasto nesses 12 meses.</EmptyState>

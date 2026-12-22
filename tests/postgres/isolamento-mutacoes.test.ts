@@ -38,6 +38,7 @@ import {
 } from './isolamento/casos-cartoes';
 import { enviarFatura, mesmoArquivoNasDuas, NADA_A_FAZER } from './isolamento/casos-importacao';
 import { PAGINAS } from './isolamento/casos-paginas';
+import { ROTAS_DA_FAMILIA } from './isolamento/casos-rotas';
 import { acoesAoMesmoTempo, nomeDoPar, PARES, telasAoMesmoTempo } from './isolamento/concorrencia';
 import {
   contextoEmCurso,
@@ -213,10 +214,12 @@ describe('mutações da prova de isolamento (EDU-90)', () => {
 
     // Se a busca não achar cada marca que o caso declara, a página poderia vazar e a prova ficaria verde.
     it.each(
-      PAGINAS.filter(
-        ({ mostra, mostraValores, redireciona, semDadoDaFamilia }) =>
-          !semDadoDaFamilia && (mostra || mostraValores || redireciona),
-      ).map((caso) => [nomeDoCaso(caso), caso] as const),
+      [...PAGINAS, ...ROTAS_DA_FAMILIA]
+        .filter(
+          ({ mostra, mostraValores, redireciona, semDadoDaFamilia }) =>
+            !semDadoDaFamilia && (mostra || mostraValores || redireciona),
+        )
+        .map((caso) => [nomeDoCaso(caso), caso] as const),
     )('nenhuma marca passa às cegas: %s', async (_nome, caso) => {
       await ligarBancoDeB(mundo, caso.arquivo);
       expect(await marcasNaoAcusadas(mundo, caso)).toEqual([]);
