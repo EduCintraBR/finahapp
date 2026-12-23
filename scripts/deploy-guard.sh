@@ -4,6 +4,7 @@
 #
 # Uso (o deploy.yml manda este arquivo pelo SSH com `bash -s -- <comando> <APP_DIR> <STATE_DIR>`):
 #   check-window                               no runner, só variáveis de ambiente: horário, tentativa e origem da publicação
+#   check-commit-date                          no runner (Deploy dev), só informa: a data do commit passa na regra?
 #   check-branch    <repo_dir>                 no runner: o ramo traz o roles.mjs (senão falha fechada)
 #   check-passwords <APP_DIR> <STATE_DIR>      senhas como o Compose a publicar as resolve: formato, tamanho e distintas
 #   prepare-state   <APP_DIR> <STATE_DIR>      guarda cópia do Compose ao vivo + hash (antes do envio do código)
@@ -131,10 +132,26 @@ except Exception:
   )
 }
 
+# Data do commit do push (EDU-232): formato, no máximo 4 horas e no máximo 5 min no futuro.
+check_commit_date() {
+  local agora="$1" no="$2" commit idade
+  [[ "${COMMIT_EM:-}" =~ ^20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9:]{8}(Z|[+-][0-9]{2}:[0-9]{2})$ ]] &&
+    commit="$(date -d "$COMMIT_EM" +%s)" || die "$no data do commit inválida."
+  idade=$((10#$agora - commit))
+  [ "$idade" -ge -300 ] && [ "$idade" -le 14400 ] || die "$no data do commit fora do limite (4 horas)."
+}
+
+# Só informa (Deploy dev): a data que o GitHub manda no push passa na mesma regra da produção?
+cmd_check_commit_date() {
+  printf 'Data recebida: %q\n' "${COMMIT_EM:-}"
+  check_commit_date "$(date +%s)" "Data recusada:"
+  echo "Data do commit aceita."
+}
+
 # Janela de publicação e tentativa única (EDU-232). Ver "Publicação recusada" no docs/GUIA.md.
 # AGORA_S (relógio em segundos) existe só para os testes: o deploy.yml não a define.
 cmd_check_window() {
-  local no="Publicação recusada:" agora="${AGORA_S:-$(date +%s)}" hora commit idade urgente=nao
+  local no="Publicação recusada:" agora="${AGORA_S:-$(date +%s)}" hora urgente=nao
   [ "${TENTATIVA:-}" = 1 ] || die "$no run repetida; é preciso ordem nova."
   [ "${REF:-}" = refs/heads/main ] || die "$no ramo diferente da main."
   [[ "${SHA:-}" =~ ^[0-9a-f]{40}$ ]] || die "$no SHA inválido."
@@ -143,10 +160,7 @@ cmd_check_window() {
   case "${EVENTO:-}" in
     push)
       # Run presa na CI ou na fila não publica horas depois sem ordem nova.
-      [[ "${COMMIT_EM:-}" =~ ^20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9:]{8}(Z|[+-][0-9]{2}:[0-9]{2})$ ]] &&
-        commit="$(date -d "$COMMIT_EM" +%s)" || die "$no data do commit inválida."
-      idade=$((10#$agora - commit))
-      [ "$idade" -ge -300 ] && [ "$idade" -le 14400 ] || die "$no data do commit fora do limite (4 horas)."
+      check_commit_date "$agora" "$no"
       ;;
     workflow_dispatch)
       [ "${SHA_DIGITADO:-}" = "$SHA" ] || die "$no SHA digitado diferente do topo da main."
@@ -358,6 +372,7 @@ cmd_rollback() {
 command="${1:-}"
 case "$command" in
   check-window) cmd_check_window ;;
+  check-commit-date) cmd_check_commit_date ;;
   check-branch) cmd_check_branch "${2:-}" ;;
   check-passwords | prepare-state | start-publish | mark | rollback)
     APP="${2:?APP_DIR}"
@@ -367,7 +382,7 @@ case "$command" in
     "cmd_${command//-/_}"
     ;;
   *)
-    echo "Uso: deploy-guard.sh check-window|check-branch|check-passwords|prepare-state|start-publish|mark|rollback ..." >&2
+    echo "Uso: deploy-guard.sh check-window|check-commit-date|check-branch|check-passwords|prepare-state|start-publish|mark|rollback ..." >&2
     exit 64
     ;;
 esac

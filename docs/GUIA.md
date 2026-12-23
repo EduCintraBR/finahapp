@@ -157,6 +157,8 @@ Maiúsculas no e-mail não fazem diferença, e nenhuma mensagem repete o valor i
 - num push cujo commit tem mais de 4 horas quando chega a vez de publicar, ou sem data válida;
 - num disparo manual sem o SHA completo do topo da `main`, ou fora da branch `main`.
 
+Na dev, o job **Data do commit (só informa)** do Deploy dev passa a data de cada push pela mesma regra e mostra o valor recebido. Ele não segura a publicação na dev: run verde não é prova, vale a linha `Data do commit aceita.` no log.
+
 **Publicação recusada:** nada foi alterado no servidor. Não use **Re-run** e não repita run de Deploy antiga: peça ordem nova e use o disparo manual, em **Actions → Deploy → Run workflow**: escolha a `main` e digite o SHA completo do topo dela. Entre 21h15 e 03h30, só com a opção de urgência marcada. Quem dispara acompanha a run até o fim.
 
 Limites conhecidos:

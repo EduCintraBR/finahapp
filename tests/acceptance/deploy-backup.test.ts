@@ -525,6 +525,96 @@ describe('janela de publicação e tentativa única (EDU-232)', () => {
   });
 });
 
+describe('data do commit na dev, só informa (EDU-232)', () => {
+  const guard = (command: string, env: Record<string, string>) =>
+    spawnSync('bash', ['scripts/deploy-guard.sh', command], {
+      encoding: 'utf8',
+      env: { ...process.env, ...env },
+    });
+  // o comando novo usa o relógio real: as datas aceitas e recusadas saem de "um minuto atrás"
+  const iso = (ms: number) => new Date(ms).toISOString().slice(0, 19);
+  const agora = Date.now() - 60_000;
+  const utc = `${iso(agora)}Z`;
+  const brasilia = `${iso(agora - 3 * 3_600_000)}-03:00`;
+
+  it.each([
+    ['UTC (Z)', utc],
+    ['Brasília (-03:00)', brasilia],
+  ])('aceita data em %s e mostra o valor recebido', (_, value) => {
+    const r = guard('check-commit-date', { COMMIT_EM: value });
+    expect(r.status).toBe(0);
+    expect(r.stdout).toBe(`Data recebida: ${value}\nData do commit aceita.\n`);
+  });
+
+  it.each([
+    ['vazia', '', 'inválida'],
+    ['texto', 'ontem', 'inválida'],
+    ['com milésimos', utc.replace('Z', '.000Z'), 'inválida'],
+    ['em segundos', String(Math.floor(agora / 1000)), 'inválida'],
+    ['velha', '2020-01-01T00:00:00-03:00', 'fora do limite (4 horas)'],
+    ['futura', `${iso(agora + 3_600_000)}Z`, 'fora do limite (4 horas)'],
+    ['com quebra de linha', `${utc}\n::add-mask::x`, 'inválida'],
+  ])('recusa data %s', (_, value, motivo) => {
+    const r = guard('check-commit-date', { COMMIT_EM: value });
+    expect(r.status).toBe(1);
+    // o valor sai numa linha só: não vira comando do Actions
+    const lines = r.stdout.trimEnd().split('\n');
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatch(/^Data recebida: /);
+    expect(lines[1]).toBe(`::error::Data recusada: data do commit ${motivo}.`);
+  });
+
+  const OK = 'Horário e tentativa conferidos.';
+  const INVALID = '::error::Publicação recusada: data do commit inválida.';
+  const OLD = '::error::Publicação recusada: data do commit fora do limite (4 horas).';
+  it.each([
+    ['2026-12-23T14:00:00-03:00', OK],
+    ['2026-12-23T17:00:00Z', OK],
+    ['2026-12-23T11:00:00-03:00', OK],
+    ['2026-12-23T10:59:59-03:00', OLD],
+    ['2026-12-23T15:05:00-03:00', OK],
+    ['2026-12-23T15:05:01-03:00', OLD],
+    ['2026-12-23T14:00:00.000-03:00', INVALID],
+    ['2026-13-45T14:00:00Z', INVALID],
+    ['', INVALID],
+  ])('a trava usa a mesma regra: "%s"', (value, expected) => {
+    const env = { TENTATIVA: '1', REF: 'refs/heads/main', SHA: MAIN_SHA, EVENTO: 'push' };
+    const r = guard('check-window', { ...env, AGORA_S: clock('15:00:00'), COMMIT_EM: value });
+    expect(r.stdout).toBe(`${expected}\n`);
+  });
+
+  // Este arquivo não roda em PR: um erro nele só apareceria parando o Deploy dev. Sem leitor de YAML no projeto,
+  // o bloco é conferido linha a linha (menos o SHA do checkout, que muda nas atualizações).
+  it('o job da dev é exatamente o informativo, ninguém depende dele e lê a data como a produção', () => {
+    const dev = readFileSync('.github/workflows/deploy-dev.yml', 'utf8');
+    const job = dev.slice(dev.indexOf('\n  data-commit:\n') + 1, dev.indexOf('\n  deploy:\n'));
+    expect(job.replace(/checkout@[0-9a-f]{40} # v[\d.]+/, 'checkout@SHA')).toBe(
+      [
+        '  data-commit:',
+        '    # Só informa: a data que o GitHub manda no push passa na regra da publicação? (docs/GUIA.md, "Janela de publicação")',
+        '    name: Data do commit (só informa)',
+        "    if: github.event_name == 'push'",
+        '    runs-on: ubuntu-latest',
+        '    timeout-minutes: 5',
+        '    continue-on-error: true',
+        '    steps:',
+        '      - uses: actions/checkout@SHA',
+        '        with:',
+        '          persist-credentials: false',
+        '      - env:',
+        '          COMMIT_EM: ${{ github.event.head_commit.timestamp }}',
+        '        run: bash scripts/deploy-guard.sh check-commit-date',
+        '',
+      ].join('\n'),
+    );
+    // o nome do job só aparece na própria declaração: nenhum `needs` aponta para ele
+    expect(dev.match(/data-commit/g)).toHaveLength(1);
+    expect(readFileSync('.github/workflows/deploy.yml', 'utf8')).toContain(
+      'COMMIT_EM: ${{ github.event.head_commit.timestamp }}',
+    );
+  });
+});
+
 describe('contrato de menor privilégio no Compose e worker (EDU-77)', () => {
   const compose = readFileSync('docker-compose.yml', 'utf8');
   const section = (name: string) => {
