@@ -18,6 +18,7 @@ jobs:
   check:
     name: typecheck · lint · test · acceptance · build
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -46,6 +47,7 @@ jobs:
     name: e2e (Playwright, Chromium 375px)
     needs: check
     runs-on: ubuntu-latest
+    timeout-minutes: 75
     services:
       postgres:
         image: postgres:16-alpine
@@ -74,7 +76,9 @@ jobs:
           TEST_DATABASE_URL: postgres://finah:finah@localhost:5432/finah
       # WebKit para o smoke @dispositivos do iPad e a varredura do "Ocultar valores"
       - run: pnpm exec playwright install --with-deps chromium webkit
+        timeout-minutes: 25
       - run: pnpm test:e2e
+        timeout-minutes: 40
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
@@ -85,6 +89,7 @@ jobs:
     name: docker compose do zero + backup/restore
     needs: check
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
