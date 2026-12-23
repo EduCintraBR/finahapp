@@ -3,6 +3,7 @@
 # marca da fase 0 e volta automática (imagem + Compose juntos, ou nada).
 #
 # Uso (o deploy.yml manda este arquivo pelo SSH com `bash -s -- <comando> <APP_DIR> <STATE_DIR>`):
+#   check-window                               no runner, só variáveis de ambiente: horário, tentativa e origem da publicação
 #   check-branch    <repo_dir>                 no runner: o ramo traz o roles.mjs (senão falha fechada)
 #   check-passwords <APP_DIR> <STATE_DIR>      senhas como o Compose a publicar as resolve: formato, tamanho e distintas
 #   prepare-state   <APP_DIR> <STATE_DIR>      guarda cópia do Compose ao vivo + hash (antes do envio do código)
@@ -128,6 +129,36 @@ except Exception:
     sys.exit(2)
 ' >/dev/null 2>&1
   )
+}
+
+# Janela de publicação e tentativa única (EDU-232). Ver "Publicação recusada" no docs/GUIA.md.
+# AGORA_S (relógio em segundos) existe só para os testes: o deploy.yml não a define.
+cmd_check_window() {
+  local no="Publicação recusada:" agora="${AGORA_S:-$(date +%s)}" hora commit idade urgente=nao
+  [ "${TENTATIVA:-}" = 1 ] || die "$no run repetida; é preciso ordem nova."
+  [ "${REF:-}" = refs/heads/main ] || die "$no ramo diferente da main."
+  [[ "${SHA:-}" =~ ^[0-9a-f]{40}$ ]] || die "$no SHA inválido."
+  # Conferido antes de qualquer conta: o bash executa comando escondido em valor usado dentro de $(( )).
+  [[ "$agora" =~ ^[0-9]{10}$ ]] || die "$no relógio inválido."
+  case "${EVENTO:-}" in
+    push)
+      # Run presa na CI ou na fila não publica horas depois sem ordem nova.
+      [[ "${COMMIT_EM:-}" =~ ^20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9:]{8}(Z|[+-][0-9]{2}:[0-9]{2})$ ]] &&
+        commit="$(date -d "$COMMIT_EM" +%s)" || die "$no data do commit inválida."
+      idade=$((10#$agora - commit))
+      [ "$idade" -ge -300 ] && [ "$idade" -le 14400 ] || die "$no data do commit fora do limite (4 horas)."
+      ;;
+    workflow_dispatch)
+      [ "${SHA_DIGITADO:-}" = "$SHA" ] || die "$no SHA digitado diferente do topo da main."
+      [ "${URGENCIA:-}" != true ] || urgente=sim
+      ;;
+    *) die "$no evento desconhecido." ;;
+  esac
+  hora="$(TZ='<-03>3' date -d "@$agora" +%H%M)"
+  if [ "$urgente" = nao ] && { [ "$((10#$hora))" -ge 2115 ] || [ "$((10#$hora))" -lt 330 ]; }; then
+    die "$no fora do horário (21h15 a 03h30, Brasília)."
+  fi
+  echo "Horário e tentativa conferidos."
 }
 
 cmd_check_branch() {
@@ -326,6 +357,7 @@ cmd_rollback() {
 
 command="${1:-}"
 case "$command" in
+  check-window) cmd_check_window ;;
   check-branch) cmd_check_branch "${2:-}" ;;
   check-passwords | prepare-state | start-publish | mark | rollback)
     APP="${2:?APP_DIR}"
@@ -335,7 +367,7 @@ case "$command" in
     "cmd_${command//-/_}"
     ;;
   *)
-    echo "Uso: deploy-guard.sh check-branch|check-passwords|prepare-state|start-publish|mark|rollback ..." >&2
+    echo "Uso: deploy-guard.sh check-window|check-branch|check-passwords|prepare-state|start-publish|mark|rollback ..." >&2
     exit 64
     ;;
 esac
