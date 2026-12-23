@@ -1,4 +1,5 @@
-# CD: todo push na `main` (merge de PR) roda o CI completo e, se passar, publica em produção (finahapp.com).
+# CD: todo push na `main` (merge de PR) roda o CI completo e, se passar, publica em produção (finahapp.com), dentro da janela de
+# publicação (docs/GUIA.md, "Janela de publicação e tentativa única").
 # Fluxo: dev → PR → main. Nada vai para a VPS sem passar typecheck, lint, testes, E2E e o compose do zero.
 #
 # Segredos do repositório (Settings → Secrets and variables → Actions):
@@ -13,6 +14,15 @@ on:
   push:
     branches: [main]
   workflow_dispatch: # redeploy manual da main (ex.: depois de corrigir a VPS)
+    inputs:
+      sha:
+        description: SHA completo do topo da main
+        type: string
+        required: true
+      urgencia:
+        description: Urgência (publicar entre 21h15 e 03h30, Brasília)
+        type: boolean
+        default: false
 
 # Um deploy por vez e nunca cancelado no meio: cancelar um `docker compose up` pela metade é pior que esperar.
 concurrency:
@@ -45,6 +55,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Confere horário e tentativa
+        # Janela de publicação e tentativa única, antes de qualquer SSH: recusou, nada foi alterado (docs/GUIA.md).
+        env:
+          TENTATIVA: ${{ github.run_attempt }}
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+          EVENTO: ${{ github.event_name }}
+          COMMIT_EM: ${{ github.event.head_commit.timestamp }}
+          SHA_DIGITADO: ${{ inputs.sha }}
+          URGENCIA: ${{ inputs.urgencia }}
+        run: bash scripts/deploy-guard.sh check-window
 
       - name: Confere que o ramo traz o roles.mjs
         # Falha fechada antes de qualquer SSH: sem roles.mjs o migrate pula os papéis e usa o provisioner (EDU-114).
