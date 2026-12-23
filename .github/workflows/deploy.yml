@@ -1,4 +1,5 @@
-# CD: todo push na `main` (merge de PR) roda o CI completo e, se passar, publica em produção (finahapp.com).
+# CD: todo push na `main` (merge de PR) roda o CI completo e, se passar, publica em produção (finahapp.com), dentro da janela de
+# publicação (docs/GUIA.md, "Janela de publicação e tentativa única").
 # Fluxo: dev → PR → main. Nada vai para a VPS sem passar typecheck, lint, testes, E2E e o compose do zero.
 #
 # Segredos do repositório (Settings → Secrets and variables → Actions):

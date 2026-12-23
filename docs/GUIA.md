@@ -153,19 +153,18 @@ Maiúsculas no e-mail não fazem diferença, e nenhuma mensagem repete o valor i
 **Janela de publicação e tentativa única.** A primeira coisa que o job de publicar faz, antes de falar com o servidor, é conferir quando e como a run chegou ali. Vale o horário em que a run chega a esse job, depois da CI, e não o do merge. A publicação é recusada:
 
 - das 21h15 até antes das 03h30 (horário de Brasília);
-- numa run repetida (**Re-run** no GitHub): só vale a primeira tentativa;
+- numa run repetida (**Re-run** no GitHub), mesmo que só a CI tenha falhado: só vale a primeira tentativa;
 - num push cujo commit tem mais de 4 horas quando chega a vez de publicar, ou sem data válida;
 - num disparo manual sem o SHA completo do topo da `main`, ou fora da branch `main`.
 
-**Publicação recusada:** nada foi alterado no servidor. Não use **Re-run**. Com ordem nova, abra **Actions → Deploy → Run workflow**, escolha a `main` e digite o SHA completo do topo dela. Entre 21h15 e 03h30, só com a opção de urgência marcada. Quem dispara acompanha a run até o fim.
+**Publicação recusada:** nada foi alterado no servidor. Não use **Re-run** e não repita run de Deploy antiga: peça ordem nova e use o disparo manual, em **Actions → Deploy → Run workflow**: escolha a `main` e digite o SHA completo do topo dela. Entre 21h15 e 03h30, só com a opção de urgência marcada. Quem dispara acompanha a run até o fim.
 
 Limites conhecidos:
 
 - o disparo manual não tem limite de idade: se ficar na fila, publica quando chegar a vez (de 21h15 a 03h30, só com urgência);
-- um merge feito a partir das 23h30 que só chegue à publicação depois das 03h30, ainda com até 4 horas, publica;
-- **Re-run** de uma run de Deploy anterior a esta conferência usa o workflow antigo, sem ela: não repita run antiga.
+- um merge feito a partir das 23h30 que só chegue à publicação depois das 03h30, ainda com até 4 horas, publica.
 
-**Volta automática completa.** Antes de enviar o código, o deploy guarda, no próprio servidor, uma cópia fiel do `docker-compose.yml` que está no ar, com o hash conferido, numa **pasta de estado fora de `/opt/finah`** (o `rsync --delete` não alcança) e só do usuário de deploy (modo 700). Se o deploy falhar depois do envio, a volta devolve **a imagem anterior e o Compose guardado juntos**, ou não muda nada (cópia ausente, hash diferente ou imagem anterior ausente = falha fechada). Ela só sobe serviços se eles chegaram a ser trocados (marca `troca-iniciada` na pasta de estado); falha no build, no banco ou no `migrate` repõe só a etiqueta e o Compose, sem tocar nos contêineres. Depois do primeiro deploy bom da fase 0 o deploy grava ali a **marca da fase 0**; com a marca, a volta **recusa** (e deixa tudo como está) qualquer Compose guardado em que `app` e `worker` não entrem como `finah_app`: o superusuário nunca volta para eles. Só na 1ª publicação da fase 0 (sem marca) a volta pode devolver o Compose antigo; ela **trava os próximos deploys antes de mexer** (a trava vale mesmo se a subida falhar), termina **vermelha** e registra o fato, até o Eduardo conferir o servidor e liberar (nova tentativa só com ele presente). Nenhuma automação apaga a marca nem a trava. A conferência do Compose usa `python3` no servidor.
+**Volta automática completa.** Antes de enviar o código, o deploy guarda, no próprio servidor, uma cópia fiel do `docker-compose.yml` que está no ar, com o hash conferido, numa **pasta de estado fora de `/opt/finah`** (o `rsync --delete` não alcança) e só do usuário de deploy (modo 700). Se o deploy falhar depois do envio, a volta devolve **a imagem anterior e o Compose guardado juntos**, ou não muda nada (cópia ausente, hash diferente ou imagem anterior ausente = falha fechada). Ela só sobe serviços se eles chegaram a ser trocados (marca `troca-iniciada` na pasta de estado); falha no build, no banco ou no `migrate` repõe só a etiqueta e o Compose, sem tocar nos contêineres. Depois do primeiro deploy bom da fase 0 o deploy grava ali a **marca da fase 0**; com a marca, a volta **recusa** (e deixa tudo como está) qualquer Compose guardado em que `app` e `worker` não entrem como `finah_app`: o superusuário nunca volta para eles. Só na 1ª publicação da fase 0 (sem marca) a volta pode devolver o Compose antigo; ela **trava os próximos deploys antes de mexer** (a trava vale mesmo se a subida falhar), termina **vermelha** e registra o fato, até o Eduardo conferir o servidor e liberar (publicação nova, por **Run workflow**, só com ele presente). Nenhuma automação apaga a marca nem a trava. A conferência do Compose usa `python3` no servidor.
 
 **Publicação em andamento.** Antes de enviar o código o deploy grava o arquivo `publicacao-pendente` na pasta de estado; ele só some com deploy bom ou volta que subiu. Se sobrar (job cancelado, SSH caído, volta que falhou ou foi recusada), o próximo deploy é recusado, porque o Compose no servidor pode nunca ter subido.
 
@@ -288,7 +287,7 @@ cmp /opt/finah/docker-compose.yml "$E/compose.previous.yml" && echo IGUAL || ech
 
 Está certo se saiu `IGUAL`, `app` e `worker` estão no ar e saudáveis e as três imagens (`app`/`worker`, `local` e `previous`) são a mesma. `DIFERENTE` ou qualquer item faltando: **não apague** e chame o time.
 
-Mesmo estando certo, o arquivo fica. Apague **só na hora da nova tentativa, com o Eduardo presente**:
+Mesmo estando certo, o arquivo fica. Apague **só na hora da publicação nova, com o Eduardo presente** (por **Run workflow**):
 
 ```bash
 rm "$E/rollback-travado"

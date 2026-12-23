@@ -40,7 +40,7 @@ function deploySteps(): Step[] {
 
 const STUBS: Record<string, string> = {
   // o "servidor" é a própria pasta temporária
-  ssh: '[ "$1" = vps ] || exit 99\nexec bash -c "$2"',
+  ssh: '[ "$1" = vps ] || exit 99\necho ssh >> "$T/ssh-calls"\nexec bash -c "$2"',
   // o envio do código troca o Compose ao vivo pelo da versão nova, se o teste preparou um
   rsync:
     'echo rsync >> "$T/calls"\n[ ! -f "$T/new-compose.yml" ] || cp "$T/new-compose.yml" "$APP_DIR/docker-compose.yml"\nexit "${RSYNC_EXIT:-0}"',
@@ -444,6 +444,7 @@ describe('janela de publicação e tentativa única (EDU-232)', () => {
     expect(r).toMatchObject({ ok: false, rolledBack: false, running: 'atual', previous: 'antiga' });
     // nenhum ssh, docker ou rsync, e a pasta de estado continua vazia
     expect(read('calls')).toBeNull();
+    expect(read('ssh-calls')).toBeNull();
     expect(readdirSync(join(T, 'state'))).toEqual([]);
   };
 
@@ -454,6 +455,7 @@ describe('janela de publicação e tentativa única (EDU-232)', () => {
     ['commit 5 minutos à frente', { COMMIT_EM: at('15:05:00') }],
     ['data em UTC', { COMMIT_EM: '2026-12-23T17:00:00Z' }],
     ['disparo manual de dia', manual],
+    ['urgência com o relógio real', { ...manual, AGORA_S: '', URGENCIA: 'true' }],
     ['disparo manual à noite com urgência', { ...manual, ...now('23:00:00'), URGENCIA: 'true' }],
   ] as [string, Record<string, string>][])('publica: %s', (_, env) => {
     expect(deploy(env)).toMatchObject({ ok: true, running: 'nova' });
@@ -467,6 +469,9 @@ describe('janela de publicação e tentativa única (EDU-232)', () => {
     ['push às 03h29', now('03:29:59'), OUT_OF_HOURS],
     ['urgência não vale para push', { ...now('23:00:00'), URGENCIA: 'true' }, OUT_OF_HOURS],
     ['disparo manual à noite sem urgência', { ...manual, ...now('23:00:00') }, OUT_OF_HOURS],
+    ['noite, urgência desmarcada', { ...manual, ...now('23:00:00'), URGENCIA: 'false' }, OUT_OF_HOURS],
+    ['sem tentativa', { TENTATIVA: '' }, 'run repetida'],
+    ['SHA longo', { ...manual, SHA: 'a1'.repeat(21), SHA_DIGITADO: 'a1'.repeat(21) }, 'SHA inválido'],
     ['segunda tentativa', { TENTATIVA: '2' }, 'run repetida'],
     ['segunda tentativa com urgência', { ...manual, TENTATIVA: '2', URGENCIA: 'true' }, 'run repetida'],
     ['outro ramo', { REF: 'refs/heads/dev' }, 'ramo diferente da main'],
@@ -484,11 +489,15 @@ describe('janela de publicação e tentativa única (EDU-232)', () => {
     ['relógio com 11 dígitos', { AGORA_S: '17980884000' }, 'relógio inválido'],
   ] as [string, Record<string, string>, string][])('recusa: %s', (_, env, message) => refused(env, message));
 
-  it.each(['AGORA_S', 'COMMIT_EM', 'SHA_DIGITADO'])('%s com comando dentro não é executado', (name) => {
-    const env = { ...(name === 'SHA_DIGITADO' ? manual : {}), [name]: 'x[$(touch "$T/executou")]' };
-    expect(deploy(env).ok).toBe(false);
+  it.each([
+    ['AGORA_S', 'relógio inválido'],
+    ['COMMIT_EM', 'data do commit inválida'],
+    ['SHA_DIGITADO', 'SHA digitado diferente'],
+  ])('%s com comando dentro não é executado', (name, message) => {
+    // `PATH[...]`: índice de variável que existe, o `set -u` não para o bash antes de o comando rodar
+    const payload = '1+PATH[$(touch "$T/executou")]';
+    refused({ ...(name === 'SHA_DIGITADO' ? manual : {}), [name]: payload }, message);
     expect(read('executou')).toBeNull();
-    expect(read('calls')).toBeNull();
   });
 
   it('a conferência é o primeiro passo depois do checkout, com os valores do GitHub só no env', () => {
@@ -509,7 +518,10 @@ describe('janela de publicação e tentativa única (EDU-232)', () => {
       expect(step).toContain(`          ${line}\n`);
     }
     // o relógio de teste nunca vem do workflow
-    expect(job).not.toContain('AGORA_S');
+    const yml = readFileSync('.github/workflows/deploy.yml', 'utf8');
+    expect(yml).not.toContain('AGORA_S');
+    expect(yml).toMatch(/ sha:\n(?: {8}.*\n)*? {8}required: true\n/);
+    expect(yml).toMatch(/ urgencia:\n(?: {8}.*\n)*? {8}type: boolean\n {8}default: false\n/);
   });
 });
 
