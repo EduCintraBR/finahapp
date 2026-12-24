@@ -80,10 +80,14 @@ EOF
 chmod 755 "$ROOT/shim/date" "$ROOT/shim-volta/docker"
 
 # quieto <o que é> <comando...>
+# Em falha sai o código; as últimas linhas só nas construções de imagem, que não recebem senha.
 quieto() {
-  local what="$1"
+  local what="$1" rc=0
   shift
-  "$@" >"$ROOT/saida/quieto.log" 2>&1 </dev/null || die "falhou: $what"
+  "$@" >"$ROOT/saida/quieto.log" 2>&1 </dev/null || rc=$?
+  [ "$rc" = 0 ] && return 0
+  case "$what" in imagem*) tail -n 30 "$ROOT/saida/quieto.log" | sed 's/^/AVISO   construção: /' ;; esac
+  die "falhou: $what (código $rc)"
 }
 
 secret() { openssl rand -hex 24; }
@@ -100,7 +104,7 @@ resumo ""
 resumo "- commit ensaiado: \`$(git rev-parse HEAD)\`"
 resumo "- soma do script de volta: \`$VOLTA_SHA256\`"
 resumo "- Docker Engine: $(docker version --format '{{.Server.Version}}'); Compose: $(docker compose version --short)"
-resumo "- não cobre: dado, tempo, .env e cópia externa reais; o caso B; as janelas de horário"
+resumo "- não cobre: dados, tempo nem configuração da produção; o caso B; as janelas de horário"
 
 echo "ci-ensaio-volta: construindo as imagens"
 quieto "imagem do app" docker build -t finah:local "$APP"
@@ -122,7 +126,13 @@ export COMPOSE_FILE=docker-compose.yml COMPOSE_PROFILES='' COMPOSE_PROJECT_NAME=
 export RCLONE_REMOTE='' BACKUP_AGE_RECIPIENT='' RCLONE_CONFIG_DIR="$ROOT/rclone"
 cd "$APP"
 
-sql() { docker compose exec -T db psql -U finah -d "$1" -X -q -tA -v ON_ERROR_STOP=1 -c "$2" </dev/null; }
+# O erro do psql pode citar a linha recusada: fica em arquivo, fora do log público.
+sql() {
+  docker compose exec -T db psql -U finah -d "$1" -X -q -tA -v ON_ERROR_STOP=1 -c "$2" </dev/null 2>"$ROOT/saida/sql.log" || {
+    echo "ci-ensaio-volta: falhou uma consulta ao banco $1" >&2
+    return 1
+  }
+}
 
 no_ar() {
   local i
@@ -133,6 +143,7 @@ no_ar() {
     fi
     sleep 3
   done
+  docker compose ps -a --format '{{.Service}}|{{.State}}|{{.Health}}' | sed 's/^/AVISO   serviço|estado|saúde: /' || true
   die "os serviços não ficaram saudáveis"
 }
 
@@ -336,7 +347,7 @@ feita() {
 
 gancho() {
   cat >"$ROOT/gancho" <<EOF
-$DOCKER compose exec -T db psql -U finah -d finah_central -X -q -v ON_ERROR_STOP=1 -c "$1" </dev/null
+$DOCKER compose exec -T db psql -U finah -d finah_central -X -q -v ON_ERROR_STOP=1 -c "$1" </dev/null 2>"$ROOT/saida/sql.log"
 EOF
 }
 
