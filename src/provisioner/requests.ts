@@ -6,7 +6,13 @@ import {
   type TitularInviteFacts,
 } from '../server/titular-invites';
 
-type Invite = TitularInviteFacts & { id: string; now: Date; status: string | null; member: string | null };
+type Invite = TitularInviteFacts & {
+  id: string;
+  createdAt: Date;
+  now: Date;
+  status: string | null;
+  member: string | null;
+};
 
 /** Mesmas colunas disponíveis ao painel. Não traz o hash do convite nem dados de login. */
 export async function signupFacts(
@@ -15,6 +21,7 @@ export async function signupFacts(
 ) {
   const rows = await sql<Invite[]>`
     SELECT i.id,
+           i.created_at AS "createdAt",
            i.used_at AS "usedAt",
            i.used_by_account_id AS "usedByAccountId",
            i.signup_deleted_at AS "signupDeletedAt",
@@ -33,6 +40,13 @@ export async function signupFacts(
        AND (${accountId}::uuid IS NULL OR i.used_by_account_id = ${accountId})`;
   return rows.map((row) => ({ ...row, stage: titularInviteState(row, row.now) }));
 }
+
+/** Teto de Famílias, contando quem ainda está no convite ou no cadastro. */
+export const MAX_HOUSEHOLDS = 10;
+
+/** A mesma trava de `lockVacancies`, para a conexão do postgres.js. Vem antes de qualquer trava de linha. */
+export const lockSlots = (tx: postgres.TransactionSql) =>
+  tx`SELECT pg_advisory_xact_lock(${VACANCY_LOCK_KEY[0]}::int4, ${VACANCY_LOCK_KEY[1]}::int4)`;
 
 /** A candidata já ocupa uma vaga. Na mesma transação a Família passa a ocupá-la. */
 export async function occupiedSlots(sql: postgres.Sql | postgres.TransactionSql) {
@@ -62,7 +76,7 @@ function pickCondition(tx: postgres.TransactionSql, pick: Purpose) {
 }
 
 async function lockCandidate(tx: postgres.TransactionSql, pick: Purpose) {
-  await tx`SELECT pg_advisory_xact_lock(${VACANCY_LOCK_KEY[0]}::int4, ${VACANCY_LOCK_KEY[1]}::int4)`;
+  await lockSlots(tx);
   const [account] = await tx`
     SELECT a.id
       FROM accounts a
@@ -86,7 +100,7 @@ export async function claimSignup(sql: postgres.Sql) {
   return sql.begin(async (tx) => {
     const candidate = await lockCandidate(tx, 'claim');
     if (!candidate || candidate.stage.state !== 'awaiting_household') return 'idle';
-    if ((await occupiedSlots(tx)) > 10) return 'full';
+    if ((await occupiedSlots(tx)) > MAX_HOUSEHOLDS) return 'full';
     const [house] = await tx`INSERT INTO households (status) VALUES ('provisioning') RETURNING id`;
     await tx`
       INSERT INTO memberships (account_id, household_id, role)

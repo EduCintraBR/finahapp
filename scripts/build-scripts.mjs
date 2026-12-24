@@ -1,5 +1,5 @@
 /**
- * Empacota os entrypoints que rodam fora do Next (worker, migrate, seed, cópia das contas, roles, central, households) em dist/*.mjs,
+ * Empacota os entrypoints que rodam fora do Next (worker, migrate, seed, cópia das contas, convite, roles, central, households) em dist/*.mjs,
  * com todas as dependências embutidas (e `semear-duas`, só do smoke do Compose). Assim a imagem de produção só precisa do
  * output standalone do Next + estes arquivos.
  */
@@ -9,6 +9,7 @@ await build({
   entryPoints: {
     worker: 'src/worker/index.ts',
     provisioner: 'src/provisioner/index.ts',
+    convite: 'src/provisioner/convite.ts',
     migrate: 'src/db/migrate.ts',
     seed: 'src/db/seed.ts',
     'backfill-central': 'src/db/backfill-central.ts',
