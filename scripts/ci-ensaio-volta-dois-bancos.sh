@@ -155,9 +155,29 @@ parados() {
 
 semente() { docker run --rm --network "container:$(docker compose ps -q app)" "$@"; }
 
+# Só quando o `up` falha: tempo, fim da saída do Compose, estado de cada contêiner e fim do registro do migrate.
+# Cada linha sai com prefixo e sem as senhas geradas; `\r` e `##[` são quebrados para o runner não ler comando.
+limpa() {
+  tr '\r' '\n' | sed -E -e "s/($PG_PASS|$APP_PASS|$PROV_PASS|$AUTH|$SENHA1|$SENHA2)/***/g" \
+    -e 's#(postgres(ql)?://[^:/@ ]*:)[^@ ]*@#\1***@#g' -e 's/##\[/## [/g' -e "s/^/AVISO   $1: /"
+}
+
+# subir <o que é>: um `up` só, sem repetir; em falha diagnostica e reprova.
+subir() {
+  local rc=0 t0=$SECONDS
+  docker compose up -d --no-build >"$ROOT/saida/up.log" 2>&1 </dev/null || rc=$?
+  [ "$rc" = 0 ] && return 0
+  echo "AVISO   $1: falhou em $((SECONDS - t0)) s (código $rc)"
+  tail -n 30 "$ROOT/saida/up.log" | limpa compose || true
+  docker compose ps -a --format '{{.Service}}|{{.State}}|{{.Health}}|{{.ExitCode}}' </dev/null 2>&1 |
+    limpa 'serviço|estado|saúde|código' || true
+  docker compose logs --no-color --no-log-prefix --tail=30 migrate </dev/null 2>&1 | limpa migrate || true
+  die "falhou: $1 (código $rc)"
+}
+
 preparar_pilha() {
   local central="postgres://finah_provisioner:$PROV_PASS@db:5432/finah_central"
-  quieto "subir a pilha" docker compose up -d --no-build
+  subir "subir a pilha"
   no_ar
   quieto "semente: Família principal" semente \
     -e NODE_ENV=development \
@@ -183,7 +203,7 @@ preparar_pilha() {
   sql postgres "alter database hh_smoke_a rename to $BANCO_A" >/dev/null
   [ "$(sql finah_central "update public.households set db_name = '$BANCO_A' where db_name = 'hh_smoke_a' returning 1")" = 1 ] ||
     die "não renomeei a segunda Família no central"
-  quieto "subir de novo" docker compose up -d --no-build
+  subir "subir de novo"
   no_ar
 }
 
