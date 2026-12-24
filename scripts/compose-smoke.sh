@@ -3,7 +3,8 @@
 #   sobe tudo → seed → os dois logins funcionam → manifest/ícones do PWA → worker no ar
 #   → backup → restore num banco limpo com as mesmas contagens (do dump local e da cópia cifrada)
 #   → ensaio mensal de restauração (docker/backup/ensaio.sh), passando e falhando
-#   → duas Famílias fictícias na imagem de produção (scripts/smoke/duas-familias.sh, EDU-91).
+#   → duas Famílias fictícias na imagem de produção (scripts/smoke/duas-familias.sh, EDU-91)
+#   → cópia, ensaio e restauração da segunda (scripts/smoke/copia-segunda-familia.sh, EDU-254).
 #
 # Uso: roda no GitHub Actions, com o .env de teste que o CI gera. Fora dele, só com a confirmação:
 #      SMOKE_MAQUINA_DESCARTAVEL=sim-pode-apagar bash scripts/compose-smoke.sh
@@ -563,5 +564,6 @@ echo "$r" | grep -q '"offsite":"error"' || fail "a monitoria deveria ver offsite
 echo "✓ envio certo = 0; falha só no envio = 75, com offsite:error na monitoria"
 
 . scripts/smoke/duas-familias.sh
+. scripts/smoke/copia-segunda-familia.sh
 
 printf '\n✓ Smoke test completo\n'
