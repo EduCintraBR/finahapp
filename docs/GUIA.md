@@ -100,7 +100,7 @@ Testes de navegador (Playwright, tela de celular): `docker compose up -d db` e d
    ```bash
    docker compose --profile vps up -d --build
    ```
-4. Usuários: uma produção nova sobe **sem usuários, e hoje não há um passo pronto para criá-los**. O seed não vai para a produção, ainda não há cadastro nem convite (chegam com o painel, nas fases 4 e 5 do plano de várias Famílias) e a cópia do banco local (`scripts/sync-db-to-vps.sh`) **não serve mais**: as contas e o login ficam no banco central (`finah_central`), que ela não leva. Para refazer uma produção que já existia, recupere **os dois bancos da mesma data**, o da Família e o central.
+4. Usuários: uma produção nova sobe **sem usuários**; o titular de cada Família entra por convite (veja "Convidar o titular de uma Família"). O seed não vai para a produção e a cópia do banco local (`scripts/sync-db-to-vps.sh`) **não serve mais**: as contas e o login ficam no banco central (`finah_central`), que ela não leva. Para refazer uma produção que já existia, recupere **os dois bancos da mesma data**, o da Família e o central.
 5. Com as contas no central, acesse `https://<DOMAIN>` e entre com cada usuário. O 2FA restaurado só vale com o mesmo `AUTH_SECRET` da época do backup; se for outro, zere o 2FA de cada um (comando em "Segurança") e cada um cadastra o autenticador de novo no 1º login.
 
 O seed (`pnpm db:seed`) é só para desenvolvimento e testes: ele fica fora da imagem de produção e só roda com `NODE_ENV=development` ou `NODE_ENV=test` (qualquer outro valor, inclusive vazio, é recusado). O `pnpm db:seed` usa `development` por padrão (`scripts/seed-dev.env`); um `NODE_ENV` do ambiente ou do `.env` vence esse padrão.
@@ -339,6 +339,21 @@ Abra o endereço no Chrome (Android) ou Safari (iOS) → menu → **Adicionar à
 
 Mesmo Compose, sem o perfil `vps`: `APP_BIND=0.0.0.0` no `.env` e acesso pela rede local ou Tailscale.
 Para usar a imagem publicada pelo workflow `Imagem` (amd64 + arm64): `FINAH_IMAGE=ghcr.io/<dono>/<repo>:<tag>` e `docker compose up -d --no-build`.
+
+### Convidar o titular de uma Família
+
+Só o responsável pela instalação roda, no servidor e com a stack no ar (na dev, com `-p finah-dev`):
+
+```bash
+docker compose exec provisioner node dist/convite.mjs criar https://<DOMAIN>
+docker compose exec provisioner node dist/convite.mjs listar
+docker compose exec provisioner node dist/convite.mjs revogar <id>
+```
+
+- O link serve **uma vez**, vale **72 horas** e aparece **só na hora de criar**. Mande só para a pessoa convidada; se perder, revogue e crie outro.
+- São no máximo **10 Famílias**. Convite aberto e cadastro em andamento também ocupam vaga; revogado ou vencido, não.
+- `listar` mostra o id, as datas e a situação de cada convite, sem o link nem dados da pessoa. `revogar` só vale para convite ainda não usado.
+- Se `criar` falhar no meio, rode `listar` antes de repetir: se um convite novo apareceu, revogue, porque o link dele se perdeu.
 
 ## Segurança
 

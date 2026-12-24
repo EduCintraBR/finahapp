@@ -50,6 +50,7 @@ export const DIRECT_DB_DRIVER_FILES = [
   'src/db/migrate-lock.ts',
   'src/db/provision-household.ts',
   'src/provisioner/index.ts',
+  'src/provisioner/convite.ts',
   // Só o smoke do Compose (EDU-91), contra a stack de teste.
   'scripts/smoke/semear-duas.ts',
   'scripts/smoke/duas-familias.mjs',

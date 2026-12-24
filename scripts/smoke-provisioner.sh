@@ -13,7 +13,7 @@ smoke_provisioner() {
   local r i acct1 inv1 hh1 db1 acct_sem2fa inv_sem2fa acct_bad inv_bad hh_bad db_retry
   local st1 ver1
   local bad_exists failed_at retry_status users_n primary_acct_n cats_n leftover
-  local prov_app_url
+  local prov_app_url inv_cmd
 
   psql_central() {
     docker compose exec -T backup psql -d finah_central -X -q -tA -v ON_ERROR_STOP=1 -c "$1"
@@ -211,6 +211,20 @@ smoke_provisioner() {
     sleep "$wait_sleep"
   done
 
+  # Convite de titular pelo comando (EDU-253), com o pacote da imagem. O link nunca vai para o log, que é público.
+  convite() { docker compose exec -T provisioner node dist/convite.mjs "$@"; }
+  r="$(convite criar https://smoke.finah.invalid 2>/dev/null)" || fail "comando de convite não criou o convite"
+  grep -Eq '^https://smoke\.finah\.invalid/convite#[A-Za-z0-9_-]{43}$' <<<"$r" \
+    || fail "comando de convite não mostrou o link"
+  inv_cmd="$(sed -n 's/^Para cancelar: revogar //p' <<<"$r")"
+  [[ "$inv_cmd" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] || fail "comando de convite não mostrou o id"
+  r="$(convite listar 2>/dev/null)" || fail "comando de convite não listou"
+  grep -q "^${inv_cmd} .* aberto$" <<<"$r" || fail "convite criado não apareceu aberto na lista"
+  convite revogar "$inv_cmd" >/dev/null 2>&1 || fail "comando de convite não revogou"
+  r="$(convite listar 2>/dev/null)" || fail "comando de convite não listou depois de revogar"
+  grep -q "^${inv_cmd} .* revogado$" <<<"$r" || fail "convite revogado não apareceu revogado na lista"
+  echo "✓ convite de titular pelo comando: criar, listar e revogar"
+
   # 5) Limpeza completa dos dados fictícios antes dos próximos passos do smoke.
   psql_pg "drop database if exists \"$db1\" with (force)" >/dev/null
   psql_pg "drop database if exists \"$db_retry\" with (force)" >/dev/null
@@ -218,7 +232,7 @@ smoke_provisioner() {
   psql_central "
     delete from public.provision_retries where household_id in ('${hh1}', '${hh_bad}');
     delete from public.memberships where household_id in ('${hh1}', '${hh_bad}');
-    delete from public.invites where id in ('${inv1}', '${inv_sem2fa}', '${inv_bad}');
+    delete from public.invites where id in ('${inv1}', '${inv_sem2fa}', '${inv_bad}', '${inv_cmd}');
     delete from public.households where id in ('${hh1}', '${hh_bad}');
     delete from public.accounts where id in ('${acct1}', '${acct_sem2fa}', '${acct_bad}');
   " >/dev/null
