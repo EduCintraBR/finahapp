@@ -1,6 +1,7 @@
 name: Ensaio da fase 0 (dados inventados)
 
-# Docker real, sem segredo, sem servidor e sem artefato: scripts/ci-ensaio-fase-0.sh e scripts/ci-ensaio-troca-dois-bancos.sh.
+# Docker real, sem segredo, sem servidor e sem artefato: scripts/ci-ensaio-fase-0.sh, scripts/ci-ensaio-troca-dois-bancos.sh
+# e scripts/ci-ensaio-volta-dois-bancos.sh.
 # O evento não filtra caminhos: PR para a main roda sempre; nas outras bases o job `decidir` olha o diff.
 on:
   pull_request:
@@ -20,6 +21,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       rodar: ${{ steps.diff.outputs.rodar }}
+      volta: ${{ steps.diff.outputs.volta }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,6 +45,12 @@ jobs:
             grep -Eq "$caminhos" <<<"$mudados" || rodar=false
           fi
           echo "rodar=$rodar" | tee -a "$GITHUB_OUTPUT"
+          # O job `volta` roda sempre que os outros rodam e também quando muda só o script de volta ou o ensaio dele.
+          volta="$rodar"
+          if [ "$volta" = false ]; then
+            ! grep -Eq '^scripts/(volta-dois-bancos|ci-ensaio-volta-dois-bancos)\.sh$' <<<"$mudados" || volta=true
+          fi
+          echo "volta=$volta" | tee -a "$GITHUB_OUTPUT"
 
   ensaio:
     needs: decidir
@@ -107,3 +115,34 @@ jobs:
           sudo install -D -m 755 /tmp/docker-compose /usr/local/lib/docker/cli-plugins/docker-compose
           docker compose version | grep -Fx "Docker Compose version ${COMPOSE_VERSAO}"
       - run: bash scripts/ci-ensaio-troca-dois-bancos.sh
+
+  volta:
+    name: volta dos bancos, 8 cenários (Compose ${{ matrix.compose }})
+    needs: decidir
+    if: needs.decidir.outputs.volta == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        compose: [v2.29.7, v5.8.0]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }} # o commit revisado, não o merge
+      - name: Compose fixo (${{ matrix.compose }})
+        env:
+          COMPOSE_VERSAO: ${{ matrix.compose }}
+        run: |
+          case "$COMPOSE_VERSAO" in
+            v2.29.7) soma=383ce6698cd5d5bbf958d2c8489ed75094e34a77d340404d9f32c4ae9e12baf0 ;;
+            v5.8.0) soma=b8840f5008c447f41fce0a57ae3adeab42c89b1eb6e6012524bcabbfb4ffbaf6 ;;
+            *) echo "versão sem soma conhecida: $COMPOSE_VERSAO"; exit 1 ;;
+          esac
+          curl -fsSL -o /tmp/docker-compose \
+            "https://github.com/docker/compose/releases/download/${COMPOSE_VERSAO}/docker-compose-linux-x86_64"
+          echo "${soma}  /tmp/docker-compose" | sha256sum -c --strict -
+          sudo install -D -m 755 /tmp/docker-compose /usr/local/lib/docker/cli-plugins/docker-compose
+          docker compose version | grep -Fx "Docker Compose version ${COMPOSE_VERSAO}"
+      - run: bash scripts/ci-ensaio-volta-dois-bancos.sh

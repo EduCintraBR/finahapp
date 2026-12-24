@@ -33,6 +33,7 @@ Leia antes de qualquer tarefa de domínio: `docs/SPEC.md` (regras e decisões) e
 - `STATE_DIR=<pasta> bash scripts/publicar.sh` (atualizar servidor no ar: build → migrate → só então troca app e worker)
 - `bash scripts/ci-ensaio-fase-0.sh` (publicação com falha e ensaio da fase 1 em Docker real com dados inventados; só roda no GitHub Actions)
 - `bash scripts/ci-ensaio-troca-dois-bancos.sh` (ensaio de `scripts/troca-dois-bancos.sh`, blocos 0 a 11, em Docker real com dados inventados; só roda no GitHub Actions)
+- `bash scripts/ci-ensaio-volta-dois-bancos.sh` (ensaio de `scripts/volta-dois-bancos.sh` em 8 cenários, em Docker real com dados inventados; só roda no GitHub Actions)
 - `docker compose exec backup backup.sh` · `docker compose exec backup restore.sh latest` (em servidor, os dois à mão só com ordem escrita do CEO; na dev, com `-p finah-dev`; o `backup.sh` é um backup de verdade: grava, limpa cópias antigas e envia)
 - `SMOKE_MAQUINA_DESCARTAVEL=sim-pode-apagar bash scripts/compose-smoke.sh` (stack do zero → seed → 2 logins → PWA → worker → backup/restore → provas com duas Famílias fictícias; roda no GitHub Actions sem a variável e recusa fora dele sem essa confirmação; apaga contêineres e volumes do projeto `finah-smoke` no fim e troca a imagem `finah-backup:local`: só em máquina descartável, sem dados e com `.env` de teste, nunca em servidor nem com o Docker apontado para outra máquina)
 - `pnpm tsx scripts/generate-icons.tsx` (regera os PNGs do PWA em `public/icons/`)
