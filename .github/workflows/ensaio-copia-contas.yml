@@ -1,0 +1,21 @@
+name: Ensaio da cópia das contas (dados inventados)
+
+# ensaio descartável da cópia das contas, dados inventados
+on:
+  push:
+    branches: [ensaio/copia-contas]
+
+permissions:
+  contents: read
+
+jobs:
+  ensaio:
+    name: ensaio da cópia das contas
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: bash scripts/ci-ensaio-copia-contas.sh
