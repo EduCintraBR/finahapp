@@ -107,9 +107,16 @@ resumo "- Docker Engine: $(docker version --format '{{.Server.Version}}'); Compo
 resumo "- não cobre: dados, tempo nem configuração da produção; o caso B; as janelas de horário"
 
 echo "ci-ensaio-volta: construindo as imagens"
-quieto "imagem do app" docker build -t finah:local "$APP"
-quieto "imagem da semente" docker build --target build -t finah-seed-ensaio:local "$APP"
-quieto "imagem do backup" docker build -t finah-backup:local "$APP/docker/backup"
+# Imagens construídas fora de /opt, como no ensaio da troca.
+FONTE="$ROOT/fonte"
+mkdir "$FONTE"
+git archive HEAD | tar -x -C "$FONTE"
+quieto "imagem do app" docker build -t finah:local "$FONTE"
+quieto "imagem da semente" docker build --target build -t finah-seed-ensaio:local "$FONTE"
+quieto "imagem do backup" docker build -t finah-backup:local "$FONTE/docker/backup"
+# Trava: sem execução nestes scripts o backup não sobe.
+quieto "imagem do backup: script sem permissão de execução" docker run --rm --network none --entrypoint sh finah-backup:local -c \
+  'cd /usr/local/bin && for f in entrypoint.sh backup.sh restore.sh ensaio.sh banco-novo.sh; do [ -x "$f" ] || { ls -l "$f"; exit 1; }; done'
 
 install -m 600 /dev/null "$APP/.env"
 cat >"$APP/.env" <<EOF
