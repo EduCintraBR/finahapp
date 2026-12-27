@@ -5,13 +5,16 @@ on:
   pull_request:
     paths:
       - .github/workflows/ensaio-fase-0.yml
+      - .github/workflows/deploy.yml
       - scripts/ci-ensaio-fase-0.sh
       - scripts/ensaio-fase-0.sh
       - scripts/publicar.sh
       - scripts/deploy-guard.sh
+      - docker/backup/**
       - docker-compose.yml
       - Dockerfile
       - src/db/**
+      - drizzle/**
 
 permissions:
   contents: read

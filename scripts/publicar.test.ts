@@ -105,6 +105,31 @@ describe('publicar.sh', () => {
     expect(calls()).toEqual([]);
   });
 
+  // realpath falso: devolve a pasta protegida só como texto, sem criar nem usar nada nela.
+  it.each(
+    ['/opt/finah', '/opt/finah-dev', '/var/lib/finah-deploy'].flatMap((protegida) => [
+      ['pasta do projeto', protegida],
+      ['STATE_DIR', `${protegida}/sub`],
+    ]),
+  )('ensaio: recusa %s em %s antes de qualquer docker', (qual, destino) => {
+    const alvo = qual === 'STATE_DIR' ? state : dir;
+    writeFileSync(
+      join(dir, 'bin/realpath'),
+      `#!/usr/bin/env bash
+for last; do :; done
+case "$last" in
+  "${alvo}") echo "${destino}" ;;
+  *) echo "$last" ;;
+esac
+`,
+    );
+    chmodSync(join(dir, 'bin/realpath'), 0o755);
+    const r = publicar({ GUARD_ENSAIO: '1', GUARD_PROJECT: 'finah-ensaio-x' }, ['--no-build']);
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain('pasta da produção ou da dev');
+    expect(calls()).toEqual([]);
+  });
+
   it('ensaio: todo comando leva -p do projeto de ensaio', () => {
     expect(publicar({ GUARD_ENSAIO: '1', GUARD_PROJECT: 'finah-ensaio-x' }, ['--no-build']).status).toBe(0);
     expect(calls()).toHaveLength(4);

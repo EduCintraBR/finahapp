@@ -92,6 +92,13 @@
       "when": 1796902874932,
       "tag": "0012_tirar_bot_do_schema",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797344431906,
+      "tag": "0013_tirar_bot_do_banco",
+      "breakpoints": true
     }
   ]
 }

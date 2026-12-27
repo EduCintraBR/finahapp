@@ -67,8 +67,11 @@ jobs:
 
       - name: Confere senhas dos papéis no .env
         # Para antes do backup e de qualquer alteração: senhas presentes, só letras e números, tamanho mínimo e as 3
-        # distintas. Nunca imprime valor nem tamanho (o log do Actions é público). Lógica em scripts/deploy-guard.sh.
-        run: ssh vps "bash -s -- check-passwords '$APP_DIR'" < scripts/deploy-guard.sh
+        # distintas, lidas como o Compose a publicar as resolve. Nunca imprime valor nem tamanho (o log do Actions é
+        # público). Lógica em scripts/deploy-guard.sh.
+        run: |
+          ssh vps "cat > '$STATE_DIR/compose.next.yml'" < docker-compose.yml
+          ssh vps "bash -s -- check-passwords '$APP_DIR' '$STATE_DIR'" < scripts/deploy-guard.sh
 
       - name: Guarda o Compose atual (para voltar atrás)
         id: compose
@@ -162,8 +165,8 @@ jobs:
           # Só estado e código de saída: o log do Actions é público (repo público). Logs: SSH na VPS.
           ssh vps "cd $APP_DIR && docker compose ps -a --format '{{.Service}} {{.State}} {{.Health}} exit={{.ExitCode}}' || true"
           echo "Para ver os logs: na VPS, cd $APP_DIR && docker compose logs --tail=100 app worker; migrate em ~/finah-migrate.log"
-          ssh vps "bash -s -- rollback '$APP_DIR' '$STATE_DIR'" < scripts/deploy-guard.sh
           echo "::warning::As migrações do banco só andam para frente: se a nova versão tinha uma, o banco já está nela."
+          ssh vps "bash -s -- rollback '$APP_DIR' '$STATE_DIR'" < scripts/deploy-guard.sh
 
       - name: Grava a marca da fase 0
         # Depois da volta (que só roda em falha) e só com tudo verde: a marca diz que app/worker já entram como finah_app,
