@@ -22,7 +22,6 @@ passo 2 (migracao recusada antes da copia): pass (app e worker nao trocados; vol
 passo 3 (copia das contas): pass (conferir=IGUAL contas=2 schema_version=da_imagem)
   4a_copia_fechada: pass
   4b_login_pelo_central_e_totais: pass
-  4b_bot_messages_apagada_pela_0013: pass (linhas_antes=0)
   4d_env_app_worker: pass
   4e_central_fora: pass
   4f_bloqueios: pass
@@ -64,7 +63,7 @@ function trocar(de: string | RegExp, para: string) {
 describe('ci-confere-ensaio-fase-1.sh', () => {
   it('aceita a saída esperada com código 0 e passo 4g', () => {
     const r = conferir(CERTA);
-    expect(r.out).toContain('confere-ensaio: pass (21 linhas conferidas; passo 4g incluído)');
+    expect(r.out).toContain('confere-ensaio: pass (20 linhas conferidas; passo 4g incluído)');
     expect(r.code).toBe(0);
   });
 
@@ -100,18 +99,23 @@ describe('ci-confere-ensaio-fase-1.sh', () => {
       '[ensaio-f1]   4g_provisioner: PENDENTE (EDU-87)\n',
       'falha, trava, pendência ou parcial',
     ],
-    ['4g incompleto (sem limpeza)', ', limpeza)', ')', 'linha pass nº 12 não é a esperada'],
-    ['sem a linha do 4g', PASS_4G, '', '20 linhas pass (esperado 21)'],
+    ['4g incompleto (sem limpeza)', ', limpeza)', ')', 'linha pass nº 11 não é a esperada'],
+    ['sem a linha do 4g', PASS_4G, '', '19 linhas pass (esperado 20)'],
     ['outra pendência', 'empate: sim', 'passo 9: PENDENTE', 'falha, trava, pendência ou parcial'],
     ['linha PARCIAL solta', 'empate: sim', 'PARCIAL', 'falha, trava, pendência ou parcial'],
     ['linha FALHA', 'empate: sim', 'FALHA: algo', 'falha, trava, pendência ou parcial'],
     ['linha TRAVA', 'empate: sim', 'TRAVA: algo', 'falha, trava, pendência ou parcial'],
     ['linha fail', 'empate: sim', 'passo 9: fail', 'falha, trava, pendência ou parcial'],
     ['erro inesperado', 'empate: sim', 'erro inesperado na linha 3', 'falha, trava, pendência ou parcial'],
-    ['pass a mais', 'empate: sim', 'passo 9: pass', '22 linhas pass (esperado 21)'],
+    ['pass a mais', 'empate: sim', 'passo 9: pass', '21 linhas pass (esperado 20)'],
     ['nenhum usuário', 'usuarios=2', 'usuarios=0', 'linha pass nº 2 não é a esperada'],
-    ['nenhum saldo conferido', 'saldos_familia=5', 'saldos_familia=0', 'linha pass nº 16 não é a esperada'],
-    ['tabela apagada sem a contagem', ' (linhas_antes=0)', '', 'linha pass nº 8 não é a esperada'],
+    ['nenhum saldo conferido', 'saldos_familia=5', 'saldos_familia=0', 'linha pass nº 15 não é a esperada'],
+    [
+      'fase 0 ainda com a tabela do bot (partida de antes da 0013)',
+      '[ensaio-f1]   4d_env_app_worker: pass\n',
+      '[ensaio-f1]   4b_bot_messages_apagada_pela_0013: pass (linhas_antes=0)\n[ensaio-f1]   4d_env_app_worker: pass\n',
+      '21 linhas pass (esperado 20)',
+    ],
     ['texto a mais no fim', 'schema_version=da_imagem)', 'schema_version=da_imagem) x', 'linha pass nº 5'],
     ['schema_version de outro jeito', 'schema_version=da_imagem)', 'schema_version=nula)', 'linha pass nº 5'],
     [
@@ -142,7 +146,7 @@ describe('ci-confere-ensaio-fase-1.sh', () => {
   const passes = CERTA.split('\n').filter((l) => /\bpass\b/.test(l));
 
   it('recusa quando falta, repete ou sai de ordem qualquer linha pass', () => {
-    expect(passes).toHaveLength(21);
+    expect(passes).toHaveLength(20);
     passes.forEach((linha, i) => {
       expect(conferir(trocar(`${linha}\n`, '')).code, `sem: ${linha}`).toBe(1);
       const outra = passes[(i + 1) % passes.length]!;

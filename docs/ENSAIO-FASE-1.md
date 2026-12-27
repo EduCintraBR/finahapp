@@ -114,9 +114,9 @@ O ensaio que vale para a produção usa em `--mid-dir` e `--new-dir` os mesmos c
 
 ### Ensaio na CI
 
-`scripts/ci-ensaio-fase-0.sh` (workflow `ensaio-fase-0`, nas três versões do Docker Compose) monta um banco com dados inventados e roda este ensaio inteiro em Docker real. A fase 0 e a versão do meio têm o commit fixo no script; a fase 1 é o código do PR. O ponto de partida é o de produção: banco criado pelo código da fase 0 e imagem de backup da fase 0. Quando a publicação 1 tiver o commit final, trocar `MEIO_SHA`: a pasta `docker/backup` dela tem que ser idêntica à da fase 1 ou diferir apenas pela inicialização revisada de `/ops-status/provisioner` em `entrypoint.sh`, senão o ensaio para na trava.
+`scripts/ci-ensaio-fase-0.sh` (workflow `ensaio-fase-0`, nas três versões do Docker Compose) monta um banco com dados inventados e roda este ensaio inteiro em Docker real. A fase 0 e a versão do meio têm o commit fixo no script; a fase 1 é o código do PR. O ponto de partida é o de produção: banco criado pelo código da fase 0 e imagem de backup da fase 0. O `MEIO_SHA` é o commit final da publicação 1: a pasta `docker/backup` dela tem que ser idêntica à da fase 1 ou diferir apenas pela inicialização revisada de `/ops-status/provisioner` em `entrypoint.sh`, senão o ensaio para na trava.
 
-O job só passa se `scripts/ci-confere-ensaio-fase-1.sh` aceitar a saída: código `0`, uma única linha `RESULTADO: PASS`, todas as linhas `pass` esperadas (incluindo `4g_provisioner` e `4h_backup_novo_na_1a`), na ordem, e nenhuma linha de falha, trava, pendência ou `PARCIAL`. Mudou uma linha de resultado no ensaio, mude a lista lá. Quando `FASE0_SHA` passar a um commit que já tem a migração `0013`, a linha `4b_bot_messages_apagada_pela_0013` deixa de sair: tire-a da lista no mesmo commit, senão o job reprova.
+O job só passa se `scripts/ci-confere-ensaio-fase-1.sh` aceitar a saída: código `0`, uma única linha `RESULTADO: PASS`, todas as linhas `pass` esperadas (incluindo `4g_provisioner` e `4h_backup_novo_na_1a`), na ordem, e nenhuma linha de falha, trava, pendência ou `PARCIAL`. Mudou uma linha de resultado no ensaio, mude a lista lá. O `FASE0_SHA` já tem a migração `0013`, então a linha `4b_bot_messages_apagada_pela_0013` não sai na CI e não está na lista.
 
 ### Limpeza manual
 
