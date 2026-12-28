@@ -8,7 +8,7 @@ import { resolveInvoice } from '../../src/domain/card/invoices';
 import { addMonths, formatMonthLabel, today } from '../../src/domain/dates';
 import { e2eEnv } from './env';
 import { login } from './login';
-import { pickCategory } from './forms';
+import { panelSettled, pickCategory } from './forms';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -105,9 +105,12 @@ test('fatura adiantada: a linha do adiantamento cabe na tela e o Desfazer devolv
 test('antecipar a última parcela, paga avulsa com desconto', async () => {
   await page.goto(planUrl);
   await page.getByText('Antecipar parcelas').click();
+  await panelSettled(page.getByRole('dialog', { name: 'Antecipar parcelas' }));
   await expect(page.getByRole('checkbox', { name: /3\/3/ })).toBeChecked();
   await page.getByLabel('Valor pago').fill('30,00');
-  await page.getByRole('radio', { name: 'Pago avulso (Pix)' }).click();
+  const direct = page.getByRole('radio', { name: 'Pago avulso (Pix)' });
+  await direct.click();
+  await expect(direct).toHaveAttribute('aria-checked', 'true');
   await page.getByRole('button', { name: 'Antecipar' }).click();
   await expect(page.getByText('Antecipação registrada.')).toBeVisible();
   await page.reload();
@@ -119,7 +122,10 @@ test('antecipar a última parcela, paga avulsa com desconto', async () => {
 test('cancelar a compra toda (Modo B): o que já foi pago volta como crédito', async () => {
   await page.goto(planUrl);
   await page.getByText('Estorno / devolução').click();
-  await page.getByRole('radio', { name: /Cancelar a compra toda/ }).click();
+  await panelSettled(page.getByRole('dialog', { name: 'Estorno / devolução' }));
+  const cancelAll = page.getByRole('radio', { name: /Cancelar a compra toda/ });
+  await cancelAll.click();
+  await expect(cancelAll).toHaveAttribute('aria-checked', 'true');
   await page.getByRole('button', { name: 'Cancelar compra' }).click();
   await expect(page.getByText('Cancelada').first()).toBeVisible();
   // o crédito cai na fatura aberta atual (a mesma da 1ª parcela), não numa fatura distante.
