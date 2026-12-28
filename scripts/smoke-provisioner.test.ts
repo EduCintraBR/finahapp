@@ -87,6 +87,17 @@ if (svc === 'provisioner' && cmd[0] === 'env') {
   ];
   if (cfg.leakEnv) lines.push(cfg.leakEnv);
   out(lines.join('\\n'));
+} else if (svc === 'provisioner' && cmdStr.startsWith('node dist/convite.mjs ')) {
+  const id = '00000000-0000-4000-8000-000000000301';
+  if (cfg.inviteFails === cmd[2]) die('[convite] falhou');
+  if (cmd[2] === 'criar') {
+    out('Para cancelar: revogar ' + id);
+    if (!cfg.inviteNoLink) out(cmd[3] + '/convite#' + 'T'.repeat(43));
+  } else if (cmd[2] === 'listar') {
+    out(id + '  criado x  vence y  ' + (st.inviteRevoked ? 'revogado' : 'aberto'));
+  } else if (cmd[2] === 'revogar' && cmd[3] === id) {
+    st.inviteRevoked = !cfg.inviteStaysOpen;
+  } else die('convite inesperado');
 } else if (svc === 'provisioner' && cmdStr.includes('CENTRAL_DATABASE_URL')) {
   out(cfg.noCentralUrl ? '' : 'postgres://finah_provisioner:senha-prov@db:5432/finah_central');
 } else if (svc === 'provisioner' && cmdStr.includes('rclone')) {
@@ -301,6 +312,15 @@ describe('scripts/smoke-provisioner.sh (EDU-87)', () => {
     );
   });
 
+  it('convite pelo comando: cria, lista e revoga sem mostrar o link, e limpa o convite', () => {
+    const r = run();
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toContain('✓ convite de titular pelo comando');
+    expect(r.out).not.toContain('/convite#');
+    const calls = readFileSync(join(BIN, 'calls.log'), 'utf8');
+    expect(calls).toMatch(/delete from public\.invites where id in \([^)]*000000000301'\)/);
+  });
+
   it.each([
     ['provisioner ausente', { noProvisioner: true }, 'container provisioner não encontrado'],
     ['POSTGRES_PASSWORD vazado', { leakEnv: 'POSTGRES_PASSWORD=x' }, 'não deveria ter POSTGRES_PASSWORD'],
@@ -418,6 +438,11 @@ describe('scripts/smoke-provisioner.sh (EDU-87)', () => {
       { opsStaysFailedAfterRetry: true },
       'não voltou a ok após repetição',
     ],
+    ['convite não criado', { inviteFails: 'criar' }, 'não criou o convite'],
+    ['convite sem link', { inviteNoLink: true }, 'não mostrou o link'],
+    ['convite não listado', { inviteFails: 'listar' }, 'comando de convite não listou'],
+    ['convite não revogado', { inviteFails: 'revogar' }, 'comando de convite não revogou'],
+    ['convite segue aberto', { inviteStaysOpen: true }, 'não apareceu revogado'],
     ['sobra de banco descartável', { leftoverDb: true }, 'sobrou banco descartável'],
     ['sinal não volta a ok após limpeza', { opsStaysFailedAfterClean: true }, 'não voltou a ok após limpeza'],
   ])('reprova: %s', (_caso, cfg, motivo) => {
