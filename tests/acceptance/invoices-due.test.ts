@@ -39,19 +39,19 @@ beforeEach(async () => {
   await seed(
     db,
     seedConfigFromEnv({
-      SEED_USER1_NAME: 'Eduardo',
-      SEED_USER1_EMAIL: 'eduardo@example.com',
-      SEED_USER1_PASSWORD: 'senha-do-eduardo',
-      SEED_USER2_NAME: 'Viviane',
-      SEED_USER2_EMAIL: 'viviane@example.com',
-      SEED_USER2_PASSWORD: 'senha-da-viviane',
+      SEED_USER1_NAME: 'Rodrigo',
+      SEED_USER1_EMAIL: 'rodrigo@example.com',
+      SEED_USER1_PASSWORD: 'senha-do-rodrigo',
+      SEED_USER2_NAME: 'Tatiane',
+      SEED_USER2_EMAIL: 'tatiane@example.com',
+      SEED_USER2_PASSWORD: 'senha-da-tatiane',
       SEED_OPENING_BALANCE: '500,00',
       SEED_OPENING_BALANCE_DATE: OPENING,
     }),
   );
   mercado = (await q<{ id: string }>(`select id from categories where name = 'Mercado'`))[0]!.id;
-  const eduardo = (await q<{ id: string }>(`select id from users where name = 'Eduardo'`))[0]!.id;
-  ctx = { db, userId: eduardo, today: TODAY };
+  const rodrigo = (await q<{ id: string }>(`select id from users where name = 'Rodrigo'`))[0]!.id;
+  ctx = { db, userId: rodrigo, today: TODAY };
 });
 
 /** closingDay=1, dueDay=8: compra no dia 15 do mês M cai na fatura que fecha em 01/M+1 e vence em 08/M+1. */

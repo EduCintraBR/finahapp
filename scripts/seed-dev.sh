@@ -6,7 +6,8 @@
 # Uso, na raiz do checkout, com o .env do ambiente de dev (SEED_* com usuários e senhas de TESTE):
 #   bash scripts/seed-dev.sh <projeto-compose>        ex.: bash scripts/seed-dev.sh finah-dev
 #
-# Recusa: o projeto de produção (`finah`), um .env com NODE_ENV=production e um projeto sem o app no ar.
+# Só aceita projeto `finah-dev` ou `finah-dev-<nome>` (lista permitida: produção `finah`, ensaios e qualquer
+# outro nome são recusados). Recusa também um .env com NODE_ENV=production e um projeto sem o app no ar.
 # Conecta como finah_app (o mesmo papel do app), nunca como superusuário.
 set -euo pipefail
 
@@ -14,11 +15,25 @@ PROJECT="${1:-}"
 fail() { printf '✗ %s\n' "$*" >&2; exit 1; }
 
 [ -n "$PROJECT" ] || fail "uso: bash scripts/seed-dev.sh <projeto-compose-de-dev> (ex.: finah-dev)"
-[ "$PROJECT" != finah ] || fail "o projeto 'finah' é o da produção: o seed só roda em ambiente de desenvolvimento"
+[[ "$PROJECT" =~ ^finah-dev(-[a-z0-9][a-z0-9_-]*)?$ ]] \
+  || fail "o projeto '$PROJECT' não é de desenvolvimento: o seed só roda em 'finah-dev' ou 'finah-dev-<nome>'"
 [ -f .env ] || fail "rode na raiz do checkout, com o .env do ambiente de dev"
 
 # Lê uma variável do .env sem executá-lo (o mesmo envget do compose-smoke.sh).
 envget() { { grep -E "^$1=" .env || true; } | tail -n 1 | cut -d= -f2- | sed -E "s/^(['\"])(.*)\1$/\2/"; }
+
+# Codifica um valor para a URL do Postgres (RFC 3986): uma senha com @ : / % # ? não quebra a URL.
+urlencode() {
+  local LC_ALL=C s="$1" out="" c i
+  for ((i = 0; i < ${#s}; i++)); do
+    c="${s:i:1}"
+    case "$c" in
+      [A-Za-z0-9._~-]) out+="$c" ;;
+      *) printf -v c '%%%02X' "'$c"; out+="$c" ;;
+    esac
+  done
+  printf '%s' "$out"
+}
 
 node_env="$(envget NODE_ENV | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
 [ "$node_env" != production ] || fail "o .env tem NODE_ENV=production: o seed não roda aqui"
@@ -46,7 +61,7 @@ for v in "${SEED_VARS[@]}"; do
   export "$v=$(envget "$v")"
   env_args+=(-e "$v")
 done
-export DATABASE_URL="postgres://finah_app:${APP_DB_PASS}@db:5432/${PG_DB}"
+export DATABASE_URL="postgres://finah_app:$(urlencode "$APP_DB_PASS")@db:5432/${PG_DB}"
 docker run --rm --network "container:$app_id" \
   -e NODE_ENV=development -e DATABASE_URL "${env_args[@]}" \
   "$IMAGE" node dist/seed.mjs

@@ -33,6 +33,9 @@ describe('parseBRL', () => {
     ['R$ -12,30', -1230],
     ['-R$ 12,30', -1230],
     ['-0,00', 0],
+    ['-0', 0],
+    ['0,00', 0],
+    ['0', 0],
     ['007,10', 710],
   ])('%s → %i centavos', (input, expected) => {
     expect(parseBRL(input)).toBe(expected);
@@ -207,13 +210,35 @@ describe('maskMoneyInput (centavos primeiro)', () => {
     expect(maskMoneyInput('12-34')).toBe('-12,34');
   });
 
+  it('zero: digitar 0 mostra 0,00; apagar um dígito de 0,00 ou 0,01 esvazia (EDU-130)', () => {
+    expect(maskMoneyInput('0')).toBe('0,00');
+    expect(maskMoneyInput('0,00')).toBe('0,00');
+    expect(maskMoneyInput('0,0')).toBe('');
+    expect(maskMoneyInput('0,00'.slice(0, -1))).toBe(''); // apagar um dígito de 0,00
+    expect(maskMoneyInput('0,01'.slice(0, -1))).toBe(''); // apagar um dígito de 0,01
+    expect(maskMoneyInput('0,005')).toBe('0,05'); // digitou 0 e depois 5
+    expect(maskMoneyInput('0,000')).toBe('0,00'); // outro 0 depois do 0,00
+    expect(maskMoneyInput('000')).toBe('0,00');
+    expect(maskMoneyInput('-0')).toBe('-0,00');
+    expect(maskMoneyInput('-0,00')).toBe('-0,00');
+    expect(maskMoneyInput('-0,0')).toBe('-');
+    expect(maskMoneyInput('-0,005')).toBe('-0,05');
+  });
+
+  it('zero mascarado vale 0 centavos, sem sinal', () => {
+    expect(parseBRL(maskMoneyInput('0'))).toBe(0);
+    expect(parseBRL(maskMoneyInput('-0'))).toBe(0); // toBe usa Object.is: -0 falha
+    expect(Object.is(parseBRL('-0,00'), 0)).toBe(true);
+    expect(Object.is(parseBRL('-0'), 0)).toBe(true);
+  });
+
   it('limita o tamanho', () => {
     expect(maskMoneyInput('1234567890123456')).toBe('1.234.567.890,12');
   });
 
   it('property: o texto mascarado é aceito pelo parseBRL e vale os mesmos centavos dos dígitos', () => {
     fc.assert(
-      fc.property(fc.integer({ min: 1, max: 999_999_999_999 }), (cents) => {
+      fc.property(fc.integer({ min: 0, max: 999_999_999_999 }), (cents) => {
         const masked = maskMoneyInput(String(cents));
         expect(parseBRL(masked)).toBe(cents);
         expect(maskMoneyInput(masked)).toBe(masked);

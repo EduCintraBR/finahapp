@@ -26,7 +26,7 @@ function previousMonthFixture(): Buffer {
 }
 
 test.beforeEach(async ({ page }) => {
-  await login(page, e2eEnv.users.eduardo);
+  await login(page, e2eEnv.users.rodrigo);
 });
 
 test('importar o mês anterior ao início: mostra o recuo, confirma, ignora em lote e troca o match', async ({

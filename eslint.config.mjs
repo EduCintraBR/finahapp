@@ -284,5 +284,6 @@ export default defineConfig([
     'dist/**',
     'next-env.d.ts',
     'drizzle/**',
+    'drizzle-central/**',
   ]),
 ]);

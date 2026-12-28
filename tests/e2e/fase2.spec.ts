@@ -12,7 +12,7 @@ import { pickCategory, waitHydrated } from './forms';
 
 test.describe.configure({ mode: 'serial' });
 
-const { eduardo, viviane } = e2eEnv.users;
+const { rodrigo, tatiane } = e2eEnv.users;
 const brl = (s: string) => new RegExp(`R\\$\\s${s.replace('.', '\\.')}`);
 
 async function login(page: Page, user: { email: string; password: string }) {
@@ -27,7 +27,7 @@ let page: Page;
 
 test.beforeAll(async ({ browser }) => {
   page = await browser.newPage();
-  await login(page, eduardo);
+  await login(page, rodrigo);
 });
 
 test.afterAll(async () => {
@@ -144,15 +144,15 @@ test('filtro do extrato por pendentes', async () => {
   await expect(page.getByRole('link', { name: /Padaria/ })).toHaveCount(0);
 });
 
-test('a Viviane vê os lançamentos do Eduardo, com quem lançou', async ({ browser }) => {
+test('a Tatiane vê os lançamentos do Rodrigo, com quem lançou', async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 375, height: 812 }, locale: 'pt-BR' });
   const p2 = await ctx.newPage();
-  await login(p2, viviane);
+  await login(p2, tatiane);
   await expect(balanceCard(p2)).toContainText(brl('870,00'));
   await p2.goto('/lancamentos');
   // quem lançou aparece no quadrado da inicial (DESIGN.md §8) só quando foi a outra pessoa
   await expect(
-    p2.getByRole('link', { name: /Padaria/ }).getByRole('img', { name: 'Lançado por Eduardo' }),
+    p2.getByRole('link', { name: /Padaria/ }).getByRole('img', { name: 'Lançado por Rodrigo' }),
   ).toBeVisible();
   await ctx.close();
 });

@@ -42,7 +42,7 @@ Cada fase termina com o app **rodando e utilizável**. Marque os itens à medida
 - [x] `audit_log` em todas as mutações
 - [x] **Bot mínimo:** Telegram em modo webhook, só despesa à vista na conta, só texto, com confirmação e desfazer. Antecipado da Fase 5 para que vocês comecem a usar no dia a dia.
 
-**Pronto quando:** depois de um mês real, o saldo do app bate com o extrato do banco. ✅ 01/11/2026: conferido pelo Eduardo, os saldos batem.
+**Pronto quando:** depois de um mês real, o saldo do app bate com o extrato do banco. ✅ 01/11/2026: conferido pelo dono da conta, os saldos batem.
 
 > Status (17/10/2026): todos os itens implementados e testados — 160 testes de unidade, 47 de aceitação (PGlite) e 9 E2E no navegador (Chromium, tela de 375px) cobrindo lançar, fixo, baixa em 2 toques, estorno, conferência e filtros; stack Docker local atualizada e conferida. _(Nota 02/12/2026: o bot do Telegram implementado nesta fase foi removido por decisão do usuário.)_
 
@@ -65,8 +65,8 @@ Primeiro `src/domain/card/` com testes; só depois os serviços e a UI.
 
 **Pronto quando:**
 
-- uma fatura real do Nubank é reproduzida **centavo a centavo**; ✅ 17/10/2026: fatura de novembro/2026 importada por OFX — R$ 2.359,15 a pagar no app e no arquivo;
-- o limite disponível do cartão do Eduardo bate com o app do Nubank. ✅ 01/11/2026: conferido pelo Eduardo, os limites batem.
+- uma fatura real é reproduzida **centavo a centavo**; ✅ 17/10/2026: fatura importada por OFX, com o mesmo total a pagar no app e no arquivo;
+- o limite disponível do cartão principal bate com o app do banco. ✅ 01/11/2026: conferido pelo dono, os limites batem.
 
 > Status (17/10/2026): todos os itens implementados e testados — domínio em `src/domain/card/` (43 testes, com property tests de soma e de alocação), 15 testes de aceitação que reproduzem pelos serviços de produção os cenários de referência do `card-ledger.test.ts` (limite, total de fatura, saldo e Gasto Bruto batem com as fórmulas SQL), 15 do bot (compra parcelada pelo Telegram) e 8 E2E no navegador. Decisões D25–D33 na SPEC. Os dois critérios de pronto dependem de dados reais: cadastre o cartão com os dias certos, lance as compras do mês (ou os parcelamentos em andamento) e compare a fatura e o limite com o app do Nubank.
 

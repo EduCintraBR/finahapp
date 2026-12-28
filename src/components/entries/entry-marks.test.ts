@@ -27,8 +27,8 @@ describe('entryMarks', () => {
 
   it('de quem é, fixo e paga antes do vencimento (UX-8)', () => {
     expect(
-      text({ ...base, beneficiaryName: 'Viviane', recurringTemplateId: 't1', anticipatesId: 'x1' }),
-    ).toEqual(['de Viviane', 'fixo', 'Paga antes do vencimento']);
+      text({ ...base, beneficiaryName: 'Tatiane', recurringTemplateId: 't1', anticipatesId: 'x1' }),
+    ).toEqual(['de Tatiane', 'fixo', 'Paga antes do vencimento']);
   });
 
   it('agendado não diz "Paga antes do vencimento" ao mesmo tempo', () => {

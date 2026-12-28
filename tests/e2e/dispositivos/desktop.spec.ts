@@ -22,7 +22,7 @@ test.beforeAll(async ({ browser }, testInfo) => {
   page = await browser.newPage();
   // rodando sozinho (--project), o `next dev` ainda está frio: a 1ª hidratação do login pode limpar o que foi
   // digitado; repete o login nesse caso (depois da suíte principal ele entra de primeira)
-  await expect(async () => login(page, e2eEnv.users.eduardo)).toPass({ timeout: 120_000 });
+  await expect(async () => login(page, e2eEnv.users.rodrigo)).toPass({ timeout: 120_000 });
 });
 test.afterAll(async () => page.close());
 

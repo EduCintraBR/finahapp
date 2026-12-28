@@ -65,8 +65,8 @@ describe('TOTP (RFC 6238)', () => {
   });
 
   it('otpauth URI com emissor e conta', () => {
-    const uri = otpauthUri('ABC', 'eduardo@exemplo.com');
-    expect(uri).toMatch(/^otpauth:\/\/totp\/Finah%3Aeduardo%40exemplo\.com\?/);
+    const uri = otpauthUri('ABC', 'rodrigo@exemplo.com');
+    expect(uri).toMatch(/^otpauth:\/\/totp\/Finah%3Arodrigo%40exemplo\.com\?/);
     expect(uri).toContain('secret=ABC');
     expect(uri).toContain('issuer=Finah');
   });

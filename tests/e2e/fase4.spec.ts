@@ -8,7 +8,7 @@ import { login } from './login';
 import { visibleText } from './home';
 
 test.beforeEach(async ({ page }) => {
-  await login(page, e2eEnv.users.eduardo);
+  await login(page, e2eEnv.users.rodrigo);
 });
 
 test('Home: caixa do mês, gasto Mensal × Bruto e últimos lançamentos; bate com o relatório', async ({

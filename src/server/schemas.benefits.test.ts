@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { benefitCardInput, benefitCardUpdateInput, benefitSpendInput } from './schemas';
 
-const wallet = { name: 'Vale', monthlyCredit: '1.500,00', openingBalance: '' };
+const wallet = { name: 'Vale', monthlyCredit: '1.000,00', openingBalance: '' };
 const base = {
   name: 'Multi',
   issuer: '',
@@ -19,7 +19,7 @@ describe('cartão de benefícios: entrada do formulário', () => {
     if (r.success) {
       expect(r.data.creditDay).toBeNull();
       expect(r.data.startMonth).toBe('2026-11-01');
-      expect(r.data.wallets[0]).toEqual({ name: 'Vale', monthlyCredit: 150_000, openingBalance: 0 });
+      expect(r.data.wallets[0]).toEqual({ name: 'Vale', monthlyCredit: 100_000, openingBalance: 0 });
     }
   });
 

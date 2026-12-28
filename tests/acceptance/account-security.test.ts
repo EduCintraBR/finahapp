@@ -32,8 +32,8 @@ let userId: string;
 let secret: string;
 let recovery: string[];
 
-const EMAIL = 'eduardo@example.com';
-const PASSWORD = 'senha-do-eduardo';
+const EMAIL = 'rodrigo@example.com';
+const PASSWORD = 'senha-do-rodrigo';
 
 const login = (password: string, c: string, nowMs: number) =>
   authenticate(db, new LoginRateLimiter(), { email: EMAIL, password, code: c, ip: 'x' }, deps(nowMs));
@@ -43,12 +43,12 @@ beforeEach(async () => {
   await seed(
     db,
     seedConfigFromEnv({
-      SEED_USER1_NAME: 'Eduardo',
+      SEED_USER1_NAME: 'Rodrigo',
       SEED_USER1_EMAIL: EMAIL,
       SEED_USER1_PASSWORD: PASSWORD,
-      SEED_USER2_NAME: 'Viviane',
-      SEED_USER2_EMAIL: 'viviane@example.com',
-      SEED_USER2_PASSWORD: 'senha-da-viviane',
+      SEED_USER2_NAME: 'Tatiane',
+      SEED_USER2_EMAIL: 'tatiane@example.com',
+      SEED_USER2_PASSWORD: 'senha-da-tatiane',
       SEED_OPENING_BALANCE: '0,00',
       SEED_OPENING_BALANCE_DATE: '2026-10-01',
     }),

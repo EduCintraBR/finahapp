@@ -3,9 +3,15 @@ import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   checkMigrations,
+  DYNAMIC_EXECUTE,
   forbiddenCommands,
+  forbiddenPrivilegeCommands,
   type MigrationFiles,
   NOT_NULL_WITHOUT_DEFAULT,
+  PLAIN_BACKSLASH,
+  QUOTED_BODY,
+  ROLE_GRANT,
+  UNICODE_IDENTIFIER,
 } from './migration-guard';
 
 const journal = (...tags: string[]) =>
@@ -60,6 +66,13 @@ describe('migração nova com comando que a versão anterior não aguenta', () =
     ['DROP TABLE', 'UPDATE "a" SET "n" = \'/*\';\nDROP TABLE "b"; -- */'],
     ['DROP TABLE', 'UPDATE "a" SET "n" = E\'\\\'--\';\nDROP TABLE "b";'],
     ['DROP TABLE', 'UPDATE "a" SET "n" = \'a"b\';\nDROP TABLE "b"; -- "'],
+    // aspa solta dentro de texto com cifrão ou de comentário de bloco aninhado não esconde o comando seguinte
+    ['DROP TABLE', 'SELECT $x$\'$x$; DROP TABLE "t2"; -- \''],
+    ['DROP TABLE', 'DO $$ BEGIN PERFORM $q$\'$q$; END $$; DROP TABLE "t2"; -- \''],
+    ['DROP TABLE', '/* /* */ \' */ DROP TABLE "t2"; -- \''],
+    // comentário de linha termina em \r; nome com cifrão não abre texto com cifrão
+    ['DROP TABLE', '-- x\rDROP TABLE "t2";'],
+    ['DROP TABLE', 'SELECT a$b$ FROM "t"; SELECT \'$b$\'; DROP TABLE "t2"; -- \''],
     // CASE ... THEN dentro de um CHECK não esconde o DROP COLUMN seguinte no mesmo ALTER TABLE
     [
       'DROP COLUMN',
@@ -224,8 +237,169 @@ describe('migração que já existe na base', () => {
   });
 });
 
-describe('o histórico da pasta drizzle/', () => {
-  const dir = join(import.meta.dirname, '..', 'drizzle');
+describe('abertura de permissão em migração (E6)', () => {
+  it.each([
+    ['GRANT ... TO PUBLIC', 'GRANT SELECT ON TABLE "public"."users" TO PUBLIC;'],
+    ['GRANT ... TO PUBLIC', 'GRANT USAGE ON SCHEMA public TO finah_app, PUBLIC;'],
+    [
+      'GRANT ... TO PUBLIC',
+      'ALTER DEFAULT PRIVILEGES FOR ROLE finah_provisioner IN SCHEMA public GRANT SELECT ON TABLES TO PUBLIC;',
+    ],
+    ['GRANT ... TO PUBLIC', 'DO $$ BEGIN GRANT ALL ON TABLE "a" TO PUBLIC; END $$;'],
+    [
+      'SECURITY DEFINER',
+      'CREATE FUNCTION "public"."f"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN RETURN NEW; END $$;',
+    ],
+    ['SECURITY DEFINER', 'ALTER FUNCTION "public"."f"() SECURITY\n  DEFINER;'],
+    ['ALTER ROLE', 'ALTER ROLE "finah_app" WITH SUPERUSER;'],
+    ['ALTER ROLE', 'ALTER USER finah_app SUPERUSER;'],
+    ['CREATE ROLE', 'CREATE ROLE evil LOGIN;'],
+    ['CREATE ROLE', 'CREATE USER evil LOGIN;'],
+    ['GRANT ... TO PUBLIC', 'GRANT SELECT ON TABLE "a" TO "public";'],
+    ['GRANT ... TO PUBLIC', 'GRANT USAGE ON SCHEMA "x" TO finah_app, "PUBLIC";'],
+    [ROLE_GRANT, 'GRANT finah_admin TO finah_app;'],
+    ['ALTER ROLE', 'ALTER GROUP finah_admin ADD USER finah_app;'],
+    ['CREATE ROLE', 'CREATE GROUP g;'],
+    [ROLE_GRANT, 'GRANT "finah_admin" TO "finah_app" WITH ADMIN OPTION;'],
+    [DYNAMIC_EXECUTE, "DO $$ BEGIN EXECUTE 'GRANT SELECT ON TABLE a TO PUBLIC'; END $$;"],
+    [DYNAMIC_EXECUTE, "DO $$ BEGIN EXECUTE format('ALTER ROLE %I SUPERUSER', 'x'); END $$;"],
+    [
+      DYNAMIC_EXECUTE,
+      'CREATE FUNCTION "f"() RETURNS void LANGUAGE plpgsql AS $$ BEGIN IF true THEN EXECUTE \'SELECT 1\'; END IF; END $$;',
+    ],
+    [UNICODE_IDENTIFIER, 'GRANT SELECT ON TABLE "a" TO U&"\\0070ublic";'],
+    [UNICODE_IDENTIFIER, 'GRANT SELECT ON TABLE "a" TO U&"p\\0075blic";'],
+    [UNICODE_IDENTIFIER, 'GRANT SELECT ON TABLE "a" TO u&"\\+000070ublic";'],
+    [UNICODE_IDENTIFIER, 'GRANT SELECT ON TABLE "a" TO U&"!0070ublic" UESCAPE \'!\';'],
+    [UNICODE_IDENTIFIER, 'DO $$ BEGIN GRANT SELECT ON TABLE "a" TO U&"\\0070ublic"; END $$;'],
+    [UNICODE_IDENTIFIER, 'CREATE TABLE U&"\\0061" ("id" int);'],
+    [UNICODE_IDENTIFIER, 'CREATE TABLE U&"public" ("id" int);'],
+    // aspa solta dentro de texto com cifrão ou de comentário de bloco aninhado não esconde o comando seguinte
+    ['GRANT ... TO PUBLIC', 'SELECT $x$\'$x$; GRANT SELECT ON TABLE "t" TO PUBLIC; -- \''],
+    [
+      'GRANT ... TO PUBLIC',
+      'DO $$ BEGIN PERFORM $q$\'$q$; END $$; GRANT SELECT ON TABLE "t" TO PUBLIC; -- \'',
+    ],
+    ['GRANT ... TO PUBLIC', '/* /* */ \' */ GRANT SELECT ON TABLE "t" TO PUBLIC; -- \''],
+    ['GRANT ... TO PUBLIC', '-- x\rGRANT SELECT ON TABLE "t" TO PUBLIC;'],
+    [
+      'GRANT ... TO PUBLIC',
+      'SELECT a$b$ FROM "t"; SELECT \'$b$\'; GRANT SELECT ON TABLE "t" TO PUBLIC; -- \'',
+    ],
+  ])('%s: o CI falha mesmo com -- destrutiva-aprovada', (command, sql) => {
+    expect(forbiddenPrivilegeCommands(sql)).toEqual([command]);
+    const head = withNew(`-- destrutiva-aprovada: EDU-99\n${sql}`);
+    const findings = checkMigrations(BASE, head, { dir: 'drizzle' });
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.file).toBe('0001_new.sql');
+    expect(findings[0]?.message).toContain(command);
+  });
+
+  it('arquivo listado em securityAllowlist revisada pela Cibersecurity passa', () => {
+    const head = withNew('GRANT SELECT ON TABLE "public"."users" TO PUBLIC;');
+    expect(
+      checkMigrations(BASE, head, {
+        dir: 'drizzle-central',
+        securityAllowlist: new Set(['drizzle-central/0001_new.sql']),
+      }),
+    ).toEqual([]);
+    // Outra pasta com mesmo nome de arquivo não é liberada.
+    expect(
+      checkMigrations(BASE, head, {
+        dir: 'drizzle',
+        securityAllowlist: new Set(['drizzle-central/0001_new.sql']),
+      }),
+    ).toHaveLength(1);
+  });
+
+  it.each([
+    ['GRANT para papel específico em schema public', 'GRANT SELECT ON TABLE public.users TO finah_app;'],
+    ['REVOKE FROM PUBLIC', 'REVOKE ALL ON FUNCTION "public"."accounts_guard"() FROM PUBLIC;'],
+    ['nome "public" de esquema antes do TO', 'GRANT SELECT ON TABLE "public"."users" TO "finah_app";'],
+    ['GRANT EXECUTE de função a papel', 'GRANT EXECUTE ON FUNCTION "public"."f"() TO finah_app;'],
+    [
+      'REVOKE EXECUTE padrão de funções',
+      'ALTER DEFAULT PRIVILEGES FOR ROLE finah_provisioner REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;',
+    ],
+    [
+      'gatilho com EXECUTE FUNCTION e EXECUTE PROCEDURE',
+      'CREATE TRIGGER "t" BEFORE UPDATE ON "a" FOR EACH ROW EXECUTE FUNCTION "public"."f"();\nCREATE TRIGGER "u" BEFORE DELETE ON "a" FOR EACH ROW EXECUTE PROCEDURE f();',
+    ],
+    ['coluna com execute no nome', 'ALTER TABLE "a" ADD COLUMN execute_after date;'],
+    [
+      'Unicode só em comentário, string e nome comum',
+      '-- U&"\\0070ublic"\nSELECT \'U&"p\\0075blic"\', U&\'\\0070ublic\', "U&!0070ublic" FROM "a";',
+    ],
+    [
+      'termos só em comentário ou string',
+      '-- GRANT ALL TO PUBLIC; SECURITY DEFINER; ALTER ROLE finah_app;\nALTER TABLE "a" ADD COLUMN "note" text DEFAULT \'GRANT SELECT TO PUBLIC; SECURITY DEFINER; ALTER ROLE x\';',
+    ],
+    ['corpo $$ com texto entre aspas', "DO $$ BEGIN RAISE NOTICE 'it''s'; END $$;"],
+    [
+      'termos só em comentário de bloco aninhado ou texto com cifrão',
+      '/* fora /* dentro */ GRANT ALL ON TABLE a TO PUBLIC; DROP TABLE a; */ SELECT $t$it\'s$t$, "a$b$" FROM "a";',
+    ],
+  ])('%s: passa sem falso positivo', (_name, sql) => {
+    expect(forbiddenPrivilegeCommands(sql)).toEqual([]);
+    expect(checkMigrations(BASE, withNew(sql), { dir: 'drizzle' })).toEqual([]);
+  });
+});
+
+describe('texto que o banco pode ler de outro jeito', () => {
+  it.each([
+    // a barra invertida antes da aspa muda onde o texto termina se o ajuste padrão de texto for desligado
+    [PLAIN_BACKSLASH, "SELECT 'a\\' '; GRANT SELECT ON TABLE t TO PUBLIC; -- ';"],
+    [
+      PLAIN_BACKSLASH,
+      "SELECT set_config('standard_conforming_strings', 'off', false);--> statement-breakpoint\nSELECT 'a\\' '; GRANT SELECT ON TABLE t TO PUBLIC; -- ';",
+    ],
+    [PLAIN_BACKSLASH, "SELECT 'a\\' '; DROP TABLE t2; -- ';"],
+    // corpo entre aspas não é lido pela conferência
+    [QUOTED_BODY, "DO 'BEGIN GRANT SELECT ON TABLE t TO PUBLIC; END';"],
+    [QUOTED_BODY, "DO E'BEGIN DROP TABLE t2; END';"],
+    [QUOTED_BODY, "DO LANGUAGE plpgsql 'BEGIN GRANT SELECT ON TABLE t TO PUBLIC; END';"],
+    [
+      QUOTED_BODY,
+      "CREATE OR REPLACE FUNCTION f() RETURNS void LANGUAGE plpgsql AS 'BEGIN DROP TABLE t2; END';",
+    ],
+    [QUOTED_BODY, "CREATE PROCEDURE p() LANGUAGE sql AS 'GRANT SELECT ON TABLE t TO PUBLIC';"],
+    // corpo entre aspas no meio de um bloco ou com prefixo U&
+    [QUOTED_BODY, "DO $$ BEGIN DO 'BEGIN GRANT SELECT ON TABLE t TO PUBLIC; END'; END $$;"],
+    [QUOTED_BODY, "DO $$ BEGIN IF true THEN DO 'BEGIN DROP TABLE t2; END'; END IF; END $$;"],
+    [
+      QUOTED_BODY,
+      "DO $$ BEGIN CREATE FUNCTION f() RETURNS void LANGUAGE sql AS 'GRANT SELECT ON TABLE t TO PUBLIC'; PERFORM f(); END $$;",
+    ],
+    [
+      QUOTED_BODY,
+      "CREATE FUNCTION f() RETURNS void LANGUAGE sql AS U&'GRANT SELECT ON TABLE t TO PUBLIC'; SELECT f();",
+    ],
+  ])('%s: as duas conferências reprovam, mesmo com -- destrutiva-aprovada', (finding, sql) => {
+    expect(forbiddenCommands(sql)).toEqual([finding]);
+    expect(forbiddenPrivilegeCommands(sql)).toEqual([finding]);
+    const findings = checkMigrations(BASE, withNew(`-- destrutiva-aprovada: EDU-99\n${sql}`), {
+      dir: 'drizzle',
+    });
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.message).toContain(finding);
+  });
+
+  it.each([
+    ['texto com E e aspa dobrada', "SELECT E'a\\\\b', E'it\\'s', 'it''s' FROM \"a\";"],
+    ['barra que não muda o fim do texto', "SELECT 'C:\\pasta', U&'\\0070ublic' FROM \"a\";"],
+    [
+      'corpo com cifrão em DO e função',
+      "DO LANGUAGE plpgsql $$ BEGIN NULL; END $$;--> statement-breakpoint\nCREATE FUNCTION f(a text DEFAULT 'x') RETURNS text LANGUAGE sql AS $$ SELECT a $$;--> statement-breakpoint\nCREATE FUNCTION g() RETURNS int LANGUAGE sql RETURN 1;",
+    ],
+  ])('%s: passa sem falso positivo', (_name, sql) => {
+    expect(forbiddenCommands(sql)).toEqual([]);
+    expect(forbiddenPrivilegeCommands(sql)).toEqual([]);
+    expect(checkMigrations(BASE, withNew(sql), { dir: 'drizzle' })).toEqual([]);
+  });
+});
+
+describe.each(['drizzle', 'drizzle-central'])('o histórico da pasta %s/', (folder) => {
+  const dir = join(import.meta.dirname, '..', folder);
   const files: MigrationFiles = new Map(
     readdirSync(dir, { recursive: true, withFileTypes: true })
       .filter((e) => e.isFile())
@@ -236,10 +410,10 @@ describe('o histórico da pasta drizzle/', () => {
   );
 
   it('sem mudança, passa', () => {
-    expect(checkMigrations(files, files)).toEqual([]);
+    expect(checkMigrations(files, files, { dir: folder })).toEqual([]);
   });
 
   it('nenhuma migração existente seria reprovada nem como nova', () => {
-    expect(checkMigrations(new Map(), files)).toEqual([]);
+    expect(checkMigrations(new Map(), files, { dir: folder })).toEqual([]);
   });
 });

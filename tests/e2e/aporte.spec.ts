@@ -26,7 +26,7 @@ const decimalBR = (cents: number) =>
 test('Lançar: baixar o valor depois do aviso de saldo recalcula o aporte, sem mandar o antigo', async ({
   page,
 }) => {
-  await login(page, e2eEnv.users.eduardo);
+  await login(page, e2eEnv.users.rodrigo);
   const bal = await balanceCents(page);
   expect(bal, 'precisa de saldo positivo').toBeGreaterThan(0);
 
@@ -92,7 +92,7 @@ test('Lançar: baixar o valor depois do aviso de saldo recalcula o aporte, sem m
 test('Parcelas: fechar o painel, marcar menos parcelas e reabrir não traz o aporte antigo', async ({
   page,
 }) => {
-  await login(page, e2eEnv.users.eduardo);
+  await login(page, e2eEnv.users.rodrigo);
   const bal = await balanceCents(page);
   expect(bal, 'precisa de saldo positivo').toBeGreaterThan(0);
 

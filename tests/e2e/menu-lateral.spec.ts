@@ -8,7 +8,7 @@ import { e2eEnv } from './env';
 import { login } from './login';
 
 test('celular: sem botão de recolher o menu; a navegação é a barra inferior', async ({ page }) => {
-  await login(page, e2eEnv.users.eduardo);
+  await login(page, e2eEnv.users.rodrigo);
   await expect(page.getByRole('button', { name: /(Recolher|Expandir) menu/ })).toHaveCount(0);
   const nav = page.getByRole('navigation', { name: 'Navegação principal' });
   const box = (await nav.boundingBox())!;

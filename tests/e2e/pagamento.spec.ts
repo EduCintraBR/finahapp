@@ -46,7 +46,7 @@ async function newExpense(description: string, amountCents: number, opts: { paid
 
 test.beforeAll(async ({ browser }) => {
   page = await browser.newPage();
-  await login(page, e2eEnv.users.eduardo);
+  await login(page, e2eEnv.users.rodrigo);
 });
 test.afterAll(async () => page.close());
 

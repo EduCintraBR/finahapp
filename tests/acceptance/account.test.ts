@@ -22,12 +22,12 @@ import type { EntryInput, TemplateInput } from '@/server/schemas';
 import { freshDb } from './helpers';
 
 const env = {
-  SEED_USER1_NAME: 'Eduardo',
-  SEED_USER1_EMAIL: 'eduardo@example.com',
-  SEED_USER1_PASSWORD: 'senha-do-eduardo',
-  SEED_USER2_NAME: 'Viviane',
-  SEED_USER2_EMAIL: 'viviane@example.com',
-  SEED_USER2_PASSWORD: 'senha-da-viviane',
+  SEED_USER1_NAME: 'Rodrigo',
+  SEED_USER1_EMAIL: 'rodrigo@example.com',
+  SEED_USER1_PASSWORD: 'senha-do-rodrigo',
+  SEED_USER2_NAME: 'Tatiane',
+  SEED_USER2_EMAIL: 'tatiane@example.com',
+  SEED_USER2_PASSWORD: 'senha-da-tatiane',
   SEED_OPENING_BALANCE: '5.000,00',
   SEED_OPENING_BALANCE_DATE: '2026-10-01',
 };
@@ -38,7 +38,7 @@ let ctx: ServiceCtx;
 let accountId: string;
 let mercado: string; // categoria de despesa
 let salario: string; // categoria de receita
-let viviane: string;
+let tatiane: string;
 
 const q = async <T>(s: string, p: unknown[] = []) => (await pg.query<T>(s, p)).rows;
 
@@ -116,9 +116,9 @@ beforeEach(async () => {
   accountId = (await q<{ id: string }>(`select id from bank_accounts`))[0]!.id;
   mercado = (await q<{ id: string }>(`select id from categories where name = 'Mercado'`))[0]!.id;
   salario = (await q<{ id: string }>(`select id from categories where name = 'Salário CLT'`))[0]!.id;
-  const eduardo = (await q<{ id: string }>(`select id from users where name = 'Eduardo'`))[0]!.id;
-  viviane = (await q<{ id: string }>(`select id from users where name = 'Viviane'`))[0]!.id;
-  ctx = { db, userId: eduardo, today: '2026-10-17' };
+  const rodrigo = (await q<{ id: string }>(`select id from users where name = 'Rodrigo'`))[0]!.id;
+  tatiane = (await q<{ id: string }>(`select id from users where name = 'Tatiane'`))[0]!.id;
+  ctx = { db, userId: rodrigo, today: '2026-10-17' };
 });
 
 describe('lançamentos à vista', () => {
@@ -133,12 +133,12 @@ describe('lançamentos à vista', () => {
   });
 
   it('grava quem lançou, beneficiário e audit_log', async () => {
-    const { id } = await createEntry({ ...ctx, userId: viviane }, expense({ beneficiaryUserId: viviane }));
+    const { id } = await createEntry({ ...ctx, userId: tatiane }, expense({ beneficiaryUserId: tatiane }));
     const [row] = await q<{ created_by_user_id: string; beneficiary_user_id: string; source: string }>(
       `select created_by_user_id, beneficiary_user_id, source from transactions where id = $1`,
       [id],
     );
-    expect(row).toEqual({ created_by_user_id: viviane, beneficiary_user_id: viviane, source: 'MANUAL' });
+    expect(row).toEqual({ created_by_user_id: tatiane, beneficiary_user_id: tatiane, source: 'MANUAL' });
     expect(await q(`select 1 from audit_log where entity_id = $1 and action = 'CREATE'`, [id])).toHaveLength(
       1,
     );

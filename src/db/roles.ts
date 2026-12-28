@@ -106,7 +106,7 @@ export function sanitizeErrorMessage(err: unknown, secrets: readonly string[]): 
   return text;
 }
 
-function quoteIdent(ident: string): string {
+export function quoteIdent(ident: string): string {
   return `"${ident.replaceAll('"', '""')}"`;
 }
 
@@ -117,7 +117,7 @@ function assertValidScramVerifier(verifier: string): string {
   return verifier;
 }
 
-type SqlExecutor = Pick<postgres.Sql, 'unsafe'>;
+export type SqlExecutor = Pick<postgres.Sql, 'unsafe'>;
 
 interface RoleSpec {
   name: string;
@@ -161,7 +161,7 @@ async function ensureRole(tx: SqlExecutor, spec: RoleSpec): Promise<void> {
   }
 }
 
-async function transferSchemaObjectsOwner(
+export async function transferSchemaObjectsOwner(
   tx: SqlExecutor,
   schemaName: string,
   targetOwner: string,
@@ -268,6 +268,135 @@ async function transferSchemaObjectsOwner(
   }
 }
 
+export interface DatabasePrivilegesOptions {
+  /**
+   * Também zera o acesso a funções em `public`, `drizzle` e `pgboss` e dá `EXECUTE` ao `finah_app` só nas
+   * assinaturas da lista (já normalizadas, `schema.nome(tipos)`). Usado nos bancos das Famílias.
+   */
+  routines?: { appExecuteFunctions: ReadonlySet<string> };
+  /**
+   * Padrão `true`. Com `false`, pula tudo do schema `pgboss` (criar, dono, objetos e REVOKEs) e o
+   * `ALTER DEFAULT PRIVILEGES FOR ROLE finah_app` do ramo `routines`: são os únicos passos que exigem agir como
+   * `finah_app`. Usado pelo provisioner (EDU-87), que roda como `finah_provisioner` num banco novo sem pg-boss.
+   */
+  pgboss?: boolean;
+}
+
+/**
+ * Bloco único de donos e privilégios mínimos de um banco do Finah (banco principal em `applyRoles`, Famílias em
+ * `applyHouseholdDatabasePrivileges`). Roda dentro da transação de quem chama, como superusuário (ou como
+ * `finah_provisioner` dono do banco, com `pgboss: false`); não cria nem altera papéis e não lê senhas.
+ */
+export async function applyDatabasePrivileges(
+  tx: SqlExecutor,
+  dbName: string,
+  { routines, pgboss = true }: DatabasePrivilegesOptions = {},
+): Promise<void> {
+  const dbIdent = quoteIdent(dbName);
+  const appIdent = quoteIdent(ROLES.app);
+  const provIdent = quoteIdent(ROLES.provisioner);
+  const adminIdent = quoteIdent(ROLES.admin);
+
+  // CONNECT só para app e provisioner (PUBLIC e finah_admin sem CONNECT).
+  await tx.unsafe(`REVOKE ALL ON DATABASE ${dbIdent} FROM PUBLIC, ${appIdent}, ${provIdent}, ${adminIdent}`);
+  await tx.unsafe(`GRANT CONNECT ON DATABASE ${dbIdent} TO ${appIdent}`);
+  await tx.unsafe(`GRANT CONNECT, CREATE ON DATABASE ${dbIdent} TO ${provIdent}`);
+
+  // Schemas e donos.
+  await tx.unsafe(`CREATE SCHEMA IF NOT EXISTS "drizzle" AUTHORIZATION ${provIdent}`);
+  if (pgboss) {
+    await tx.unsafe(`CREATE SCHEMA IF NOT EXISTS "pgboss" AUTHORIZATION ${appIdent}`);
+  }
+  await tx.unsafe(`ALTER SCHEMA "public" OWNER TO ${provIdent}`);
+  await tx.unsafe(`ALTER SCHEMA "drizzle" OWNER TO ${provIdent}`);
+  if (pgboss) {
+    await tx.unsafe(`ALTER SCHEMA "pgboss" OWNER TO ${appIdent}`);
+  }
+
+  await transferSchemaObjectsOwner(tx, 'public', ROLES.provisioner);
+  await transferSchemaObjectsOwner(tx, 'drizzle', ROLES.provisioner);
+  if (pgboss) {
+    await transferSchemaObjectsOwner(tx, 'pgboss', ROLES.app);
+  }
+
+  // Privilégios em `public`: finah_app só com USAGE no schema, DML nas tabelas e uso das sequências.
+  await tx.unsafe(`REVOKE ALL ON SCHEMA "public" FROM PUBLIC, ${appIdent}, ${adminIdent}`);
+  await tx.unsafe(`GRANT USAGE ON SCHEMA "public" TO ${appIdent}`);
+
+  await tx.unsafe(`REVOKE ALL ON ALL TABLES IN SCHEMA "public" FROM PUBLIC, ${appIdent}, ${adminIdent}`);
+  await tx.unsafe(`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "public" TO ${appIdent}`);
+
+  await tx.unsafe(`REVOKE ALL ON ALL SEQUENCES IN SCHEMA "public" FROM PUBLIC, ${appIdent}, ${adminIdent}`);
+  await tx.unsafe(`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA "public" TO ${appIdent}`);
+
+  // Funções (só com `routines`): zera PUBLIC, finah_app e finah_admin em public; reaplica só a lista fechada.
+  if (routines) {
+    await tx.unsafe(`REVOKE ALL ON ALL ROUTINES IN SCHEMA "public" FROM PUBLIC, ${appIdent}, ${adminIdent}`);
+    if (routines.appExecuteFunctions.size > 0) {
+      const publicRoutines = await tx.unsafe<{ regproc: string; signature: string }[]>(
+        `SELECT p.oid::regprocedure::text AS regproc,
+                n.nspname || '.' || p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' AS signature
+           FROM pg_proc p
+           JOIN pg_namespace n ON n.oid = p.pronamespace
+          WHERE n.nspname = 'public'
+          ORDER BY signature`,
+      );
+      for (const r of publicRoutines) {
+        if (routines.appExecuteFunctions.has(r.signature)) {
+          await tx.unsafe(`GRANT EXECUTE ON ROUTINE ${r.regproc} TO ${appIdent}`);
+        }
+      }
+    }
+    // Sem IN SCHEMA: o EXECUTE de PUBLIC é padrão global e não sai com ALTER DEFAULT PRIVILEGES de um esquema.
+    await tx.unsafe(`ALTER DEFAULT PRIVILEGES FOR ROLE ${provIdent} REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC`);
+    if (pgboss) {
+      await tx.unsafe(
+        `ALTER DEFAULT PRIVILEGES FOR ROLE ${appIdent} REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC`,
+      );
+    }
+  }
+
+  // `audit_log` é append-only para o app: só SELECT e INSERT.
+  const [auditExists] = await tx.unsafe<{ exists: boolean }[]>(
+    `SELECT to_regclass('public.audit_log') IS NOT NULL AS exists`,
+  );
+  if (auditExists?.exists) {
+    await tx.unsafe(`REVOKE ALL ON TABLE "public"."audit_log" FROM PUBLIC, ${appIdent}, ${adminIdent}`);
+    await tx.unsafe(`GRANT SELECT, INSERT ON TABLE "public"."audit_log" TO ${appIdent}`);
+  }
+
+  // Privilégios padrão para tabelas e sequências criadas futuramente por `finah_provisioner` em `public`.
+  await tx.unsafe(
+    `ALTER DEFAULT PRIVILEGES FOR ROLE ${provIdent} IN SCHEMA "public" REVOKE ALL ON TABLES FROM PUBLIC, ${appIdent}, ${adminIdent}`,
+  );
+  await tx.unsafe(
+    `ALTER DEFAULT PRIVILEGES FOR ROLE ${provIdent} IN SCHEMA "public" GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ${appIdent}`,
+  );
+  await tx.unsafe(
+    `ALTER DEFAULT PRIVILEGES FOR ROLE ${provIdent} IN SCHEMA "public" REVOKE ALL ON SEQUENCES FROM PUBLIC, ${appIdent}, ${adminIdent}`,
+  );
+  await tx.unsafe(
+    `ALTER DEFAULT PRIVILEGES FOR ROLE ${provIdent} IN SCHEMA "public" GRANT USAGE, SELECT ON SEQUENCES TO ${appIdent}`,
+  );
+
+  // `drizzle`: só `finah_provisioner` (dono).
+  await tx.unsafe(`REVOKE ALL ON SCHEMA "drizzle" FROM PUBLIC, ${appIdent}, ${adminIdent}`);
+  await tx.unsafe(`REVOKE ALL ON ALL TABLES IN SCHEMA "drizzle" FROM PUBLIC, ${appIdent}, ${adminIdent}`);
+  await tx.unsafe(`REVOKE ALL ON ALL SEQUENCES IN SCHEMA "drizzle" FROM PUBLIC, ${appIdent}, ${adminIdent}`);
+  if (routines) {
+    await tx.unsafe(`REVOKE ALL ON ALL ROUTINES IN SCHEMA "drizzle" FROM PUBLIC, ${appIdent}, ${adminIdent}`);
+  }
+
+  // `pgboss`: só `finah_app` (dono).
+  if (!pgboss) return;
+  await tx.unsafe(`REVOKE ALL ON SCHEMA "pgboss" FROM PUBLIC, ${adminIdent}`);
+  await tx.unsafe(`REVOKE ALL ON ALL TABLES IN SCHEMA "pgboss" FROM PUBLIC, ${adminIdent}`);
+  await tx.unsafe(`REVOKE ALL ON ALL SEQUENCES IN SCHEMA "pgboss" FROM PUBLIC, ${adminIdent}`);
+  if (routines) {
+    await tx.unsafe(`REVOKE ALL ON ALL ROUTINES IN SCHEMA "pgboss" FROM PUBLIC, ${adminIdent}`);
+  }
+}
+
 export async function applyRoles(sql: postgres.Sql, passwords: RolePasswords): Promise<void> {
   if (
     !passwords.appPassword ||
@@ -314,77 +443,17 @@ export async function applyRoles(sql: postgres.Sql, passwords: RolePasswords): P
       password: null,
     });
 
-    const dbIdent = quoteIdent(ctx.db_name);
-    const appIdent = quoteIdent(ROLES.app);
-    const provIdent = quoteIdent(ROLES.provisioner);
-    const adminIdent = quoteIdent(ROLES.admin);
-
-    // CONNECT só para app e provisioner (PUBLIC e finah_admin sem CONNECT).
-    await tx.unsafe(
-      `REVOKE ALL ON DATABASE ${dbIdent} FROM PUBLIC, ${appIdent}, ${provIdent}, ${adminIdent}`,
-    );
-    await tx.unsafe(`GRANT CONNECT ON DATABASE ${dbIdent} TO ${appIdent}`);
-    await tx.unsafe(`GRANT CONNECT, CREATE ON DATABASE ${dbIdent} TO ${provIdent}`);
-
-    // Schemas e donos.
-    await tx.unsafe(`CREATE SCHEMA IF NOT EXISTS "drizzle" AUTHORIZATION ${provIdent}`);
-    await tx.unsafe(`CREATE SCHEMA IF NOT EXISTS "pgboss" AUTHORIZATION ${appIdent}`);
-    await tx.unsafe(`ALTER SCHEMA "public" OWNER TO ${provIdent}`);
-    await tx.unsafe(`ALTER SCHEMA "drizzle" OWNER TO ${provIdent}`);
-    await tx.unsafe(`ALTER SCHEMA "pgboss" OWNER TO ${appIdent}`);
-
-    await transferSchemaObjectsOwner(tx, 'public', ROLES.provisioner);
-    await transferSchemaObjectsOwner(tx, 'drizzle', ROLES.provisioner);
-    await transferSchemaObjectsOwner(tx, 'pgboss', ROLES.app);
-
-    // Privilégios em `public`: finah_app só com USAGE no schema, DML nas tabelas e uso das sequências.
-    await tx.unsafe(`REVOKE ALL ON SCHEMA "public" FROM PUBLIC, ${appIdent}, ${adminIdent}`);
-    await tx.unsafe(`GRANT USAGE ON SCHEMA "public" TO ${appIdent}`);
-
-    await tx.unsafe(`REVOKE ALL ON ALL TABLES IN SCHEMA "public" FROM PUBLIC, ${appIdent}, ${adminIdent}`);
-    await tx.unsafe(`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "public" TO ${appIdent}`);
-
-    await tx.unsafe(`REVOKE ALL ON ALL SEQUENCES IN SCHEMA "public" FROM PUBLIC, ${appIdent}, ${adminIdent}`);
-    await tx.unsafe(`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA "public" TO ${appIdent}`);
-
-    // `audit_log` é append-only para o app: só SELECT e INSERT.
-    const [auditExists] = await tx.unsafe<{ exists: boolean }[]>(
-      `SELECT to_regclass('public.audit_log') IS NOT NULL AS exists`,
-    );
-    if (auditExists?.exists) {
-      await tx.unsafe(`REVOKE ALL ON TABLE "public"."audit_log" FROM PUBLIC, ${appIdent}, ${adminIdent}`);
-      await tx.unsafe(`GRANT SELECT, INSERT ON TABLE "public"."audit_log" TO ${appIdent}`);
-    }
-
-    // Privilégios padrão para tabelas e sequências criadas futuramente por `finah_provisioner` em `public`.
-    await tx.unsafe(
-      `ALTER DEFAULT PRIVILEGES FOR ROLE ${provIdent} IN SCHEMA "public" REVOKE ALL ON TABLES FROM PUBLIC, ${appIdent}, ${adminIdent}`,
-    );
-    await tx.unsafe(
-      `ALTER DEFAULT PRIVILEGES FOR ROLE ${provIdent} IN SCHEMA "public" GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ${appIdent}`,
-    );
-    await tx.unsafe(
-      `ALTER DEFAULT PRIVILEGES FOR ROLE ${provIdent} IN SCHEMA "public" REVOKE ALL ON SEQUENCES FROM PUBLIC, ${appIdent}, ${adminIdent}`,
-    );
-    await tx.unsafe(
-      `ALTER DEFAULT PRIVILEGES FOR ROLE ${provIdent} IN SCHEMA "public" GRANT USAGE, SELECT ON SEQUENCES TO ${appIdent}`,
-    );
-
-    // `drizzle`: só `finah_provisioner` (dono).
-    await tx.unsafe(`REVOKE ALL ON SCHEMA "drizzle" FROM PUBLIC, ${appIdent}, ${adminIdent}`);
-    await tx.unsafe(`REVOKE ALL ON ALL TABLES IN SCHEMA "drizzle" FROM PUBLIC, ${appIdent}, ${adminIdent}`);
-    await tx.unsafe(
-      `REVOKE ALL ON ALL SEQUENCES IN SCHEMA "drizzle" FROM PUBLIC, ${appIdent}, ${adminIdent}`,
-    );
-
-    // `pgboss`: só `finah_app` (dono).
-    await tx.unsafe(`REVOKE ALL ON SCHEMA "pgboss" FROM PUBLIC, ${adminIdent}`);
-    await tx.unsafe(`REVOKE ALL ON ALL TABLES IN SCHEMA "pgboss" FROM PUBLIC, ${adminIdent}`);
-    await tx.unsafe(`REVOKE ALL ON ALL SEQUENCES IN SCHEMA "pgboss" FROM PUBLIC, ${adminIdent}`);
+    await applyDatabasePrivileges(tx, ctx.db_name);
   });
 }
 
-const isMain = process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
+// O nome do arquivo também conta: empacotado junto em outro script (dist/central.mjs), `import.meta.url` é o do
+// pacote, e sem isso este bloco rodaria lá também.
+const entry = process.argv[1];
+const isMain =
+  entry !== undefined &&
+  import.meta.url === pathToFileURL(entry).href &&
+  /(^|[\\/])roles\.(ts|mjs)$/.test(entry);
 if (isMain) {
   let config: RolesConfig;
   try {

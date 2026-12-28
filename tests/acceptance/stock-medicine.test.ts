@@ -72,39 +72,44 @@ beforeEach(async () => {
   await seed(
     db,
     seedConfigFromEnv({
-      SEED_USER1_NAME: 'Eduardo',
-      SEED_USER1_EMAIL: 'eduardo@example.com',
-      SEED_USER1_PASSWORD: 'senha-do-eduardo',
-      SEED_USER2_NAME: 'Viviane',
-      SEED_USER2_EMAIL: 'viviane@example.com',
-      SEED_USER2_PASSWORD: 'senha-da-viviane',
+      SEED_USER1_NAME: 'Ana Maria',
+      SEED_USER1_EMAIL: 'ana@example.com',
+      SEED_USER1_PASSWORD: 'senha-da-ana',
+      SEED_USER2_NAME: 'Bruno Silva',
+      SEED_USER2_EMAIL: 'bruno@example.com',
+      SEED_USER2_PASSWORD: 'senha-do-bruno',
       SEED_OPENING_BALANCE: '5.000,00',
       SEED_OPENING_BALANCE_DATE: '2026-10-01',
     }),
   );
-  const eduardo = (await q<{ id: string }>(`select id from users where name = 'Eduardo'`))[0]!.id;
-  ctx = { db, userId: eduardo, today: HOJE };
+  const ana = (await q<{ id: string }>(`select id from users where name = 'Ana Maria'`))[0]!.id;
+  ctx = { db, userId: ana, today: HOJE };
   await createSuggestedStockCategories(ctx);
   remedios = (await q<{ id: string }>(`select id from stock_categories where name = 'Remédios'`))[0]!.id;
 });
 
 describe('pessoas e bichos da casa (D89)', () => {
-  it('os sugeridos são os usuários, a Liz e a Molly; só quando a lista está vazia', async () => {
+  it('os sugeridos são o primeiro nome de cada usuário da Família; só quando a lista está vazia', async () => {
     await createSuggestedStockPeople(ctx);
-    expect((await listStockPeople(db)).map((p) => p.name)).toEqual(['Eduardo', 'Liz', 'Molly', 'Viviane']);
+    expect((await listStockPeople(db)).map((p) => p.name)).toEqual(['Ana', 'Bruno']);
     await expect(createSuggestedStockPeople(ctx)).rejects.toThrow('já tem nomes');
-    await expect(createStockPerson(ctx, 'liz')).rejects.toThrow('Já existe "Liz"');
+    await expect(createStockPerson(ctx, 'ana')).rejects.toThrow('Já existe "Ana"');
+  });
+
+  it('recusa os sugeridos quando já existe pessoa cadastrada manualmente', async () => {
+    await createStockPerson(ctx, 'Maria');
+    await expect(createSuggestedStockPeople(ctx)).rejects.toThrow('já tem nomes');
   });
 
   it('renomear e remover (arquivar); o produto continua mostrando quem era', async () => {
-    const liz = await createStockPerson(ctx, 'Liz');
-    const molly = await createStockPerson(ctx, 'Molly');
-    const prod = await medicine({ name: 'Dipirona', personIds: [liz.id, molly.id] });
-    await renameStockPerson(ctx, molly.id, 'Molly (cachorra)');
-    await archiveStockPerson(ctx, molly.id);
-    expect((await listStockPeople(db)).map((p) => p.name)).toEqual(['Liz']);
+    const maria = await createStockPerson(ctx, 'Maria');
+    const rex = await createStockPerson(ctx, 'Rex');
+    const prod = await medicine({ name: 'Dipirona', personIds: [maria.id, rex.id] });
+    await renameStockPerson(ctx, rex.id, 'Rex (pet)');
+    await archiveStockPerson(ctx, rex.id);
+    expect((await listStockPeople(db)).map((p) => p.name)).toEqual(['Maria']);
     const { product } = (await productDetail(db, prod.id, HOJE))!;
-    expect(product.people.map((p) => p.name)).toEqual(['Liz', 'Molly (cachorra)']);
+    expect(product.people.map((p) => p.name)).toEqual(['Maria', 'Rex (pet)']);
     // não dá para escolher quem foi removido
     await expect(
       updateStockProduct(
@@ -116,7 +121,7 @@ describe('pessoas e bichos da casa (D89)', () => {
           measure: 'UNIT',
           isMedicine: 'on',
           medicineForm: 'TABLET',
-          personIds: [molly.id],
+          personIds: [rex.id],
         }),
       ),
     ).rejects.toThrow('Pessoa não encontrada');
@@ -125,13 +130,13 @@ describe('pessoas e bichos da casa (D89)', () => {
 
 describe('remédio (D88)', () => {
   it('guarda princípio ativo, dosagem, forma e para quem; a lista de pessoas é trocada ao editar', async () => {
-    const liz = await createStockPerson(ctx, 'Liz');
-    const edu = await createStockPerson(ctx, 'Eduardo');
+    const maria = await createStockPerson(ctx, 'Maria');
+    const ana = await createStockPerson(ctx, 'Ana');
     const prod = await medicine({
       name: 'Dorflex',
       activeIngredient: 'dipirona',
       strength: '300 mg',
-      personIds: [liz.id, edu.id],
+      personIds: [maria.id, ana.id],
     });
     let p = (await stockOverview(db, HOJE)).find((x) => x.id === prod.id)!;
     expect(p).toMatchObject({
@@ -141,7 +146,7 @@ describe('remédio (D88)', () => {
       medicineForm: 'TABLET',
       openShelfLifeDays: 60,
     });
-    expect(p.people.map((x) => x.name)).toEqual(['Eduardo', 'Liz']);
+    expect(p.people.map((x) => x.name)).toEqual(['Ana', 'Maria']);
 
     await updateStockProduct(
       ctx,
@@ -153,11 +158,11 @@ describe('remédio (D88)', () => {
         isMedicine: 'on',
         medicineForm: 'TABLET',
         activeIngredient: 'dipirona',
-        personIds: [liz.id],
+        personIds: [maria.id],
       }),
     );
     p = (await stockOverview(db, HOJE)).find((x) => x.id === prod.id)!;
-    expect(p.people.map((x) => x.name)).toEqual(['Liz']);
+    expect(p.people.map((x) => x.name)).toEqual(['Maria']);
     expect(p.strength).toBeNull();
     expect(p.openShelfLifeDays).toBeNull();
   });

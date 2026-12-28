@@ -63,19 +63,19 @@ beforeEach(async () => {
   await seed(
     db,
     seedConfigFromEnv({
-      SEED_USER1_NAME: 'Eduardo',
-      SEED_USER1_EMAIL: 'eduardo@example.com',
-      SEED_USER1_PASSWORD: 'senha-do-eduardo',
-      SEED_USER2_NAME: 'Viviane',
-      SEED_USER2_EMAIL: 'viviane@example.com',
-      SEED_USER2_PASSWORD: 'senha-da-viviane',
+      SEED_USER1_NAME: 'Rodrigo',
+      SEED_USER1_EMAIL: 'rodrigo@example.com',
+      SEED_USER1_PASSWORD: 'senha-do-rodrigo',
+      SEED_USER2_NAME: 'Tatiane',
+      SEED_USER2_EMAIL: 'tatiane@example.com',
+      SEED_USER2_PASSWORD: 'senha-da-tatiane',
       SEED_OPENING_BALANCE: '1.000,00',
       SEED_OPENING_BALANCE_DATE: '2026-09-01',
     }),
   );
   mercado = (await q<{ id: string }>(`select id from categories where name = 'Mercado'`))[0]!.id;
   accountId = (await q<{ id: string }>(`select id from bank_accounts`))[0]!.id;
-  const userId = (await q<{ id: string }>(`select id from users where name = 'Eduardo'`))[0]!.id;
+  const userId = (await q<{ id: string }>(`select id from users where name = 'Rodrigo'`))[0]!.id;
   ctx = { db, userId, today: TODAY };
   ({ id: cardId } = await createBenefitCard(ctx, {
     name: 'Multibenefícios Empresa',
@@ -85,8 +85,8 @@ beforeEach(async () => {
     creditDay: null,
     startMonth: '2026-10-01',
     wallets: [
-      { name: 'Multibenefícios', monthlyCredit: 150_000, openingBalance: 80_000 },
-      { name: 'Refeição e alimentação', monthlyCredit: 70_400, openingBalance: 0 },
+      { name: 'Multibenefícios', monthlyCredit: 100_000, openingBalance: 80_000 },
+      { name: 'Refeição e alimentação', monthlyCredit: 50_000, openingBalance: 0 },
     ],
   }));
   const ws = await wallets();
@@ -136,9 +136,9 @@ describe('créditos automáticos (último dia útil)', () => {
     expect(await generateBenefitCredits(db, '2026-10-31')).toEqual({ created: 0, failed: 0 });
 
     const ws = await wallets('2026-10-30');
-    expect(ws['Multibenefícios']!.balanceCents).toBe(80_000 + 150_000);
-    expect(ws['Refeição e alimentação']!.balanceCents).toBe(70_400);
-    expect(ws['Multibenefícios']!.creditedInMonthCents).toBe(150_000);
+    expect(ws['Multibenefícios']!.balanceCents).toBe(80_000 + 100_000);
+    expect(ws['Refeição e alimentação']!.balanceCents).toBe(50_000);
+    expect(ws['Multibenefícios']!.creditedInMonthCents).toBe(100_000);
 
     const [credit] = await q<{ posted: string; month: string; src: string }>(
       `select posted_date::text as posted, benefit_credit_month::text as month, source::text as src from transactions
@@ -147,7 +147,7 @@ describe('créditos automáticos (último dia útil)', () => {
     );
     expect(credit).toEqual({ posted: '2026-10-30', month: '2026-10-01', src: 'SYSTEM' });
 
-    expect(await benefitCreditsTotal(db, '2026-10-01', '2026-10-31')).toBe(220_400);
+    expect(await benefitCreditsTotal(db, '2026-10-01', '2026-10-31')).toBe(150_000);
     expect(await getAccountBalance(db, accountId, '2100-01-01')).toBe(100_000); // o dinheiro não passa pelo banco
     const summary = (await cashSummary(db, '2026-10-01', '2026-10-30'))!;
     expect(summary.incomeReceivedCents).toBe(0);
@@ -156,7 +156,7 @@ describe('créditos automáticos (último dia útil)', () => {
   it('recupera meses perdidos se o worker ficou fora do ar', async () => {
     expect(await generateBenefitCredits(db, '2026-12-31')).toEqual({ created: 6, failed: 0 }); // out, nov, dez × 2 carteiras
     const ws = await wallets('2026-12-31');
-    expect(ws['Refeição e alimentação']!.balanceCents).toBe(3 * 70_400);
+    expect(ws['Refeição e alimentação']!.balanceCents).toBe(3 * 50_000);
   });
 
   it('mudar o valor mensal vale só para os créditos que ainda não caíram', async () => {
@@ -176,7 +176,7 @@ describe('créditos automáticos (último dia útil)', () => {
       [multi],
     );
     expect(rows).toEqual([
-      { m: '2026-10-01', a: '150000' },
+      { m: '2026-10-01', a: '100000' },
       { m: '2026-11-01', a: '200000' },
     ]);
   });
@@ -190,7 +190,7 @@ describe('gastos', () => {
   it('saem do saldo da carteira, entram em Gasto Bruto e Mensal e não mexem na conta', async () => {
     await spend(refeicao, 4_500, '2026-10-30');
     const ws = await wallets('2026-10-30');
-    expect(ws['Refeição e alimentação']!.balanceCents).toBe(70_400 - 4_500);
+    expect(ws['Refeição e alimentação']!.balanceCents).toBe(50_000 - 4_500);
     expect(ws['Refeição e alimentação']!.spentInMonthCents).toBe(4_500);
 
     const [bruto, mensal] = await Promise.all([
@@ -221,8 +221,8 @@ describe('gastos', () => {
   });
 
   it('cartão pré-pago não fica negativo: sem saldo, não lança (e nada é gravado)', async () => {
-    await expect(spend(refeicao, 70_401)).rejects.toThrow('Saldo insuficiente em Refeição e alimentação');
-    await spend(refeicao, 70_400); // exatamente o saldo pode
+    await expect(spend(refeicao, 50_001)).rejects.toThrow('Saldo insuficiente em Refeição e alimentação');
+    await spend(refeicao, 50_000); // exatamente o saldo pode
     await expect(spend(refeicao, 1)).rejects.toThrow('Saldo insuficiente');
     const ws = await wallets('2026-10-30');
     expect(ws['Refeição e alimentação']!.balanceCents).toBe(0);
@@ -237,7 +237,7 @@ describe('gastos', () => {
     const { transactionId } = await spend(multi, 10_000, '2026-10-30');
     await deleteBenefitSpend(ctx, transactionId);
     const ws = await wallets('2026-10-30');
-    expect(ws['Multibenefícios']!.balanceCents).toBe(80_000 + 150_000);
+    expect(ws['Multibenefícios']!.balanceCents).toBe(80_000 + 100_000);
     expect(total(await grossSpend(db, '2026-10-01', '2026-10-31', 'category'))).toBe(0);
     const raw = await q<{ deleted: boolean }>(
       `select deleted_at is not null deleted from transactions where id = $1`,
@@ -262,7 +262,7 @@ describe('gastos', () => {
       notes: 'com sobremesa',
     });
     const ws = await wallets('2026-10-30');
-    expect(ws['Refeição e alimentação']!.balanceCents).toBe(70_400 - 5_000);
+    expect(ws['Refeição e alimentação']!.balanceCents).toBe(50_000 - 5_000);
     expect(total(await grossSpend(db, '2026-10-01', '2026-10-31', 'category'))).toBe(5_000);
     const [row] = await q<{
       description: string;
@@ -286,7 +286,7 @@ describe('gastos', () => {
   });
 
   it('o novo valor tem que caber no saldo: o próprio gasto conta na mesma carteira', async () => {
-    const { transactionId } = await spend(refeicao, 70_000, '2026-10-30');
+    const { transactionId } = await spend(refeicao, 49_600, '2026-10-30');
     const edit = (walletId: string, amount: number, version = 1) =>
       updateBenefitSpend(at('2026-10-30'), transactionId, version, {
         walletId,
@@ -297,9 +297,9 @@ describe('gastos', () => {
         beneficiaryUserId: null,
         notes: null,
       });
-    // saldo de 400 + os 70.000 do próprio gasto
-    await expect(edit(refeicao, 70_401)).rejects.toThrow('Saldo insuficiente em Refeição e alimentação');
-    await edit(refeicao, 70_400);
+    // saldo de 400 + os 49.600 do próprio gasto
+    await expect(edit(refeicao, 50_001)).rejects.toThrow('Saldo insuficiente em Refeição e alimentação');
+    await edit(refeicao, 50_000);
     expect((await wallets('2026-10-30'))['Refeição e alimentação']!.balanceCents).toBe(0);
     // versão antiga: outra pessoa já mudou
     await expect(edit(refeicao, 100, 1)).rejects.toThrow('alterado por outra pessoa');
@@ -317,13 +317,13 @@ describe('gastos', () => {
       notes: null,
     };
     await expect(
-      updateBenefitSpend(at('2026-10-30'), transactionId, 1, { ...input, amount: 80_000 + 150_000 + 1 }),
+      updateBenefitSpend(at('2026-10-30'), transactionId, 1, { ...input, amount: 80_000 + 100_000 + 1 }),
     ).rejects.toThrow('Saldo insuficiente em Multibenefícios');
     const { cardId: returned } = await updateBenefitSpend(at('2026-10-30'), transactionId, 1, input);
     expect(returned).toBe(cardId);
     const ws = await wallets('2026-10-30');
-    expect(ws['Refeição e alimentação']!.balanceCents).toBe(70_400);
-    expect(ws['Multibenefícios']!.balanceCents).toBe(80_000 + 150_000 - 4_500);
+    expect(ws['Refeição e alimentação']!.balanceCents).toBe(50_000);
+    expect(ws['Multibenefícios']!.balanceCents).toBe(80_000 + 100_000 - 4_500);
     // o total de gastos não muda: só mudou de carteira
     expect(total(await grossSpend(db, '2026-10-01', '2026-10-31', 'category'))).toBe(4_500);
   });
@@ -384,7 +384,7 @@ describe('encerrar', () => {
     const view = (await listBenefitCards(db, '2026-12-31', '2026-12-01'))[0]!;
     expect(view.ended).toBe(true);
     expect(view.nextCreditDate).toBeNull();
-    expect(view.wallets.find((w) => w.id === multi)!.balanceCents).toBe(80_000 + 150_000 - 20_000);
+    expect(view.wallets.find((w) => w.id === multi)!.balanceCents).toBe(80_000 + 100_000 - 20_000);
 
     // o saldo que sobrou ainda pode ser gasto
     await spend(multi, 5_000, '2026-12-15');

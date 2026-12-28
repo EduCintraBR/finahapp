@@ -20,7 +20,7 @@ function shiftedFixture(): Buffer {
 }
 
 test('importar o extrato da conta: criar em lote, pagamento de fatura e transferências', async ({ page }) => {
-  await login(page, e2eEnv.users.eduardo);
+  await login(page, e2eEnv.users.rodrigo);
 
   // D44: o saldo inicial pode ser corrigido em Ajustes
   await page.goto('/ajustes');

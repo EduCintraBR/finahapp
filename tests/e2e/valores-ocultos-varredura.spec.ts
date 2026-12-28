@@ -41,7 +41,7 @@ test.describe.configure({ mode: 'serial' });
 
 const COOKIE = 'finah-hide-values';
 /** Exemplo fixo do texto de ajuda de /beneficios/novo (benefit-forms.tsx): não é dado da pessoa. Só este trecho exato. */
-const HELP_EXAMPLE = '(ex.: R$ 1.500,00 multibenefícios e R$ 704,00 refeição)';
+const HELP_EXAMPLE = '(ex.: R$ 1.000,00 multibenefícios e R$ 500,00 refeição)';
 const ALLOWED = [FREE_TEXT, HELP_EXAMPLE]; // FREE_TEXT: exceção deliberada do CEO (texto digitado); só os textos exatos
 const CHROMIUM = (name: string) => name === 'chromium';
 
@@ -69,7 +69,7 @@ async function setHidden(context: BrowserContext, hidden: boolean) {
 test.beforeAll(async ({ browser }, testInfo) => {
   testInfo.setTimeout(150_000);
   page = await browser.newPage();
-  await expect(async () => login(page, e2eEnv.users.eduardo)).toPass({ timeout: 120_000 });
+  await expect(async () => login(page, e2eEnv.users.rodrigo)).toPass({ timeout: 120_000 });
   ids = await seedOcultar();
 });
 test.afterAll(async () => {
@@ -256,13 +256,13 @@ test.describe('detector', () => {
     // pedaço igual ao do texto permitido, mas sem o trecho inteiro na origem
     expect(moneyLeaks(line('R$ 300,00'), ALLOWED)).not.toEqual([]);
     expect(moneyLeaks(line('R$ 300,00', 'Falta pagar R$ 300,00'), ALLOWED)).not.toEqual([]);
-    expect(moneyLeaks(line('R$ 1.500,00', 'Saldo de R$ 1.500,00'), ALLOWED)).not.toEqual([]);
+    expect(moneyLeaks(line('R$ 1.000,00', 'Saldo de R$ 1.000,00'), ALLOWED)).not.toEqual([]);
     // com o trecho inteiro na origem: o corte pode cair no meio de uma palavra
     expect(moneyLeaks(line('cela R$ 300,00', FREE_TEXT), ALLOWED)).toEqual([]);
     expect(moneyLeaks(line('300,00', FREE_TEXT), ALLOWED)).toEqual([]);
     // no desktop a linha leva o fim do exemplo e o que vem depois dele
     const help = `Cada carteira ${HELP_EXAMPLE}. Fim.`;
-    expect(moneyLeaks(line('704,00 refeição). Fim.', help), ALLOWED)).toEqual([]);
+    expect(moneyLeaks(line('500,00 refeição). Fim.', help), ALLOWED)).toEqual([]);
     // o que está fora do trecho continua pego, na mesma linha ou repetido na origem
     expect(moneyLeaks(line('300,00 e 12,00', `${FREE_TEXT} e 12,00`), ALLOWED)).not.toEqual([]);
     expect(moneyLeaks(line('R$ 300,00', `${FREE_TEXT} e R$ 300,00`), ALLOWED)).not.toEqual([]);
@@ -578,7 +578,7 @@ test.describe('persistência', () => {
     await page.goto('/sair').catch(() => undefined);
     expect((await page.context().cookies()).some((c) => c.name === COOKIE && c.value === '1')).toBe(true);
     // o WebKit do CI às vezes preenche o formulário antes da hidratação e o email volta vazio: tenta de novo, como no beforeAll
-    await expect(async () => login(page, e2eEnv.users.eduardo)).toPass({ timeout: 90_000 });
+    await expect(async () => login(page, e2eEnv.users.rodrigo)).toPass({ timeout: 90_000 });
   });
 });
 

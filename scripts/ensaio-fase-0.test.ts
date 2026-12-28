@@ -592,6 +592,7 @@ afterEach(() => {
   rmSync(T, { recursive: true, force: true });
 });
 
+// TEST_SEM_DUMP=1 roda sem --dump.
 function runEnsaio(args: string[] = [], env: Record<string, string> = {}) {
   const stubVars: Record<string, string> = {
     STUB_LOG: LOG_FILE,
@@ -620,6 +621,7 @@ function runEnsaio(args: string[] = [], env: Record<string, string> = {}) {
       NGINX_CONF,
       '--old-image',
       'finah:local',
+      ...(env.TEST_SEM_DUMP === '1' ? [] : ['--dump', DUMP_FILE]),
       ...(env.TEST_BUILD === '1' ? [] : ['--new-image', 'finah-f0:test', '--skip-build']),
       ...args,
     ],
@@ -889,9 +891,40 @@ describe('trava contra produção (para antes de qualquer escrita)', () => {
     expect(r.stderr).toContain('dump de origem');
     expectNoWrites(r.calls);
   });
+
+  it('recusa sem --dump, mesmo com cópia em backups/daily, e diz o que informar (EDU-181)', () => {
+    const r = runEnsaio([], { TEST_SEM_DUMP: '1' });
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain('TRAVA: informe --dump <arquivo>');
+    expect(r.stderr).toContain('não escolhe sozinho');
+    expectNoWrites(r.calls);
+  });
+
+  it('recusa sem --dump, mesmo com DUMP_FILE na sessão apontando para uma cópia que existe (EDU-181)', () => {
+    expect(existsSync(DUMP_FILE)).toBe(true);
+    const r = runEnsaio([], { TEST_SEM_DUMP: '1', DUMP_FILE });
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain('TRAVA: informe --dump <arquivo>');
+    expectNoWrites(r.calls);
+  });
 });
 
 describe('fluxo completo do ensaio, provas da Cibersecurity e higiene da saída', () => {
+  it('usa a cópia indicada em --dump, não a mais nova de backups/daily (EDU-181)', () => {
+    const indicada = join(T, 'copia-indicada.dump');
+    writeFileSync(indicada, 'PGDMP-indicada');
+    // A cópia de trabalho some na limpeza; este cp guarda o que o script copiou.
+    const real = spawnSync('bash', ['-c', 'command -v cp'], { encoding: 'utf8' }).stdout.trim();
+    writeStub(
+      'cp',
+      `${real} "$@" || exit 1\ncase "\${!#}" in */origem.dump) ${real} "\${!#}" '${join(T, 'usada')}' ;; esac`,
+    );
+    const r = runEnsaio(['--dump', indicada]);
+    expect(r.code).toBe(0);
+    expect(readFileSync(join(T, 'usada'), 'utf8')).toBe('PGDMP-indicada');
+    expect(readFileSync(indicada, 'utf8')).toBe('PGDMP-indicada');
+  });
+
   it('executa passos 1 a 7, coleta as provas, mede voltas, limpa tudo e não vaza valores/nomes/IPs', () => {
     const r = runEnsaio();
     expect(r.code).toBe(0);

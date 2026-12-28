@@ -46,7 +46,7 @@ const buttonsRightBelowSummary = async () => {
 test.beforeAll(async ({ browser }) => {
   current = resolveInvoice(today(), [], rule);
   page = await browser.newPage({ viewport: { width: 375, height: 812 } });
-  await login(page, e2eEnv.users.eduardo);
+  await login(page, e2eEnv.users.rodrigo);
 });
 test.afterAll(async () => page.close());
 

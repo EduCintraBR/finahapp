@@ -18,13 +18,7 @@ import {
   users,
 } from '@/db/schema';
 import { compareDates } from '@/domain/dates';
-import {
-  normalizeText,
-  suggestPrefix,
-  SUGGESTED_CATEGORIES,
-  SUGGESTED_PEOPLE,
-  lotCode,
-} from '@/domain/stock/catalog';
+import { normalizeText, suggestPrefix, SUGGESTED_CATEGORIES, lotCode } from '@/domain/stock/catalog';
 import {
   adjustmentDelta,
   allocateFefo,
@@ -314,13 +308,13 @@ export async function archiveStockPerson(ctx: ServiceCtx, id: string) {
   });
 }
 
-/** "Usar os sugeridos" (D89): os usuários do app mais a filha e o bicho; só quando a lista está vazia. */
+/** "Usar os sugeridos" (D89): primeiro nome de cada usuário da Família; só quando a lista está vazia. */
 export async function createSuggestedStockPeople(ctx: ServiceCtx) {
   return ctx.db.transaction(async (tx) => {
     const [any] = await tx.select({ id: stockPeople.id }).from(stockPeople).limit(1);
     if (any) throw new UserError('A lista de pessoas já tem nomes.');
     const members = await tx.select({ name: users.name }).from(users).orderBy(users.createdAt);
-    const names = [...members.map((u) => u.name.trim().split(/\s+/)[0]!), ...SUGGESTED_PEOPLE];
+    const names = members.map((u) => u.name.trim().split(/\s+/)[0]).filter((n): n is string => Boolean(n));
     const seen = new Set<string>();
     for (const name of names) {
       if (seen.has(normalizeText(name))) continue;

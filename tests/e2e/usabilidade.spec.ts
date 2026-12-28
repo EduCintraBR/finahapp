@@ -18,7 +18,7 @@ import { moreAction, pickCategory, waitHydrated } from './forms';
 import { visibleText } from './home';
 
 test.beforeEach(async ({ page }) => {
-  await login(page, e2eEnv.users.eduardo);
+  await login(page, e2eEnv.users.rodrigo);
 });
 
 const theme = (page: Page) => page.locator('html').getAttribute('data-theme');

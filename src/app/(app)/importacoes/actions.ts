@@ -18,7 +18,7 @@ import {
   importCardStatement,
   refreshSuggestions,
 } from '@/server/imports';
-import { money } from '@/server/schemas';
+import { createLineInput } from '@/server/schemas';
 import { firstIssue } from '@/server/zod-issues';
 import {
   type AccountBatchResult,
@@ -71,15 +71,6 @@ export async function ignoreLineAction(_p: Prev, fd: FormData): Promise<ActionRe
 }
 
 const blank = (v: unknown) => (typeof v === 'string' && v.trim() === '' ? undefined : v);
-const createLineInput = z.object({
-  description: z.string().trim().min(1, { error: 'Informe uma descrição.' }).max(180),
-  categoryId: z.uuid({ error: 'Escolha uma categoria.' }),
-  beneficiaryUserId: z.preprocess(blank, z.uuid().optional()).transform((v) => v ?? null),
-  total: z
-    .preprocess(blank, money({ positive: true, label: 'o total da compra' }).optional())
-    .transform((v) => v ?? null),
-  paymentTarget: z.preprocess(blank, z.enum(['THIS', 'PREVIOUS']).optional()).transform((v) => v ?? null),
-});
 
 export async function createLineAction(_p: Prev, fd: FormData): Promise<ActionResult<null>> {
   const parsed = createLineInput.safeParse(Object.fromEntries(fd));

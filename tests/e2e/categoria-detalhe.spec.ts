@@ -9,7 +9,7 @@ import { moreAction, pickCategory, waitHydrated } from './forms';
 import { visibleText } from './home';
 
 test.beforeEach(async ({ page }) => {
-  await login(page, e2eEnv.users.eduardo);
+  await login(page, e2eEnv.users.rodrigo);
 });
 
 test('abrir a categoria pela pizza e por Relatórios, e trocar a categoria de um lançamento', async ({

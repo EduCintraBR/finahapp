@@ -162,7 +162,7 @@ export const categories = pgTable('categories', {
 export const creditCards = pgTable('credit_cards', {
   id: pk(),
   kind: creditKind('kind').notNull().default('CARD'),
-  name: varchar('name', { length: 80 }).notNull(),   // "Nubank Eduardo"
+  name: varchar('name', { length: 80 }).notNull(),   // "Nubank principal"
   issuer: varchar('issuer', { length: 60 }),          // "Nubank"
   last4: varchar('last4', { length: 4 }),            // só identificação visual
   isAdditional: boolean('is_additional').notNull().default(false),

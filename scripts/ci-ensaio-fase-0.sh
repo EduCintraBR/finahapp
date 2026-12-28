@@ -16,7 +16,7 @@ PROD_SHA=131b2236bfa2d2d59738e4627f2a36878f9729a6  # main antes da fase 0
 ANTES_SHA=bcce7557503f124aadd7091043adf5231f058c55 # release/fase-0 antes da EDU-151
 # Partida da fase 0: a main que está no ar. Mudou a main (ex.: quando ela receber a migração 0013)? Troque só esta
 # linha e rode de novo antes do ensaio no servidor.
-FASE0_SHA=0a20b17b0c86d05f687578c1534bc0c3b6326ee8 # main com a fase 0
+FASE0_SHA=250f6ce5295cfa3bf6d95574987a93b0c45619fe # main com o #306
 NEW_DIR="$PWD"
 # Só avisa: a main pode andar por um motivo que não tem a ver com o PR em teste.
 [ "$(git rev-parse -q --verify origin/main || true)" = "$FASE0_SHA" ] ||
