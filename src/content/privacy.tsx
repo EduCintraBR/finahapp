@@ -7,7 +7,7 @@ import type { ISODate } from '@/domain/dates';
 
 export const PRIVACY_CONTACT = 'contato@finahapp.com';
 
-export const PRIVACY_UPDATED_AT: ISODate = '2026-12-22';
+export const PRIVACY_UPDATED_AT: ISODate = '2026-12-23';
 
 export const PRIVACY_INTRO =
   'O Finah é um app de controle financeiro de uso privado, feito para um casal. Não tem cadastro aberto: só entra quem recebeu uma conta. Esta página explica, sem enrolação, quais dados o Finah guarda, onde ficam e quem pode ver. Quando falamos do "responsável", é a pessoa que cuida do Finah e do servidor onde ele roda.';
@@ -203,7 +203,8 @@ export const PRIVACY_SECTIONS: { id: string; title: string; body: ReactNode }[] 
         </li>
         <li>
           <strong>Cópias no servidor:</strong> fica um número limitado das cópias mais recentes. As mais
-          antigas são apagadas sozinhas.
+          antigas são apagadas sozinhas. As cópias feitas antes da separação por Família ficam fora dessa
+          limpeza até o responsável apagá-las.
         </li>
         <li>
           <strong>Cópias no Google Drive:</strong> na pasta de cada banco de dados, as cópias com mais de 60
