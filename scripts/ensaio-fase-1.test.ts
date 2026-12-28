@@ -1026,8 +1026,13 @@ describe('fluxo completo', () => {
   });
 
   it('com empate de created_at, prova a recusa sem --titular e copia e confere com o e-mail de teste', () => {
-    // como na CI: usuários do seed com a mesma data e máquina sem nginx; a conferência da CI aceita esta saída
-    const r = run({ cfg: { empate: true }, args: ['--nginx-conf', join(T, 'nao-existe.conf')] });
+    // como na CI: usuários do seed com a mesma data, máquina sem nginx e fase 0 já com a 0013, sem public.bot_messages;
+    // a conferência da CI aceita esta saída
+    diario(dirs().prod, true);
+    const r = run({
+      cfg: { empate: true, someAntes: ['public.bot_messages'] },
+      args: ['--nginx-conf', join(T, 'nao-existe.conf')],
+    });
     const ci = conferir(r);
     expect(ci.stdout).toContain('confere-ensaio: pass');
     expect(ci.status).toBe(0);
