@@ -14,7 +14,7 @@ import { Slot } from 'radix-ui';
 const TARGET_44 = "relative after:absolute after:content-['']";
 
 const buttonVariants = cva(
-  "inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-md text-sm font-medium whitespace-nowrap transition-[background-color,color,border-color] duration-120 ease-concreto disabled:pointer-events-none disabled:opacity-50 aria-busy:cursor-progress aria-busy:opacity-80 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+  "inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-md text-sm font-medium whitespace-nowrap transition-[background-color,color,border-color] duration-120 ease-concreto disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-65 aria-busy:cursor-progress aria-busy:opacity-80 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
   {
     variants: {
       variant: {
@@ -22,9 +22,9 @@ const buttonVariants = cva(
         default: 'bg-primary text-primary-foreground hover:bg-primary/88 active:bg-primary/76',
         destructive:
           'bg-destructive text-destructive-foreground hover:bg-destructive/88 active:bg-destructive/76',
-        // secundário: fio forte + tinta
+        // secundário: borda de campo + tinta
         outline:
-          'border border-rule-strong bg-transparent text-foreground hover:bg-accent active:bg-accent/60 aria-invalid:border-destructive aria-invalid:text-destructive data-success:text-income',
+          'border border-input bg-transparent text-foreground hover:bg-accent active:bg-accent/60 aria-invalid:border-destructive aria-invalid:text-destructive data-success:text-income',
         secondary: 'bg-secondary text-secondary-foreground hover:bg-secondary/80 active:bg-secondary/60',
         // quieto: só texto em tinta 2
         ghost:

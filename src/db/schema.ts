@@ -100,6 +100,8 @@ export const users = pgTable('users', {
   pendingRecoveryCodeHashes: text('pending_recovery_code_hashes').array().notNull().default(sql`'{}'::text[]`),
   // sobe ao trocar a senha / "sair de todos os aparelhos": sessões com versão antiga deixam de valer
   sessionVersion: integer('session_version').notNull().default(1),
+  // EDU-162: quando a pessoa viu o tour guiado; nulo = ainda não viu. Só a própria pessoa grava (server/tour.ts)
+  tourVistoEm: timestamp('tour_visto_em', { withTimezone: true }),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 });

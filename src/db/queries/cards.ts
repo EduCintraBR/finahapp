@@ -270,6 +270,7 @@ export async function getInvoiceDetail(db: AnyDB, invoiceId: string, today: ISOD
       amountCents: transactions.amountCents,
       date: transactions.postedDate,
       paymentMethod: transactions.paymentMethod,
+      createdById: transactions.createdByUserId,
       createdByName: users.name,
     })
     .from(transactions)

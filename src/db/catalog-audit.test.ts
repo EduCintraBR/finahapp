@@ -4,6 +4,7 @@ import {
   hasFixedSearchPath,
   normalizeFunctionSignature,
   tableGrantKey,
+  triggerDescriptor,
 } from './catalog-audit';
 
 describe('catalog-audit helpers', () => {
@@ -24,6 +25,16 @@ describe('catalog-audit helpers', () => {
     expect(hasFixedSearchPath(['work_mem=4MB'])).toBe(false);
     expect(hasFixedSearchPath(['search_path=pg_catalog, pg_temp'])).toBe(true);
     expect(hasFixedSearchPath(['search_path='])).toBe(true);
+  });
+
+  it('descritor do gatilho leva a configuração da função ordenada (EDU-140)', () => {
+    const base = { fn: 'public.g()', tgtype: 7, bodySha256: 'ab' };
+    expect(triggerDescriptor({ ...base, config: [] })).toBe(
+      'public.g() type=7 enabled=O when=no cols=0 body=ab config=[]',
+    );
+    expect(triggerDescriptor({ ...base, config: ['work_mem=4MB', 'search_path=pg_catalog, pg_temp'] })).toBe(
+      'public.g() type=7 enabled=O when=no cols=0 body=ab config=["search_path=pg_catalog, pg_temp","work_mem=4MB"]',
+    );
   });
 
   it('monta chaves estáveis de privilégio de tabela e coluna', () => {

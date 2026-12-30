@@ -4,7 +4,7 @@
  */
 import type { PGlite } from '@electric-sql/pglite';
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { AnyDB } from '@/db/client';
+import type { AnyCentralDB } from '@/db/central-client';
 import { seed, seedConfigFromEnv } from '@/db/seed';
 import {
   changePassword,
@@ -18,7 +18,7 @@ import { LoginRateLimiter } from '@/server/auth/rate-limit';
 import { deriveKeys } from '@/server/auth/secret-box';
 import { validSession } from '@/server/auth/session-check';
 import { totpCode, totpStep } from '@/server/auth/totp';
-import { freshDb } from './helpers';
+import { copyUsersToCentral, freshCentralDb, freshDb } from './helpers';
 
 const keys = deriveKeys('auth-secret-de-teste');
 const T0 = 1_800_000_000_000;
@@ -27,7 +27,7 @@ const deps = (nowMs: number) => ({ ...keys, nowMs });
 const code = (secret: string, nowMs: number) => totpCode(secret, totpStep(nowMs));
 
 let pg: PGlite;
-let db: AnyDB;
+let db: AnyCentralDB;
 let userId: string;
 let secret: string;
 let recovery: string[];
@@ -39,9 +39,10 @@ const login = (password: string, c: string, nowMs: number) =>
   authenticate(db, new LoginRateLimiter(), { email: EMAIL, password, code: c, ip: 'x' }, deps(nowMs));
 
 beforeEach(async () => {
-  ({ pg, db } = await freshDb());
+  const family = await freshDb();
+  ({ pg, db } = await freshCentralDb());
   await seed(
-    db,
+    family.db,
     seedConfigFromEnv({
       SEED_USER1_NAME: 'Rodrigo',
       SEED_USER1_EMAIL: EMAIL,
@@ -53,7 +54,8 @@ beforeEach(async () => {
       SEED_OPENING_BALANCE_DATE: '2026-10-01',
     }),
   );
-  userId = (await pg.query<{ id: string }>(`select id from users where email = $1`, [EMAIL])).rows[0]!.id;
+  await copyUsersToCentral(family.db, db);
+  userId = (await pg.query<{ id: string }>(`select id from accounts where email = $1`, [EMAIL])).rows[0]!.id;
   const begin = await beginLogin(
     db,
     new LoginRateLimiter(),
@@ -87,7 +89,7 @@ describe('trocar senha e sair de todos os aparelhos', () => {
     await logoutEverywhere(db, userId);
     expect(await validSession(db, userId, 1)).toBeNull();
     expect(await validSession(db, userId, 2)).not.toBeNull();
-    const audits = await pg.query(`select after->>'security' s from audit_log where entity = 'users'`);
+    const audits = await pg.query(`select after->>'security' s from account_audit where action = 'UPDATE'`);
     expect(audits.rows).toEqual(expect.arrayContaining([{ s: 'logout_everywhere' }]));
   });
 });

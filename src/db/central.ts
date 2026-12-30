@@ -14,6 +14,7 @@ import {
   CENTRAL_ALLOWED_SCHEMAS,
   CENTRAL_ALLOWED_TRIGGERS,
   CENTRAL_DEFAULT_ACL_GRANTS,
+  CENTRAL_OPTIONAL_TRIGGERS,
   columnGrantKey,
   DEFAULT_ALLOWED_EXTENSIONS,
   type ExpectedTrigger,
@@ -35,6 +36,72 @@ export function assertDatabaseName(name: string): string {
     throw new Error('Nome de banco inválido.');
   }
   return name;
+}
+
+/** Banco aceito para uma Família: formato do central, sem banco do sistema nem o próprio central (C3). */
+export function isHouseholdDatabaseName(name: unknown): name is string {
+  if (typeof name !== 'string' || name === CENTRAL_DB) return false;
+  try {
+    assertDatabaseName(name);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Parâmetros de query aceitos numa URL de conexão Postgres (transporte apenas). */
+const ALLOWED_DB_QUERY_PARAMS = new Set(['sslmode', 'connect_timeout']);
+/** Parâmetros de query que podem sobrescrever banco, credencial, destino ou sessão no driver (postgres.js). */
+const FORBIDDEN_DB_QUERY_PARAMS = new Set([
+  'database',
+  'dbname',
+  'db',
+  'user',
+  'username',
+  'password',
+  'pass',
+  'host',
+  'hostname',
+  'port',
+  'options',
+  'role',
+  'search_path',
+]);
+
+/**
+ * Monta e valida uma URL de conexão Postgres:
+ * - aceita só `postgres:` / `postgresql:`;
+ * - recusa query params que podem sobrescrever path, credencial, host ou opções de sessão (`?dbname`, `?user`,
+ *   `?password`, `?options`, etc. — postgres 4.3.0 #1389);
+ * - remove qualquer outro parâmetro fora da lista segura (`sslmode`, `connect_timeout`) e o `#hash`;
+ * - quando `dbName` é informado, troca só o caminho (`url.pathname = '/' + dbName`).
+ */
+export function sanitizeDatabaseUrl(rawUrl: string, dbName?: string): string {
+  let u: URL;
+  try {
+    u = new URL(rawUrl);
+  } catch {
+    throw new Error('URL de banco inválida.');
+  }
+  if (u.protocol !== 'postgres:' && u.protocol !== 'postgresql:') {
+    throw new Error('Protocolo de URL de banco inválido.');
+  }
+  const kept = new URLSearchParams();
+  for (const [k, v] of u.searchParams.entries()) {
+    const lower = k.toLowerCase();
+    if (FORBIDDEN_DB_QUERY_PARAMS.has(lower)) {
+      throw new Error('Parâmetro de conexão não permitido na URL do banco.');
+    }
+    if (ALLOWED_DB_QUERY_PARAMS.has(lower)) {
+      kept.set(lower, v);
+    }
+  }
+  u.search = kept.toString();
+  u.hash = '';
+  if (dbName !== undefined) {
+    u.pathname = `/${assertDatabaseName(dbName)}`;
+  }
+  return u.toString();
 }
 
 /**
@@ -100,7 +167,15 @@ const ACCOUNT_LOGIN_UPDATE = [
 ] as const;
 
 /** Colunas de `accounts` sem segredo (o painel nunca vê hash de senha, 2FA nem códigos). */
-const ACCOUNT_PUBLIC_COLUMNS = ['id', 'email', 'name', 'status', 'created_at', 'last_seen_at'] as const;
+const ACCOUNT_PUBLIC_COLUMNS = [
+  'id',
+  'email',
+  'name',
+  'status',
+  'totp_enabled_at', // só a data
+  'created_at',
+  'last_seen_at',
+] as const;
 
 /** `invites` sem o hash do token. */
 const INVITE_PUBLIC_COLUMNS = [
@@ -111,7 +186,9 @@ const INVITE_PUBLIC_COLUMNS = [
   'created_by_admin_id',
   'expires_at',
   'used_at',
+  'used_by_account_id',
   'revoked_at',
+  'signup_deleted_at',
   'created_at',
 ] as const;
 
@@ -132,22 +209,42 @@ const admin = ROLES.admin;
 /**
  * Lista fechada de privilégios no central (condição C1). Tudo o que não está aqui fica sem acesso:
  * - `finah_app` não toca em `admin_users` nem `admin_audit`, e só lê `households` (não troca o `db_name`);
+ * - `finah_app` não apaga conta nem vínculo: sair da Família é `left_at`, e o vínculo só some junto com a conta, pela FK;
  * - `finah_admin` só faz INSERT em `admin_audit` (sem SELECT, UPDATE nem DELETE) e não lê segredos de `accounts`.
  */
 export const CENTRAL_GRANTS: readonly CentralGrant[] = [
   { table: 'accounts', role: app, privilege: 'SELECT' },
   { table: 'accounts', role: app, privilege: 'INSERT' },
   { table: 'accounts', role: app, privilege: 'UPDATE', columns: ACCOUNT_LOGIN_UPDATE },
-  { table: 'accounts', role: app, privilege: 'DELETE' },
+  // Só de acréscimo (sem id/created_at e sem UPDATE/DELETE); finah_admin e PUBLIC sem acesso nesta fase (EDU-82).
+  { table: 'account_audit', role: app, privilege: 'SELECT' },
+  {
+    table: 'account_audit',
+    role: app,
+    privilege: 'INSERT',
+    columns: ['account_id', 'action', 'after'],
+  },
   { table: 'households', role: app, privilege: 'SELECT' },
   { table: 'central_meta', role: app, privilege: 'SELECT' },
   { table: 'memberships', role: app, privilege: 'SELECT' },
   { table: 'memberships', role: app, privilege: 'INSERT' },
   { table: 'memberships', role: app, privilege: 'UPDATE', columns: ['left_at'] },
-  { table: 'memberships', role: app, privilege: 'DELETE' },
   { table: 'invites', role: app, privilege: 'SELECT' },
   { table: 'invites', role: app, privilege: 'INSERT' },
-  { table: 'invites', role: app, privilege: 'UPDATE', columns: ['used_at', 'revoked_at'] },
+  {
+    table: 'invites',
+    role: app,
+    privilege: 'UPDATE',
+    columns: ['used_at', 'used_by_account_id', 'revoked_at'],
+  },
+  // Só de acréscimo, sem escolher a hora. O gatilho `provision_retries_guard` confere quem pede.
+  { table: 'provision_retries', role: app, privilege: 'SELECT' },
+  {
+    table: 'provision_retries',
+    role: app,
+    privilege: 'INSERT',
+    columns: ['household_id', 'requested_by_account_id'],
+  },
   { table: 'deletion_requests', role: app, privilege: 'SELECT' },
   // Pedido nasce `pending` (default): o app não grava status, datas de conclusão nem prova. O trigger
   // `deletion_requests_guard` só deixa o app ir de pending a cancelled; aprovar e concluir é do painel e do job.
@@ -166,6 +263,13 @@ export const CENTRAL_GRANTS: readonly CentralGrant[] = [
   { table: 'invites', role: admin, privilege: 'SELECT', columns: INVITE_PUBLIC_COLUMNS },
   { table: 'invites', role: admin, privilege: 'INSERT' },
   { table: 'invites', role: admin, privilege: 'UPDATE', columns: ['revoked_at'] },
+  { table: 'provision_retries', role: admin, privilege: 'SELECT' },
+  {
+    table: 'provision_retries',
+    role: admin,
+    privilege: 'INSERT',
+    columns: ['household_id', 'requested_by_admin_id'],
+  },
   { table: 'deletion_requests', role: admin, privilege: 'SELECT' },
   { table: 'deletion_requests', role: admin, privilege: 'UPDATE', columns: ['status'] },
   { table: 'admin_users', role: admin, privilege: 'SELECT' },
@@ -237,7 +341,7 @@ export function buildCentralCatalogSpec(
     schemaOwners: {
       public: ROLES.provisioner,
       drizzle: ROLES.provisioner,
-      // Fila do worker (EDU-85): aceita quando existe, nunca exigida nem criada aqui. Só o dono tem acesso.
+      // Fila do worker (EDU-85): aceita quando existe, nunca exigida na conferência. Só o dono tem acesso.
       pgboss: ROLES.app,
     },
     largeObjectOwner: ROLES.provisioner,
@@ -263,6 +367,7 @@ export function buildCentralCatalogSpec(
     securityDefinerFunctions: options.securityDefinerFunctions ?? CENTRAL_SECURITY_DEFINER_FUNCTIONS,
     allowedExtensions: options.allowedExtensions ?? DEFAULT_ALLOWED_EXTENSIONS,
     allowedTriggers: options.allowedTriggers ?? CENTRAL_ALLOWED_TRIGGERS,
+    optionalTriggers: CENTRAL_OPTIONAL_TRIGGERS,
     allowedDefaultAclGrants: CENTRAL_DEFAULT_ACL_GRANTS,
   };
 }
@@ -325,6 +430,25 @@ export async function applyCentralGrants(
     await tx.unsafe(
       `ALTER DEFAULT PRIVILEGES FOR ROLE ${provIdent} REVOKE ALL ON FUNCTIONS FROM ${everyone}`,
     );
+
+    // Fila do worker (pg-boss, EDU-85): schema `pgboss` com `finah_app` como dono, criado aqui porque o app não tem
+    // CREATE no banco (o PgBoss sobe com `createSchema: false`). Painel, provisioner e PUBLIC ficam de fora,
+    // inclusive do que o pg-boss criar depois.
+    const others = `PUBLIC, ${adminIdent}, ${provIdent}`;
+    await tx.unsafe(`CREATE SCHEMA IF NOT EXISTS "pgboss" AUTHORIZATION ${appIdent}`);
+    await tx.unsafe(`ALTER SCHEMA "pgboss" OWNER TO ${appIdent}`);
+    await transferSchemaObjectsOwner(tx, 'pgboss', ROLES.app);
+    await tx.unsafe(`REVOKE ALL ON SCHEMA "pgboss" FROM ${others}`);
+    await tx.unsafe(`REVOKE ALL ON ALL TABLES IN SCHEMA "pgboss" FROM ${others}`);
+    await tx.unsafe(`REVOKE ALL ON ALL SEQUENCES IN SCHEMA "pgboss" FROM ${others}`);
+    await tx.unsafe(`REVOKE ALL ON ALL ROUTINES IN SCHEMA "pgboss" FROM ${others}`);
+    for (const kind of ['TABLES', 'SEQUENCES', 'ROUTINES', 'TYPES']) {
+      await tx.unsafe(
+        `ALTER DEFAULT PRIVILEGES FOR ROLE ${appIdent} IN SCHEMA "pgboss" REVOKE ALL ON ${kind} FROM ${others}`,
+      );
+    }
+    // O EXECUTE de PUBLIC em função nova é padrão global: só sai sem `IN SCHEMA`.
+    await tx.unsafe(`ALTER DEFAULT PRIVILEGES FOR ROLE ${appIdent} REVOKE ALL ON FUNCTIONS FROM ${others}`);
 
     // A 1ª passada roda antes das migrações: tabela ou coluna que a release nova cria ainda não existe. Ela concede
     // só o que já existe (nunca mais que a lista); a 2ª, depois das migrações, exige tudo.

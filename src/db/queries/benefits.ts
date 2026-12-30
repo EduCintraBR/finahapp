@@ -124,6 +124,7 @@ export type BenefitMovement = {
   amountCents: Cents;
   date: ISODate;
   categoryName: string | null;
+  createdById: string;
   createdByName: string;
   /** crédito automático / saldo inicial / gasto */
   type: 'CREDIT' | 'OPENING' | 'SPEND';
@@ -147,6 +148,7 @@ export async function listBenefitMovements(
       source: transactions.source,
       creditMonth: transactions.benefitCreditMonth,
       categoryName: categoryLabelSql,
+      createdById: transactions.createdByUserId,
       createdByName: users.name,
     })
     .from(transactions)
@@ -173,6 +175,7 @@ export async function listBenefitMovements(
     amountCents: r.amountCents,
     date: r.date!,
     categoryName: r.categoryName,
+    createdById: r.createdById,
     createdByName: r.createdByName,
     type: r.kind === 'EXPENSE' ? 'SPEND' : r.creditMonth ? 'CREDIT' : 'OPENING',
   }));

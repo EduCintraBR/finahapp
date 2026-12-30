@@ -17,10 +17,11 @@ import { Button } from '@/components/ui/button';
 import { SheetAction } from '@/components/ui/sheet-action';
 import { EmptyState } from '@/components/ui/states';
 import { Tag } from '@/components/ui/tag';
-import { getDb } from '@/db/client';
+import { getPeople, getServiceCtx } from '@/server/session';
 import { getPrimaryAccount } from '@/db/queries/accounts';
 import { getInvoiceDetail, listCardSummaries } from '@/db/queries/cards';
 import { compareDates, formatDateBR, formatMonthLabel, parseISODate, today } from '@/domain/dates';
+import { personName } from '@/domain/people';
 import { PAYMENT_METHOD_LABEL } from '@/lib/labels';
 import { cn } from '@/lib/utils';
 import { removePaymentAction } from '../../actions';
@@ -38,10 +39,13 @@ export default async function InvoicePage({ params }: PageProps<'/cartoes/fatura
   const { invoiceId } = await params;
   if (!/^[0-9a-f-]{36}$/i.test(invoiceId)) notFound();
   const hoje = today();
-  const [d, session, account] = await Promise.all([
-    getInvoiceDetail(getDb(), invoiceId, hoje),
+  const ctx = await getServiceCtx();
+  const { db } = ctx;
+  const [d, session, account, people] = await Promise.all([
+    getInvoiceDetail(db, invoiceId, hoje),
     auth(),
-    getPrimaryAccount(getDb()),
+    getPrimaryAccount(db),
+    getPeople(ctx),
   ]);
   if (!d) notFound();
   const { card, summary: inv, items, payments } = d;
@@ -74,7 +78,7 @@ export default async function InvoicePage({ params }: PageProps<'/cartoes/fatura
   const withYear = (date: string) => parseISODate(date).year !== parseISODate(hoje).year;
   const payAction = canAdvance || canPay;
   // EDU-41: o limite de hoje (a mesma conta de /cartoes), só onde há o que decidir; cartão arquivado vem vazio
-  const [limit] = payAction || current ? await listCardSummaries(getDb(), hoje, { cardId: card.id }) : [];
+  const [limit] = payAction || current ? await listCardSummaries(db, hoje, { cardId: card.id }) : [];
   const showLimit = limit && limit.limitTotalCents !== null && limit.availableCents !== null;
 
   return (
@@ -195,7 +199,8 @@ export default async function InvoicePage({ params }: PageProps<'/cartoes/fatura
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-meta text-muted-foreground">
                           <Tag tone="paid">{p.isAdvance ? 'Adiantado' : 'Pago'}</Tag>
                           <span>
-                            {PAYMENT_METHOD_LABEL[p.paymentMethod]}, por {p.createdByName}
+                            {PAYMENT_METHOD_LABEL[p.paymentMethod]}, por{' '}
+                            {personName(people, p.createdById, p.createdByName)}
                           </span>
                         </div>
                       </div>
@@ -239,7 +244,7 @@ export default async function InvoicePage({ params }: PageProps<'/cartoes/fatura
                   : 'Mudar o fechamento realoca as compras afetadas.'
               }
               variant="ghost"
-              className="-ml-2 w-auto text-muted-foreground underline decoration-rule-strong underline-offset-4"
+              className="-ml-2 w-auto text-muted-foreground underline underline-offset-4"
             >
               <InvoiceDatesForm
                 invoiceId={invoiceId}
@@ -296,7 +301,7 @@ export default async function InvoicePage({ params }: PageProps<'/cartoes/fatura
                           viewerId &&
                             i.createdById &&
                             i.createdById !== viewerId &&
-                            `lançado por ${i.createdByName}`,
+                            `lançado por ${personName(people, i.createdById, i.createdByName)}`,
                         ].filter(Boolean);
                         const row = (
                           <>

@@ -13,6 +13,7 @@ import type { EntryRow } from '@/db/queries/entries';
 import type { LoanView } from '@/db/queries/loans';
 import { INVOICE_STATE_LABEL } from '@/domain/card/invoices';
 import { formatDateBR, formatMonthShort, type ISODate } from '@/domain/dates';
+import { type People, personName } from '@/domain/people';
 import { cn } from '@/lib/utils';
 
 /**
@@ -41,7 +42,7 @@ export function HomeSection({
         {action && (
           <Link
             href={action.href}
-            className="-mr-2 inline-flex min-h-11 shrink-0 items-center rounded-md px-2 text-sm font-semibold underline decoration-rule-strong underline-offset-4 transition-[background-color] duration-120 ease-concreto hover:bg-accent"
+            className="-mr-2 inline-flex min-h-11 shrink-0 items-center rounded-md px-2 text-sm font-semibold underline underline-offset-4 transition-[background-color] duration-120 ease-concreto hover:bg-accent"
           >
             {action.label}
           </Link>
@@ -210,18 +211,23 @@ export function LoanRow({ l, href }: { l: LoanView; href: string }) {
 /** Últimos lançamentos (já pagos): a descrição, o dia e a categoria; o valor com sinal à direita. */
 export function RecentRow({
   e,
+  people,
   href,
   today,
   viewerId,
 }: {
   e: EntryRow;
+  people: People;
   href: string;
   today: ISODate;
   viewerId?: string;
 }) {
   const by =
     viewerId && e.createdById !== viewerId && e.createdByName
-      ? { initial: e.createdByName.slice(0, 1).toUpperCase(), name: e.createdByName }
+      ? {
+          initial: e.createdByName.slice(0, 1).toUpperCase(),
+          name: personName(people, e.createdById, e.createdByName),
+        }
       : undefined;
   return (
     <ListRow
@@ -229,7 +235,7 @@ export function RecentRow({
       icon={<CategoryIcon name={e.categoryIcon} />}
       by={by}
       title={e.description}
-      detail={[formatDateBR(e.date).slice(0, 5), e.categoryName, ...entryMarks(e, today)]}
+      detail={[formatDateBR(e.date).slice(0, 5), e.categoryName, ...entryMarks(e, today, people)]}
       value={<Amount cents={e.amountCents} direction={directionOf(e.kind)} />}
     />
   );

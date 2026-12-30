@@ -5,7 +5,7 @@ import { FormCard } from '@/components/forms/form-card';
 import { PageHeader } from '@/components/layout/page-header';
 import { ProductForm } from '@/components/stock/stock-forms';
 import { CardContent } from '@/components/ui/card';
-import { getDb } from '@/db/client';
+import { getServiceCtx } from '@/server/session';
 import { listStockCategories, listStockLocations, listStockPeople, productDetail } from '@/db/queries/stock';
 import { medicineCategoryIds } from '@/domain/stock/catalog';
 import { today } from '@/domain/dates';
@@ -15,7 +15,7 @@ export const metadata: Metadata = { title: 'Editar produto' };
 
 export default async function EditProductPage({ params }: PageProps<'/casa/produtos/[id]/editar'>) {
   const { id } = await params;
-  const db = getDb();
+  const { db } = await getServiceCtx();
   const [detail, categories, locations, people] = await Promise.all([
     productDetail(db, id, today()),
     listStockCategories(db),

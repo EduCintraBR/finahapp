@@ -16,7 +16,7 @@ import { PageHeader } from '@/components/layout/page-header';
 import { Button } from '@/components/ui/button';
 import { CardContent } from '@/components/ui/card';
 import { Tag } from '@/components/ui/tag';
-import { getDb } from '@/db/client';
+import { getServiceCtx } from '@/server/session';
 import { listManagedCategories, type ManagedCategory } from '@/db/queries/lookups';
 import { isProtectedCategory } from '@/domain/categories';
 
@@ -37,7 +37,8 @@ export default async function EditCategoryPage({ params, searchParams }: PagePro
   const { id } = await params;
   const { voltar } = await searchParams;
   if (!UUID.test(id)) notFound();
-  const all = await listManagedCategories(getDb());
+  const { db } = await getServiceCtx();
+  const all = await listManagedCategories(db);
   const c = all.find((x) => x.id === id);
   if (!c) notFound();
 

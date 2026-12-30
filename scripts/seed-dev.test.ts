@@ -12,6 +12,7 @@ let dir: string;
 const DEV_ENV = [
   'POSTGRES_DB=finah_dev',
   'FINAH_APP_DB_PASSWORD=senha-app-ficticia',
+  'FINAH_PROVISIONER_DB_PASSWORD=senha-prov-ficticia',
   'SEED_USER1_NAME=Rodrigo',
   'SEED_USER1_EMAIL=rodrigo@example.com',
   'SEED_USER1_PASSWORD=senha-ficticia-1',
@@ -32,7 +33,7 @@ beforeEach(() => {
       '#!/usr/bin/env bash',
       'echo "$*" >> "$T/calls"',
       'if [ "$1 $2" = "compose -p" ] && [ "$4 $5" = "ps -q" ]; then [ "${NO_APP:-0}" = 1 ] || echo abc123; fi',
-      'if [ "$1" = run ]; then env > "$T/run-env"; fi',
+      'if [ "$1" = run ]; then n=$(ls "$T"/run-env-* 2>/dev/null | wc -l); env > "$T/run-env-$n"; fi',
       'exit 0',
       '',
     ].join('\n'),
@@ -103,33 +104,72 @@ describe('scripts/seed-dev.sh', () => {
     expect(calls()).not.toContain('build');
   });
 
-  it('roda o seed do estágio build com NODE_ENV=development, como finah_app, sem senha na linha de comando', () => {
+  it('roda o seed em dois passos mínimos (provisioner para household, finah_app para seed), sem senha na linha de comando', () => {
     const r = run(['finah-dev'], DEV_ENV);
     expect(r.status, r.stderr).toBe(0);
     const c = calls();
     expect(c).toContain('build --target build');
-    expect(c).toMatch(/run --rm --network container:abc123 .*-e NODE_ENV=development .*node dist\/seed\.mjs/);
+    expect(c).toMatch(
+      /run --rm --network container:abc123 -e NODE_ENV=development -e DATABASE_URL -e CENTRAL_DATABASE_URL finah-seed-dev:local node dist\/seed\.mjs household/,
+    );
+    expect(c).toMatch(
+      /run --rm --network container:abc123 -e NODE_ENV=development -e DATABASE_URL -e CENTRAL_DATABASE_URL -e SEED_SKIP_HOUSEHOLD=1 .*node dist\/seed\.mjs\b/,
+    );
     expect(c).not.toContain('senha-');
-    const env = readFileSync(join(dir, 'run-env'), 'utf8');
-    expect(env).toContain('DATABASE_URL=postgres://finah_app:senha-app-ficticia@db:5432/finah_dev');
-    expect(env).toContain('SEED_USER2_PASSWORD=senha-ficticia-2');
+
+    const provEnv = readFileSync(join(dir, 'run-env-0'), 'utf8');
+    expect(provEnv).toContain(
+      'DATABASE_URL=postgres://finah_provisioner:senha-prov-ficticia@db:5432/finah_dev',
+    );
+    expect(provEnv).toContain(
+      'CENTRAL_DATABASE_URL=postgres://finah_provisioner:senha-prov-ficticia@db:5432/finah_central',
+    );
+    expect(provEnv).not.toContain('senha-app-ficticia');
+
+    const appEnv = readFileSync(join(dir, 'run-env-1'), 'utf8');
+    expect(appEnv).toContain('DATABASE_URL=postgres://finah_app:senha-app-ficticia@db:5432/finah_dev');
+    expect(appEnv).toContain(
+      'CENTRAL_DATABASE_URL=postgres://finah_app:senha-app-ficticia@db:5432/finah_central',
+    );
+    expect(appEnv).toContain('SEED_USER2_PASSWORD=senha-ficticia-2');
+    expect(appEnv).not.toContain('senha-prov-ficticia');
   });
 
-  it('codifica a senha do finah_app na URL do seed (caracteres especiais não quebram a URL)', () => {
-    const senha = 'p@ss:w/rd%#?& é';
+  it('recusa quando falta FINAH_PROVISIONER_DB_PASSWORD no .env', () => {
+    const noProv = DEV_ENV.split('\n')
+      .filter((l) => !l.startsWith('FINAH_PROVISIONER_DB_PASSWORD='))
+      .join('\n');
+    const r = run(['finah-dev'], noProv);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('FINAH_PROVISIONER_DB_PASSWORD');
+    expect(calls()).toBe('');
+  });
+
+  it('codifica as senhas nas quatro URLs do seed (caracteres especiais não quebram a URL)', () => {
+    const app = 'p@ss:w/rd%#?& é';
+    const prov = 'pr@v:s/nha%#?& ã';
     const r = run(
       ['finah-dev'],
-      DEV_ENV.replace('FINAH_APP_DB_PASSWORD=senha-app-ficticia', `FINAH_APP_DB_PASSWORD=${senha}`),
+      DEV_ENV.replace('=senha-app-ficticia', `=${app}`).replace('=senha-prov-ficticia', `=${prov}`),
     );
     expect(r.status, r.stderr).toBe(0);
-    const line = readFileSync(join(dir, 'run-env'), 'utf8')
-      .split('\n')
-      .find((l) => l.startsWith('DATABASE_URL='));
-    const url = new URL(line!.slice('DATABASE_URL='.length));
-    expect(url.username).toBe('finah_app');
-    expect(url.host).toBe('db:5432');
-    expect(url.pathname).toBe('/finah_dev');
-    expect(decodeURIComponent(url.password)).toBe(senha);
-    expect(url.password).toBe(encodeURIComponent(senha));
+    const passos = [
+      { arquivo: 'run-env-0', papel: 'finah_provisioner', senha: prov },
+      { arquivo: 'run-env-1', papel: 'finah_app', senha: app },
+    ];
+    for (const { arquivo, papel, senha } of passos) {
+      const linhas = readFileSync(join(dir, arquivo), 'utf8').split('\n');
+      for (const [nome, banco] of [
+        ['DATABASE_URL', '/finah_dev'],
+        ['CENTRAL_DATABASE_URL', '/finah_central'],
+      ]) {
+        const url = new URL(linhas.find((l) => l.startsWith(`${nome}=`))!.slice(`${nome}=`.length));
+        expect(url.username).toBe(papel);
+        expect(url.host).toBe('db:5432');
+        expect(url.pathname).toBe(banco);
+        expect(decodeURIComponent(url.password)).toBe(senha);
+        expect(url.password).toBe(encodeURIComponent(senha));
+      }
+    }
   });
 });

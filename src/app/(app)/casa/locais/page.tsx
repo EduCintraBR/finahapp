@@ -4,7 +4,7 @@ import { ActionButton } from '@/components/forms/action-button';
 import { PageHeader } from '@/components/layout/page-header';
 import { NewStockLocationForm, RenameForm } from '@/components/stock/catalog-forms';
 import { SheetAction } from '@/components/ui/sheet-action';
-import { getDb } from '@/db/client';
+import { getServiceCtx } from '@/server/session';
 import { listStockLocations } from '@/db/queries/stock';
 import { archiveStockLocationAction } from '../actions';
 
@@ -14,7 +14,8 @@ const H2 = 'text-[1.1875rem] font-semibold tracking-[-0.01em]';
 
 /** Locais da Casa (D81): onde as coisas ficam. Remover arquiva; os lotes que estão lá continuam com o nome. */
 export default async function StockLocationsPage() {
-  const locations = await listStockLocations(getDb());
+  const { db } = await getServiceCtx();
+  const locations = await listStockLocations(db);
   return (
     <div className="mx-auto max-w-2xl space-y-5">
       <PageHeader

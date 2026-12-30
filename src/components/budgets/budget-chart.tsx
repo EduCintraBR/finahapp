@@ -128,7 +128,7 @@ export function BudgetChart({ data, title }: { data: BudgetChartPoint[]; title: 
             </ResponsiveContainer>
           </div>
           <details className="text-sm">
-            <summary className="inline-flex min-h-11 cursor-pointer items-center text-meta font-semibold text-muted-foreground underline decoration-rule-strong underline-offset-4">
+            <summary className="inline-flex min-h-11 cursor-pointer items-center text-meta font-semibold text-muted-foreground underline underline-offset-4">
               Ver em tabela
             </summary>
             <table className="mt-2 w-full text-meta tabular-nums">

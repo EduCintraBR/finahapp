@@ -13,6 +13,7 @@ import {
   updateBenefitSpend,
 } from '@/server/benefits';
 import { runAction } from '@/server/context';
+import { internalReturnPath } from '@/server/internal-path';
 import {
   benefitCardInput,
   benefitCardUpdateInput,
@@ -27,10 +28,7 @@ type Prev = ActionResult<null> | null;
 const refresh = () => revalidatePath('/', 'layout');
 const text = (fd: FormData, key: string) => String(fd.get(key) ?? '');
 /** Só caminhos internos; vazio quando o formulário não informou para onde voltar. */
-const returnTo = (fd: FormData) => {
-  const v = text(fd, 'returnTo');
-  return v.startsWith('/') && !v.startsWith('//') ? v : '';
-};
+const returnTo = (fd: FormData) => internalReturnPath(text(fd, 'returnTo')) ?? '';
 
 /** Carteiras do formulário: campos `w0name`, `w0credit`, `w0opening`, `w1name`… (linhas sem nome são ignoradas). */
 function walletsFromForm(fd: FormData) {

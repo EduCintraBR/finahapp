@@ -4,7 +4,11 @@ import type { NextAuthConfig } from 'next-auth';
 export function isPublicPath(pathname: string): boolean {
   return (
     pathname === '/login' ||
+    pathname === '/verificacao' ||
+    pathname === '/preparando' ||
+    pathname === '/api/preparo' ||
     pathname === '/privacy' || // só o caminho exato: /privacy/x e variações exigem login
+    pathname === '/convite' || // cadastro por convite (EDU-104): também só o caminho exato
     pathname.startsWith('/api/auth/') ||
     pathname === '/api/health' ||
     pathname.startsWith('/api/health/')
@@ -36,7 +40,7 @@ export const authConfig = {
     jwt({ token, user }) {
       if (user?.id) {
         token.sub = user.id;
-        token.sv = user.sessionVersion; // conferido a cada página/ação contra users.session_version
+        token.sv = user.sessionVersion; // conferido a cada página/ação contra accounts.session_version
       }
       return token;
     },

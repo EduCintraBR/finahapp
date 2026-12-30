@@ -32,6 +32,7 @@ export function HomeSummary({
   overdueCount,
   overdueReceiveCount = 0,
   suffix = '',
+  balanceNote,
   reminders,
 }: {
   month: ISODate;
@@ -44,6 +45,8 @@ export function HomeSummary({
   /** receitas a receber já vencidas (a nota sob "A receber"; a régua conta à parte) */
   overdueReceiveCount?: number;
   suffix?: string;
+  /** aviso logo abaixo do valor (EDU-106: saldo inicial não informado) */
+  balanceNote?: React.ReactNode;
   /** Lembretes (EDU-61): logo abaixo do previsto e acima dos 4 números (DESIGN.md §6) */
   reminders?: React.ReactNode;
 }) {
@@ -55,71 +58,76 @@ export function HomeSummary({
   const delta = summary.endOfMonthCents - balanceCents;
   const previsto = `/resumo/previsto${suffix}`;
   return (
-    <section aria-label="Saldo" className="flex flex-col gap-4">
+    // data-tour: alvo da parada 1 do tour (EDU-163); em tela baixa ele destaca só o topo (saldo e previsto)
+    <section aria-label="Saldo" data-tour="saldo" className="flex flex-col gap-4">
       <div className="flex flex-col gap-1">
-        <div className="flex items-center justify-between gap-3">
-          <p className="min-w-0 text-sm text-muted-foreground">
-            {isCurrentMonth ? 'Saldo atual' : `Saldo no fim de ${formatMonthLabel(month)}`}, {accountName}
-          </p>
-          <Link
-            href="/conta/conferencia"
-            className="-my-2 -mr-2 inline-flex min-h-11 shrink-0 items-center rounded-md px-2 text-sm font-semibold transition-[background-color] duration-120 ease-concreto hover:bg-accent"
+        {/* só saldo e previsto, sem os lembretes: é o que cabe acima do cartão do tour em tela baixa */}
+        <div data-tour="saldo-topo" className="flex flex-col gap-1">
+          <div className="flex items-center justify-between gap-3">
+            <p className="min-w-0 text-sm text-muted-foreground">
+              {isCurrentMonth ? 'Saldo atual' : `Saldo no fim de ${formatMonthLabel(month)}`}, {accountName}
+            </p>
+            <Link
+              href="/conta/conferencia"
+              className="-my-2 -mr-2 inline-flex min-h-11 shrink-0 items-center rounded-md px-2 text-sm font-semibold transition-[background-color] duration-120 ease-concreto hover:bg-accent"
+            >
+              Conferir
+            </Link>
+          </div>
+          <p
+            data-testid="balance-main"
+            className={cn(
+              'text-figure-xl font-[650] tracking-[-0.025em] whitespace-nowrap [font-stretch:112%] tabular-nums lg:text-[3rem]',
+              negative && 'text-destructive',
+            )}
           >
-            Conferir
+            {hidden ? (
+              <Amount cents={main} />
+            ) : (
+              <>
+                {negative && '− '}
+                <span
+                  className={cn(
+                    'align-[0.55em] text-[0.45em] font-medium tracking-normal',
+                    !negative && 'text-muted-foreground',
+                  )}
+                >
+                  {symbol}
+                </span>
+                {'\u00a0'}
+                {digits}
+              </>
+            )}
+          </p>
+          {balanceNote}
+          {/* D94: abre o previsto dia a dia (como chegamos nesse número, menor saldo, cartão) */}
+          <Link
+            href={previsto}
+            data-testid="end-of-month"
+            className="group -mx-2 flex items-center gap-3 rounded-md px-2 py-1 transition-[background-color] duration-120 ease-concreto hover:bg-accent focus-visible:outline-offset-[-2px]"
+          >
+            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span className="text-sm text-muted-foreground">
+                {isCurrentMonth ? END_LABEL[summary.endOfMonthKind] : 'Saldo de hoje'}
+              </span>
+              <span className="flex flex-wrap items-baseline gap-x-2">
+                <Amount
+                  cents={isCurrentMonth ? summary.endOfMonthCents : balanceCents}
+                  pending={isCurrentMonth}
+                  balance
+                  className="text-figure-m font-semibold tracking-[-0.01em] [font-stretch:105%]"
+                />
+                {isCurrentMonth && (hidden || delta !== 0) && (
+                  <span className="text-meta whitespace-nowrap text-muted-foreground tabular-nums">
+                    {!hidden && (delta > 0 ? '+ ' : '− ')}
+                    <Amount cents={Math.abs(delta)} /> até lá
+                  </span>
+                )}
+              </span>
+            </span>
+            <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
           </Link>
         </div>
-        <p
-          data-testid="balance-main"
-          className={cn(
-            'text-figure-xl font-[650] tracking-[-0.025em] whitespace-nowrap [font-stretch:112%] tabular-nums lg:text-[3rem]',
-            negative && 'text-destructive',
-          )}
-        >
-          {hidden ? (
-            <Amount cents={main} />
-          ) : (
-            <>
-              {negative && '− '}
-              <span
-                className={cn(
-                  'align-[0.55em] text-[0.45em] font-medium tracking-normal',
-                  !negative && 'text-muted-foreground',
-                )}
-              >
-                {symbol}
-              </span>
-              {'\u00a0'}
-              {digits}
-            </>
-          )}
-        </p>
-        {/* D94: abre o previsto dia a dia (como chegamos nesse número, menor saldo, cartão) */}
-        <Link
-          href={previsto}
-          data-testid="end-of-month"
-          className="group -mx-2 flex items-center gap-3 rounded-md px-2 py-1 transition-[background-color] duration-120 ease-concreto hover:bg-accent focus-visible:outline-offset-[-2px]"
-        >
-          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="text-sm text-muted-foreground">
-              {isCurrentMonth ? END_LABEL[summary.endOfMonthKind] : 'Saldo de hoje'}
-            </span>
-            <span className="flex flex-wrap items-baseline gap-x-2">
-              <Amount
-                cents={isCurrentMonth ? summary.endOfMonthCents : balanceCents}
-                pending={isCurrentMonth}
-                balance
-                className="text-figure-m font-semibold tracking-[-0.01em] [font-stretch:105%]"
-              />
-              {isCurrentMonth && (hidden || delta !== 0) && (
-                <span className="text-meta whitespace-nowrap text-muted-foreground tabular-nums">
-                  {!hidden && (delta > 0 ? '+ ' : '− ')}
-                  <Amount cents={Math.abs(delta)} /> até lá
-                </span>
-              )}
-            </span>
-          </span>
-          <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-        </Link>
         {reminders}
       </div>
 

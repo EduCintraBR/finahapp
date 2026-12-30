@@ -726,7 +726,7 @@ export function CashForecastExplorer({
               <button
                 type="button"
                 onClick={() => setAmount('')}
-                className="min-h-11 text-sm font-semibold underline decoration-rule-strong underline-offset-4"
+                className="min-h-11 text-sm font-semibold underline underline-offset-4"
               >
                 Limpar simulação
               </button>

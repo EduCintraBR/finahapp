@@ -77,6 +77,7 @@ export function PayInvoiceDialog({
   // fechar o painel esquece a resposta: ao reabrir, valor e data voltam ao padrão e a falta antiga não vale (D69)
   const { shown, stale, forget, onFormChange } = useFundingRequest(state);
   const fundingShort = shown && !shown.ok ? shown.details?.fundingShortCents : undefined;
+  const openingUnknown = !!shown && !shown.ok && !!shown.details?.openingUnknown;
   const openChange = (next: boolean) => {
     setOpen(next);
     if (!next) {
@@ -143,7 +144,12 @@ export function PayInvoiceDialog({
             </Field>
           </div>
           {fundingShort !== undefined && (
-            <FundingFields shortCents={fundingShort} idPrefix={`inv-${invoiceId}`} stale={stale} />
+            <FundingFields
+              shortCents={fundingShort}
+              openingUnknown={openingUnknown}
+              idPrefix={`inv-${invoiceId}`}
+              stale={stale}
+            />
           )}
           <FormError message={clientError ?? (!stale && shown && !shown.ok ? shown.error : null)} />
           <DialogFooter>

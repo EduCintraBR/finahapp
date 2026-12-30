@@ -10,14 +10,15 @@ import {
 } from '@/components/categories/category-list';
 import { PageHeader } from '@/components/layout/page-header';
 import { Button } from '@/components/ui/button';
-import { getDb } from '@/db/client';
+import { getServiceCtx } from '@/server/session';
 import { listManagedCategories } from '@/db/queries/lookups';
 
 export const metadata: Metadata = { title: 'Categorias' };
 
 /** Menu Categorias, aba Categorias (D77): só as de topo; as subcategorias têm a aba delas. */
 export default async function CategoriesPage() {
-  const all = await listManagedCategories(getDb());
+  const { db } = await getServiceCtx();
+  const all = await listManagedCategories(db);
   const tops = all.filter((c) => c.parentId === null);
   const subCount = (id: string) => all.filter((s) => s.parentId === id && !s.archived).length;
   const row = (c: (typeof all)[number]) => {

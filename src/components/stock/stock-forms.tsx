@@ -516,7 +516,7 @@ export function ProductForm({
             Cadastre as pessoas e os bichos da casa em{' '}
             <Link
               href="/casa/pessoas"
-              className="font-medium text-foreground underline decoration-rule-strong underline-offset-4 hover:decoration-foreground"
+              className="font-medium text-foreground underline underline-offset-4 hover:decoration-2"
             >
               Pessoas
             </Link>
@@ -726,7 +726,7 @@ export function LotForm({
             Não está na lista?{' '}
             <Link
               href="/casa/produtos/novo"
-              className="font-medium text-foreground underline decoration-rule-strong underline-offset-4 hover:decoration-foreground"
+              className="font-medium text-foreground underline underline-offset-4 hover:decoration-2"
             >
               Cadastrar produto
             </Link>

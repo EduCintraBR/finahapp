@@ -182,9 +182,12 @@ describe('applyDatabasePrivileges (opção pgboss)', () => {
     'REVOKE ALL ON SCHEMA "drizzle" FROM PUBLIC, "finah_app", "finah_admin"',
     'REVOKE ALL ON ALL TABLES IN SCHEMA "drizzle" FROM PUBLIC, "finah_app", "finah_admin"',
     'REVOKE ALL ON ALL SEQUENCES IN SCHEMA "drizzle" FROM PUBLIC, "finah_app", "finah_admin"',
-    'REVOKE ALL ON SCHEMA "pgboss" FROM PUBLIC, "finah_admin"',
-    'REVOKE ALL ON ALL TABLES IN SCHEMA "pgboss" FROM PUBLIC, "finah_admin"',
-    'REVOKE ALL ON ALL SEQUENCES IN SCHEMA "pgboss" FROM PUBLIC, "finah_admin"',
+    'REVOKE ALL ON SCHEMA "pgboss" FROM PUBLIC, "finah_admin", "finah_provisioner"',
+    'REVOKE ALL ON ALL TABLES IN SCHEMA "pgboss" FROM PUBLIC, "finah_admin", "finah_provisioner"',
+    'REVOKE ALL ON ALL SEQUENCES IN SCHEMA "pgboss" FROM PUBLIC, "finah_admin", "finah_provisioner"',
+    'ALTER DEFAULT PRIVILEGES FOR ROLE "finah_app" IN SCHEMA "pgboss" REVOKE ALL ON TABLES FROM PUBLIC, "finah_admin", "finah_provisioner"',
+    'ALTER DEFAULT PRIVILEGES FOR ROLE "finah_app" IN SCHEMA "pgboss" REVOKE ALL ON SEQUENCES FROM PUBLIC, "finah_admin", "finah_provisioner"',
+    'ALTER DEFAULT PRIVILEGES FOR ROLE "finah_app" IN SCHEMA "pgboss" REVOKE ALL ON TYPES FROM PUBLIC, "finah_admin", "finah_provisioner"',
   ];
   const TODAY_ROUTINES = [
     'REVOKE ALL ON DATABASE "hh_x" FROM PUBLIC, "finah_app", "finah_provisioner", "finah_admin"',
@@ -214,10 +217,14 @@ describe('applyDatabasePrivileges (opção pgboss)', () => {
     'REVOKE ALL ON ALL TABLES IN SCHEMA "drizzle" FROM PUBLIC, "finah_app", "finah_admin"',
     'REVOKE ALL ON ALL SEQUENCES IN SCHEMA "drizzle" FROM PUBLIC, "finah_app", "finah_admin"',
     'REVOKE ALL ON ALL ROUTINES IN SCHEMA "drizzle" FROM PUBLIC, "finah_app", "finah_admin"',
-    'REVOKE ALL ON SCHEMA "pgboss" FROM PUBLIC, "finah_admin"',
-    'REVOKE ALL ON ALL TABLES IN SCHEMA "pgboss" FROM PUBLIC, "finah_admin"',
-    'REVOKE ALL ON ALL SEQUENCES IN SCHEMA "pgboss" FROM PUBLIC, "finah_admin"',
-    'REVOKE ALL ON ALL ROUTINES IN SCHEMA "pgboss" FROM PUBLIC, "finah_admin"',
+    'REVOKE ALL ON SCHEMA "pgboss" FROM PUBLIC, "finah_admin", "finah_provisioner"',
+    'REVOKE ALL ON ALL TABLES IN SCHEMA "pgboss" FROM PUBLIC, "finah_admin", "finah_provisioner"',
+    'REVOKE ALL ON ALL SEQUENCES IN SCHEMA "pgboss" FROM PUBLIC, "finah_admin", "finah_provisioner"',
+    'REVOKE ALL ON ALL ROUTINES IN SCHEMA "pgboss" FROM PUBLIC, "finah_admin", "finah_provisioner"',
+    'ALTER DEFAULT PRIVILEGES FOR ROLE "finah_app" IN SCHEMA "pgboss" REVOKE ALL ON TABLES FROM PUBLIC, "finah_admin", "finah_provisioner"',
+    'ALTER DEFAULT PRIVILEGES FOR ROLE "finah_app" IN SCHEMA "pgboss" REVOKE ALL ON SEQUENCES FROM PUBLIC, "finah_admin", "finah_provisioner"',
+    'ALTER DEFAULT PRIVILEGES FOR ROLE "finah_app" IN SCHEMA "pgboss" REVOKE ALL ON ROUTINES FROM PUBLIC, "finah_admin", "finah_provisioner"',
+    'ALTER DEFAULT PRIVILEGES FOR ROLE "finah_app" IN SCHEMA "pgboss" REVOKE ALL ON TYPES FROM PUBLIC, "finah_admin", "finah_provisioner"',
   ];
 
   async function capture(opts: DatabasePrivilegesOptions = {}): Promise<string[]> {
@@ -250,8 +257,8 @@ describe('applyDatabasePrivileges (opção pgboss)', () => {
     const withoutRoutines = await capture({ routines, pgboss: false });
     expect(withoutDefault).toEqual(TODAY_DEFAULT.filter((s) => !isPgbossOnly(s)));
     expect(withoutRoutines).toEqual(TODAY_ROUTINES.filter((s) => !isPgbossOnly(s)));
-    expect(TODAY_DEFAULT.length - withoutDefault.length).toBe(5);
-    expect(TODAY_ROUTINES.length - withoutRoutines.length).toBe(7);
+    expect(TODAY_DEFAULT.length - withoutDefault.length).toBe(8);
+    expect(TODAY_ROUTINES.length - withoutRoutines.length).toBe(11);
     for (const s of [...withoutDefault, ...withoutRoutines]) {
       expect(s).not.toContain('pgboss');
       expect(s).not.toMatch(/FOR ROLE "finah_app"/);

@@ -68,6 +68,15 @@ export async function categoryOffered(page: Page, name: string): Promise<boolean
   return n > 0;
 }
 
+/**
+ * Espera a animação de abertura do painel terminar. Com o painel ainda subindo, a opção sai de baixo do ponteiro
+ * entre apertar e soltar, e o clique se perde.
+ */
+export async function panelSettled(panel: Locator) {
+  await expect(panel).toBeVisible();
+  await panel.evaluate((el) => Promise.allSettled(el.getAnimations().map((a) => a.finished)).then(() => {}));
+}
+
 /** Ação do menu "⋯" (Mais ações) de uma tela de detalhe; repete o toque até a página hidratar. */
 export async function moreAction(page: Page, name: string) {
   const menu = page.getByRole('dialog', { name: 'Mais ações' });
@@ -76,5 +85,6 @@ export async function moreAction(page: Page, name: string) {
       await page.getByRole('button', { name: 'Mais ações' }).click({ timeout: 2_000 });
     await expect(menu).toBeVisible({ timeout: 1_000 });
   }).toPass();
+  await panelSettled(menu);
   await menu.getByRole('button', { name, exact: true }).click();
 }

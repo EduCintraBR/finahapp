@@ -7,6 +7,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { addMonths, monthStart, toMonthParam, today } from '../../../src/domain/dates';
 import { e2eEnv } from '../env';
 import { moreAction } from '../forms';
+import { expectAlvo } from '../alvo';
 import { login } from '../login';
 import { breakDetail, createSplitEntries, removeSplitEntries, type SplitEntry } from './split-data';
 
@@ -184,8 +185,8 @@ test.describe('D-UI-8: lista e detalhe lado a lado', () => {
     expect(await page.evaluate(() => window.scrollY)).toBe(y);
     await page.setViewportSize({ width: 1440, height: 900 });
     const close = (await pane().getByRole('link', { name: 'Fechar' }).boundingBox())!;
-    expect(close.width).toBeGreaterThanOrEqual(44);
-    expect(close.height).toBeGreaterThanOrEqual(44);
+    expectAlvo(close.width);
+    expectAlvo(close.height);
     await noSideScroll();
 
     await row(rows[1]!).click();

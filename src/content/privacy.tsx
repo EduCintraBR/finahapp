@@ -7,10 +7,10 @@ import type { ISODate } from '@/domain/dates';
 
 export const PRIVACY_CONTACT = 'contato@finahapp.com';
 
-export const PRIVACY_UPDATED_AT: ISODate = '2026-12-22';
+export const PRIVACY_UPDATED_AT: ISODate = '2026-12-24';
 
 export const PRIVACY_INTRO =
-  'O Finah é um app de controle financeiro de uso privado, feito para um casal. Não tem cadastro aberto: só entra quem recebeu uma conta. Esta página explica, sem enrolação, quais dados o Finah guarda, onde ficam e quem pode ver. Quando falamos do "responsável", é a pessoa que cuida do Finah e do servidor onde ele roda.';
+  'O Finah é um app de controle financeiro de uso privado, feito para famílias. Não tem cadastro aberto: só entra quem recebeu uma conta. Esta página explica, sem enrolação, quais dados o Finah guarda, onde ficam e quem pode ver. Quando falamos do "responsável", é a pessoa que cuida do Finah e do servidor onde ele roda.';
 
 /** `id` é a âncora da seção (`/privacy#google-drive`): não mude depois de publicada. */
 export const PRIVACY_SECTIONS: { id: string; title: string; body: ReactNode }[] = [
@@ -94,9 +94,20 @@ export const PRIVACY_SECTIONS: { id: string; title: string; body: ReactNode }[] 
     body: (
       <>
         <p>
-          Usamos cookies só para você entrar, continuar logado e, se você quiser, esconder os valores na tela:
+          Usamos cookies só para você terminar o cadastro, entrar, continuar logado e, se você quiser,
+          esconder os valores na tela ou dispensar os primeiros passos:
         </p>
         <ul>
+          <li>
+            <strong>Terminar o cadastro:</strong> aparece depois que você cria a conta com o convite, ou
+            quando entra e a verificação em duas etapas ainda não foi ligada. Serve para ligar a verificação
+            em duas etapas. Dura até 30 minutos e não se renova.
+          </li>
+          <li>
+            <strong>Esperar a Família ficar pronta:</strong> aparece depois da senha e do código. Serve para
+            guardar os códigos de recuperação, se ainda faltar, e para a tela de espera avançar ou tentar de
+            novo. Dura até 30 minutos e não se renova.
+          </li>
           <li>
             <strong>Sessão:</strong> mantém você logado. Dura até 30 dias e se renova quando você abre ou
             recarrega o app.
@@ -112,6 +123,11 @@ export const PRIVACY_SECTIONS: { id: string; title: string; body: ReactNode }[] 
             escolha neste navegador por até 1 ano desde a última vez que você abriu ou recarregou o app, mesmo
             depois que você sai da conta, e é apagado quando você volta a mostrar os valores. Não guarda
             nenhum valor.
+          </li>
+          <li>
+            <strong>Primeiros passos:</strong> só existe para quem acabou de criar a Família, se você tocar em
+            &quot;Agora não&quot; ou &quot;Dispensar&quot; no Início. Lembra essa escolha neste navegador por
+            até 30 dias, ou até você sair da conta. Guarda só a escolha, e nenhum valor.
           </li>
         </ul>
         <p>A proteção do formulário e o endereço de retorno podem ser gravados mesmo antes de você entrar.</p>
@@ -167,8 +183,8 @@ export const PRIVACY_SECTIONS: { id: string; title: string; body: ReactNode }[] 
     body: (
       <ul>
         <li>
-          <strong>Entre quem tem conta:</strong> as pessoas do casal que têm conta no Finah veem os mesmos
-          dados.
+          <strong>Entre quem tem conta:</strong> as pessoas da mesma Família que têm conta no Finah veem os
+          mesmos dados.
         </li>
         <li>
           <strong>Fora do app:</strong> não vendemos seus dados. Hoje, o próprio app não envia seus dados a
@@ -195,7 +211,10 @@ export const PRIVACY_SECTIONS: { id: string; title: string; body: ReactNode }[] 
       <ul>
         <li>
           <strong>No app:</strong> o Finah não apaga seus dados por prazo. Eles ficam guardados até um pedido
-          de exclusão ser atendido, mesmo que você pare de usar o app.
+          de exclusão ser atendido, mesmo que você pare de usar o app. A exceção é o cadastro que não foi
+          terminado. Ele é apagado se você não ligar a verificação em duas etapas em até 72 horas depois de
+          usar o convite, ou não confirmar que guardou os códigos de recuperação em até 72 horas depois de
+          ligar a verificação ou de gerar códigos novos.
         </li>
         <li>
           <strong>Ao excluir algo no app:</strong> um lançamento excluído, ou um item arquivado, some das
@@ -203,7 +222,8 @@ export const PRIVACY_SECTIONS: { id: string; title: string; body: ReactNode }[] 
         </li>
         <li>
           <strong>Cópias no servidor:</strong> fica um número limitado das cópias mais recentes. As mais
-          antigas são apagadas sozinhas.
+          antigas são apagadas sozinhas. As cópias feitas antes da separação por Família ficam fora dessa
+          limpeza até o responsável apagá-las.
         </li>
         <li>
           <strong>Cópias no Google Drive:</strong> na pasta de cada banco de dados, as cópias com mais de 60
@@ -225,11 +245,35 @@ export const PRIVACY_SECTIONS: { id: string; title: string; body: ReactNode }[] 
     body: (
       <>
         <p>
-          O app ainda não tem função para exportar os dados nem para excluir a conta, então o pedido é feito à
-          mão. Escreva para <a href={`mailto:${PRIVACY_CONTACT}`}>{PRIVACY_CONTACT}</a> e diga o que você
-          quer: ver os dados que o Finah guarda sobre você, corrigi-los ou pedir a exclusão da sua conta. O
-          responsável analisa o pedido e responde. A mensagem que você enviar fica guardada no serviço de
-          e-mail que mantém esse endereço.
+          <strong>Baixar parte dos seus dados:</strong> o app tem três arquivos CSV (planilha), no botão
+          Baixar CSV. Eles seguem os filtros escolhidos na tela. Quando há duas pessoas na Família, podem
+          trazer dados das duas. Guarde os arquivos em lugar seguro: eles não têm senha.
+        </p>
+        <ul>
+          <li>
+            <strong>Lançamentos:</strong> um mês de cada vez, com os lançamentos das contas, como o pagamento
+            da fatura, inclusive o que ainda falta pagar ou receber e os atrasados de meses anteriores. Não
+            traz as compras no cartão de crédito, uma a uma, o que foi lançado no cartão de benefícios, nem o
+            campo Observações.
+          </li>
+          <li>
+            <strong>Gasto por categoria, em Relatórios:</strong> a soma dos gastos de um mês em cada
+            categoria, contando cartão de crédito e cartão de benefícios. Não traz cada compra.
+          </li>
+          <li>
+            <strong>Evolução, em Relatórios:</strong> a soma dos gastos de cada mês, nos 12 meses até o mês
+            escolhido, contando cartão de crédito e cartão de benefícios. Não traz cada compra nem a divisão
+            por categoria.
+          </li>
+        </ul>
+        <p>
+          Esses arquivos não são uma cópia completa dos seus dados. Ficam de fora, por exemplo, os cadastros
+          de contas de banco, cartões, empréstimos e fixos, e os seus dados de acesso. O app também ainda não
+          exclui a conta. Para o resto, o pedido é feito à mão: escreva para{' '}
+          <a href={`mailto:${PRIVACY_CONTACT}`}>{PRIVACY_CONTACT}</a> e diga o que você quer: ver os dados que
+          o Finah guarda sobre você, corrigi-los ou pedir a exclusão da sua conta. Não envie senha nem código
+          da verificação. O responsável analisa o pedido e responde. A mensagem que você enviar fica guardada
+          no serviço de e-mail que mantém esse endereço.
         </p>
         <p>
           Uma exclusão no banco do servidor não apaga na hora as cópias de backup que já existem nem os

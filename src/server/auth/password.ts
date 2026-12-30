@@ -7,6 +7,12 @@ import { argon2Verify, argon2id } from 'hash-wasm';
  */
 const PARAMS = { parallelism: 1, iterations: 2, memorySize: 19_456, hashLength: 32 } as const;
 
+/**
+ * Marcador gravado em `users.password_hash` no banco de uma Família nova (EDU-105, S1).
+ * Nunca tem formato argon2 e nunca autentica em `verifyPassword`; o login acontece só no central.
+ */
+export const CENTRAL_LOGIN_PASSWORD_MARKER = 'login-no-central';
+
 export async function hashPassword(password: string): Promise<string> {
   return argon2id({ ...PARAMS, password, salt: randomBytes(16), outputType: 'encoded' });
 }

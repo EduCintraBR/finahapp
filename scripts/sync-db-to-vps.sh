@@ -12,6 +12,9 @@
 #
 # Proteção: se o banco da VPS já tiver lançamentos, recusa sem --force (evita apagar dados
 # de produção por engano). Esta é uma cópia de UM sentido: local → VPS.
+#
+# Se a VPS já tiver o banco central (finah_central, EDU-82), recusa sempre, até com --force: as contas e o
+# login ficam no central, e esta cópia leva só o banco da Família (ninguém conseguiria entrar).
 set -euo pipefail
 
 VPS="${VPS:?defina VPS=usuario@host (ex.: deploy@<ip-da-vps>)}"
@@ -64,6 +67,15 @@ envval() { grep -E "^$1=" .env | cut -d= -f2- | tr -d "'\""; }
 PGU="$(envval POSTGRES_USER)"; PGU="${PGU:-finah}"
 PGD="$(envval POSTGRES_DB)"; PGD="${PGD:-finah}"
 psql_() { docker compose exec -T db psql -U "$PGU" -d "$PGD" -v ON_ERROR_STOP=1 "$@" </dev/null; }
+
+# Sem `|| echo`: se esta conferência falhar, o script para aqui, antes de mexer em qualquer coisa.
+has_central="$(psql_ -tA -c "select count(*) from pg_database where datname = 'finah_central'")"
+if [ "$has_central" != "0" ]; then
+  echo "A VPS já tem o banco central (finah_central). Nada foi alterado."
+  echo "Esta cópia leva só o banco da Família, sem as contas do central: ninguém conseguiria entrar. --force não muda isso."
+  rm -f backups/sync-incoming.dump
+  exit 4
+fi
 
 existing="$(psql_ -tA -c 'select count(*) from transactions' 2>/dev/null || echo 0)"
 if [ "$existing" != "0" ] && [ "$FORCE" != "1" ]; then

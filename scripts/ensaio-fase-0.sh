@@ -14,7 +14,7 @@
 #   3. Login com 2FA, DML de lançamento/importação como finah_app, geração diária, backup local e ensaio
 #   4. Volta só a imagem anterior com Compose novo: migrate exit 0, marca da guarda, mede tempo e roda smoke
 #   4b. Publicação que falha, com o scripts/publicar.sh do deploy (roda logo depois do passo 1):
-#       falha do roles.mjs e do migrate.mjs não podem trocar app/worker, e a volta real do deploy-guard.sh não os toca;
+#       falha do roles.mjs e do acesso do finah_provisioner não podem trocar app/worker, e a volta real do deploy-guard.sh não os toca;
 #       falha depois da troca volta por completo, sem rodar o migrate de novo
 #   Partindo da fase 0: os passos 4b e 5 comparam papéis e permissões do banco com o retrato do passo 1, e o passo 2
 #   faz a volta de verdade para a versão atual (onde, antes da fase 0, a guarda recusa) e publica outra vez.
@@ -1135,9 +1135,10 @@ else
 fi
 say "  4b.2_volta_real_pela_guarda: pass (saida_guarda=${VOLTA_CODE} app_worker=intactos) ${TEMPO_VOLTA_4B2}"
 
-# 4b.3: o roles.mjs passa e o migrate.mjs falha. Mesmo critério, e a volta outra vez.
+# 4b.3: o roles.mjs passa e o acesso do finah_provisioner falha (desde a EDU-210, o primeiro a usá-lo é o
+# `central migrate`, antes do migrate.mjs). Mesmo critério, e a volta outra vez.
 LOGS_4B3="$WORK_DIR/logs_4b3_migrate"
-publica_com_falha "passo 4b.3" ../compose.falha-migrate.yml migrate.mjs "$LOGS_4B3"
+publica_com_falha "passo 4b.3" ../compose.falha-migrate.yml "o acesso do finah_provisioner" "$LOGS_4B3"
 volta_pela_guarda "passo 4b.3"
 [ "$PARTIDA" != fase-0 ] || confere_acesso "passo 4b.3" compose-old
 say "  4b.3_falha_migrate_e_volta: pass (migrate_exit=${EXIT_FALHA} saida_guarda=${VOLTA_CODE} app_worker=intactos)"

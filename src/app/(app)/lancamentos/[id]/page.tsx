@@ -1,6 +1,8 @@
 import type { Metadata } from 'next';
 import { notFound, redirect } from 'next/navigation';
 import { EntryDetailView, isEntryId, loadEntryDetail } from '@/components/entries/entry-detail';
+import { internalReturnPath } from '@/server/internal-path';
+import { getPeople, getServiceCtx } from '@/server/session';
 
 export const metadata: Metadata = { title: 'Lançamento' };
 
@@ -9,17 +11,13 @@ export default async function EntryPage({ params, searchParams }: PageProps<'/la
   const { id } = await params;
   const { voltar } = await searchParams;
   if (!isEntryId(id)) notFound();
-  const detail = await loadEntryDetail(id);
+  const ctx = await getServiceCtx();
+  const detail = await loadEntryDetail(ctx.db, id, await getPeople(ctx));
   if (detail.kind === 'missing') notFound();
   if (detail.kind === 'plan') redirect(`/cartoes/compras/${detail.planId}`);
 
   const { entry, benefitCards } = detail;
   const benefitCard = benefitCards.find((c) => c.wallets.some((w) => w.id === entry.benefitWalletId));
-  const back =
-    typeof voltar === 'string' && voltar.startsWith('/') && !voltar.startsWith('//')
-      ? voltar
-      : benefitCard
-        ? `/beneficios/${benefitCard.id}`
-        : '/lancamentos';
+  const back = internalReturnPath(voltar) ?? (benefitCard ? `/beneficios/${benefitCard.id}` : '/lancamentos');
   return <EntryDetailView detail={detail} variant="page" back={back} />;
 }

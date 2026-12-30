@@ -9,7 +9,7 @@ import { PrintButton } from '@/components/stock/print-button';
 import { expiryWord } from '@/components/stock/stock-icons';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { getDb } from '@/db/client';
+import { getServiceCtx } from '@/server/session';
 import { lotDetail, type LotDetail } from '@/db/queries/stock';
 import { formatDateBR, today } from '@/domain/dates';
 import { formatAmount } from '@/domain/stock/measure';
@@ -97,7 +97,8 @@ function Label({ detail, qr }: { detail: LotDetail; qr: string }) {
 export default async function LabelsPage({ searchParams }: PageProps<'/casa/etiquetas'>) {
   const { lote, n, inicio } = await searchParams;
   if (typeof lote !== 'string') notFound();
-  const detail = await lotDetail(getDb(), lote, today()).catch(() => null);
+  const { db } = await getServiceCtx();
+  const detail = await lotDetail(db, lote, today()).catch(() => null);
   if (!detail) notFound();
   const { lot } = detail;
   const count = intParam(n, 1, MAX_LABELS, Math.min(Math.max(lot.quantity, 1), MAX_LABELS));

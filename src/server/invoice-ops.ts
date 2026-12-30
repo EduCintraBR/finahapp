@@ -71,7 +71,7 @@ export async function payInvoice(
     }
 
     // sem saldo na conta de pagamento: o que faltou precisa de explicação (aporte, D69)
-    const funding = await requireFunding(tx, card.paymentAccountId, input.amount, input.date, input);
+    const funding = await requireFunding(tx, ctx, card.paymentAccountId, input.amount, input.date, input);
     const advance = isAdvancePayment(input.date, inv.closingDate);
     const description = advance
       ? `Adiantamento fatura ${card.name} · ${formatMonthLabel(inv.referenceMonth)}`

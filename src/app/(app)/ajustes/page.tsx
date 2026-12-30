@@ -2,16 +2,21 @@ import type { Metadata } from 'next';
 import { Fragment } from 'react';
 import { LogOut } from 'lucide-react';
 import { eq } from 'drizzle-orm';
-import { auth, signOut } from '@/auth';
 import { Button } from '@/components/ui/button';
 import { HideValuesSetting } from '@/components/settings/hide-values-setting';
 import { OpeningBalanceForm } from '@/components/settings/opening-balance-form';
+import { TourReplayButton } from '@/components/settings/tour-replay-button';
 import { ThemeSwitch } from '@/components/theme/theme-controls';
+import { MaintenanceNotice } from '@/components/layout/maintenance-screen';
 import { PageHeader } from '@/components/layout/page-header';
 import { SheetAction } from '@/components/ui/sheet-action';
-import { getDb } from '@/db/client';
+import { getCentralDb } from '@/db/central-client';
+import { getHouseholdDb, HouseholdUnavailableError } from '@/db/household-db';
 import { bankAccounts } from '@/db/schema';
+import { householdNeedsMaintenance } from '@/db/schema-version';
+import { today } from '@/domain/dates';
 import { recoveryCodesSummary } from '@/server/auth/mfa';
+import { currentUser } from '@/server/session';
 import {
   ChangeAuthenticatorForm,
   ChangePasswordForm,
@@ -19,6 +24,7 @@ import {
   RecoveryCodesForm,
 } from '@/components/settings/security-forms';
 import { cn } from '@/lib/utils';
+import { logoutAction } from './security-actions';
 import { securitySummary } from './security-summary';
 
 export const metadata: Metadata = { title: 'Ajustes' };
@@ -26,22 +32,26 @@ export const metadata: Metadata = { title: 'Ajustes' };
 export const dynamic = 'force-dynamic';
 
 export default async function SettingsPage() {
-  const session = await auth();
-  const [account] = await getDb().select().from(bankAccounts).where(eq(bankAccounts.isPrimary, true));
-  const mfa = session?.user?.id ? await recoveryCodesSummary(getDb(), session.user.id) : null;
-
-  async function logout() {
-    'use server';
-    await signOut({ redirectTo: '/login' });
-  }
+  const user = await currentUser();
+  // Na navegação pelo menu o layout não roda de novo: a Família que ficou atrasada vê o aviso aqui também (EDU-128).
+  if (user?.householdStatus === 'active' && householdNeedsMaintenance(user)) return <MaintenanceNotice />;
+  // Família fora de active segue podendo sair e trocar senha/2FA nos Ajustes (sem consultar o banco da Família).
+  const db = user
+    ? await getHouseholdDb(user).catch((err) => {
+        if (err instanceof HouseholdUnavailableError) return null;
+        throw err;
+      })
+    : null;
+  const [account] = db ? await db.select().from(bankAccounts).where(eq(bankAccounts.isPrimary, true)) : [];
+  const mfa = user ? await recoveryCodesSummary(getCentralDb(), user.id) : null;
 
   const codes = mfa?.count ?? 0;
   return (
     <div className="mx-auto max-w-3xl space-y-5">
       <PageHeader title="Ajustes" />
 
-      <Section title={session?.user?.name ?? 'Você'} description={session?.user?.email ?? undefined}>
-        <form action={logout}>
+      <Section title={user?.name ?? 'Você'} description={user?.email ?? undefined}>
+        <form action={logoutAction}>
           <Button type="submit" variant="outline" className="h-11 w-full sm:w-auto">
             <LogOut aria-hidden /> Sair
           </Button>
@@ -87,8 +97,21 @@ export default async function SettingsPage() {
       </Section>
 
       {account && (
-        <Section title="Conta principal" description={account.name}>
-          <OpeningBalanceForm amountCents={account.openingBalanceCents} date={account.openingBalanceDate} />
+        <Section id="saldo-inicial" title="Conta principal" description={account.name}>
+          <OpeningBalanceForm
+            amountCents={account.openingBalanceCents}
+            date={account.openingBalanceDate}
+            today={today()}
+          />
+        </Section>
+      )}
+
+      {user && (
+        <Section
+          title="Tour do Finah"
+          description="Mostra onde fica cada coisa. Não muda nada nos seus dados."
+        >
+          <TourReplayButton personKey={user.id} />
         </Section>
       )}
 
@@ -137,12 +160,15 @@ const SHORTCUTS: [string[], string][] = [
  * `emphasis` põe a descrição em tinta 1 quando ela é um aviso.
  */
 function Section({
+  id,
   title,
   description,
   emphasis = false,
   className,
   children,
 }: {
+  /** âncora (ex.: /ajustes#saldo-inicial) */
+  id?: string;
   title: string;
   description?: string;
   emphasis?: boolean;
@@ -150,7 +176,11 @@ function Section({
   children: React.ReactNode;
 }) {
   return (
-    <section aria-label={title} className={cn('space-y-4 rounded-lg border bg-card p-4 sm:p-5', className)}>
+    <section
+      id={id}
+      aria-label={title}
+      className={cn('scroll-mt-20 space-y-4 rounded-lg border bg-card p-4 sm:p-5', className)}
+    >
       <div className="space-y-1">
         <h2 className="text-[1.1875rem] font-semibold tracking-[-0.01em] break-words">{title}</h2>
         {description && (

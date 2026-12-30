@@ -15,6 +15,7 @@ import {
   today,
 } from '../../src/domain/dates';
 import { e2eEnv } from './env';
+import { expectAlvo } from './alvo';
 import { login } from './login';
 import { pickCategory } from './forms';
 
@@ -79,8 +80,8 @@ test('fatura atual em aberto: mostra "Adiantar fatura" e "Lançar compra" lado a
   const pay = (await page.getByRole('button', { name: 'Adiantar fatura' }).boundingBox())!;
   const add = (await launch().boundingBox())!;
   expect(Math.abs(add.y - pay.y)).toBeLessThanOrEqual(2);
-  expect(pay.height).toBeGreaterThanOrEqual(44);
-  expect(add.height).toBeGreaterThanOrEqual(44);
+  expectAlvo(pay.height);
+  expectAlvo(add.height);
   expect(add.x + add.width).toBeLessThanOrEqual(375);
   await noHorizontalScroll();
   // EDU-42: o limite de hoje vem depois dos botões

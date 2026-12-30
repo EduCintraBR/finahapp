@@ -4,7 +4,7 @@ import { UploadAccountStatementForm } from '@/components/imports/account-import-
 import { PageHeader } from '@/components/layout/page-header';
 import { ListGroup, ListRow } from '@/components/ui/list-row';
 import { Tag } from '@/components/ui/tag';
-import { getDb } from '@/db/client';
+import { getServiceCtx } from '@/server/session';
 import { listBankImports } from '@/db/queries/imports';
 import { formatDateBR } from '@/domain/dates';
 
@@ -12,7 +12,8 @@ export const metadata: Metadata = { title: 'Importar extrato' };
 export const dynamic = 'force-dynamic';
 
 export default async function ImportAccountPage() {
-  const imports = await listBankImports(getDb());
+  const { db } = await getServiceCtx();
+  const imports = await listBankImports(db);
   return (
     <div className="mx-auto max-w-lg space-y-5">
       <PageHeader

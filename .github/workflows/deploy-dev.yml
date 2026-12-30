@@ -35,6 +35,21 @@ jobs:
     name: CI
     uses: ./.github/workflows/ci.yml
 
+  data-commit:
+    # Só informa: a data que o GitHub manda no push passa na regra da publicação? (docs/GUIA.md, "Janela de publicação")
+    name: Data do commit (só informa)
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          COMMIT_EM: ${{ github.event.head_commit.timestamp }}
+        run: bash scripts/deploy-guard.sh check-commit-date
+
   deploy:
     name: Publicar em dev
     needs: ci

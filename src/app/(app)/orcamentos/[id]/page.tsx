@@ -8,21 +8,22 @@ import { BudgetForm, StopBudgetForm } from '@/components/budgets/budget-forms';
 import { PageHeader } from '@/components/layout/page-header';
 import { Amount } from '@/components/money/amount';
 import { SheetAction } from '@/components/ui/sheet-action';
-import { getDb } from '@/db/client';
 import { budgetHistory, getBudgetRecord } from '@/db/queries/budgets';
 import { amountForMonth, budgetStatus } from '@/domain/budgets/budgets';
 import { formatMonthLabel, toMonthParam } from '@/domain/dates';
 import { resolveMonth } from '@/lib/month';
 import { ensureOccurrences } from '@/server/ensure-occurrences';
+import { getServiceCtx } from '@/server/session';
 
 export const metadata: Metadata = { title: 'Orçamento' };
 
 /** Um orçamento (D79): situação no mês, gasto × orçamento nos últimos 6 meses e os valores ao longo do tempo. */
 export default async function BudgetPage({ params, searchParams }: PageProps<'/orcamentos/[id]'>) {
-  await ensureOccurrences();
+  const ctx = await getServiceCtx();
+  await ensureOccurrences(ctx);
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
-  const db = getDb();
+  const { db } = ctx;
   const month = await resolveMonth(searchParams);
   const mes = toMonthParam(month);
   const record = await getBudgetRecord(db, id);
@@ -69,7 +70,7 @@ export default async function BudgetPage({ params, searchParams }: PageProps<'/o
 
         <Link
           href={spendHref}
-          className="-ml-2 inline-flex min-h-11 items-center rounded-md px-2 text-sm font-semibold underline decoration-rule-strong underline-offset-4 transition-[background-color] duration-120 ease-concreto hover:bg-accent"
+          className="-ml-2 inline-flex min-h-11 items-center rounded-md px-2 text-sm font-semibold underline underline-offset-4 transition-[background-color] duration-120 ease-concreto hover:bg-accent"
         >
           Ver os gastos do mês
         </Link>

@@ -1,8 +1,8 @@
 import { connection } from 'next/server';
 import type { AnyDB } from '@/db/client';
-import { getDb } from '@/db/client';
-import { today, type ISODate } from '@/domain/dates';
+import type { ISODate } from '@/domain/dates';
 import { generateBenefitCredits } from './benefits';
+import type { ServiceCtx } from './context';
 import { runOncePerDay } from './daily-generation';
 import { errorCode } from './error-code';
 import { generateOccurrences } from './recurring';
@@ -11,15 +11,19 @@ import { generateOccurrences } from './recurring';
  * Disparo "ao abrir o mês" (SPEC §4): garante as ocorrências até hoje caso o worker não tenha rodado.
  * Roda no máximo uma vez por dia (EDU-36, ver `daily-generation.ts`); uma falha aqui nunca derruba a tela.
  */
-export async function ensureOccurrences(): Promise<void> {
+export async function ensureOccurrences(
+  ctx: Pick<ServiceCtx, 'db' | 'today' | 'householdId'>,
+): Promise<void> {
+  if (!ctx?.db) throw new Error('ctx.db é obrigatório.');
   // Só com uma requisição de verdade: nunca escrever no banco durante o `next build`.
   await connection();
-  await ensureOccurrencesOn(getDb(), today());
+  await ensureOccurrencesOn(ctx.db, ctx.today, ctx.householdId);
 }
 
-/** Mesma coisa com banco e dia explícitos (testes). */
-export function ensureOccurrencesOn(db: AnyDB, day: ISODate): Promise<void> {
-  return runOncePerDay(day, async () => {
+/** Mesma coisa com banco, dia e Família explícitos (testes). */
+export async function ensureOccurrencesOn(db: AnyDB, day: ISODate, householdId: string): Promise<void> {
+  if (!db) throw new Error('db é obrigatório.');
+  return runOncePerDay(householdId, day, async () => {
     let failed = 0;
     // Cada gerador já isola o erro de um item; aqui só garante que a falha geral de um não impede o outro.
     try {

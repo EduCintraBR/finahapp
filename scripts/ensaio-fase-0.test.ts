@@ -1263,9 +1263,9 @@ describe('fluxo completo do ensaio, provas da Cibersecurity e higiene da saída'
       'a publicação deveria falhar com roles.mjs quebrado',
     ],
     [
-      'publicação que passa apesar de migrate.mjs quebrado',
+      'publicação que passa apesar do acesso do finah_provisioner quebrado',
       { STUB_4B3_MIGRATE_OK: '1' },
-      'a publicação deveria falhar com migrate.mjs quebrado',
+      'a publicação deveria falhar com o acesso do finah_provisioner quebrado',
     ],
     [
       'papéis criados apesar da falha do roles.mjs',

@@ -15,6 +15,14 @@ if [ -n "${BACKUP_STATUS_FILE:-}" ]; then
   chown root:root "$ops_root" "$backup_dir" && chmod 755 "$ops_root" "$backup_dir"
   chown -h "${OPS_STATUS_WORKER_OWNER:-1001:1001}" "$ops_root/worker" && chmod 755 "$ops_root/worker" \
     || echo "[backup] aviso: não consegui ajustar $ops_root/worker"
+
+  # O provisioner grava o próprio sinal de vida; o app precisa apenas lê-lo.
+  # Ajusta só a pasta, inclusive em volumes existentes, preservando o último sinal.
+  provisioner_dir="$ops_root/provisioner"
+  {
+    [ ! -L "$provisioner_dir" ] && mkdir -p "$provisioner_dir" &&
+      chmod 755 "$provisioner_dir" && chown -h 1002:1002 "$provisioner_dir"
+  } || echo "[backup] aviso: não consegui preparar a pasta de estado do provisioner" >&2
 fi
 
 # O cron não herda o ambiente do container: salva as variáveis que o backup usa (0600 pelo umask).

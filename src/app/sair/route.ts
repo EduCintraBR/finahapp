@@ -1,4 +1,4 @@
-import { signOut } from '@/auth';
+import { signOutAndForget } from '@/server/sign-out';
 
 export const dynamic = 'force-dynamic';
 
@@ -7,5 +7,5 @@ export const dynamic = 'force-dynamic';
  * volta para o login. Sem isso, o proxy veria o cookie e mandaria /login de volta para a home (laço).
  */
 export async function GET() {
-  await signOut({ redirectTo: '/login' });
+  await signOutAndForget();
 }

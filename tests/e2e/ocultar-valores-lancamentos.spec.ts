@@ -8,6 +8,7 @@ import { today } from '../../src/domain/dates';
 import { e2eEnv } from './env';
 import { pickCategory, typeInto, waitHydrated, withoutReact } from './forms';
 import { homePending, openPayment, visibleText } from './home';
+import { expectAlvo } from './alvo';
 import { login } from './login';
 import { expectNoMoney } from './money';
 
@@ -205,7 +206,7 @@ test('painel "Paguei": o olho fica ao lado do X, e o aporte sugerido vai inteiro
       dialog.getByRole('heading'),
     ].map(async (l) => (await l.boundingBox())!),
   );
-  expect(boxes[0]!.width).toBeGreaterThanOrEqual(44);
+  expectAlvo(boxes[0]!.width);
   expect(boxes[0]!.x + boxes[0]!.width).toBeLessThanOrEqual(boxes[1]!.x);
   expect(await dialog.getByRole('heading').evaluate((h) => getComputedStyle(h).paddingRight)).toBe('80px');
   await eye(dialog, 'Mostrar valores').click();

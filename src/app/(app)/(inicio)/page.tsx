@@ -1,3 +1,4 @@
+import { cookies } from 'next/headers';
 import Link from 'next/link';
 import { ChevronRight } from 'lucide-react';
 import { auth } from '@/auth';
@@ -11,6 +12,7 @@ import {
   RecentRow,
   Sheet,
 } from '@/components/dashboard/home-panels';
+import { BalanceNotice, FirstSteps, Welcome } from '@/components/dashboard/first-step';
 import { HOME_AREA as AREA, HOME_GRID as GRID } from '@/components/dashboard/home-grid';
 import { MonthRuler } from '@/components/dashboard/month-ruler';
 import { HomeSummary } from '@/components/dashboard/overview';
@@ -21,11 +23,12 @@ import { PendingList } from '@/components/entries/pending-list';
 import { monthSuffix } from '@/components/layout/month-link';
 import { Amount, directionOf } from '@/components/money/amount';
 import { Card, CardHeader, CardDescription, CardTitle } from '@/components/ui/card';
-import { getDb } from '@/db/client';
 import { getPrimaryAccount } from '@/db/queries/accounts';
 import { getAccountBalance } from '@/db/queries/balance';
 import { benefitCreditsTotal, listBenefitCards, payableWallets } from '@/db/queries/benefits';
 import { budgetMonthView } from '@/db/queries/budgets';
+import { firstStepFacts } from '@/db/queries/first-step';
+import { FOUNDING_HOUSEHOLD_ID } from '@/db/founding-household';
 import { listLoans } from '@/db/queries/loans';
 import { listReminderItems } from '@/db/queries/reminders';
 import { listCardMonthViews } from '@/db/queries/cards';
@@ -48,23 +51,31 @@ import {
   formatMonthShort,
   monthEnd,
   monthStart,
-  today,
   toMonthParam,
 } from '@/domain/dates';
+import { firstStepView } from '@/domain/first-step';
+import { GuidedTour, HideWhileTour } from '@/components/tour/guided-tour';
+import { HOME_TITLE_ID } from '@/lib/first-balance';
 import { pendingPayableCents } from '@/domain/pending-total';
 import { reminderGroups } from '@/domain/reminders';
+import { FIRST_STEP_COOKIE, readFirstStepChoice } from '@/lib/first-step-cookie';
 import { resolveMonth } from '@/lib/month';
 import { cn } from '@/lib/utils';
 import { ensureOccurrences } from '@/server/ensure-occurrences';
+import { getPeople, getServiceCtx } from '@/server/session';
+import { tourPending } from '@/server/tour';
+import { markTourSeenAction } from './actions';
 
 export default async function HomePage({ searchParams }: PageProps<'/'>) {
-  await ensureOccurrences();
-  const db = getDb();
-  const hoje = today();
-  const [session, month, account] = await Promise.all([
+  const ctx = await getServiceCtx();
+  await ensureOccurrences(ctx);
+  const { db, today: hoje } = ctx;
+  const [session, month, account, firstStep] = await Promise.all([
     auth(),
     resolveMonth(searchParams),
     getPrimaryAccount(db),
+    // Família nova (EDU-106): a Família 1 já usava o app e nunca vê o primeiro passo
+    ctx.householdId === FOUNDING_HOUSEHOLD_ID ? null : firstStepFacts(db),
   ]);
 
   if (!account) {
@@ -80,6 +91,18 @@ export default async function HomePage({ searchParams }: PageProps<'/'>) {
       </Card>
     );
   }
+
+  const firstStepShown =
+    firstStep &&
+    firstStepView(firstStep, readFirstStepChoice((await cookies()).get(FIRST_STEP_COOKIE)?.value));
+  // "Vamos começar" vem antes do tour; ali ele só abre por "Ver o tour de novo" (sem a parada do saldo)
+  if (firstStepShown?.welcome)
+    return (
+      <>
+        <Welcome today={hoje} />
+        <GuidedTour personKey={ctx.userId} />
+      </>
+    );
 
   const current = monthStart(hoje);
   const isCurrentMonth = month === current;
@@ -102,6 +125,8 @@ export default async function HomePage({ searchParams }: PageProps<'/'>) {
     loans,
     budgetView,
     reminderItems,
+    people,
+    tourShown,
   ] = await Promise.all([
     getAccountBalance(db, account.id, hoje),
     cashSummary(db, month, hoje),
@@ -120,6 +145,9 @@ export default async function HomePage({ searchParams }: PageProps<'/'>) {
     budgetMonthView(db, month),
     // Lembretes (EDU-61) só no mês atual: atrasadas, vencem hoje e faturas em até 3 dias
     isCurrentMonth ? listReminderItems(db, hoje) : [],
+    getPeople(ctx),
+    // tour guiado (EDU-163): abre sozinho até a pessoa ver a parada 1 (users.tour_visto_em, EDU-162)
+    tourPending(ctx),
   ]);
   if (!summary) return null;
 
@@ -191,7 +219,10 @@ export default async function HomePage({ searchParams }: PageProps<'/'>) {
   return (
     <div className={GRID}>
       {/* D-UI-1: sem "Olá" nem mês repetido; o título fica para leitor de tela */}
-      <h1 className="sr-only">Início</h1>
+      <h1 id={HOME_TITLE_ID} tabIndex={-1} className="sr-only">
+        Início
+      </h1>
+      <GuidedTour personKey={ctx.userId} autoStart={tourShown} onSeen={markTourSeenAction} />
 
       <div className={cn('flex min-w-0 flex-col gap-3 lg:gap-2', AREA.top)}>
         <HomeSummary
@@ -203,7 +234,17 @@ export default async function HomePage({ searchParams }: PageProps<'/'>) {
           overdueCount={overdueCount}
           overdueReceiveCount={overdueReceiveCount}
           suffix={suffix}
-          reminders={<Reminders groups={reminderGroups(reminderItems, hoje)} today={hoje} />}
+          balanceNote={firstStepShown?.balanceNotice && <BalanceNotice />}
+          reminders={
+            <>
+              <Reminders groups={reminderGroups(reminderItems, hoje)} today={hoje} />
+              {firstStep && firstStepShown?.steps && (
+                <HideWhileTour personKey={ctx.userId} pending={tourShown}>
+                  <FirstSteps facts={firstStep} />
+                </HideWhileTour>
+              )}
+            </>
+          }
         />
         <MonthRuler
           month={month}
@@ -348,6 +389,7 @@ export default async function HomePage({ searchParams }: PageProps<'/'>) {
                 <RecentRow
                   key={e.id}
                   e={e}
+                  people={people}
                   href={`/lancamentos/${e.id}${returnTo}`}
                   today={hoje}
                   viewerId={session?.user?.id}

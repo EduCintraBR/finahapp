@@ -11,49 +11,38 @@ import { DETAIL_PARAM, withDetail } from '@/components/entries/split-url';
 import { MoreFilters } from '@/components/entries/more-filters';
 import { monthSuffix } from '@/components/layout/month-link';
 import { PageHeader } from '@/components/layout/page-header';
+import { CsvDownload } from '@/components/reports/csv-download';
 import { FilterChip } from '@/components/ui/filter-chip';
 import { Input } from '@/components/ui/input';
-import { getDb } from '@/db/client';
-import { listEntries, type EntryFilters } from '@/db/queries/entries';
-import { listCategories, listUsers } from '@/db/queries/lookups';
+import { listEntries } from '@/db/queries/entries';
+import { listCategories } from '@/db/queries/lookups';
 import { cashSummary } from '@/db/queries/reports';
 import { categoryLabel } from '@/domain/categories';
-import { monthStart, today, toMonthParam } from '@/domain/dates';
+import { monthStart, toMonthParam } from '@/domain/dates';
+import { filterPeople, hasCouple, personName } from '@/domain/people';
+import { entryListQuery, parseEntryFilters } from '@/lib/entry-filters';
 import { ACCOUNT_PAYMENT_METHODS, PAYMENT_METHOD_LABEL } from '@/lib/labels';
 import { resolveMonth } from '@/lib/month';
+import { str } from '@/lib/report-filters';
 import { cn } from '@/lib/utils';
 import { ensureOccurrences } from '@/server/ensure-occurrences';
+import { getPeople, getServiceCtx } from '@/server/session';
 
 export const metadata: Metadata = { title: 'Lançamentos' };
 
-const str = (v: string | string[] | undefined) => (typeof v === 'string' && v !== '' ? v : undefined);
-const oneOf = <T extends string>(v: string | undefined, allowed: readonly T[]) =>
-  allowed.includes(v as T) ? (v as T) : undefined;
-const uuidOrUndefined = (v: string | undefined) => (v && /^[0-9a-f-]{36}$/i.test(v) ? v : undefined);
-
 export default async function EntriesPage({ searchParams }: PageProps<'/lancamentos'>) {
-  await ensureOccurrences();
+  const ctx = await getServiceCtx();
+  await ensureOccurrences(ctx);
   const sp = await searchParams;
   const month = await resolveMonth(searchParams);
-  const db = getDb();
-  const hoje = today();
+  const { db, today: hoje } = ctx;
+  const people = await getPeople(ctx);
 
-  const filters: EntryFilters = {
-    month,
-    kind: oneOf(str(sp.tipo), ['INCOME', 'EXPENSE'] as const),
-    status: oneOf(str(sp.status), ['POSTED', 'PENDING'] as const),
-    categoryId: uuidOrUndefined(str(sp.categoria)),
-    paymentMethod: oneOf(str(sp.meio), ACCOUNT_PAYMENT_METHODS),
-    createdBy: uuidOrUndefined(str(sp.lancou)),
-    beneficiary: str(sp.dequem) === 'casal' ? 'casal' : uuidOrUndefined(str(sp.dequem)),
-    q: str(sp.q)?.slice(0, 100),
-  };
-  const [session, entries, categories, users, summary] = await Promise.all([
+  const filters = parseEntryFilters(sp, people);
+  const [session, entries, categories, summary] = await Promise.all([
     auth(),
-    // D72: os atrasados de antes que ainda pedem baixa entram no mês (a lista bate com o A pagar / A receber)
-    listEntries(db, { ...filters, overdueAsOf: filters.status === 'POSTED' ? undefined : hoje }),
+    listEntries(db, entryListQuery(filters, month, hoje)),
     listCategories(db, { includeArchived: true }),
-    listUsers(db),
     cashSummary(db, month, hoje),
   ]);
 
@@ -130,36 +119,54 @@ export default async function EntriesPage({ searchParams }: PageProps<'/lancamen
         ACCOUNT_PAYMENT_METHODS.map((m): [string, string] => [m, PAYMENT_METHOD_LABEL[m] ?? m]),
       ),
     },
-    {
-      label: 'De quem é',
-      ...chip('dequem', filters.beneficiary, 'De qualquer um', [
-        ['casal', 'Do casal'],
-        ...users.map((u): [string, string] => [u.id, `De ${u.name}`]),
-      ]),
-    },
-    {
-      label: 'Quem lançou',
-      ...chip(
-        'lancou',
-        filters.createdBy,
-        'Qualquer um',
-        users.map((u) => [u.id, `Lançado por ${u.name}`]),
-      ),
-    },
+    // EDU-107: com 1 pessoa os filtros de pessoa somem; com quem saiu, só ele aparece (com o sufixo)
+    ...(filterPeople(people).length > 0
+      ? [
+          {
+            label: 'De quem é',
+            ...chip('dequem', filters.beneficiary, 'De qualquer um', [
+              ...(hasCouple(people) ? ([['casal', 'Do casal']] as [string, string][]) : []),
+              ...filterPeople(people).map((u): [string, string] => [u.id, `De ${personName(people, u.id)}`]),
+            ]),
+          },
+          {
+            label: 'Quem lançou',
+            ...chip('lancou', filters.createdBy, 'Qualquer um', [
+              ...filterPeople(people).map((u): [string, string] => [
+                u.id,
+                `Lançado por ${personName(people, u.id)}`,
+              ]),
+            ]),
+          },
+        ]
+      : []),
   ];
 
-  const activeFilters = Object.entries(filters).filter(([k, v]) => k !== 'month' && v !== undefined).length;
+  const activeFilters = Object.values(filters).filter((v) => v !== undefined).length;
   const mesParam = toMonthParam(month);
   const clearHref = `/lancamentos?mes=${mesParam}`;
   const returnTo = `/lancamentos?${new URLSearchParams(params)}`;
   const listHref = `/lancamentos${withDetail(params, null)}`;
   const paneHref = detailId ? `/lancamentos${withDetail(params, detailId)}` : listHref;
+  const csvHref = `/api/exportar/lancamentos?${new URLSearchParams({ ...params, mes: mesParam })}`;
   // abaixo de 1024px, com o painel aberto (link direto, iPad girado), o detalhe ocupa a tela no lugar da lista
   const listOnlyWide = detailId ? 'hidden lg:block' : undefined;
 
   return (
     <div className="space-y-5">
-      <PageHeader title="Lançamentos" />
+      <PageHeader
+        title="Lançamentos"
+        actions={
+          <div className={listOnlyWide}>
+            <CsvDownload
+              key={csvHref}
+              href={csvHref}
+              of="dos lançamentos"
+              emptyReason={entries.length === 0 ? 'Sem lançamentos neste filtro.' : undefined}
+            />
+          </div>
+        }
+      />
 
       {summary && (
         <div className={listOnlyWide}>
@@ -195,7 +202,7 @@ export default async function EntriesPage({ searchParams }: PageProps<'/lancamen
           {activeFilters > 0 && (
             <Link
               href={clearHref}
-              className="inline-flex min-h-11 shrink-0 items-center rounded-md px-2 text-sm font-semibold underline decoration-rule-strong underline-offset-4 transition-[background-color] duration-120 ease-concreto hover:bg-accent focus-visible:outline-offset-2"
+              className="inline-flex min-h-11 shrink-0 items-center rounded-md px-2 text-sm font-semibold underline underline-offset-4 transition-[background-color] duration-120 ease-concreto hover:bg-accent focus-visible:outline-offset-2"
             >
               Limpar filtros
             </Link>
@@ -218,6 +225,7 @@ export default async function EntriesPage({ searchParams }: PageProps<'/lancamen
           <EntrySplitList activeId={detailId}>
             <EntryList
               entries={entries}
+              people={people}
               today={hoje}
               returnTo={returnTo}
               month={month}
@@ -239,7 +247,13 @@ export default async function EntriesPage({ searchParams }: PageProps<'/lancamen
           >
             <DetailErrorBoundary key={detailId} closeHref={listHref}>
               <Suspense key={detailId} fallback={<EntryDetailSkeleton />}>
-                <EntryDetailPane id={detailId} listHref={listHref} paneHref={paneHref} users={users} />
+                <EntryDetailPane
+                  db={db}
+                  id={detailId}
+                  listHref={listHref}
+                  paneHref={paneHref}
+                  people={people}
+                />
               </Suspense>
             </DetailErrorBoundary>
           </aside>

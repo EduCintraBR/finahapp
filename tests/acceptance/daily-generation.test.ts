@@ -14,7 +14,7 @@ import { invalidateDailyGeneration } from '@/server/daily-generation';
 import { ensureOccurrencesOn } from '@/server/ensure-occurrences';
 import { createTemplate } from '@/server/recurring';
 import type { TemplateInput } from '@/server/schemas';
-import { freshDb } from './helpers';
+import { freshDb, TEST_HOUSEHOLD_ID } from './helpers';
 
 const CREATED_ON = '2026-09-20';
 const DAY = '2026-10-15';
@@ -86,25 +86,25 @@ beforeEach(async () => {
   );
   mercado = (await q<{ id: string }>(`select id from categories where name = 'Mercado'`))[0]!.id;
   const userId = (await q<{ id: string }>(`select id from users where name = 'Pessoa Um'`))[0]!.id;
-  ctx = { db, userId, today: CREATED_ON };
+  ctx = { db, userId, householdId: TEST_HOUSEHOLD_ID, today: CREATED_ON };
   await createTemplate(ctx, template('Fixo Um')); // criado em setembro: nada gerado no cadastro
 });
 
 describe('uma vez por dia', () => {
   it('a segunda chamada no dia não consulta nem grava', async () => {
-    await ensureOccurrencesOn(db, DAY);
+    await ensureOccurrencesOn(db, DAY, TEST_HOUSEHOLD_ID);
     expect(await fixos()).toEqual(['Fixo Um 2026-10-10']);
 
     const none = untouchableDb();
-    await ensureOccurrencesOn(none.handle, DAY);
+    await ensureOccurrencesOn(none.handle, DAY, TEST_HOUSEHOLD_ID);
     expect(none.touched).toEqual([]);
 
     // um fixo novo gravado direto no banco (sem passar pela tela) só sai no dia seguinte
     await createTemplate(ctx, template('Fixo Dois'));
-    await ensureOccurrencesOn(db, DAY);
+    await ensureOccurrencesOn(db, DAY, TEST_HOUSEHOLD_ID);
     expect(await fixos()).toEqual(['Fixo Um 2026-10-10']);
 
-    await ensureOccurrencesOn(db, NEXT_DAY); // virou o dia
+    await ensureOccurrencesOn(db, NEXT_DAY, TEST_HOUSEHOLD_ID); // virou o dia
     expect(await fixos()).toEqual(['Fixo Dois 2026-10-10', 'Fixo Um 2026-10-10']);
   });
 
@@ -121,18 +121,18 @@ describe('uma vez por dia', () => {
     const quiet = console.error;
     console.error = () => {};
     try {
-      await ensureOccurrencesOn(db, DAY);
+      await ensureOccurrencesOn(db, DAY, TEST_HOUSEHOLD_ID);
     } finally {
       console.error = quiet;
     }
     expect(await fixos()).toEqual([]);
 
     await pg.exec(`drop trigger test_fail_um on transactions`);
-    await ensureOccurrencesOn(db, DAY);
+    await ensureOccurrencesOn(db, DAY, TEST_HOUSEHOLD_ID);
     expect(await fixos()).toEqual(['Fixo Um 2026-10-10']);
 
     const none = untouchableDb();
-    await ensureOccurrencesOn(none.handle, DAY); // agora sem falha: o dia ficou marcado
+    await ensureOccurrencesOn(none.handle, DAY, TEST_HOUSEHOLD_ID); // agora sem falha: o dia ficou marcado
     expect(none.touched).toEqual([]);
   });
 
@@ -146,7 +146,10 @@ describe('uma vez por dia', () => {
       startMonth: '2026-10-01',
       wallets: [{ name: 'Vale', monthlyCredit: 5_000, openingBalance: 0 }],
     });
-    await Promise.all([ensureOccurrencesOn(db, DAY), ensureOccurrencesOn(db, DAY)]);
+    await Promise.all([
+      ensureOccurrencesOn(db, DAY, TEST_HOUSEHOLD_ID),
+      ensureOccurrencesOn(db, DAY, TEST_HOUSEHOLD_ID),
+    ]);
     expect(await fixos()).toEqual(['Fixo Um 2026-10-10']);
     expect(await credits()).toEqual(['Crédito Vale 2026-10-01']);
   });
@@ -155,11 +158,11 @@ describe('uma vez por dia', () => {
 describe('mudança que gera ocorrência antiga desmarca o dia', () => {
   it('recuar o saldo inicial gera os fixos dos meses novos no mesmo dia', async () => {
     await createTemplate(ctx, template('Fixo Antigo', '2026-08-01'));
-    await ensureOccurrencesOn(db, DAY);
+    await ensureOccurrencesOn(db, DAY, TEST_HOUSEHOLD_ID);
     expect(await fixos()).toEqual(['Fixo Antigo 2026-09-10', 'Fixo Antigo 2026-10-10', 'Fixo Um 2026-10-10']);
 
     await updateOpeningBalance({ ...ctx, today: DAY }, { amount: 100_000, date: '2026-08-01' });
-    await ensureOccurrencesOn(db, DAY);
+    await ensureOccurrencesOn(db, DAY, TEST_HOUSEHOLD_ID);
     expect(await fixos()).toEqual([
       'Fixo Antigo 2026-08-10',
       'Fixo Antigo 2026-09-10',
@@ -178,7 +181,7 @@ describe('mudança que gera ocorrência antiga desmarca o dia', () => {
       startMonth: '2026-10-01',
       wallets: [{ name: 'Vale', monthlyCredit: 5_000, openingBalance: 0 }],
     });
-    await ensureOccurrencesOn(db, DAY); // o crédito de outubro só cai em 30/10
+    await ensureOccurrencesOn(db, DAY, TEST_HOUSEHOLD_ID); // o crédito de outubro só cai em 30/10
     expect(await credits()).toEqual([]);
 
     const [wallet] = await q<{ id: string }>(`select id from benefit_wallets where benefit_card_id = $1`, [
@@ -192,7 +195,7 @@ describe('mudança que gera ocorrência antiga desmarca o dia', () => {
       creditDay: 5,
       wallets: [{ id: wallet!.id, monthlyCredit: 5_000 }],
     });
-    await ensureOccurrencesOn(db, DAY);
+    await ensureOccurrencesOn(db, DAY, TEST_HOUSEHOLD_ID);
     expect(await credits()).toEqual(['Crédito Vale 2026-10-01']);
   });
 });

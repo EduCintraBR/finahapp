@@ -66,6 +66,8 @@ test('lançar uma despesa pelo botão + e ver no extrato e no saldo', async () =
 test('máscara de valor: digita só os números e os centavos entram primeiro', async () => {
   await page.goto('/lancamentos/novo');
   const valor = page.getByLabel(/^Valor/);
+  // antes do React o campo é só leitura e a tecla se perde (o `pressSequentially` não espera como o `fill`)
+  await waitHydrated(valor);
   await valor.pressSequentially('1');
   await expect(valor).toHaveValue('0,01');
   await valor.pressSequentially('2345');

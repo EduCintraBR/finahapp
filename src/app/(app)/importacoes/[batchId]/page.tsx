@@ -8,11 +8,12 @@ import { BulkIgnoreBar, LineCheckbox, RefreshSuggestionsButton } from '@/compone
 import { PageHeader } from '@/components/layout/page-header';
 import { Amount } from '@/components/money/amount';
 import { Tag } from '@/components/ui/tag';
-import { getDb } from '@/db/client';
+import { getPeople, getServiceCtx } from '@/server/session';
 import { getPrimaryAccount } from '@/db/queries/accounts';
 import { batchKind, getAccountImportReview, getBatchCandidates, getImportReview } from '@/db/queries/imports';
-import { listCategories, listUsers } from '@/db/queries/lookups';
+import { listCategories } from '@/db/queries/lookups';
 import { addMonths, formatDateBR, formatMonthLabel } from '@/domain/dates';
+import { hasCouple } from '@/domain/people';
 
 export const metadata: Metadata = { title: 'Revisar importação' };
 
@@ -28,27 +29,28 @@ const H2 = 'text-[1.1875rem] font-semibold tracking-[-0.01em]';
 export default async function ImportReviewPage({ params }: PageProps<'/importacoes/[batchId]'>) {
   const { batchId } = await params;
   if (!/^[0-9a-f-]{36}$/i.test(batchId)) notFound();
-  const db = getDb();
+  const ctx = await getServiceCtx();
+  const { db } = ctx;
   if ((await batchKind(db, batchId)) === 'BANK_STATEMENT') {
     const [ar, cats, people] = await Promise.all([
       getAccountImportReview(db, batchId),
       listCategories(db),
-      listUsers(db),
+      getPeople(ctx),
     ]);
     if (!ar) notFound();
     return (
       <AccountReview
         r={ar}
         categories={cats}
-        users={people}
+        people={people}
         candidates={await getBatchCandidates(db, batchId)}
       />
     );
   }
-  const [r, categories, users, candidates, account] = await Promise.all([
+  const [r, categories, people, candidates, account] = await Promise.all([
     getImportReview(db, batchId),
     listCategories(db),
-    listUsers(db),
+    getPeople(ctx),
     getBatchCandidates(db, batchId),
     getPrimaryAccount(db),
   ]);
@@ -102,12 +104,17 @@ export default async function ImportReviewPage({ params }: PageProps<'/importaco
         )}
         {pending.length > 0 && <BatchActions batchId={batchId} suggested={suggested} fresh={fresh} />}
         {pending.length > 0 && (
-          <BulkIgnoreBar batchId={batchId} pending={pending.length} additionalCard={r.card.isAdditional} />
+          <BulkIgnoreBar
+            batchId={batchId}
+            pending={pending.length}
+            additionalCard={r.card.isAdditional}
+            solo={!hasCouple(people)}
+          />
         )}
         {pending.length > 0 && <RefreshSuggestionsButton batchId={batchId} kind="CARD_STATEMENT" />}
         <Link
           href={`/cartoes/faturas/${r.invoice.id}`}
-          className="inline-flex min-h-11 items-center text-sm font-medium text-foreground underline decoration-rule-strong underline-offset-4 hover:decoration-foreground"
+          className="inline-flex min-h-11 items-center text-sm font-medium text-foreground underline underline-offset-4 hover:decoration-2"
         >
           Ver a fatura no app
         </Link>
@@ -149,7 +156,7 @@ export default async function ImportReviewPage({ params }: PageProps<'/importaco
                         : null,
                   }}
                   categories={categories}
-                  users={users}
+                  people={people}
                   fallbackCategoryId={fallback.id}
                   invoiceLabels={{
                     this: `Fatura de ${monthLabel}`,
@@ -176,7 +183,7 @@ export default async function ImportReviewPage({ params }: PageProps<'/importaco
                   {l.result && (
                     <Link
                       href={l.result.href}
-                      className="-my-2.5 inline-flex min-h-11 max-w-full items-center text-foreground underline decoration-rule-strong underline-offset-4 hover:decoration-foreground"
+                      className="-my-2.5 inline-flex min-h-11 max-w-full items-center text-foreground underline underline-offset-4 hover:decoration-2"
                     >
                       <span className="truncate">{l.result.label}</span>
                     </Link>

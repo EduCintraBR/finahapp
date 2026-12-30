@@ -4,7 +4,7 @@ import { PageHeader } from '@/components/layout/page-header';
 import { ShoppingList } from '@/components/stock/shopping-list';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/states';
-import { getDb } from '@/db/client';
+import { getServiceCtx } from '@/server/session';
 import { shoppingItems, stockOverview } from '@/db/queries/stock';
 import { today } from '@/domain/dates';
 
@@ -17,7 +17,8 @@ const H2 = 'text-[1.1875rem] font-semibold tracking-[-0.01em]';
  * mínimo) e o que ainda está abaixo da meta, com quanto falta; "Comprei" abre a entrada já preenchida.
  */
 export default async function ShoppingPage() {
-  const items = shoppingItems(await stockOverview(getDb(), today()));
+  const { db } = await getServiceCtx();
+  const items = shoppingItems(await stockOverview(db, today()));
   const low = items.filter((i) => i.need.belowMin);
   const rest = items.filter((i) => !i.need.belowMin);
 

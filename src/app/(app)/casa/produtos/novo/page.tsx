@@ -5,7 +5,7 @@ import { PageHeader } from '@/components/layout/page-header';
 import { ProductForm } from '@/components/stock/stock-forms';
 import { Button } from '@/components/ui/button';
 import { CardContent } from '@/components/ui/card';
-import { getDb } from '@/db/client';
+import { getServiceCtx } from '@/server/session';
 import { listStockCategories, listStockLocations, listStockPeople } from '@/db/queries/stock';
 import { medicineCategoryIds } from '@/domain/stock/catalog';
 
@@ -14,7 +14,7 @@ export const metadata: Metadata = { title: 'Novo produto' };
 /** Cadastro de produto (D82); ao salvar, segue para a 1ª entrada dele. */
 export default async function NewProductPage({ searchParams }: PageProps<'/casa/produtos/novo'>) {
   const { categoria, nome } = await searchParams;
-  const db = getDb();
+  const { db } = await getServiceCtx();
   const [categories, locations, people] = await Promise.all([
     listStockCategories(db),
     listStockLocations(db),

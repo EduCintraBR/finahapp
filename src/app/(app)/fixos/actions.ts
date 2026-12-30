@@ -4,7 +4,13 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { type ActionResult, fail } from '@/lib/action-result';
 import { runAction } from '@/server/context';
-import { changeTemplateFrom, createTemplate, deleteTemplate, endTemplate } from '@/server/recurring';
+import {
+  changeTemplateFrom,
+  clearLeftPerson,
+  createTemplate,
+  deleteTemplate,
+  endTemplate,
+} from '@/server/recurring';
 import { changeFromInput, endTemplateInput, templateInput } from '@/server/schemas';
 import { firstIssue } from '@/server/zod-issues';
 import { getServiceCtx } from '@/server/session';
@@ -57,4 +63,15 @@ export async function deleteTemplateAction(
   if (!r.ok) return r;
   revalidatePath('/', 'layout');
   redirect('/fixos');
+}
+
+/** "Tirar o nome" (EDU-107): o fixo de quem saiu gera as próximas contas sem pessoa. */
+export async function clearLeftPersonAction(
+  _prev: ActionResult<null> | null,
+  fd: FormData,
+): Promise<ActionResult<null>> {
+  const r = await runAction(async () => clearLeftPerson(await getServiceCtx(), String(fd.get('id') ?? '')));
+  if (!r.ok) return fail('Não foi possível tirar o nome. Tente de novo.');
+  revalidatePath('/', 'layout');
+  return { ok: true, data: null };
 }

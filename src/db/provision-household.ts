@@ -2,7 +2,7 @@
  * Cria o banco de uma Família nova (EDU-87, fatia F1-8a): só a biblioteca, sem serviço no Compose e sem job.
  *
  * Roda como `finah_provisioner` (CREATEDB, nunca superusuário), com a mesma trava global do migrate das Famílias
- * no central e o mesmo `lock_timeout`:
+ * no central. O central limita a espera por trava a 5 s. A Família usa o mesmo `lock_timeout` do migrate:
  *
  *   1. valida o nome do banco;
  *   2. `CREATE DATABASE ... TEMPLATE template0` (dono: `finah_provisioner`);
@@ -13,13 +13,14 @@
  *
  * Nunca apaga banco. Se um passo falha, o banco fica fechado como está e a nova tentativa continua dele: banco que
  * já existe com dono `finah_provisioner` segue os passos; com outro dono, recusa sem tocar nele.
- * Não grava nada no central (a troca `provisioning` → `active` é da fatia seguinte).
+ * Não grava nada no central: quem troca `provisioning` → `active` é o UPDATE em `src/provisioner/attempt.ts`.
  */
 import postgres from 'postgres';
+import { CENTRAL_LOGIN_PASSWORD_MARKER } from '@/server/auth/password';
 import { applySqlMigrations } from './apply-migrations';
 import { normalizeFunctionSignature, verifyDatabaseCatalog } from './catalog-audit';
 import { CENTRAL_DB } from './central';
-import { centralDatabaseUrl } from './central-setup';
+import { centralDatabaseUrl, MIGRATION_LOCK_TIMEOUT_MS } from './central-setup';
 import {
   assertHouseholdDatabaseName,
   buildHouseholdCatalogSpec,
@@ -33,6 +34,9 @@ import { applyDatabasePrivileges, quoteIdent, ROLES } from './roles';
 import { readSchemaVersion } from './schema-version';
 import { seedCategories } from './seed-data';
 
+/** Vale tanto para a consulta periódica quanto para a conexão que cria o banco. */
+export const PROVISION_CENTRAL_LOCK_TIMEOUT_MS = MIGRATION_LOCK_TIMEOUT_MS;
+
 export const PROVISION_STEPS = [
   'validate',
   'connect',
@@ -41,6 +45,7 @@ export const PROVISION_STEPS = [
   'migrate',
   'privileges',
   'verify',
+  'household-seed',
 ] as const;
 export type ProvisionStep = (typeof PROVISION_STEPS)[number];
 
@@ -63,6 +68,8 @@ export interface ProvisionHouseholdOptions {
   dbName: string;
   /** Só para os logs (G8): o nome do banco não sai no log. */
   householdId?: string;
+  /** Apenas o processo de criação solicita o cadastro inicial. A conta vem do vínculo no central. */
+  seedTitular?: boolean;
   centralDb?: string;
   migrationsFolder?: string;
   /** `lock_timeout` da conexão da Família, em ms. Padrão: `HOUSEHOLD_LOCK_TIMEOUT_MS`. */
@@ -103,10 +110,11 @@ export async function provisionHouseholdDatabase(
   const password = URL.canParse(databaseUrl) ? new URL(databaseUrl).password : '';
   const who = `household=${options.householdId ?? '-'}`;
   let step: ProvisionStep = 'validate';
+  let ownerSecrets: string[] = [];
 
   const fail = (err: unknown): never => {
     if (err instanceof ProvisionHouseholdError) throw err;
-    const f = formatHouseholdError(err, [password, options.dbName]);
+    const f = formatHouseholdError(err, [password, options.dbName, ...ownerSecrets]);
     log(`[provision] falhou ${who} passo=${step} migration=${f.migration} code=${f.code} (${f.message}).`);
     throw new ProvisionHouseholdError(step, f.migration, f.code, f.message);
   };
@@ -123,7 +131,11 @@ export async function provisionHouseholdDatabase(
   const dbIdent = quoteIdent(dbName);
 
   step = 'connect';
-  const central = postgres(centralDatabaseUrl(databaseUrl, centralDb), { max: 1, onnotice: () => {} });
+  const central = postgres(centralDatabaseUrl(databaseUrl, centralDb), {
+    max: 1,
+    onnotice: () => {},
+    connection: { lock_timeout: PROVISION_CENTRAL_LOCK_TIMEOUT_MS },
+  });
   try {
     return await withCentralAdvisoryLock(central, async (conn) => {
       const [ctx] = await conn.unsafe<{ is_superuser: boolean; role_name: string }[]>(
@@ -213,6 +225,44 @@ export async function provisionHouseholdDatabase(
         }
         await hh.begin('read only', (tx) => verifyDatabaseCatalog(tx, buildHouseholdCatalogSpec(tables)));
         log(`[provision] ${who} passo=verify ok.`);
+        if (options.seedTitular) {
+          step = 'household-seed';
+          const [owner] = await conn<{ id: string; name: string; email: string }[]>`
+            SELECT a.id, a.name, a.email
+              FROM accounts a
+              JOIN memberships m ON m.account_id = a.id
+              JOIN households h ON h.id = m.household_id
+             WHERE h.id = ${options.householdId ?? null}
+               AND h.db_name = ${dbName}
+               AND h.status = 'provisioning'
+               AND m.role = 'titular'
+               AND m.left_at IS NULL
+               AND a.status = 'active'
+               AND a.totp_enabled_at IS NOT NULL`;
+          if (!owner) throw new Error('Titular indisponível.');
+          ownerSecrets = [owner.name, owner.email];
+          await hh.begin(async (tx) => {
+            await tx`
+              WITH person AS (
+                INSERT INTO users (id, name, email, password_hash)
+                VALUES (${owner.id}, ${owner.name}, ${owner.email}, ${CENTRAL_LOGIN_PASSWORD_MARKER})
+                ON CONFLICT (id) DO NOTHING
+                RETURNING id
+              )
+              INSERT INTO audit_log (user_id, entity, entity_id, action)
+              SELECT id, 'users', id, 'CREATE' FROM person`;
+            await tx`
+              WITH bank AS (
+                INSERT INTO bank_accounts (name, is_primary, opening_balance_cents, opening_balance_date)
+                VALUES ('Conta principal', true, 0, (now() AT TIME ZONE 'America/Sao_Paulo')::date)
+                ON CONFLICT DO NOTHING
+                RETURNING id
+              )
+              INSERT INTO audit_log (user_id, entity, entity_id, action)
+              SELECT ${owner.id}, 'bank_accounts', id, 'CREATE' FROM bank`;
+          });
+          log(`[provision] ${who} passo=household-seed ok.`);
+        }
       } finally {
         await hh.end();
       }

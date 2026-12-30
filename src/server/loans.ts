@@ -164,7 +164,7 @@ export async function payLoanInstallments(
     }
 
     // sem saldo na conta para pagar as parcelas: o que faltou precisa de explicação (aporte, D69)
-    const funding = await requireFunding(tx, account.id, input.paid, input.date, input);
+    const funding = await requireFunding(tx, ctx, account.id, input.paid, input.date, input);
 
     let scheduled = 0;
     let savings = 0;

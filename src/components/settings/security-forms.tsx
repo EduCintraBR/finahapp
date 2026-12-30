@@ -8,6 +8,7 @@ import {
   logoutEverywhereAction,
   regenerateRecoveryCodesAction,
 } from '@/app/(app)/ajustes/security-actions';
+import { AuthenticatorKey, AuthenticatorQr } from '@/components/auth/authenticator-key';
 import { RecoveryCodesList } from '@/components/auth/recovery-codes-list';
 import { ActionButton } from '@/components/forms/action-button';
 import { Field, FormError } from '@/components/forms/fields';
@@ -122,15 +123,8 @@ export function ChangeAuthenticatorForm() {
       {pendingChange ? (
         <>
           <p className="text-sm text-muted-foreground">Leia o QR code no app novo (ou digite a chave):</p>
-          {/* eslint-disable-next-line @next/next/no-img-element -- QR gerado no servidor (data URL) */}
-          <img
-            src={pendingChange.qrDataUrl}
-            alt="QR code para o novo app autenticador"
-            width={220}
-            height={220}
-            className="mx-auto rounded-md bg-white p-2"
-          />
-          <code className="block text-center font-mono text-xs break-all">{pendingChange.secret}</code>
+          <AuthenticatorQr src={pendingChange.qrDataUrl} alt="QR code para o novo app autenticador" />
+          <AuthenticatorKey secret={pendingChange.secret} className="block text-center text-xs" />
           <CodeInput key="new" id="ta-new" label="Código do app novo" />
         </>
       ) : (

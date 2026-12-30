@@ -225,7 +225,7 @@ export async function importAccountStatement(
     return { batchId: batch!.id, inserted, skipped: statement.transactions.length - inserted };
   });
   // O recuo do início (D50) só vale depois do commit: desmarca de novo para a próxima tela gerar o que falta (EDU-36)
-  if (input.backfill) invalidateDailyGeneration();
+  if (input.backfill) invalidateDailyGeneration(ctx.householdId);
   return result;
 }
 

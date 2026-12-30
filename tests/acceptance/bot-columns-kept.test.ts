@@ -11,7 +11,7 @@ import { seed, seedConfigFromEnv } from '@/db/seed';
 import { createCard, loadCard, updateCard } from '@/server/cards';
 import type { ServiceCtx } from '@/server/context';
 import type { CardInput } from '@/server/schemas';
-import { freshDb } from './helpers';
+import { freshDb, TEST_HOUSEHOLD_ID } from './helpers';
 
 let pg: PGlite;
 let db: AnyDB;
@@ -47,7 +47,7 @@ beforeEach(async () => {
     }),
   );
   const userId = (await q<{ id: string }>(`select id from users order by name limit 1`))[0]!.id;
-  ctx = { db, userId, today: '2026-10-17' };
+  ctx = { db, userId, householdId: TEST_HOUSEHOLD_ID, today: '2026-10-17' };
 });
 
 describe('depois de migrar, o bot saiu do banco (EDU-39)', () => {

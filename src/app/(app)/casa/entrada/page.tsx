@@ -5,7 +5,7 @@ import { PageHeader } from '@/components/layout/page-header';
 import { LotForm } from '@/components/stock/stock-forms';
 import { Button } from '@/components/ui/button';
 import { CardContent } from '@/components/ui/card';
-import { getDb } from '@/db/client';
+import { getServiceCtx } from '@/server/session';
 import { listStockLocations, stockOverview } from '@/db/queries/stock';
 import { today } from '@/domain/dates';
 
@@ -14,7 +14,7 @@ export const metadata: Metadata = { title: 'Dar entrada' };
 /** Entrada no estoque (D83): escolhe o produto e registra o lote (embalagens, conteúdo, local e validade). */
 export default async function StockEntryPage({ searchParams }: PageProps<'/casa/entrada'>) {
   const { produto, embalagens } = await searchParams;
-  const db = getDb();
+  const { db } = await getServiceCtx();
   const hoje = today();
   const [products, locations] = await Promise.all([stockOverview(db, hoje), listStockLocations(db)]);
   const options = products.map((p) => ({

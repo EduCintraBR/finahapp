@@ -23,10 +23,18 @@ export default defineConfig({
           // Cada teste sobe um PGlite e aplica as migrações.
           testTimeout: 60_000,
           hookTimeout: 60_000,
+          // O next-auth importa `next/server` sem extensão: o Vite resolve (handler real no teste B6).
+          server: { deps: { inline: ['next-auth'] } },
         },
       },
       {
-        resolve: { alias },
+        // O caso de isolamento carrega páginas que importam `server-only`; o stub vale só aqui.
+        resolve: {
+          alias: {
+            ...alias,
+            'server-only': fileURLToPath(new URL('./tests/stubs/server-only.ts', import.meta.url)),
+          },
+        },
         test: {
           name: 'roles',
           environment: 'node',

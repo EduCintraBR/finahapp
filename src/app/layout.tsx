@@ -8,7 +8,7 @@ import './globals.css';
 
 export const metadata: Metadata = {
   title: { default: 'Finah', template: '%s · Finah' },
-  description: 'Controle financeiro do casal',
+  description: 'Contas e cartões da Família',
   applicationName: 'Finah',
   appleWebApp: { capable: true, title: 'Finah', statusBarStyle: 'default' },
   formatDetection: { telephone: false },

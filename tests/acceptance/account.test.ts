@@ -19,7 +19,7 @@ import {
   generateOccurrences,
 } from '@/server/recurring';
 import type { EntryInput, TemplateInput } from '@/server/schemas';
-import { freshDb } from './helpers';
+import { freshDb, TEST_HOUSEHOLD_ID } from './helpers';
 
 const env = {
   SEED_USER1_NAME: 'Rodrigo',
@@ -118,7 +118,7 @@ beforeEach(async () => {
   salario = (await q<{ id: string }>(`select id from categories where name = 'Salário CLT'`))[0]!.id;
   const rodrigo = (await q<{ id: string }>(`select id from users where name = 'Rodrigo'`))[0]!.id;
   tatiane = (await q<{ id: string }>(`select id from users where name = 'Tatiane'`))[0]!.id;
-  ctx = { db, userId: rodrigo, today: '2026-10-17' };
+  ctx = { db, userId: rodrigo, householdId: TEST_HOUSEHOLD_ID, today: '2026-10-17' };
 });
 
 describe('lançamentos à vista', () => {
