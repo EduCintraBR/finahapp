@@ -213,6 +213,7 @@ services:
   provisioner:
     <<: *app
     command: [node, dist/provisioner.mjs]
+    stop_grace_period: 60s # a Família em criação termina antes de o Docker cortar o processo
     user: '1002:1002'
     environment:
       CENTRAL_DATABASE_URL: postgres://finah_provisioner:${FINAH_PROVISIONER_DB_PASSWORD:?}@db:5432/finah_central
