@@ -17,6 +17,8 @@ updates:
       # o app roda em Node 24 (Dockerfile e CI): tipos de um Node mais novo aceitariam APIs que não existem em produção
       - dependency-name: '@types/node'
         update-types: ['version-update:semver-major']
+      # versão anterior do pg-boss, fixa de propósito: tests/postgres/pgboss-upgrade.test.ts prova a troca a partir dela
+      - dependency-name: 'pg-boss-12-41'
   - package-ecosystem: github-actions
     directory: /
     schedule:

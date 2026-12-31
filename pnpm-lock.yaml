@@ -188,8 +188,8 @@ importers:
         specifier: 5.0.0-beta.32
         version: 5.0.0-beta.32(next@16.5.1(@babel/core@7.29.7(supports-color@7.2.0))(@opentelemetry/api@1.9.1)(@playwright/test@1.66.0)(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
       pg-boss:
-        specifier: 12.41.0
-        version: 12.41.0(@opentelemetry/api@1.9.1)
+        specifier: 12.43.0
+        version: 12.43.0(@opentelemetry/api@1.9.1)
       postgres:
         specifier: 4.3.0
         version: 4.3.0
@@ -248,6 +248,9 @@ importers:
       fast-check:
         specifier: 5.0.1
         version: 5.0.1
+      pg-boss-12-41:
+        specifier: npm:pg-boss@12.41.0
+        version: pg-boss@12.41.0(@opentelemetry/api@1.9.1)
       prettier:
         specifier: 3.10.2
         version: 3.10.2
@@ -4130,6 +4133,13 @@ packages:
     peerDependencies:
       '@opentelemetry/api': ^1.9.0
 
+  pg-boss@12.43.0:
+    resolution: {integrity: sha512-24nRSYpLbPaIzHJ4xyRlfSUDX2UvLcs9QKzZe9sq5uWL15Yh6d/LJXD4NftdhoKZM0qvmbv3QEHamAGBPEB/ng==}
+    engines: {node: '>=22.12.0'}
+    hasBin: true
+    peerDependencies:
+      '@opentelemetry/api': ^1.9.0
+
   pg-cloudflare@1.4.1:
     resolution: {integrity: sha512-6PQbsFWZcp9EmJEwy5cGQ2La+AMWpP46lgbb8X+U/XsHIUweYDNCpeuKck5RxL2MdVFi7krbbEi5nX4Zh7JhrQ==}
 
@@ -4475,6 +4485,9 @@ packages:
 
   rrule-temporal@2.3.0:
     resolution: {integrity: sha512-5V5n6ZtD/0eRbMdOeiOqJ3GlIEy/qSWVq0d0zxjgZoD1HcujPT1TMeklwxsPokBnHdxTSlfgWYf7lefrwNKlaA==}
+
+  rrule-temporal@2.3.2:
+    resolution: {integrity: sha512-NDvcBI/Xclxoih+UiPDfV/1cHeoJqyOa7B0Z0O4SqjVgixuwTR8K0mUCoQekEIEPUiTxac/OfaURzrevRpQK9Q==}
 
   run-applescript@7.1.0:
     resolution: {integrity: sha512-DPe5pVFaAsinSaV6QjQ6gdiedWDcRCbUuiQfQa2wmWV7+xC9bGulGI8+TdRmoFkAPaBXk8CrAbnlY2ISniJ47Q==}
@@ -8684,6 +8697,16 @@ snapshots:
     transitivePeerDependencies:
       - pg-native
 
+  pg-boss@12.43.0(@opentelemetry/api@1.9.1):
+    dependencies:
+      '@opentelemetry/api': 1.9.1
+      cron-parser: 5.10.7
+      pg: 8.23.1
+      rrule-temporal: 2.3.2
+      serialize-error: 13.1.0
+    transitivePeerDependencies:
+      - pg-native
+
   pg-cloudflare@1.4.1:
     optional: true
 
@@ -9030,6 +9053,10 @@ snapshots:
       '@rolldown/binding-win32-x64-msvc': 1.2.19
 
   rrule-temporal@2.3.0:
+    dependencies:
+      temporal-spec: 1.0.1
+
+  rrule-temporal@2.3.2:
     dependencies:
       temporal-spec: 1.0.1
 
